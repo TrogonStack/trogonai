@@ -2,7 +2,7 @@
 
 [Event Model](../explanation/event-model.md) · [Commands](../reference/event-model/streams.md) · [Failure cases](../reference/event-model/scenarios.md)
 
-Use this as a tabletop exercise. The scheduler files and local command are real. The approvals, IDs, digests, budgets, receipts and screens are illustrative. There is no task service to call today.
+Use this as a tabletop exercise. The scheduler files and local command are real. The approvals, IDs, digests, budgets, receipts and screens are illustrative. [Run the local command service](../how-to/run-platform.md) for an executable example with synthetic actors.
 
 ## Ask a question that can be checked
 

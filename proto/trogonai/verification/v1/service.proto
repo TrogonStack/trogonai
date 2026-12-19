@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package trogonai.verification.v1;
+
+import "trogonai/verification/v1/journal.proto";
+
+message CommandReply {
+  oneof result {
+    Receipt receipt = 1;
+    string error = 2;
+  }
+}

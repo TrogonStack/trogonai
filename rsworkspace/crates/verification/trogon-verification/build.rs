@@ -7,7 +7,7 @@ use std::{
 
 fn main() -> Result<(), Box<dyn Error>> {
     let root = PathBuf::from("../../../../proto");
-    let inputs = ["common", "proof", "lifecycle", "journal", "report", "target"]
+    let inputs = ["common", "proof", "lifecycle", "journal", "report", "target", "service"]
         .map(|name| root.join(format!("trogonai/verification/v1/{name}.proto")));
     for input in &inputs {
         writeln!(io::stdout().lock(), "cargo:rerun-if-changed={}", input.display())?;

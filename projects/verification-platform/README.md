@@ -2,9 +2,9 @@
 
 Find a TLA+, Lean or Hydro check for a change in TrogonAI. See what it covers, how to run it, which failures are expected and what a passing result leaves open.
 
-For the complete design, start with [From an Atlas rule to a running Decider](docs/explanation/system-architecture.md). Follow a [Scheduler change through production](docs/tutorial/scheduler-release.md) or look up a decision in the [system Event Model](docs/reference/event-model/system.md). These integrations are proposed.
+For the complete design, start with [From an Atlas rule to a running Decider](docs/explanation/system-architecture.md). Follow a [Scheduler change through production](docs/tutorial/scheduler-release.md) or look up a decision in the [system Event Model](docs/reference/event-model/system.md). The live integrations are proposed.
 
-The shared design uses an [event-sourced JetStream journal](docs/reference/event-model/journal.md) to commit each project decision. The [TLA+ model and broker checks](docs/reference/event-model/validation.md#jetstream-transaction-checks) exercise the proposed transaction boundary. The command service remains to be built.
+[Run a Scheduler release locally](docs/how-to/run-platform.md) with the Rust command service, an [event-sourced JetStream journal](docs/reference/event-model/journal.md) and a compiled Decider component. The [TLA+ model and broker checks](docs/reference/event-model/validation.md#jetstream-transaction-checks) exercise the transaction boundary. Provider and product integrations use fixtures.
 
 ## Use the catalog
 
@@ -29,7 +29,7 @@ For a scheduler change, try the [local walkthrough](docs/how-to/first-check.md).
 | Understand the scope and decisions still needed | [Delivery plan](_PLAN.md) and [open decisions](_PENDING.md) |
 | Review the measurement procedure and examples | [Documentation](docs/README.md) |
 
-The next milestone would explain which checks apply to a change, import their evidence and reuse a conditional result only when a consumer establishes its premises. The catalog does not execute checks, resolve dependencies, cache verdicts or replace any existing gate. Hydro remains local-only.
+Automatic check selection and reuse across projects remain open. The catalog does not execute checks, resolve dependencies, cache verdicts or replace any existing gate. Hydro remains local-only.
 
 ## Collect local evidence
 
@@ -55,4 +55,4 @@ Edit [catalog.json](catalog.json) and the reviewed scope and launcher definition
 mise run --skip-tools check:verification-platform
 ```
 
-This validates catalog references and runs [the discovery tests](test_catalog.py) without invoking the listed producers. Run the producer itself to obtain evidence.
+This validates catalog references and runs [the discovery tests](test_catalog.py) and [evidence tests](test_evidence.py) without invoking the listed producers. Run the producer itself to obtain evidence.

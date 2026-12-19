@@ -4,7 +4,7 @@
 
 A customer removes a weekly report on one device. Another device reconnects with an old request to resume it. **Can that request bring the schedule back?** The same question has different answers at design time, in the Rust implementation, in a deployed build and for an operation already in flight. The system keeps the evidence for each answer attached to the exact thing that was checked.
 
-This is a **proposed architecture**. The [verification CLI](../../README.md) discovers existing checks. The product tools have their own working interfaces. The connections, control service and release decisions described here are design contracts. The [Scheduler journey](../../../../docs/architecture/scheduler-journey.md) illustrates the user experience. The [acceptance review](../reference/event-model/validation.md) names the demonstrations still required.
+[Run the local implementation](../how-to/run-platform.md) to exercise the command service, JetStream journal, evidence checks and local Scheduler deployment. The wider architecture describes the intended product. Hosted integrations, externally authenticated observations and shared operations still require qualification. The [Scheduler journey](../../../../docs/architecture/scheduler-journey.md) illustrates the user experience. The [acceptance review](../reference/event-model/validation.md) names the demonstrations still required.
 
 ## Follow the work
 
@@ -83,11 +83,11 @@ The [producer reference](../reference/producers.md) defines the existing tools. 
 
 | Process or store | Local path | Shared deployment proposal |
 | --- | --- | --- |
-| Authoring and inspection | Current read-only catalog. Future CLI prepares manifests, imports evidence and explains missing work | Atlas and Board adapters and authenticated operator clients use the same commands and queries |
+| Authoring and inspection | Catalog, local evidence collection and a diagnostic command CLI | Atlas and Board adapters and authenticated operator clients use the same commands and queries |
 | Command service | Run the same Rust decisions in a local process. Use fixtures for pure replay and an isolated JetStream instance for competing writers | Command workers fold the retained project history. One guarded JetStream publish commits the decision, its receipt and authorized work together |
-| Event and evidence storage | Versioned records, local immutable files and digest verification | JetStream journal per account with one guarded feed per project. Private JetStream Object Store for verified evidence. Rebuildable indexes and checkpoints |
+| Event and evidence storage | JetStream journal and Object Store, local producer files and digest verification | JetStream journal per account with one guarded feed per project. Private JetStream Object Store for verified evidence. Rebuildable indexes and checkpoints |
 | Work and time | Run only owner-approved local producers. A local operator may import observations | Live processors reconcile outstanding requests. [Durable NATS](../../../durable-nats/README.md) can resume waits and timers. Isolated, authenticated pools run authorized work. Hydro stays local. |
-| Build and deployment | Record dry runs and test doubles with an explicit non-production scope | A restricted builder stages outputs. Target-specific controllers hold the ability to change a host. Probe runners get disposable test scope. |
+| Build and deployment | Build the Scheduler component, install and probe it with Wasmtime and check the local route. Use fixtures for remote providers | A restricted builder stages outputs. Target-specific controllers hold the ability to change a host. Probe runners get disposable test scope. |
 | Production | Disposable Scheduler and report fixtures with separate identities and data | Existing NATS command hosts, JetStream product streams, approved Sandbox providers and product-owned result storage remain independently operable |
 
 ## How a project commits a decision

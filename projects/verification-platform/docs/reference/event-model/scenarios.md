@@ -2,7 +2,7 @@
 
 [Event Model](../../explanation/event-model.md) · [Per-command specifications](streams.md) · [View tests](views.md#projection-contracts-and-view-tests) · [Worked history](../../tutorial/verification-task.md)
 
-These are specifications for implementation and review. The [bounded journal model](validation.md#jetstream-transaction-checks) covers a withdrawal race and lost replies. The platform runtime and full transition suite remain unimplemented. The command tables supply the success, state and rejection cases for individual writes. The cases here exercise handoffs between writers.
+These are specifications for implementation and review. The [bounded journal model](validation.md#jetstream-transaction-checks) covers a withdrawal race and lost replies. The [local release tests](../../how-to/run-platform.md) exercise selected transitions. Scenarios involving live external systems remain acceptance criteria. The command tables supply the success, state and rejection cases for individual writes. The cases here exercise handoffs between writers.
 
 ## Intake and funding
 

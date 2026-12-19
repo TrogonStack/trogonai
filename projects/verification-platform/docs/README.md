@@ -4,6 +4,8 @@
 
 ## Follow a change from Atlas to production
 
+[Run the local release and command service](how-to/run-platform.md) to test the journal, evidence, approvals, deployment and recovery.
+
 - [Understand the architecture](explanation/system-architecture.md) and the verification gates before code, after integration and on the built artifact.
 - [Walk through a late Resume](tutorial/scheduler-release.md) from the product rule to an observed deployment, a production problem and a corrective release.
 - [Find a stream or screen](reference/event-model/system.md) by the question it answers. Read the timeline across human actions, processors, commands, events and views.
@@ -42,4 +44,4 @@
 - [Record contracts](reference/contracts.md) define how claims, assumptions, controls and receipts would fit together.
 - [Worked examples](explanation/examples.md) show why a checked split can leave the parent open, and where recovery ends for a payment or a cancelled order.
 
-The existing CLI reports commands and scope. The resolver, evidence store, authoring tools, integrations and distributed execution described here are proposed work.
+The catalog reports commands and scope. The evidence runner collects selected producer outputs. The Rust service commits decisions, checks staged objects and supports a local Scheduler target. Cross-project resolution, hosted integrations and distributed execution remain proposed work.

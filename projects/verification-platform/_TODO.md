@@ -4,6 +4,10 @@
 
 Each ID is a reviewable deliverable. Dependencies name the items that must land first. Start with the baseline, control fixtures and record definitions in parallel. Keep the existing owner checks authoritative throughout.
 
+## Implementation scope
+
+[Run the local workflow](docs/how-to/run-platform.md) before extending it. The [Rust implementation](../../rsworkspace/crates/verification/trogon-verification/src) covers project decisions, proof and lifecycle state, a guarded journal, delivery recovery, report fixtures and a local Scheduler target. An open item can have working code. Keep it open until the full acceptance criteria, including the relevant producer, failure or integration checks, are covered.
+
 ## Ready
 
 ### Baseline and authoring
@@ -122,4 +126,4 @@ See [Share verified work](_PLAN.md#share-verified-work). These product and opera
 ## Done
 
 - [x] **TODO-000 · Establish discovery.** [Catalog and CLI](README.md), [catalog tests](test_catalog.py) and [focused examples](docs/how-to/first-check.md). The catalog validates references and prints commands. It cannot decide whether a claim holds.
-- [x] **TODO-038 · Preserve store evidence before cleanup.** [Capture and recheck](docs/how-to/evidence.md) the real trace, omitted suffix, model, configurations, producer output and tool identities. The collector checks the expected inventory and both conformance outcomes after owner cleanup.
+- [x] **TODO-038 · Preserve store evidence before cleanup.** After 000, [capture and recheck](docs/how-to/evidence.md) the real trace, omitted suffix, model, configurations, producer output and tool identities. The collector checks the expected inventory and both conformance outcomes after owner cleanup. This local export can run independently of the shared schemas and artifact index in 003 and 014.
