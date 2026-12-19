@@ -120,7 +120,7 @@ impl ManagedSession {
             ApprovedLaunch {
                 launch,
                 live,
-                deadline: Instant::now() + Duration::from_secs(60),
+                deadline: Instant::now() + AUTHORITY_LIFETIME,
             },
         );
         (
