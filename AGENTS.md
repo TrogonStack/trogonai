@@ -8,6 +8,11 @@ For a Rust fix, show that its new test fails without it:
 
 Follow repository ADRs during implementation and review.
 
+When adding, extending or reviewing a sandbox provider, use the
+[sandbox provider integration skill](.agents/skills/sandbox-provider-integration/SKILL.md).
+Check the upstream API and configuration inventory and distinguish tenant
+operations, operator access and real backend verification.
+
 A Rust test that needs NATS uses `trogon_nats::test_support` (see
 [ADR 0010](docs/adr/0010-testcontainers-for-infrastructure-tests.md)) and never
 spawns `nats-server` itself, so the testcontainers watchdog removes the server
