@@ -217,10 +217,16 @@ impl Slot {
                     return Ok(conflict("reconnect"));
                 }
             }
-            c.service.disconnect().await.map_err(|_| constants::DOWN)?;
+            c.service.disconnect().await.map_err(|()| {
+                terminal::error("Unable to disconnect the provider connection.");
+                constants::DOWN
+            })?;
             Box::pin(self.active.take().ok_or(constants::DOWN)?.close())
                 .await
-                .map_err(|_| constants::DOWN)?;
+                .map_err(|()| {
+                    terminal::error("Unable to finish provider credential cleanup.");
+                    constants::DOWN
+                })?;
             self.error = None;
             return Ok(Code::NO_CONTENT.into_response());
         }
