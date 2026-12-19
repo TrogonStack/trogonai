@@ -788,8 +788,10 @@ pub async fn refresh_migration_snapshot(sessions: &PrivateStore) -> Result<(), I
 /// index changes.
 ///
 /// `None` means this shortcut does not apply: a snapshot is already there to
-/// walk, there is no index, or the index names more than one session or is not
-/// one a migration reads whole. The caller then takes the snapshot as before.
+/// walk, there is no index, the index is being rewritten, the host cannot say
+/// which entry the index is, or the index names more than one session or is
+/// not one a migration reads whole. The caller then takes the snapshot as
+/// before.
 ///
 /// # Errors
 ///
@@ -804,11 +806,18 @@ pub async fn read_lone_session_migration_page(
     {
         return Ok(None);
     }
+    // A half-written listing is not one to walk, and the cursor this hands out
+    // would keep later passes on it.
+    if marker_present(sessions).await? {
+        return Ok(None);
+    }
     let Some(file) = open_verified(sessions, &crate::own_names::fixed_leaf(INDEX_FILE)).await? else {
         return Ok(None);
     };
     let stat = file.stat().await?;
-    if stat.size > MIGRATION_READ_BYTES as u64 {
+    // The cursor is what tells this index from the next one, so a host that
+    // cannot name its entries cannot use it.
+    if stat.inode == 0 || stat.size > MIGRATION_READ_BYTES as u64 {
         return Ok(None);
     }
     let bytes = file.read_range(0, MIGRATION_READ_BYTES).await?;

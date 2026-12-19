@@ -767,6 +767,25 @@ fn a_first_migration_pass_over_an_index_of_one_session_takes_no_lock_and_writes_
 }
 
 #[test]
+fn a_lone_index_that_is_being_rewritten_is_not_walked_where_it_is() {
+    let home = Home::new().stored("s1", &snapshot("s1", "/projects/trogonai", 100, ""));
+    indexed(&home, "s1", None);
+    let store = home.writable_store();
+    let sessions = store.root().sessions().expect("an open sessions directory");
+    block_on(summary_index::write_index_marker(sessions)).expect("a marker that lands");
+
+    assert_eq!(
+        block_on(summary_index::read_lone_session_migration_page(
+            sessions,
+            MigrationCursor::default(),
+        ))
+        .expect("an answer"),
+        None,
+        "a listing marked as half-written is left to the snapshot path"
+    );
+}
+
+#[test]
 fn a_migration_that_walked_a_lone_index_walks_the_snapshot_once_another_session_is_indexed() {
     let home = Home::new()
         .stored("s1", &snapshot("s1", "/projects/trogonai", 100, ""))
