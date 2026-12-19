@@ -1,4 +1,5 @@
 use super::*;
+use prost::Message;
 use std::time::Duration;
 use tokio::task::JoinSet;
 use trogon_nats::test_support::JetStreamTestServer;
@@ -18,6 +19,16 @@ pub(super) struct Grant {
 impl Grant {
     pub async fn send(&self, command: &Command) -> Result<Receipt> {
         edge::request(&self.connection, self.subject, command).await
+    }
+
+    pub async fn lose_reply(&self, command: &Command) -> Result<()> {
+        let subject = format!("trogonai.verification.v1.command.proofs.{}", self.subject);
+        // Supply a valid reply inbox with no listener. The writer still commits the command.
+        self.connection
+            .publish_with_reply(subject, self.connection.new_inbox(), command.encode_to_vec().into())
+            .await?;
+        self.connection.flush().await?;
+        Ok(())
     }
 }
 
@@ -91,7 +102,22 @@ impl Rig {
         Ok(Service::with_clock(store, || Ok(T)))
     }
 
+    pub async fn restart_writers(&mut self) -> Result<()> {
+        self.writers.shutdown().await;
+        self.store = JetStreamJournal::resume(self.server.client().await, 1, &self.store.incarnation()).await?;
+        Ok(())
+    }
+
     pub async fn bind<const T: u64>(&mut self, actor: &'static str, role: &'static str) -> Result<Grant> {
+        self.bind_as::<T>(actor, actor, role).await
+    }
+
+    pub async fn bind_as<const T: u64>(
+        &mut self,
+        grant: &'static str,
+        actor: &'static str,
+        role: &'static str,
+    ) -> Result<Grant> {
         let service = self.reopen::<T>().await?;
         let writer = self.server.client().await;
         let principal = Principal {
@@ -100,10 +126,10 @@ impl Rig {
             role,
         };
         self.writers
-            .spawn(async move { edge::serve(&writer, &service, principal, actor).await });
+            .spawn(async move { edge::serve(&writer, &service, principal, grant).await });
         let connection = self.server.client().await;
         // A malformed probe gets a reply only after subscription and never reaches the decider.
-        let subject = format!("trogonai.verification.v1.command.proofs.{actor}");
+        let subject = format!("trogonai.verification.v1.command.proofs.{grant}");
         tokio::time::timeout(Duration::from_secs(5), async {
             while connection.request(subject.clone(), bytes::Bytes::new()).await.is_err() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -111,7 +137,7 @@ impl Rig {
         })
         .await?;
         Ok(Grant {
-            subject: actor,
+            subject: grant,
             connection,
         })
     }
@@ -170,12 +196,16 @@ pub(super) fn submit(id: &str, version: u64, generation: u64, artifact: &ObjectP
 }
 
 pub(super) fn check(id: &str, version: u64, round: u32, verifier: &str, deadline: u64) -> Command {
+    check_slot(id, version, round, verifier, deadline, "primary")
+}
+
+pub(super) fn check_slot(id: &str, version: u64, round: u32, verifier: &str, deadline: u64, slot: &str) -> Command {
     command(
         id,
         "task",
         version,
         Proof::AuthorizeCheck(AuthorizeCheck {
-            slot: "primary".into(),
+            slot: slot.into(),
             check: id.into(),
             verifier: verifier.into(),
             round,
@@ -186,4 +216,22 @@ pub(super) fn check(id: &str, version: u64, round: u32, verifier: &str, deadline
 
 pub(super) fn events(receipts: &[Receipt]) -> Vec<&str> {
     receipts.iter().map(|receipt| receipt.event.as_str()).collect()
+}
+
+pub(super) fn attest(id: &str, key: &str, artifact: &ObjectPin, evidence: &ObjectPin) -> Command {
+    let mut cmd = command(
+        id,
+        key,
+        1,
+        Proof::RecordSupport(RecordSupport {
+            receipt: evidence.digest.clone(),
+            artifact: artifact.digest.clone(),
+            manifest: "source".into(),
+            method: "tlc".into(),
+            inventory: vec!["invariant".into()],
+            controls: vec!["mutation".into()],
+        }),
+    );
+    cmd.pins.push(evidence.clone());
+    cmd
 }
