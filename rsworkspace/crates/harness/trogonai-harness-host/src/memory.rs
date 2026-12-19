@@ -1289,12 +1289,10 @@ fn stack_of(path: &Path) -> Vec<OsString> {
 ///
 /// The number stays with the directory when it is renamed and is dropped when it
 /// is removed, so a handle follows the directory it opened as a descriptor does:
-/// it keeps working under the new name after a rename, and answers `NotFound`
-/// once the directory is gone, even if another is made at the old name. The path
-/// is looked up from the number at each call. What stays out of reach is a
-/// directory kept alive by a handle after its removal: its number is dropped
-/// with it, so a handle on a removed directory can store nothing, where a real
-/// host would still let it list the empty directory.
+/// it keeps working under the new name after a rename. The path is looked up from
+/// the number at each call. A directory removed under a handle lives on as a real
+/// one kept open does, even if another is made at the old name: it lists as empty,
+/// and everything else answers `NotFound`, so nothing can be stored in it.
 #[derive(Debug, Clone)]
 struct MemoryDirectory {
     contents: Arc<Mutex<Contents>>,
@@ -1411,7 +1409,10 @@ impl Directory for MemoryDirectory {
 
     async fn children(&self) -> Result<Vec<ChildEntry>, FsError> {
         let contents = crate::lock(&self.contents);
-        let dir = contents.held(self.inode)?;
+        // A removed directory lives on, empty, while a handle holds it.
+        let Ok(dir) = contents.held(self.inode) else {
+            return Ok(Vec::new());
+        };
         let mut named: BTreeMap<String, FileKind> = BTreeMap::new();
         for stored in contents.names() {
             let Ok(relative) = stored.strip_prefix(&dir) else {
@@ -1442,7 +1443,14 @@ impl Directory for MemoryDirectory {
 
     async fn children_bounded(&self, limit: DirectoryEntryLimit) -> Result<crate::DirectoryChildrenBatch, FsError> {
         let contents = crate::lock(&self.contents);
-        let dir = contents.held(self.inode)?;
+        // A removed directory lives on, empty, while a handle holds it.
+        let Ok(dir) = contents.held(self.inode) else {
+            return Ok(crate::DirectoryChildrenBatch::new(
+                Vec::new(),
+                0,
+                DirectoryCoverage::Complete,
+            ));
+        };
         contents.permitted(&dir)?;
         if !contents.is_directory(&dir) {
             return Err(if contents.occupied(&dir) {

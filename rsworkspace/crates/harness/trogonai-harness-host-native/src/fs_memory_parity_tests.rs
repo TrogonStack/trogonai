@@ -9,10 +9,13 @@
 use crate::scratch::TempTree;
 use futures_executor::block_on;
 use std::fs;
+use std::num::NonZeroUsize;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use trogonai_harness_host::memory::MemoryFileSystem;
-use trogonai_harness_host::{Child, Directory, DirectoryTree, FilePermissions, FileSystem, FsError};
+use trogonai_harness_host::{
+    Child, Directory, DirectoryCoverage, DirectoryEntryLimit, DirectoryTree, FilePermissions, FileSystem, FsError,
+};
 use trogonai_harness_types::FileKind;
 
 use super::NativeFileSystem;
@@ -596,6 +599,33 @@ fn a_handle_follows_its_directory_to_the_name_it_was_renamed_to() {
                     HandleOp::CreateDir => moved.create_child_dir("new").await,
                     HandleOp::RenameIn => real.rename_child_to("x", moved.as_ref(), "new", true).await,
                 }
+            })
+        });
+    }
+}
+
+#[test]
+fn a_handle_on_a_removed_directory_still_lists_it_as_empty() {
+    // A removed directory stays alive while a handle holds it, so listing
+    // through the handle reads the empty directory rather than failing.
+    for bounded in [false, true] {
+        let twins = Twins::seeded("removed-listing");
+        twins.agree_through_handles(&format!("bounded {bounded}"), "ok", |files, tree| {
+            block_on(async {
+                let gone = open_directory(tree, &twins.root.join("real/empty")).await;
+                files.remove_dir(&twins.root.join("real/empty")).await.unwrap();
+                let listed = if bounded {
+                    let batch = gone
+                        .children_bounded(DirectoryEntryLimit::new(NonZeroUsize::MIN))
+                        .await?;
+                    assert_eq!(batch.coverage(), DirectoryCoverage::Complete);
+                    assert_eq!(batch.raw_entries(), 0);
+                    batch.into_entries()
+                } else {
+                    gone.children().await?
+                };
+                assert!(listed.is_empty(), "a removed directory lists {listed:?}");
+                Ok(())
             })
         });
     }
