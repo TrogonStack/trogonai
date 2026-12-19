@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-explain https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-lean-contract https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -38,9 +38,27 @@ git commit -s -m "test: check that a removed schedule stays removed"
 "$TROGON" verify check
 ```
 
-The example proves that a deleted schedule cannot resume in a small model. The broken version allows it to resume. Its proof must fail for that precise reason. Replace the example with your own claims before relying on the results for your application. Omit `--example` to start with an empty list of checks.
+The example proves that a deleted schedule cannot resume and a paused one can. The broken version allows a deleted schedule to resume. Its proof must fail for that precise reason. Replace the example with your own claims before relying on the results for your application. Omit `--example` to start with an empty list of checks.
 
 `check` runs the committed inputs without starting a service. It returns a nonzero exit code on a failed proof, missing control or dirty checkout. Use `check --json` to compare the commit, tree, configuration digest and check digests on a second machine. The CLI reads regular Git blobs from the current SHA-1 commit. Symlinks, submodule contents and ignored files cannot supply inputs.
+
+### Bind the Lean theorem to its intended statement
+
+The starter records the expected statements alongside the theorem names in `.config/trogon/verify.json`. Keep these statements under review when adapting the example.
+
+```json
+{
+  "theorems": ["removalPreventsResume", "pausedAllowsResume"],
+  "statements": {
+    "removalPreventsResume": "canResume Schedule.deleted = false",
+    "pausedAllowsResume": "∀ (s : Schedule), s = Schedule.paused → canResume s = true"
+  }
+}
+```
+
+Use the proposition that the pinned Lean version prints after the theorem name, including all hypotheses. Supply one single-line statement per theorem. The checker compares the rendered propositions as text and requires each theorem to be axiom-free. The first theorem must also have a matching negative control. A placeholder, an unrelated compilation error or a different statement fails verification. A change to Lean's rendering may require a reviewed update.
+
+Older configurations without `statements` still check names, axiom reports and the first theorem's negative control. Add the map to detect a weaker statement under the same name. This example describes a hand-written model. Use the [Scheduler source proof](../../../scheduler-proof/README.md) to check a property of the Rust implementation.
 
 ### Inspect a retained result
 

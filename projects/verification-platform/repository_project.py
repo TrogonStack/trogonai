@@ -140,7 +140,11 @@ def initialize(root, project, profile, example, github=False):
             "method": "lean",
             "objective": "A deleted schedule cannot resume",
             "file": "verification/Removal.lean",
-            "theorems": ["removalPreventsResume"],
+            "theorems": ["removalPreventsResume", "pausedAllowsResume"],
+            "statements": {
+                "removalPreventsResume": "canResume Schedule.deleted = false",
+                "pausedAllowsResume": "∀ (s : Schedule), s = Schedule.paused → canResume s = true",
+            },
             "control": "verification/BrokenRemoval.lean",
         }
         inputs["checks"].append(sample)
