@@ -61,6 +61,22 @@ impl ContextOverflowRetry {
         self.history.as_deref().unwrap_or(opened)
     }
 
+    /// Whether this overflow can still be recovered by compacting once.
+    #[must_use]
+    pub fn may_compact(&self, error: &ProviderError, facts: OverflowFacts<'_>) -> bool {
+        if self.state != ContextOverflowRecoveryState::Ready || !self.strategy.recovers_overflow_by_compact() {
+            return false;
+        }
+        let kind = failure_kind_from_provider_error(error);
+        let detail = provider_error_detail(error);
+        should_recover_context_overflow(kind, detail, true, facts.replay_safe, true, facts.cancelled)
+    }
+
+    /// Spend the one overflow recovery on a compacted history.
+    pub fn compacted(&mut self) {
+        self.state = ContextOverflowRecoveryState::Used;
+    }
+
     /// Whether the overflow is recovered by asking once more on less history.
     pub fn shed_for(&mut self, error: &ProviderError, facts: OverflowFacts<'_>) -> bool {
         if self.state != ContextOverflowRecoveryState::Ready || !self.strategy.sheds() {

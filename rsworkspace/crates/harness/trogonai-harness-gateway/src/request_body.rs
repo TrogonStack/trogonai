@@ -3,7 +3,7 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 use trogonai_harness_contracts::provider::{
-    DynamicFunctionTool, ProviderOptions, ProviderRequest, StructuredResponseFormat, ToolChoice,
+    DynamicFunctionTool, ProviderOptions, ProviderRequest, StructuredResponseFormat, ToolChoice, ToolErrorPresentation,
 };
 use trogonai_harness_contracts::reasoning_wire_value;
 use trogonai_harness_contracts::schema::{capped_description, capped_schema_descriptions};
@@ -172,7 +172,7 @@ fn declared_request_body(
         if matches!(request.messages[index], Message::ToolResult { .. }) {
             let group_len = tool_result_group_len(&request.messages[index..]);
             let group = &request.messages[index..index + group_len];
-            prompt.push(tool_result_group(group)?);
+            prompt.push(tool_result_group(group, options.tool_errors)?);
             prompt.extend(tool_image_followup(group));
             index += group_len;
             continue;
@@ -484,7 +484,7 @@ fn tool_result_group_len(messages: &[Message]) -> usize {
         .count()
 }
 
-fn tool_result_group(results: &[Message]) -> Result<Value, MalformedRequestError> {
+fn tool_result_group(results: &[Message], tool_errors: ToolErrorPresentation) -> Result<Value, MalformedRequestError> {
     let mut parts = Vec::with_capacity(results.len());
     for result in results {
         let Message::ToolResult {
@@ -503,6 +503,7 @@ fn tool_result_group(results: &[Message]) -> Result<Value, MalformedRequestError
             tool_name,
             content,
             *status,
+            tool_errors,
             memory.as_ref().map(ToolResultMemory::images).unwrap_or(&[]),
             memory.as_ref().map(ToolResultMemory::output_fragments).unwrap_or(&[]),
         )?);
@@ -562,6 +563,7 @@ fn tool_result_part(
     tool_name: &trogonai_harness_types::ToolName,
     content: &str,
     status: ToolStatus,
+    tool_errors: ToolErrorPresentation,
     tool_images: &[ToolImage],
     output_fragments: &[ToolOutputFragment],
 ) -> Result<Value, MalformedRequestError> {
@@ -586,11 +588,7 @@ fn tool_result_part(
         })));
     }
     if !tool_images.is_empty() && !denied {
-        let text = if failed {
-            format!("Tool error: {content}")
-        } else {
-            content.to_owned()
-        };
+        let text = crate::tool_result::projected_text(status, content, tool_errors);
         return Ok(part(to_value(&ContentOutput {
             kind: "content",
             value: [TextPart {

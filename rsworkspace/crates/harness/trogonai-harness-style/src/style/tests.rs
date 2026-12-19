@@ -3,20 +3,27 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use serde_json::json;
 use trogonai_harness_agent::builtin_prompt::{AgentDefinition, DefinitionPart};
 use trogonai_harness_agent::launch_config::LaunchConfig;
 use trogonai_harness_agent::runtime_config::{HistoryStrategy, StepPacing};
 use trogonai_harness_config::MaxAgentSteps;
 use trogonai_harness_contracts::{PermissionMode, Tool};
-use trogonai_harness_gateway::{ChatUrl, GatewayProvider};
+use trogonai_harness_gateway::{Capabilities, ChatUrl, GatewayMetadata, GatewayProvider, Reasoning, ReasoningEfforts};
 use trogonai_harness_host::NoSecretStore;
 use trogonai_harness_host::memory::OfflineTransport;
-use trogonai_harness_types::{Credential, ModelId, ToolName};
+use trogonai_harness_tooling::Registry;
+use trogonai_harness_types::{Credential, ModelId, ReasoningEffort, ToolName};
 
-use super::{ComposeError, ComposeInputs, InstructionPlacement, RAISED_TOOL_RESULT_BYTES, Style, compose};
-use crate::bash_tool::BashTool;
+use super::{
+    ComposeError, ComposeInputs, InstructionPlacement, RAISED_TOOL_RESULT_BYTES, Style, compose, named_reasoning,
+};
+use crate::bash_tool::{BashPresentation, BashTool};
+use crate::edit_tool::{EditPresentation, EditTool};
 use crate::output_shape::OutputShape;
+use crate::read_tool::ReadTool;
 use crate::session_files::SessionFiles;
+use crate::write_tool::WriteTool;
 
 fn definition(_: &SessionFiles) -> AgentDefinition {
     AgentDefinition::empty().with_part(DefinitionPart::Identity, "You run commands.")
@@ -40,7 +47,9 @@ fn style() -> Style {
         instruction_placement: InstructionPlacement::BeforeFirstPrompt,
         history: HistoryStrategy::Whole,
         pacing: StepPacing::Silent,
+        turn_policy: Default::default(),
         steps: MaxAgentSteps::from_count(7),
+        effort: ReasoningEffort::Auto,
         permission: PermissionMode::Yolo,
         notes_review: false,
         call_hook: None,
@@ -86,6 +95,103 @@ fn a_composed_launch_carries_no_prompt_context_or_finish_review_of_its_own() {
     assert_eq!(cfg.prompt_policy.shared().finish_review(), None);
     assert!(cfg.saved_directories_suppressed);
     assert_eq!(cfg.workspace_root_override, Some(PathBuf::from("/work")));
+}
+
+fn named_effort(name: &str) -> ReasoningEffort {
+    name.parse().expect("an effort name")
+}
+
+fn offering(efforts: &[&str]) -> Capabilities {
+    Capabilities::resolve(
+        "offline/model",
+        Some(&GatewayMetadata {
+            reasoning: Reasoning::declared(true, ReasoningEfforts::new(efforts.iter().copied().map(named_effort))),
+            ..GatewayMetadata::default()
+        }),
+    )
+}
+
+fn request_reasoning(cfg: &LaunchConfig<OfflineTransport>, capabilities: &Capabilities) -> Option<String> {
+    let effort = cfg.effort_override.clone().unwrap_or_default();
+    capabilities
+        .provider_options(&effort, false)
+        .reasoning
+        .as_ref()
+        .map(|name| name.as_str().to_owned())
+}
+
+#[test]
+fn a_named_style_effort_parses_without_falling_back_to_auto() {
+    assert_eq!(named_reasoning("high"), named_effort("high"));
+    assert_eq!(named_reasoning("medium"), named_effort("medium"));
+    assert_eq!(named_reasoning(""), ReasoningEffort::Auto);
+}
+
+#[test]
+fn a_composed_launch_asks_for_the_reasoning_effort_the_style_prefers() {
+    let mut preferring = style();
+    preferring.effort = named_effort("high");
+
+    let cfg = composed(&preferring);
+
+    assert_eq!(cfg.effort_override, Some(named_effort("high")));
+}
+
+#[test]
+fn a_style_that_names_no_effort_leaves_the_profile_choice_in_place() {
+    let cfg = composed(&style());
+
+    assert_eq!(cfg.effort_override, None);
+}
+
+#[test]
+fn an_explicit_effort_override_replaces_the_style_preference() {
+    let mut preferring = style();
+    preferring.effort = named_effort("high");
+    let mut cfg = composed(&preferring);
+
+    cfg.effort_override = Some(named_effort("low"));
+
+    assert_eq!(cfg.effort_override, Some(named_effort("low")));
+    assert_eq!(
+        request_reasoning(&cfg, &offering(&["low", "high"])).as_deref(),
+        Some("low")
+    );
+}
+
+#[test]
+fn a_model_that_offers_the_style_effort_sends_it_on_the_request() {
+    let mut preferring = style();
+    preferring.effort = named_effort("high");
+    let cfg = composed(&preferring);
+
+    assert_eq!(
+        request_reasoning(&cfg, &offering(&["low", "medium", "high"])).as_deref(),
+        Some("high")
+    );
+}
+
+#[test]
+fn a_model_that_does_not_offer_the_style_effort_sends_none() {
+    let mut preferring = style();
+    preferring.effort = named_effort("high");
+    let cfg = composed(&preferring);
+
+    assert_eq!(request_reasoning(&cfg, &Capabilities::for_model("offline/model")), None);
+    assert_eq!(request_reasoning(&cfg, &offering(&["low", "medium"])), None);
+}
+
+#[test]
+fn a_composed_launch_does_not_put_effort_into_generic_run_settings() {
+    let mut preferring = style();
+    preferring.effort = named_effort("high");
+
+    let settings = composed(&preferring)
+        .run_settings
+        .settings()
+        .expect("the settings parse");
+
+    assert_eq!(settings.effort, None);
 }
 
 #[test]
@@ -148,4 +254,134 @@ fn guidance_placed_before_the_first_prompt_reaches_only_that_one() {
 fn guidance_placed_in_the_system_prompt_reaches_no_prompt() {
     assert!(!InstructionPlacement::InSystemPrompt.applies_to(0));
     assert!(!InstructionPlacement::InSystemPrompt.applies_to(1));
+}
+
+fn mixed_tools(presentation: BashPresentation, shape: OutputShape) -> Vec<Arc<dyn Tool>> {
+    vec![
+        Arc::new(ReadTool::new(shape)),
+        Arc::new(BashTool::presented(presentation, shape)),
+        Arc::new(EditTool::presented(EditPresentation::Pi)),
+        Arc::new(WriteTool::new().with_receipt(|path, _| format!("Successfully wrote to {path}"))),
+    ]
+}
+
+fn mixed_freehand_tools(shape: OutputShape) -> Vec<Arc<dyn Tool>> {
+    mixed_tools(BashPresentation::FreeHand, shape)
+}
+
+fn mixed_pi_tools(shape: OutputShape) -> Vec<Arc<dyn Tool>> {
+    mixed_tools(BashPresentation::Pi, shape)
+}
+
+fn mixed_style(name: &'static str, tools: fn(OutputShape) -> Vec<Arc<dyn Tool>>) -> Style {
+    Style {
+        name,
+        definition,
+        tools,
+        output: OutputShape::pi(),
+        instruction_files: &["AGENTS.md"],
+        instruction_placement: InstructionPlacement::BeforeFirstPrompt,
+        history: HistoryStrategy::Shed,
+        pacing: StepPacing::Silent,
+        turn_policy: Default::default(),
+        steps: MaxAgentSteps::from_count(7),
+        effort: ReasoningEffort::Auto,
+        permission: PermissionMode::Yolo,
+        notes_review: false,
+        call_hook: None,
+        title_call: false,
+    }
+}
+
+#[test]
+fn replacing_only_bash_presentation_changes_declaration_decoding_and_keeps_identity() {
+    let freehand_mix = mixed_style("Mixed FreeHand bash", mixed_freehand_tools);
+    let pi_mix = mixed_style("Mixed Pi bash", mixed_pi_tools);
+
+    let freehand_cfg = composed(&freehand_mix);
+    let pi_cfg = composed(&pi_mix);
+
+    assert_eq!(freehand_cfg.history_strategy, HistoryStrategy::Shed);
+    assert_eq!(pi_cfg.history_strategy, HistoryStrategy::Shed);
+    assert_eq!(freehand_cfg.permission_override, pi_cfg.permission_override);
+
+    let freehand_tools = (freehand_mix.tools)(freehand_mix.output);
+    let pi_tools = (pi_mix.tools)(pi_mix.output);
+    let names = |tools: &[Arc<dyn Tool>]| {
+        tools
+            .iter()
+            .map(|tool| tool.spec().name.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&freehand_tools), ["read", "bash", "edit", "write"]);
+    assert_eq!(names(&pi_tools), names(&freehand_tools));
+    let batch = json!({"path": "notes.txt", "edits": [{"oldText": "a", "newText": "b"}]});
+    for tools in [&freehand_tools, &pi_tools] {
+        let edit = tools.iter().find(|tool| tool.spec().name.as_str() == "edit").unwrap();
+        assert_eq!(edit.spec().input_schema["required"], json!(["path", "edits"]));
+        assert!(edit.validate(&batch).is_ok());
+    }
+
+    for (left, right) in freehand_tools.iter().zip(pi_tools.iter()) {
+        if left.spec().name.as_str() == "bash" {
+            continue;
+        }
+        assert_eq!(left.spec().input_schema, right.spec().input_schema);
+        assert_eq!(left.spec().description, right.spec().description);
+        assert_eq!(left.spec().risk, right.spec().risk);
+        assert_eq!(left.spec().permission_target, right.spec().permission_target);
+    }
+
+    let freehand_bash = freehand_tools
+        .iter()
+        .find(|tool| tool.spec().name.as_str() == "bash")
+        .expect("mixed style offers bash");
+    let pi_bash = pi_tools
+        .iter()
+        .find(|tool| tool.spec().name.as_str() == "bash")
+        .expect("mixed style offers bash");
+
+    assert_eq!(freehand_bash.spec().name, pi_bash.spec().name);
+    assert_eq!(freehand_bash.spec().risk, pi_bash.spec().risk);
+    assert_eq!(freehand_bash.spec().permission_target, pi_bash.spec().permission_target);
+    assert_eq!(freehand_bash.requires_approval(), pi_bash.requires_approval());
+    assert_ne!(freehand_bash.spec().input_schema, pi_bash.spec().input_schema);
+    assert_eq!(
+        freehand_bash.spec().input_schema["required"],
+        json!(["command", "description"])
+    );
+    assert_eq!(pi_bash.spec().input_schema["required"], json!(["command"]));
+    assert!(
+        freehand_bash
+            .validate(&json!({"command": "ls", "description": "List files"}))
+            .is_ok()
+    );
+    assert!(freehand_bash.validate(&json!({"command": "ls"})).is_ok());
+    assert!(pi_bash.validate(&json!({"command": "ls"})).is_ok());
+    assert!(
+        pi_bash
+            .validate(&json!({"command": "ls", "description": "List files"}))
+            .is_ok()
+    );
+}
+
+#[test]
+fn composed_tools_keep_factory_order_without_changing_the_ordinary_registry() {
+    let mut selected = composed(&mixed_style("Mixed", mixed_pi_tools)).tool_registry;
+    let mut ordinary = Registry::new();
+    for tool in mixed_pi_tools(OutputShape::pi()) {
+        ordinary.register(tool).expect("unique names");
+    }
+    let names = |registry: &Registry| registry.names().map(ToString::to_string).collect::<Vec<_>>();
+
+    assert_eq!(names(&ordinary), ["bash", "edit", "read", "write"]);
+    assert_eq!(names(&selected), ["read", "bash", "edit", "write"]);
+    let read = ToolName::from_static("read");
+    let tool = selected.get(&read).expect("read registered").clone();
+    assert!(selected.register(tool).is_err());
+    let removed = selected.remove(&read).expect("read present");
+    selected.register(removed).expect("name available again");
+    assert_eq!(names(&selected), ["bash", "edit", "write", "read"]);
+    let offered: Vec<_> = selected.tools().map(|tool| tool.spec().name.to_string()).collect();
+    assert_eq!(offered, names(&selected));
 }
