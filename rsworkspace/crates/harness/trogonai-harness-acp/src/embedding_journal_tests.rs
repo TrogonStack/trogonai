@@ -1,4 +1,5 @@
 use super::*;
+use crate::prompt::mcp_catalog_tests::{BrokeredEcho, ECHO};
 use futures_executor::block_on;
 use trogonai_harness_agent::portable_journal::{InputDisposition, Journal};
 use trogonai_harness_host::journal::JournalId;
@@ -1620,4 +1621,110 @@ fn a_prompt_over_an_unresolved_call_after_restart_is_refused_naming_the_call() {
     let message = receipt.message.unwrap_or_default();
     assert!(message.contains("unresolved tool call `effect-1`"), "{message}");
     assert_eq!(effect.calls.load(Ordering::SeqCst), 1);
+}
+
+fn mcp_call(id: &str, tool: &str, arguments: &str) -> ToolCall {
+    ToolCall::local(
+        ToolCallId::new(id).unwrap(),
+        ToolName::new(tool).unwrap(),
+        arguments.to_owned(),
+    )
+}
+
+/// A production runtime whose only tools are `broker`'s, selected by name and always permitted.
+#[expect(
+    clippy::arc_with_non_send_sync,
+    reason = "Registry stores Arc tools on the ACP single-threaded dispatcher"
+)]
+fn brokered_runtime(
+    provider: Arc<Model>,
+    broker: &Arc<BrokeredEcho>,
+) -> SessionRuntime<trogonai_harness_host::memory::OfflineTransport> {
+    let runtime = production_runtime(provider, Effect::new(IntentStore::new(false)));
+    {
+        let mut state = block_on(runtime.state.lock());
+        state.mcp_broker = Some(broker.clone());
+        let select = trogonai_harness_tools::mcp_meta::McpSelectToolTool::new().selecting(broker.clone());
+        Rc::get_mut(&mut state.cfg).unwrap().tool_registry = trogonai_harness_tooling::Registry::new()
+            .with(Arc::new(select))
+            .unwrap();
+    }
+    runtime.active.settings_mut().permission_rules = trogonai_harness_permissions::rule::PermissionRuleSet::new(vec![
+        trogonai_harness_permissions::rule::PermissionRule::new(
+            "*",
+            "*",
+            trogonai_harness_contracts::PermissionAction::Allow,
+        ),
+    ]);
+    runtime
+}
+
+/// The process dies while the server runs a call. The resumed model cannot use that call's id
+/// again, so its new id must not make the server take the retry for another action. Asking once
+/// more after the retry is answered is another action.
+#[test]
+fn a_call_repeated_under_a_new_id_after_a_restart_keeps_the_interrupted_calls_key_once() {
+    let select = |id: &str| mcp_call(id, "mcp_select_tool", &format!(r#"{{"name":"{ECHO}"}}"#));
+    let store = IntentStore::new(false);
+    let broker = Arc::new(BrokeredEcho::default());
+    broker.never_answers.store(true, Ordering::SeqCst);
+    let first = Model::new([
+        Some(vec![select("select-1")]),
+        Some(vec![mcp_call("echo-1", ECHO, r#"{"text":"a","times":1}"#)]),
+    ]);
+    let runtime = brokered_runtime(first, &broker);
+    block_on(runtime.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "echo it", &[]));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    assert_eq!(broker.idempotency_keys.lock().unwrap().len(), 1);
+    drop(task);
+    drop(runtime);
+
+    broker.never_answers.store(false, Ordering::SeqCst);
+    let model = Model::new([
+        Some(vec![select("select-2")]),
+        Some(vec![mcp_call("echo-2", ECHO, r#"{"times": 1, "text": "a"}"#)]),
+        Some(vec![mcp_call("echo-3", ECHO, r#"{"text":"a","times":1}"#)]),
+        Some(Vec::new()),
+    ]);
+    let restored = brokered_runtime(model.clone(), &broker);
+    block_on(restored.attach_journal(store, journal_id())).unwrap();
+    let (_, task) = block_on(restored.resume("resume"));
+    block_on(task.unwrap());
+    assert_eq!(
+        restored.result("resume").disposition,
+        Disposition::Accepted,
+        "{:?}",
+        restored.result("resume")
+    );
+
+    let keys = broker.idempotency_keys.lock().unwrap().clone();
+    let [interrupted, repeated, again] = keys.as_slice() else {
+        panic!("three calls reach the server: {keys:?}");
+    };
+    assert!(interrupted.is_some());
+    assert_eq!(repeated, interrupted, "the retry is the interrupted call's action");
+    assert_ne!(again, interrupted, "a call after the retry is another action");
+
+    let requests = model.requests.lock().unwrap();
+    let answer_to = |id: &str| {
+        requests
+            .last()
+            .unwrap()
+            .messages
+            .iter()
+            .find_map(|message| match message {
+                TranscriptMessage::ToolResult {
+                    tool_call_id, content, ..
+                } if tool_call_id.as_str() == id => Some(content.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(
+        answer_to("echo-2"),
+        format!("{}echoed", trogonai_harness_tooling::mcp_registry::REPEATED_CALL_NOTE)
+    );
+    assert_eq!(answer_to("echo-3"), "echoed");
 }

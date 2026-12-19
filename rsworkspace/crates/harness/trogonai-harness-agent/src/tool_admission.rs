@@ -45,8 +45,8 @@ use crate::tool_contracts::{ToolExecutionResult, ToolExecutionStatus};
 
 pub(crate) use crate::constants::SANDBOX_PERMISSION;
 use crate::constants::{
-    BASH_PERMISSION, MAX_CONSECUTIVE_MALFORMED_ARGUMENT_BATCHES, PERMISSION_TRACE_SCOPE, REFUSED_SHAPE_LIMIT,
-    REPEATED_DYNAMIC_MCP_FAILURE, VISION_TOOL_NAME,
+    BASH_PERMISSION, IDENTICAL_FAILURE_ESCALATION, MAX_CONSECUTIVE_MALFORMED_ARGUMENT_BATCHES, PERMISSION_TRACE_SCOPE,
+    REFUSED_SHAPE_LIMIT, REPEATED_DYNAMIC_MCP_FAILURE, VISION_TOOL_NAME,
 };
 
 /// What one rejected terminal call is remembered as.
@@ -361,8 +361,17 @@ pub fn denied_output(
 #[must_use]
 pub fn append_identical_failure_escalation(model_output: &str, failure_count: u32) -> String {
     format!(
-        "{model_output}\n\nThis exact call has already failed {failure_count} times this turn with the same arguments. Do not retry it unchanged."
+        "{model_output}{IDENTICAL_FAILURE_ESCALATION}{failure_count} times this turn with the same arguments. Do not retry it unchanged."
     )
+}
+
+/// The output [`append_identical_failure_escalation`] was given, or all of `content` when it
+/// carries no escalation.
+#[must_use]
+pub fn without_identical_failure_escalation(content: &str) -> &str {
+    content
+        .rsplit_once(IDENTICAL_FAILURE_ESCALATION)
+        .map_or(content, |(model_output, _)| model_output)
 }
 
 fn identical_failure_digest(call: &ToolCall) -> CorrectionDigest {
