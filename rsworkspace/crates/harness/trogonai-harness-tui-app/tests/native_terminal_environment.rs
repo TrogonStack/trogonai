@@ -63,7 +63,8 @@ fn empty_no_color_does_not_disable_help_color_but_nonempty_zero_does() {
 #[test]
 fn dumb_terminal_refuses_interactive_entry_before_terminal_output() {
     let profile = terminal_acceptance::Profile::new("native-dumb-terminal", None, false);
-    let output = Command::new(tui_binary::path())
+    // Absolute, because Bazel's path does not resolve from the workspace.
+    let output = Command::new(terminal_acceptance::agent_binary())
         .arg("tui")
         .env_clear()
         .env("HOME", profile.home())
