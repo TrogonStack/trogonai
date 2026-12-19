@@ -251,6 +251,17 @@ class MixedRepositoryTest(Checkout):
     # The first submission runs the Lean, TLC and Cargo producers serially.
     submit_timeout = 5700
 
+    def dashboard(self, state, phase):
+        self.cmd(
+            [
+                "node",
+                ROOT / "tsworkspace/apps/console/test/verification-repository-dashboard.mjs",
+                self.number,
+                state["commit"],
+                phase,
+            ]
+        )
+
     def test_publish_all(self):
         self.clone_examples("--example", "lean", "--example", "tlc", "--example", "hydro")
         options = ("--trust", self.trust, "--port", self.number)
@@ -269,6 +280,8 @@ class MixedRepositoryTest(Checkout):
             {"removal_stays_terminal": 6, "resurrection_is_detected": 6},
         )
         for index, claim in enumerate(claims):
+            if index == 1:
+                self.dashboard(state, "partial")
             if index:
                 self.invoke("release", fail=True)
                 self.invoke("stop")
@@ -286,15 +299,7 @@ class MixedRepositoryTest(Checkout):
             rows = self.view()["proof"]["claims"]
             self.assertEqual({name for name, row in rows.items() if row["reusable"]}, set(claims[: index + 1]))
         self.assertEqual(state["stage"], "complete")
-        self.cmd(
-            [
-                "node",
-                ROOT / "tsworkspace/apps/console/test/verification-repository-dashboard.mjs",
-                self.number,
-                state["commit"],
-                "mixed",
-            ]
-        )
+        self.dashboard(state, "mixed")
         released = self.invoke("release", "--output", self.home / "receipt.json")
         self.assertEqual(set(released["guarantees"]), set(claims))
         self.assertEqual(len(set(released["guarantees"].values())), len(claims))
