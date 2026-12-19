@@ -121,7 +121,7 @@ use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_session::{
     DurableSessionState, HeldCommitWait, InvalidSessionListLimitError, MigrationOptions, NoLatestSessionError,
     ResumableSessionContinuation, ResumeOptions, SessionListPage, SessionListScope, SessionMigrationResult,
-    SessionRecoveryResult, SessionSummary, SessionTokenUsage, StoredSession, list_page,
+    SessionRecoveryResult, SessionSummary, SessionTokenUsage, StoredSession, list_resumable_sessions_page,
 };
 use trogonai_harness_skills::roots::ROOT_POLICY;
 use trogonai_harness_skills::{FetchFailedError, SkillFetcher};
@@ -1747,6 +1747,7 @@ impl EntryDeps {
         ));
         Ok(block_on(trogonai_harness_guidance::lint_workspace(
             self.machine.files.as_ref(),
+            &NativeDirectoryTree::new(),
             config.workspace_root(),
             &explicit,
             &authorities,
@@ -2092,7 +2093,7 @@ impl EntryDeps {
         let cancel = CancelToken::new();
         let tracer = Arc::new(self.machine.tracer());
         let host = self.session_host(&cancel, &tracer);
-        block_on(list_page(&store, scope, continuation, limit, &host))
+        block_on(list_resumable_sessions_page(&store, scope, continuation, limit, &host))
     }
 
     /// The production `RunDeps`.

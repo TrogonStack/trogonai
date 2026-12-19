@@ -246,7 +246,7 @@ async fn check_handoff(flow: CallbackMode) {
 
 mod gateway_tests;
 
-mod local_gateway;
-mod local_stack;
+mod local_gateway_tests;
+mod local_stack_tests;
 #[path = "../../../../../../../credential/trogon-secrets-service/tests/support/managed_broker.rs"]
 mod managed_broker;

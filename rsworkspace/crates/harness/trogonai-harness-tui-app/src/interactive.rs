@@ -6729,6 +6729,9 @@ impl NativeAppRuntimeComposition<'_> {
         &self,
         checkpoint: &trogonai_harness_session::durable_state::RecoveryCheckpoint,
     ) -> Result<bool, String> {
+        // The rerun keeps the checkpoint's turn number across a restart, so its tool calls keep
+        // their MCP idempotency keys, as an `ask` checkpoint's do (`turn_of_ask`).
+        self.tracer.keep_turn(checkpoint.turn_id);
         let mut effects = NativeSubmissionEffects { runtime: self };
         trogonai_harness_core::app_submission_composition::SubmissionCompositionApplication::set_conversation_language_from_user_message(
             &mut effects,
@@ -11056,7 +11059,12 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             mutations: file_mutations.as_ref(),
             journal: Some(journal),
             script_replay: None,
-            turn_source: trogonai_harness_types::TurnSource::Process,
+            turn_source: request
+                .lifecycle_id
+                .as_ref()
+                .map_or(trogonai_harness_types::TurnSource::Process, |id| {
+                    self.tracer.turn_source(id.turn)
+                }),
             subagent: None,
         };
         let mut result = execute_authorized(&machine, request).await?;

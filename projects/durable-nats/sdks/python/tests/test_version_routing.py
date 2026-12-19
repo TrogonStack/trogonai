@@ -267,7 +267,10 @@ async def test_version_mismatch_log_memory_is_bounded(
     )
 
 
-def test_version_mismatch_detects_connect_message_and_rejects_unknown_replies() -> None:
+async def test_version_mismatch_detects_connect_message_and_rejects_unknown_replies() -> None:
+    assert not is_version_mismatch(
+        ServerError(409, "task.acquire", "ownership lost during version_mismatch check")
+    )
     assert is_version_mismatch(
         ServerError(409, "task.acquire", "version_mismatch")
     )

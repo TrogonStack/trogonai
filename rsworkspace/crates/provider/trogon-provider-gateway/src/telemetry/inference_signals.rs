@@ -1,4 +1,4 @@
-use super::{OUTCOME, SCOPE, responses::Outcome};
+use super::{OUTCOME, constants::SCOPE, responses::Outcome};
 use opentelemetry::{
     Context, KeyValue,
     logs::{LogRecord, Logger, Severity},

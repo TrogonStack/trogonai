@@ -5,7 +5,7 @@ mod docker_support;
 use std::sync::Arc;
 
 use docker_support::{ALPINE_IMAGE, TestResult, fresh_id};
-use trogon_sandbox_providers::{BollardEngine, ContainerRunSpec, DockerEngine, InspectStatus, LocalDockerProvider};
+use trogon_sandbox_providers::{ContainerRunSpec, DockerEngine, InspectStatus, LocalDockerProvider};
 
 fn spec(provider: &LocalDockerProvider, role: &str) -> ContainerRunSpec {
     ContainerRunSpec {
@@ -31,7 +31,7 @@ fn spec(provider: &LocalDockerProvider, role: &str) -> ContainerRunSpec {
 
 #[tokio::test]
 async fn sweep_removes_only_this_owners_containers() -> TestResult {
-    let engine = Arc::new(BollardEngine::connect()?);
+    let engine = Arc::new(docker_support::engine().await?);
     let run = fresh_id();
     let mine = LocalDockerProvider::new(Arc::clone(&engine) as Arc<dyn DockerEngine>, "unused".to_string())
         .with_owner(format!("orphan-sweep-mine-{run}"));

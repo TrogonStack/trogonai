@@ -121,6 +121,21 @@ fn append_workspace_roots(
     }
 }
 
+/// Which workspace skill root `relative` is, or lies under.
+///
+/// `relative` is taken from the workspace root. A link anywhere under one of
+/// [`WORKSPACE_ROOTS`] may lead as far as the loader's read authorities allow,
+/// while a link anywhere else is followed only within the workspace, so a
+/// checker that follows links the way the loader does asks this rather than
+/// restating the layout.
+#[must_use]
+pub fn workspace_skill_root_of(relative: &Path) -> Option<SkillSource> {
+    WORKSPACE_ROOTS
+        .iter()
+        .find(|spec| relative.starts_with(spec.path.as_path()))
+        .map(|spec| spec.source)
+}
+
 /// Which workspace root `relative` is a skill file of, when the loader reads it.
 ///
 /// `relative` is taken from the workspace root. The loader reads exactly

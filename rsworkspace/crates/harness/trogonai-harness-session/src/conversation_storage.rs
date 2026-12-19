@@ -620,6 +620,22 @@ async fn write_conversation_control_state_for_publication(
     .await
 }
 
+/// Replaces `session.json` with `metadata`.
+pub(crate) async fn replace_session_metadata(
+    store: &PrivateStore,
+    metadata: &SessionMetadata,
+) -> Result<(), ConversationStorageError> {
+    let bytes = encode_session_metadata(metadata)?;
+    let bytes = tag_component_control(store, &bytes).await?;
+    store
+        .replace(
+            &managed_leaf(MANIFEST_FILE).map_err(|_| ConversationStorageError::InvalidMetadata)?,
+            bytes.as_bytes(),
+        )
+        .await?;
+    Ok(())
+}
+
 /// Publishes the reader requirement before any extended execution authority.
 pub(crate) async fn ensure_conversation_format_requirement(
     store: &PrivateStore,
@@ -634,14 +650,7 @@ pub(crate) async fn ensure_conversation_format_requirement(
             .ok_or(ConversationStorageError::InvalidMetadata)?;
         if metadata.tool_memory.is_none() || metadata.schema_version < requirement.metadata_schema() {
             metadata.require_schema(requirement.metadata_schema());
-            let bytes = encode_session_metadata(&metadata)?;
-            let bytes = tag_component_control(store, &bytes).await?;
-            store
-                .replace(
-                    &managed_leaf(MANIFEST_FILE).map_err(|_| ConversationStorageError::InvalidMetadata)?,
-                    bytes.as_bytes(),
-                )
-                .await?;
+            replace_session_metadata(store, &metadata).await?;
         }
         Ok(())
     } else {
@@ -655,30 +664,13 @@ fn compatibility_totals_required(state: &DurableSessionState) -> bool {
         || state.total_output_tokens != reported.output_tokens.unwrap_or(0)
 }
 
-pub(crate) async fn ensure_compatibility_totals_requirement(
-    store: &PrivateStore,
-) -> Result<(), ConversationStorageError> {
-    ensure_metadata_schema(
-        store,
-        crate::session_metadata::COMPATIBILITY_TOTALS_METADATA_SCHEMA_VERSION,
-    )
-    .await
-}
-
 async fn ensure_metadata_schema(store: &PrivateStore, minimum_schema: u8) -> Result<(), ConversationStorageError> {
     let mut metadata = read_conversation_metadata(store)
         .await?
         .ok_or(ConversationStorageError::InvalidMetadata)?;
     if metadata.schema_version < minimum_schema {
         metadata.schema_version = minimum_schema;
-        let bytes = encode_session_metadata(&metadata)?;
-        let bytes = tag_component_control(store, &bytes).await?;
-        store
-            .replace(
-                &managed_leaf(MANIFEST_FILE).map_err(|_| ConversationStorageError::InvalidMetadata)?,
-                bytes.as_bytes(),
-            )
-            .await?;
+        replace_session_metadata(store, &metadata).await?;
     }
     Ok(())
 }
@@ -702,14 +694,7 @@ async fn ensure_read_projection_requirement(
         } else {
             metadata.require_read_projection();
         }
-        let bytes = encode_session_metadata(&metadata)?;
-        let bytes = tag_component_control(store, &bytes).await?;
-        store
-            .replace(
-                &managed_leaf(MANIFEST_FILE).map_err(|_| ConversationStorageError::InvalidMetadata)?,
-                bytes.as_bytes(),
-            )
-            .await?;
+        replace_session_metadata(store, &metadata).await?;
     }
     Ok(())
 }
@@ -999,6 +984,7 @@ async fn select_recovery_checkpoint_given(
             }
         }
         let mut current = false;
+        let mut replaced = false;
         let mut bound_seq = None;
         let mut checkpoint = None;
         if let Some(parsed) = &parsed {
@@ -1051,6 +1037,7 @@ async fn select_recovery_checkpoint_given(
                     });
                 }
                 current = instance == canonical.instance;
+                replaced = instance < canonical.instance;
             }
         }
         if current {
@@ -1067,7 +1054,9 @@ async fn select_recovery_checkpoint_given(
         if canonical.seq == conversation_seq && canonical.end_bytes == scan.bytes {
             return Ok(canonical.checkpoint.clone());
         }
-        if bound_seq.is_some_and(|seq| seq > conversation_seq) {
+        // A record from a log since replaced counts in that log's sequence, so
+        // being ahead of this one says nothing.
+        if !replaced && bound_seq.is_some_and(|seq| seq > conversation_seq) {
             return Err(ConversationStorageError::InvalidMetadata);
         }
         return Ok(None);
@@ -1389,7 +1378,7 @@ async fn load_conversation_state_core_with_history(
     .await?;
     Ok(match read {
         ConversationRead::State(state) => Some(*state),
-        ConversationRead::Absent | ConversationRead::Unsettled => None,
+        ConversationRead::Absent | ConversationRead::Unsettled(_) => None,
     })
 }
 
@@ -1421,7 +1410,11 @@ pub(crate) enum ConversationRead {
     Absent,
     /// The next writable open has something to settle: an import that stopped
     /// part way, or a log that does not end on a closed boundary.
-    Unsettled,
+    ///
+    /// For a log that does not end on a closed boundary the read has already
+    /// found where a recovery would cut it back to, and says so here, so
+    /// nobody has to scan the log again to learn it.
+    Unsettled(Option<crate::conversation_recovery::ConversationRecoveryBoundary>),
     /// The log reads back as this state.
     State(Box<DurableSessionState>),
 }
@@ -1447,7 +1440,7 @@ pub(crate) async fn inspect_conversation_state(
     known: AlreadyKnown,
 ) -> Result<ConversationRead, ConversationStorageError> {
     if legacy_import_recovery_needed(store).await? {
-        return Ok(ConversationRead::Unsettled);
+        return Ok(ConversationRead::Unsettled(None));
     }
     read_conversation_state(
         store,
@@ -1559,7 +1552,8 @@ async fn read_conversation_state(
                 .map_err(|_| ConversationStorageError::InvalidMetadata)?;
             let checkpoint = select_recovery_checkpoint_given(store, last_seq, &canonical, manifest.as_deref()).await?;
             if crate::conversation_recovery::OpenTurnFate::of(checkpoint.as_ref()).settles() {
-                return Ok(ConversationRead::Unsettled);
+                // A recovery copies only a log that does not end on a closed boundary.
+                return Ok(ConversationRead::Unsettled((!scan.complete).then_some(scan.boundary)));
             }
             open_turn_look = Some(OpenTurnLook {
                 canonical,
@@ -1567,7 +1561,7 @@ async fn read_conversation_state(
                 checkpoint,
             });
         } else if !scan.complete {
-            return Ok(ConversationRead::Unsettled);
+            return Ok(ConversationRead::Unsettled(Some(scan.boundary)));
         }
     }
     let reads_any = metadata.read_projection.is_some();

@@ -113,8 +113,11 @@ creates the external promise when missing and is first-write-wins.
 | `async reject(wait_id: str, reason: Any = None, *, timeout_at: int = EXTERNAL_WAIT_TIMEOUT_AT) -> DurablePromise` | Reject a wait with a reason. |
 
 A wait ID must be a non-empty string. `timeout_at` is epoch milliseconds and
-must be a safe integer. An existing promise that was not created as an
-external wait is rejected with `NotExternalError`.
+must be a safe integer. If the ID belongs to an ordinary promise, all
+`client.waits` methods raise `NotExternalError`. Use `client.promises.get`
+to read an ordinary promise. Settlement creates a wait only when the engine
+confirms the ID is missing. An unrecognized 404 raises `UnknownReplyError`
+without creating or settling a promise.
 
 ---
 
@@ -376,7 +379,8 @@ promise whose stored timeout is far-future.
 ### `class NotExternalError(ValueError)`
 
 The ID passed to `ctx.external` or `client.waits` already belongs to an
-ordinary promise. It is a `ValueError` for compatibility and is also
+ordinary promise. The exception's `wait_id` identifies the conflicting ID.
+It is a `ValueError` for compatibility and is also
 exported as `ExternalWaitNotExternalError`.
 
 ### `class RaceRejectedError(Exception)`

@@ -112,22 +112,47 @@ pub struct WorkspaceFacts {
     pub duplicate_skills: BTreeMap<PathBuf, DuplicateSkill>,
     /// Where listing the skill roots stopped at the walk budget, when it did.
     pub skill_catalog_cut: Option<SkillCatalogCut>,
-    /// Where the walk for guidance files stopped at the walk budget, when it did.
-    pub walk_cut: Option<WalkCut>,
+    /// Where a walk stopped short of a limit (the entry budget, the depth
+    /// limit, or both), and what it was looking for.
+    pub walk_cuts: Vec<WalkCut>,
     /// Guidance files found by walking that resolve outside the workspace
     /// through a link, so they were not read.
     pub outside_workspace: BTreeSet<PathBuf>,
+    /// `AGENTS.md` links whose target leaves the directory holding them, which
+    /// the agent's instruction loader refuses, so lint did not read them.
+    pub unloaded_instructions: BTreeSet<PathBuf>,
 }
 
-/// The walk for guidance files met more entries than one run looks at, so
-/// files past where it stopped were not checked.
+/// A walk stopped at a limit, so files past where it stopped were not seen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WalkCut {
-    /// The workspace-relative directory being listed when the budget ran out;
-    /// `.` for the workspace root.
+    /// The workspace-relative directory where the walk stopped; `.` for the
+    /// workspace root. For the depth limit, the first directory not entered.
     pub at: PathBuf,
-    /// The budget, in directory entries.
-    pub limit: usize,
+    /// Which limit stopped it.
+    pub limit: WalkLimit,
+    /// What the walk was looking for.
+    pub walk: Walk,
+}
+
+/// What one walk of the workspace looks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Walk {
+    /// Guidance files to lint.
+    Guidance,
+    /// `package.json` files, for the scripts package tasks name.
+    PackageManifests,
+    /// mise task files.
+    MiseTasks,
+}
+
+/// A limit on how far one lint run walks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalkLimit {
+    /// The budget of directory entries looked at, in total.
+    Entries(usize),
+    /// Directory levels below the root.
+    Depth(usize),
 }
 
 /// The skill roots held more entries than one run lists, so some checks

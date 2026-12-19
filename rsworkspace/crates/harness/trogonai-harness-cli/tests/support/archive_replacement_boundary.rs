@@ -875,8 +875,8 @@ impl Fixture {
         assert_eq!(self.archive_seq(), expected);
         assert_eq!(self.publication_instance(), 2);
         self.assert_native_snapshot(&state);
-        self.assert_current_recovery(&state);
-        assert!(self.recovery_sidecar()["checkpoint"].is_null());
+        // The follow-up leaves the passed checkpoint on disk, behind the log head.
+        assert!(self.recovery_sidecar()["conversation_seq"].as_u64().unwrap() < self.archive_seq());
     }
 }
 

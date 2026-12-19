@@ -1,11 +1,14 @@
-use std::{ffi::OsStr, path::PathBuf};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 use anyhow::{Context, Result, ensure};
 use async_nats::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use trogon_sandbox_contract::TenantId;
+use trogon_sandbox_contract::{TenantId, WorkerHeartbeat, WorkerId};
 use trogon_sandbox_protocol::tenant_kv_key;
 
 #[derive(Deserialize)]
@@ -129,7 +132,38 @@ pub async fn capture_custody(server: &trogon_nats::test_support::JetStreamTestSe
     )
 }
 
-pub fn capture_ready(heartbeat: &trogon_sandbox_contract::WorkerHeartbeat) -> Result<()> {
+/// Host-mount negative controls and `darwin-cold.mjs` both require exact mount-readiness custody.
+pub fn readiness_custody_required(probe: &Path, host_mounts: bool) -> bool {
+    if probe.file_name() == Some(OsStr::new("darwin-cold.mjs")) {
+        return true;
+    }
+    host_mounts
+}
+
+pub fn ensure_mount_readiness_capacity(
+    current_leases: u32,
+    max_concurrent_leases: u32,
+    require_capacity_three: bool,
+) -> Result<()> {
+    ensure!(
+        current_leases == 0,
+        "mount readiness requires an exact fresh free-worker heartbeat"
+    );
+    if require_capacity_three {
+        ensure!(
+            max_concurrent_leases == 3,
+            "cold snapshot readiness requires capacity three"
+        );
+    } else {
+        ensure!(
+            max_concurrent_leases > 0,
+            "mount escalation negative control requires an exact fresh free-worker heartbeat"
+        );
+    }
+    Ok(())
+}
+
+pub fn capture_ready(heartbeat: &WorkerHeartbeat) -> Result<()> {
     publish_custody(
         "mount-readiness.json",
         &serde_json::json!({
@@ -138,6 +172,24 @@ pub fn capture_ready(heartbeat: &trogon_sandbox_contract::WorkerHeartbeat) -> Re
             "max_concurrent_leases":heartbeat.capacity.max_concurrent_leases, "emitted_at":heartbeat.emitted_at
         }),
     )
+}
+
+/// Validate a free-worker heartbeat and publish the custody record `darwin-cold.mjs` reads.
+pub fn publish_validated_readiness(
+    heartbeat: &WorkerHeartbeat,
+    worker: &WorkerId,
+    require_capacity_three: bool,
+) -> Result<()> {
+    ensure!(
+        &heartbeat.worker_id == worker,
+        "mount readiness requires an exact fresh free-worker heartbeat"
+    );
+    ensure_mount_readiness_capacity(
+        heartbeat.capacity.current_leases,
+        heartbeat.capacity.max_concurrent_leases,
+        require_capacity_three,
+    )?;
+    capture_ready(heartbeat)
 }
 
 #[cfg(test)]

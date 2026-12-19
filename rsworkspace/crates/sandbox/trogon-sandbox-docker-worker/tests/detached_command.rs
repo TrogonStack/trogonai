@@ -8,6 +8,8 @@ mod docker_support;
 
 use docker_support::{TestResult, build_provider, fresh_lease_id, lease_request, wait_completed};
 
+use std::time::Duration;
+
 use trogon_sandbox_contract::{
     BootMode, CommandDeadline, CommandEnv, ExecutionId, LeaseId, LeaseRequest, OutputRetention, PollCommandResponse,
     StdinMode, StreamedOutput,
@@ -58,7 +60,7 @@ async fn detached_command_reports_running_then_completed_with_output() -> TestRe
         "expected Running immediately after starting a sleeping command, got {first_poll:?}"
     );
 
-    let completed = wait_completed(&provider, &lease_id, &execution_id, 10).await?;
+    let completed = wait_completed(&provider, &lease_id, &execution_id, Duration::from_secs(10)).await?;
 
     assert_eq!(completed.exit_code, 0);
     assert!(

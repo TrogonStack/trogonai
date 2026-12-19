@@ -36,8 +36,9 @@ impl KnownNative {
                     image: Some(image.into()),
                     entrypoint: Some(vec!["node".into()]),
                     cmd: Some(vec![
+                        "--input-type=module".into(),
                         "-e".into(),
-                        format!("require('fs').writeFileSync('{OWN_MARKER}','{marker}');setInterval(()=>{{}},1000)"),
+                        format!("import fs from 'node:fs';fs.writeFileSync('{OWN_MARKER}','{marker}');setInterval(()=>{{}},1000)"),
                     ]),
                     labels: Some(HashMap::from([
                         (OWNER.into(), owner.into()),

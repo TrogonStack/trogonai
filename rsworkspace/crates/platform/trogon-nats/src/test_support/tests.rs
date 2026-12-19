@@ -1,12 +1,57 @@
 use std::process::Command;
 
+use std::collections::HashMap;
+
 use testcontainers_modules::testcontainers::{
-    bollard::{body_full, errors::Error as DockerError, query_parameters::UploadToContainerOptionsBuilder},
+    bollard::{
+        Docker, body_full,
+        errors::Error as DockerError,
+        models::ContainerCreateBody,
+        query_parameters::{
+            CreateContainerOptions, RemoveContainerOptionsBuilder, StartContainerOptions,
+            UploadToContainerOptionsBuilder,
+        },
+    },
     core::{WaitFor, client::docker_client_instance},
 };
 
 use super::*;
 use trogon_std::env::ReadEnv;
+
+#[test]
+fn a_startup_timeout_says_the_fixtures_budget_ran_out_not_that_the_broker_failed() {
+    let message = start_failure(
+        "start NATS testcontainer",
+        &TestcontainersError::WaitContainer(WaitContainerError::StartupTimeout),
+    );
+    assert!(
+        message.contains(&format!(
+            "container startup timed out after {}s",
+            START_TIMEOUT.as_secs()
+        )),
+        "{message}"
+    );
+    assert!(message.contains("not a product failure"), "{message}");
+    let other = start_failure("start NATS testcontainer", &TestcontainersError::other("no id"));
+    assert!(!other.contains("timed out"), "{other}");
+}
+
+#[tokio::test]
+async fn every_fixture_request_gets_the_startup_budget_unless_it_chose_its_own() {
+    let default = image(&NatsServerCmd::default());
+    assert_eq!(
+        default.startup_timeout(),
+        None,
+        "the budget is set where the request is started"
+    );
+    let tied = lifeline::tie(default, true).await;
+    assert_eq!(tied.startup_timeout(), Some(START_TIMEOUT));
+    let own = image(&NatsServerCmd::default()).with_startup_timeout(Duration::from_secs(60));
+    assert_eq!(
+        lifeline::tie(own, true).await.startup_timeout(),
+        Some(Duration::from_secs(60))
+    );
+}
 
 #[test]
 fn default_jetstream_request_enables_failure_diagnostics() {
@@ -145,11 +190,13 @@ async fn startup_failure_child() {
     if SystemEnv.var_os("NATS_DIAGNOSTIC_FAILURE_CHILD").is_none() {
         return;
     }
-    // The library's existing 60-second startup timeout is unchanged. Only a Docker server error is retried,
-    // so the readiness timeout under test still fails the first attempt that reaches it.
+    // The request keeps testcontainers' 60-second budget instead of the fixtures' longer one, so the test does
+    // not wait out the longer one. Only a Docker server error is retried, so the readiness timeout under test
+    // still fails the first attempt that reaches it.
     TestServer::start_retrying(|| {
         Nats::default()
             .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
+            .with_startup_timeout(Duration::from_secs(60))
             .with_cmd(&NatsServerCmd::default().with_jetstream())
             .with_log_consumer(|_: &testcontainers_modules::testcontainers::core::logs::LogFrame| {})
             .with_ready_conditions(vec![WaitFor::message_on_stderr(
@@ -256,4 +303,56 @@ async fn a_publish_from_another_connection_reaches_a_subscription_that_was_confi
         lost, 0,
         "{lost} of {ROUNDS} messages published after a confirmed subscription were lost"
     );
+}
+
+/// What a killed test process leaves behind: containers labelled with a lifeline that no longer runs, and, on
+/// rootless Podman, the exited lifeline itself. The reclaim removes those and keeps a live lifeline's containers.
+#[tokio::test]
+async fn the_reclaim_removes_the_containers_of_ended_lifelines_only() {
+    let docker = docker_client_instance().await.expect("connect to the engine");
+    let live = process_lifeline().await;
+    let ended = uuid::Uuid::new_v4().to_string();
+    let orphan = reclaim_test_container(&docker, LIFELINE_LABEL, &ended, "sleep").await;
+    let kept = reclaim_test_container(&docker, LIFELINE_LABEL, live, "sleep").await;
+    let exited_lifeline = reclaim_test_container(&docker, lifeline::LISTENER_LABEL, "true", "true").await;
+    let _ = futures::StreamExt::next(&mut docker.wait_container(&exited_lifeline, None)).await;
+
+    lifeline::reclaim().await.expect("reclaim");
+
+    let exists = async |id: &str| docker.inspect_container(id, None).await.is_ok();
+    let (orphan_left, exited_lifeline_left, kept_left) = (
+        exists(&orphan).await,
+        exists(&exited_lifeline).await,
+        exists(&kept).await,
+    );
+    let _ = docker
+        .remove_container(
+            &kept,
+            Some(RemoveContainerOptionsBuilder::default().force(true).build()),
+        )
+        .await;
+    assert!(!orphan_left, "the container of an ended lifeline is still there");
+    assert!(!exited_lifeline_left, "the exited lifeline is still there");
+    assert!(kept_left, "the reclaim removed a container of a live lifeline");
+}
+
+/// Starts a container carrying `key=value` that runs `entrypoint` (`sleep 300` or `true`).
+async fn reclaim_test_container(docker: &Docker, key: &str, value: &str, entrypoint: &str) -> String {
+    let body = ContainerCreateBody {
+        image: Some(format!("nats:{NATS_IMAGE_TAG}")),
+        entrypoint: Some(vec![entrypoint.to_owned()]),
+        cmd: Some(vec!["300".to_owned()]),
+        labels: Some(HashMap::from([(key.to_owned(), value.to_owned())])),
+        ..Default::default()
+    };
+    let id = docker
+        .create_container(None::<CreateContainerOptions>, body)
+        .await
+        .expect("create a reclaim test container")
+        .id;
+    docker
+        .start_container(&id, None::<StartContainerOptions>)
+        .await
+        .expect("start a reclaim test container");
+    id
 }

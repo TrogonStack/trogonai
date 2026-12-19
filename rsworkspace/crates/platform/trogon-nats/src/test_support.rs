@@ -12,7 +12,7 @@ pub use configured_fixture::{ConfiguredFixtureError, ConfiguredFixtureOwnership}
 pub use configured_fixture_startup_error::ConfiguredFixtureStartupError;
 pub use configured_fixture_startup_stage_error::ConfiguredFixtureStartupStageError;
 
-pub use lifeline::{StartTied, process_lifeline};
+pub use lifeline::{LABEL as LIFELINE_LABEL, StartTied, process_lifeline, process_lifeline_label};
 pub use subscription_barrier::{ConfirmSubscribedError, confirm_subscribed};
 pub use tls_cluster::TlsJetStreamCluster;
 
@@ -26,7 +26,8 @@ use rcgen::{
 use tempfile::TempDir;
 use testcontainers_modules::nats::{Nats, NatsServerCmd};
 use testcontainers_modules::testcontainers::{
-    ContainerAsync, ContainerRequest, Image, ImageExt, TestcontainersError, core::IntoContainerPort,
+    ContainerAsync, ContainerRequest, Image, ImageExt, TestcontainersError,
+    core::{IntoContainerPort, error::WaitContainerError},
     runners::AsyncRunner,
 };
 use tokio::io::AsyncReadExt;
@@ -43,6 +44,12 @@ const ATOMIC_BATCH_NATS_IMAGE_TAG: &str = "2.14.2";
 const NATS_CLIENT_PORT: u16 = 4222;
 const NATS_MONITORING_PORT: u16 = 8222;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a container gets to start and report ready, replacing testcontainers' unstated 60 s default. A healthy
+/// start takes about a second, so the budget costs nothing on success; it is the slowest start seen on a loaded
+/// shared host (82 to 147 s at load ~57, trogonai#3303) plus margin.
+pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(240);
+/// How long a started container gets to publish its port and greet a client; it follows the container being ready,
+/// so it stays short.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const START_ATTEMPTS: u32 = 3;
 const START_RETRY_PAUSE: Duration = Duration::from_secs(2);
@@ -138,9 +145,10 @@ impl TestServer {
                 attempt += 1;
                 continue;
             }
+            let message = start_failure("start NATS testcontainer", &error);
             match diagnostics {
-                Some(_) => panic!("start NATS testcontainer failed; retained diagnostics follow"),
-                None => panic!("start NATS testcontainer: {error}"),
+                Some(_) => panic!("{message}; retained diagnostics follow"),
+                None => panic!("{message}"),
             }
         }
     }
@@ -167,6 +175,19 @@ impl TestServer {
             .connect(&self.address)
             .await
             .expect("connect to NATS testcontainer")
+    }
+}
+
+/// What a failed container start says. testcontainers reports a start that outlasts its budget as the bare
+/// "container startup timeout", which reads like a product failure; say it is the fixture's own budget instead.
+pub(crate) fn start_failure(what: &str, error: &TestcontainersError) -> String {
+    match error {
+        TestcontainersError::WaitContainer(WaitContainerError::StartupTimeout) => format!(
+            "{what}: container startup timed out after {}s; the host or its container engine is overloaded, not a \
+             product failure",
+            START_TIMEOUT.as_secs()
+        ),
+        error => format!("{what}: {error}"),
     }
 }
 
@@ -206,7 +227,11 @@ async fn published_port<I: Image>(container: &ContainerAsync<I>, container_port:
         match container.get_host_port_ipv4(container_port).await {
             Ok(port) => return port,
             Err(error) if tokio::time::Instant::now() >= deadline => {
-                panic!("get NATS testcontainer port: {error}")
+                panic!(
+                    "NATS testcontainer startup timed out: no published port for container port {container_port} \
+                     within {}s ({error}); the container engine is overloaded, not a product failure",
+                    READY_TIMEOUT.as_secs()
+                )
             }
             Err(_) => tokio::time::sleep(READY_POLL).await,
         }
@@ -224,7 +249,13 @@ async fn wait_until_greeted(address: &str) {
         }
     })
     .await
-    .expect("NATS testcontainer greets clients");
+    .unwrap_or_else(|_| {
+        panic!(
+            "NATS testcontainer startup timed out: {address} sent no INFO greeting within {}s; the host or its \
+             container port forwarder is overloaded, not a product failure",
+            READY_TIMEOUT.as_secs()
+        )
+    });
 }
 
 async fn greets(address: &str) -> bool {

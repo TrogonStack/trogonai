@@ -33,6 +33,7 @@ request identity and durable state, not on the error.
 | `unavailable_engine_http_503` | not applicable | 503 `unavailable` | no for engine CAS exhaustion | `retry_same_identity` | no | source |
 | `missing_evidence_promise_get` | `promise.get` envelope, status 404, string `data` | 404 `not_found` | no | `reconcile` | no | observed |
 | `missing_evidence_task_acquire` | `task.acquire` envelope, status 404, string `data` | 404 `not_found` | no | `reconcile` | no | observed |
+| `lease_conflict_task_acquire_version_mismatch` | `task.acquire` status 409 with `data.reason` set to `version_mismatch` | 409 `already_exists` with the version refusal code | no | `correct_request` | no | observed |
 | `lease_conflict_fulfill` | `task.fulfill` envelope, status 409, string `data` | 409 `already_exists` | yes | `reconcile` | no | observed |
 | `lease_conflict_suspend` | `task.suspend` envelope, status 409, string `data` | 409 `already_exists` | yes | `reconcile` | no | observed |
 | `lease_conflict_heartbeat` | `task.heartbeat` envelope, status 200, empty object | 200 with `status: 200` | yes | `reconcile` | no | observed |
@@ -173,12 +174,14 @@ These are findings for later work. No SDK was changed as part of this table.
   `task.fence` and `task.suspend`, so `Worker.fulfill_value` logs a raw
   `{:error, {409, kind, data}}` instead of raising
   `DurableNats.LeaseLostError`.
-- Lease conflict on acquire is also not a lease type in Rust:
-  `task_acquire` in `sdks/rust/durable-nats-sdk/src/promises.rs` returns the
-  transport `ClientError::ServerError { code: 409, .. }` without applying
-  `TaskLease::classify`. TypeScript `Worker.acquireTask` does wrap 409 as
-  `LeaseLostError`, while Python and Elixir special-case 404 and 409 in their
-  worker acquire paths.
+- When `task.acquire` returns 409 with `data.reason` set to
+  `version_mismatch`, leave the offer pending. A worker that serves the
+  recorded function version can acquire the same offer. Rust exposes the
+  reason in `ClientError::ServerReply`. Connect clients recover it from the
+  exact `task.acquire failed: version_mismatch: ` prefix.
+- For a 409 without that evidence, reconcile ownership with `task.get` before
+  acting. A reference to a version mismatch elsewhere in the message gives
+  no assurance that the task is still available.
 - Heartbeat cannot report a lease conflict in any SDK because the engine
   returns 200 for stale, wrong-pid, missing, and non-live items. TypeScript
   `Worker.sendHeartbeat`, Python `_heartbeat_loop`, Rust `task_heartbeat`, and
@@ -254,7 +257,9 @@ rm -rf "$tmp"
 
 `--strict` exits non-zero when an observed status, code, body shape, or
 no-responder result differs from `decisions.json`, or when an observable entry
-lacks a required transport observation. The harness also fails if a setup
+lacks a required transport observation. For version admission, the harness
+checks the NATS reason and the Connect message prefix. It then verifies that a
+compatible worker can acquire the original offer. The harness fails if a setup
 request or a condition it must provoke does not behave as expected.
 
 ## What was not observed

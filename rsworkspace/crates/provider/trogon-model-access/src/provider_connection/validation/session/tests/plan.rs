@@ -1,7 +1,4 @@
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Instant};
 
 use buffa::{Message, MessageName};
 use serde_json::json;
@@ -131,7 +128,7 @@ pub(super) fn managed(
         implementation,
         settings,
         route,
-        deadline: Instant::now() + Duration::from_secs(60),
+        deadline: Instant::now() + super::AUTHORITY_LIFETIME,
     };
     (
         ManagedPlanAdmission::new(contract_ref, Arc::new(owners)).unwrap(),

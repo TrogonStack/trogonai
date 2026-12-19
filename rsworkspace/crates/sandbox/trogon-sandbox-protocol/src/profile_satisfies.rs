@@ -73,6 +73,7 @@ impl ProfileSatisfies for ProviderCapabilityProfile {
             req.env_digest
                 .as_ref()
                 .is_none_or(|want| self.placement.env_digest.as_ref() == Some(want)),
+            req.image_kind.is_none_or(|kind| self.placement.boots_image_kind(kind)),
             met(req.needs_change_tracking, iso.supports_change_tracking),
             met(req.needs_file_watch, iso.supports_file_watch),
             met(req.needs_persistent_runtime, iso.supports_persistent_runtime),
