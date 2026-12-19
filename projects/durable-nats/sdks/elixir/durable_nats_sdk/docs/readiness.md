@@ -25,6 +25,40 @@ When both transports are unavailable, readiness reports
 no new work can arrive without it. A request failure is still recorded and can
 be observed after delivery recovers.
 
+## Drain groups before upgrading subject encoding
+
+Compare `DurableNats.Client.worker_address(group)` on the deployed SDK and
+the new SDK for each group. If the addresses match, skip this procedure.
+For the literal group `ops%2Feast`, the old Elixir client stored
+`nats://workers.ops%2Feast` in `workflow:target`. The new client stores
+`nats://workers.ops%252Feast`. Retries and resumptions use the stored target.
+The new engine matches announcements against the encoded subject, so even
+a versioned worker announcing its availability cannot retarget parked work.
+
+1. Pause new starts and schedules for affected groups. Keep the old workers
+   and their function versions running. Keep new workers for `ops/east` off
+   this broker during the drain because their encoded subject matches the
+   old target for `ops%2Feast`. If both groups already share that subject,
+   isolate them and verify ownership before processing more work.
+2. Search each origin for pending promises using the exact old address.
+   For example, with the broker URL and origin set in your shell, run
+
+   ```sh
+   durable-nats promises search --nats-url "$NATS_URL" --origin "$ORIGIN" \
+     --state pending --tag 'workflow:target=nats://workers.ops%2Feast'
+   ```
+
+   Follow each returned cursor with `--cursor` and the same filters.
+   Include suspended workflows, parked tasks and children. Allow outstanding
+   approvals and timers to complete on the old workers. An idle worker alone
+   does not prove the group has drained.
+3. Wait for all producers of old targets to finish. Repeat the search from
+   the first page until it succeeds with no matches in every affected origin.
+   If a run cannot finish, keep its old workers available and defer the switch.
+4. Stop the old workers, upgrade the engine, clients and workers, and check
+   a new run's `workflow:target` and completion before resuming traffic.
+   Never subscribe the new worker to the old address as an alias.
+
 ## Signals
 
 The delivery subscription is active after a successful subscribe. The worker

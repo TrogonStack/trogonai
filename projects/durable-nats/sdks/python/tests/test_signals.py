@@ -506,6 +506,127 @@ async def test_connect_signal_refusals_keep_engine_status_and_data(
     assert signal_error_code(error) == code
 
 
+async def test_connect_prefers_typed_signal_details_over_message() -> None:
+    signals, _ = _connect_signals(
+        _http_response(
+            409,
+            {
+                "code": "already_exists",
+                "message": "formatted text that must not be needed",
+                "details": [
+                    {
+                        "type": "durable_nats.v1.SignalErrorDetail",
+                        "value": (
+                            "Cghjb25mbGljdBIRZGlmZmVyZW50IHBheWxvYWQaMQoFaW5ib3gS"
+                            "CGFwcHJvdmFsGgNtLTEgByoIYWNjZXB0ZWQyBGhhc2g4pA1Ae1AAWAIgASgD"
+                            "MgZ0YXNrLWE"
+                        ),
+                    }
+                ],
+            },
+        )
+    )
+
+    with pytest.raises(ServerError) as caught:
+        await signals.send(inbox="i", signal="s", message_id="m")
+
+    error = caught.value
+    assert error.status == 409
+    assert error.data["code"] == "conflict"
+    assert error.data["message"] == "different payload"
+    assert error.data["receipt"] == {
+        "inbox": "inbox",
+        "signal": "approval",
+        "messageId": "m-1",
+        "sequence": 7,
+        "state": "accepted",
+        "payloadHash": "hash",
+        "timeoutAt": 1700,
+        "acceptedAt": 123,
+        "deliveryCount": 0,
+        "generation": 2,
+    }
+    assert error.data["retryable"] is True
+    assert error.data["activeGeneration"] == 3
+    assert error.data["taskId"] == "task-a"
+    assert signal_error_code(error) == "conflict"
+
+
+async def test_connect_prefers_signal_debug_data_over_message() -> None:
+    signals, _ = _connect_signals(
+        _http_response(
+            429,
+            {
+                "code": "resource_exhausted",
+                "message": "formatted text that must not be needed",
+                "details": [
+                    {
+                        "type": (
+                            "type.googleapis.com/durable_nats.v1.SignalErrorDetail"
+                        ),
+                        "debug": {
+                            "code": "inbox_full",
+                            "message": "full",
+                            "retryable": True,
+                            "activeGeneration": 2,
+                        },
+                    }
+                ],
+            },
+        )
+    )
+
+    with pytest.raises(ServerError) as caught:
+        await signals.send(inbox="i", signal="s", message_id="m")
+
+    error = caught.value
+    assert error.status == 429
+    assert error.data == {
+        "code": "inbox_full",
+        "message": "full",
+        "retryable": True,
+        "activeGeneration": 2,
+    }
+    assert signal_error_code(error) == "inbox_full"
+
+
+@pytest.mark.parametrize(
+    "body", ["<html>Bad Gateway</html>", "null", "[]", '{"code": [], "message": "bad"}']
+)
+async def test_malformed_signal_error_is_ambiguous(body: str) -> None:
+    signals, _ = _connect_signals(httpx.Response(502, text=body))
+
+    with pytest.raises(UnknownReplyError) as caught:
+        await signals.send(inbox="i", signal="s", message_id="m")
+
+    assert caught.value.status == 502
+    assert is_ambiguous_reply(caught.value)
+
+
+async def test_connect_rejects_signal_detail_with_an_unrelated_status() -> None:
+    signals, _ = _connect_signals(
+        _http_response(
+            500,
+            {
+                "code": "internal",
+                "message": "internal failure",
+                "details": [
+                    {
+                        "type": "durable_nats.v1.SignalErrorDetail",
+                        "debug": {"code": "conflict", "message": "wrong status"},
+                    }
+                ],
+            },
+        )
+    )
+
+    with pytest.raises(UnknownReplyError) as caught:
+        await signals.send(inbox="i", signal="s", message_id="m")
+
+    assert caught.value.status == 500
+    assert is_ambiguous_reply(caught.value)
+
+
 async def test_connect_rejects_mismatched_connect_code_and_http_status() -> None:
     signals, _ = _connect_signals(
         _http_response(

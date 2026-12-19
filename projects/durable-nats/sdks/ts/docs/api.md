@@ -1437,9 +1437,9 @@ type ReplayOutcome =
   | { type: "frontier"; childId: string };
 
 interface ReplayCall {
-  seq: number | null; // null for effects built outside Context
+  seq: number | null; // null for external waits and effects built outside Context
   childId: string;
-  kind: "step" | "rpc" | "detached" | "sleep" | "race" | "version" | "now" | "random" | "uuid" | "signal-bind" | "signal-receive";
+  kind: "step" | "rpc" | "detached" | "sleep" | "external" | "race" | "version" | "now" | "random" | "uuid" | "signal-bind" | "signal-receive";
   fnName: string | undefined; // the change ID for a version call, the reserved name for a recorded value
   stored: StoredOutcome;
 }
