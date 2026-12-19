@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-recheck-request https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-publication-dashboard https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:bytecodealliance/wasm-tools github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -239,7 +239,7 @@ For a publishable run, use the following first submission instead. Set `TRUST` t
 "$TROGON" verify status --json
 ```
 
-Open the printed URL, normally [the local dashboard](http://127.0.0.1:9152/). **Overview** shows the Git commit and claims. Select a claim to see the obligation and control. **Evidence** shows the pinned inputs. **Event journal** shows the decisions and their sequence. The dashboard refreshes automatically. Leave the operator checkout on this commit while the workflow runs.
+Open the printed URL, normally [the local dashboard](http://127.0.0.1:9152/). **Overview** shows the commit, each check's method and how many claims are reusable. Select a claim to inspect the obligation and control. For a published claim, compare **Guarantee reference** with the identifier from `verify confirm`. **Evidence** shows the pinned inputs. **Event journal** shows the decisions and their sequence. The dashboard refreshes automatically. Leave the operator checkout on this commit while the workflow runs.
 
 The CLI runs the checks on first submission. It stores the evidence, public inputs and file-backed JetStream data in the worktree's private Git directory. To find the session, run the following command from the checkout root.
 

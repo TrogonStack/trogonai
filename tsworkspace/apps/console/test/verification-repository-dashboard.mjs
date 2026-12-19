@@ -38,27 +38,56 @@ try {
     this.open = false;
   };
   window.eval(await (await fetch(base + '/app.js')).text());
-  const row = await waitFor('[data-row="removal"]');
+  await waitFor('[data-row="removal"]');
   assert.equal(find('#scope').textContent, 'repo-test');
   assert.ok(find('#content').textContent.includes(commit));
-  assert.match(find('#content').textContent, /trogon verify release/);
-  assert.equal(find('.node, [data-action], [href="#runtime"], [href="#releases"]'), null);
-  if (profile === 'mixed') {
-    for (const [id, control] of [
-      ['journal', 'RefreshGuard.cfg'],
-      ['scheduler-interleavings', 'resurrection_is_detected'],
-    ]) {
-      const claim = await waitFor('[data-row="' + id + '"]');
-      claim.click();
-      assert.ok(find('dialog').open);
-      assert.ok(find('dialog').textContent.includes(control));
-      find('[data-close]').click();
-    }
+  const pending = profile === 'partial';
+  if (pending) {
+    assert.match(find('#content').textContent, /trogon verify status/);
+    assert.doesNotMatch(find('#content').textContent, /trogon verify (release|confirm)/);
+  } else {
+    assert.match(find('#content').textContent, /trogon verify release/);
+    assert.match(find('#content').textContent, /trogon verify confirm FILE/);
   }
-  row.click();
-  assert.ok(find('dialog').open);
-  assert.match(find('dialog').textContent, /removalPreventsResume/);
-  find('[data-close]').click();
+  assert.equal(find('.node, [data-action], [href="#runtime"], [href="#releases"]'), null);
+  const response = await window.fetch('/api/project');
+  assert.equal(response.status, 200);
+  const snapshot = await response.json();
+  assert.equal(snapshot.project, 'repo-test-' + commit);
+  const expected = [['removal', 'Lean', 'removalPreventsResume']];
+  if (profile === 'mixed' || pending) {
+    expected.push(
+      ['journal', 'TLC', 'RefreshGuard.cfg'],
+      ['scheduler-interleavings', 'Hydro', 'resurrection_is_detected'],
+    );
+  }
+  const claims = Object.values(snapshot.proof.claims);
+  assert.equal(claims.length, expected.length);
+  const reusable = claims.filter((claim) => claim.reusable).length;
+  assert.equal(reusable, pending ? 1 : expected.length);
+  assert.equal(find('.metric[href="#claims"] span').textContent, 'Reusable claims');
+  assert.equal(find('.metric[href="#claims"] .row').textContent, `${reusable} of ${claims.length}`);
+  const field = (label) =>
+    [...window.document.querySelectorAll('dialog dt')].find((node) => node.textContent === label)?.nextElementSibling
+      ?.textContent;
+  for (const [id, method, evidence] of expected) {
+    const row = await waitFor('[data-row="' + id + '"]');
+    assert.ok(row.querySelector('p').textContent.startsWith(method + ' · '));
+    row.click();
+    assert.ok(find('dialog').open);
+    assert.equal(find('#dialog-title').textContent, id);
+    assert.ok(find('dialog').textContent.includes(evidence));
+    assert.equal(field('Method'), method);
+    const claim = snapshot.proof.claims[id];
+    assert.equal(field('Reusable'), claim.reusable ? 'Yes' : 'No');
+    if (claim.reusable) {
+      assert.match(claim.publication, /^[a-f0-9]{64}$/);
+      assert.equal(field('Guarantee reference'), claim.publication);
+    } else {
+      assert.equal(field('Guarantee reference'), undefined);
+    }
+    find('[data-close]').click();
+  }
   window.location.hash = 'evidence';
   await waitFor('nav a[aria-current][href="#evidence"]');
   assert.match(find('#content').textContent, /BrokenRemoval.lean/);
