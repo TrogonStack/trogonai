@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-#MISE description="Load the workspace Bazel packages, check member crates use the workspace pins, and lint GitHub workflows before merge"
+#MISE description="Check MODULE.bazel.lock is fresh, load the workspace Bazel packages, check member crates use the workspace pins, and lint GitHub workflows before merge"
 set -euo pipefail
 
+# `bazel query` only evaluates the module extensions the queried packages use,
+# so a stale lock for an extension like mise-bazel (fed by .config/mise/config.toml)
+# passes it and fails later at analysis. `mod deps` checks every extension.
+bazel mod deps --config=ci >/dev/null
 bazel query --config=ci //... --output=label >/dev/null
 mise run --skip-tools rust:workspace-pins
 exec bazel test --config=ci //.github:actionlint_test

@@ -53,6 +53,16 @@ assert_manifest '
     (.valueFrom.secretKeyRef.name == "existing-board-spicedb" and
     .valueFrom.secretKeyRef.key == "service-token")))
 ' "${work}/default.yaml"
+# The pasted-token browser path is local development only (ADR 0018). An explicit empty entry overrides the same name
+# from envFrom, so neither the chart ConfigMap nor an extraEnvFrom source can turn it on.
+assert_browser_token_entry_off() {
+  assert_manifest '
+    select(.kind == "Deployment") | .spec.template.spec.containers[0] | (
+    ([.env[] | select(.name == "BOARD_BROWSER_TOKEN_ENTRY")] | length) == 1 and
+    (.env[] | select(.name == "BOARD_BROWSER_TOKEN_ENTRY") | (.value == "" and has("valueFrom") == false)))
+  ' "$1"
+}
+assert_browser_token_entry_off "${work}/default.yaml"
 
 assert_manifest '
   select(.kind == "ConfigMap") | .data | (
@@ -65,10 +75,137 @@ assert_manifest '
   has("BOARD_SPICEDB_TOKEN") == false)
 ' "${work}/default.yaml"
 
+assert_manifest '
+  select(.kind == "ConfigMap") | .data |
+  (has("BOARD_NATS_CERT") or has("BOARD_NATS_KEY") or has("BOARD_NATS_CA") or has("BOARD_SPICEDB_CA_FILE")) == false
+' "${work}/default.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec |
+  ([.volumes[] | select(.name == "nats-tls" or .name == "spicedb-ca")] | length) == 0
+' "${work}/default.yaml"
+
+helm template ci "${chart}" -f "${values}" \
+  --set-string board.nats.credentialsSecret.name= \
+  --set-string natsTLS.existingSecret=existing-board-nats-tls \
+  --set-string natsTLS.mountPath=/var/run/board/nats-client \
+  --set-string board.spicedb.caSecret.name=existing-board-spicedb-ca \
+  --set-string board.spicedb.caSecret.key=bundle.pem \
+  > "${work}/client-certificate.yaml"
+kubeconform -strict -summary "${work}/client-certificate.yaml"
+assert_manifest '
+  select(.kind == "ConfigMap") | .data | (
+  .BOARD_NATS_CERT == "/var/run/board/nats-client/tls.crt" and
+  .BOARD_NATS_KEY == "/var/run/board/nats-client/tls.key" and
+  .BOARD_NATS_CA == "/var/run/board/nats-client/ca.crt" and
+  .BOARD_SPICEDB_CA_FILE == "/var/run/board/spicedb/ca.crt" and
+  has("BOARD_NATS_CREDS") == false)
+' "${work}/client-certificate.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec | (
+  ([.volumes[] | select(.name == "nats-credentials")] | length) == 0 and
+  (.volumes[] | select(.name == "nats-tls") |
+    (.secret.secretName == "existing-board-nats-tls" and .secret.defaultMode == 288 and has("items") == false)) and
+  (.containers[0].volumeMounts[] | select(.name == "nats-tls") |
+    (.mountPath == "/var/run/board/nats-client" and .readOnly == true)) and
+  (.volumes[] | select(.name == "spicedb-ca") |
+    (.secret.secretName == "existing-board-spicedb-ca" and .secret.defaultMode == 288 and
+    .secret.items[0].key == "bundle.pem" and .secret.items[0].path == "ca.crt")) and
+  (.containers[0].volumeMounts[] | select(.name == "spicedb-ca") |
+    (.mountPath == "/var/run/board/spicedb" and .readOnly == true)))
+' "${work}/client-certificate.yaml"
+
+cat > "${work}/extras.yaml" <<'VALUES'
+podAnnotations:
+  example.invalid/owner: board
+  checksum/config: overridden
+podLabels:
+  example.invalid/team: board
+  app.kubernetes.io/name: overridden
+extraEnv:
+  - name: HTTPS_PROXY
+    value: http://127.0.0.1:3128
+  - name: NO_PROXY
+    value: .svc,.cluster.local
+extraEnvFrom:
+  - secretRef:
+      name: existing-board-proxy
+extraVolumes:
+  - name: proxy-config
+    configMap:
+      name: existing-board-proxy
+extraVolumeMounts:
+  - name: proxy-config
+    mountPath: /etc/board-proxy
+    readOnly: true
+extraContainers:
+  - name: egress-proxy
+    image: registry.example.invalid/egress-proxy:1.0.0
+    volumeMounts:
+      - name: proxy-config
+        mountPath: /etc/egress-proxy
+        readOnly: true
+VALUES
+helm template ci "${chart}" -f "${values}" -f "${work}/extras.yaml" > "${work}/extras-rendered.yaml"
+kubeconform -strict -summary "${work}/extras-rendered.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template | (
+  .metadata.annotations["example.invalid/owner"] == "board" and
+  .metadata.annotations["checksum/config"] != "overridden" and
+  .metadata.labels["example.invalid/team"] == "board" and
+  .metadata.labels["app.kubernetes.io/name"] == "trogonai-board" and
+  (.spec.containers[0].env[] | select(.name == "HTTPS_PROXY") | .value == "http://127.0.0.1:3128") and
+  (.spec.containers[0].env[] | select(.name == "NO_PROXY") | .value == ".svc,.cluster.local") and
+  .spec.containers[0].envFrom[0].configMapRef.name == "ci-trogonai-board" and
+  .spec.containers[0].envFrom[1].secretRef.name == "existing-board-proxy" and
+  (.spec.volumes[] | select(.name == "proxy-config") | .configMap.name == "existing-board-proxy") and
+  (.spec.containers[0].volumeMounts[] | select(.name == "proxy-config") | .mountPath == "/etc/board-proxy") and
+  .spec.containers[1].name == "egress-proxy")
+' "${work}/extras-rendered.yaml"
+assert_browser_token_entry_off "${work}/extras-rendered.yaml"
+
 helm template ci "${chart}" -f "${values}" --set board.telemetry=null > "${work}/without-telemetry.yaml"
 assert_manifest '
   select(.kind == "ConfigMap") | .data | has("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") == false
 ' "${work}/without-telemetry.yaml"
+
+assert_manifest '
+  select(.kind == "ConfigMap") | .data |
+  (has("BOARD_PUBLIC_URL") or has("BOARD_OIDC_CLIENT_ID") or has("BOARD_OIDC_CLIENT_SECRET_FILE") or
+  has("BOARD_SESSION_LIFETIME_SECS") or has("BOARD_OIDC_TOKEN_AUTH_METHOD")) == false
+' "${work}/default.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec | ([.volumes[] | select(.name == "oidc-client")] | length) == 0
+' "${work}/default.yaml"
+helm template ci "${chart}" -f "${values}" --set board.signIn=null > "${work}/without-sign-in.yaml"
+assert_manifest 'select(.kind == "ConfigMap") | .data | has("BOARD_PUBLIC_URL") == false' "${work}/without-sign-in.yaml"
+
+helm template ci "${chart}" -f "${values}" \
+  --set-string board.signIn.publicUrl=https://board.example.invalid \
+  --set-string board.signIn.clientId=board-web \
+  --set-string board.signIn.clientSecret.existingSecret=existing-board-oidc-client \
+  --set-string board.signIn.clientSecret.key=secret \
+  --set board.signIn.sessionLifetimeSeconds=3600 \
+  --set-string board.signIn.tokenAuthMethod=client_secret_post \
+  > "${work}/sign-in.yaml"
+kubeconform -strict -summary "${work}/sign-in.yaml"
+assert_manifest '
+  select(.kind == "ConfigMap") | .data | (
+  .BOARD_PUBLIC_URL == "https://board.example.invalid" and
+  .BOARD_OIDC_CLIENT_ID == "board-web" and
+  .BOARD_OIDC_CLIENT_SECRET_FILE == "/var/run/board/oidc-client/client-secret" and
+  .BOARD_SESSION_LIFETIME_SECS == "3600" and
+  .BOARD_OIDC_TOKEN_AUTH_METHOD == "client_secret_post" and
+  has("BOARD_OIDC_CLIENT_SECRET") == false)
+' "${work}/sign-in.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec | (
+  (.volumes[] | select(.name == "oidc-client") |
+    (.secret.secretName == "existing-board-oidc-client" and .secret.defaultMode == 288 and
+    .secret.items[0].key == "secret" and .secret.items[0].path == "client-secret")) and
+  (.containers[0].volumeMounts[] | select(.name == "oidc-client") |
+    (.mountPath == "/var/run/board/oidc-client" and .readOnly == true)) and
+  ([.containers[0].env[] | select(.name | test("CLIENT_SECRET"))] | length) == 0)
+' "${work}/sign-in.yaml"
 
 assert_manifest 'select(.kind == "Service") | (.spec.type == "ClusterIP" and .spec.ports[0].targetPort == "http")' "${work}/default.yaml"
 assert_manifest 'select(.kind == "ServiceAccount") | .automountServiceAccountToken == false' "${work}/default.yaml"
@@ -128,11 +265,31 @@ reject_values --set-string board.oidc.issuer=http://id.example.invalid
 reject_values --set-string board.spicedb.endpoint=http://permissions.example.invalid
 reject_values --set-string board.oidc.issuer=https://user@id.example.invalid
 reject_values --set-string board.nats.credentialsSecret.name=
+reject_values --set-string natsTLS.existingSecret=existing-board-nats-tls
+reject_values --set-string board.nats.credentialsSecret.name= --set-string natsTLS.existingSecret=existing-board-nats-tls \
+  --set-string natsTLS.mountPath=relative/nats-tls
+reject_values --set-string board.nats.credentialsSecret.name= --set-string natsTLS.existingSecret=existing-board-nats-tls \
+  --set-string natsTLS.mountPath=
+reject_values --set-string board.spicedb.caSecret.name=existing-board-spicedb-ca --set-string board.spicedb.caSecret.key=
+reject_values --set podLabels.count=1
+reject_values --set extraEnv=inline
+# The pasted-token browser path is local development only (ADR 0018), so the chart refuses to turn it on.
+reject_values --set 'extraEnv[0].name=BOARD_BROWSER_TOKEN_ENTRY' --set-string 'extraEnv[0].value=local-development'
 reject_values --set-string board.spicedb.tokenSecret.name=
 reject_values --set-string board.spicedb.token=inline-value
 reject_values --set-string board.telemetry.otlpMetricsEndpoint=grpc://otel-collector:4317/v1/metrics
 reject_values --set-string board.telemetry.otlpMetricsEndpoint=https:///v1/metrics
 reject_values --set-string board.telemetry.otlpMetricsEndpoint=https://user@otel-collector/v1/metrics
+reject_values --set-string board.signIn.publicUrl=https://board.example.invalid
+reject_values --set-string board.signIn.clientId=board-web \
+  --set-string board.signIn.clientSecret.existingSecret=existing-board-oidc-client
+reject_values --set-string board.signIn.publicUrl=http://board.example.invalid --set-string board.signIn.clientId=board-web \
+  --set-string board.signIn.clientSecret.existingSecret=existing-board-oidc-client
+reject_values --set-string board.signIn.publicUrl=https://board.example.invalid/board \
+  --set-string board.signIn.clientId=board-web --set-string board.signIn.clientSecret.existingSecret=existing-board-oidc-client
+reject_values --set board.signIn.sessionLifetimeSeconds=60
+reject_values --set-string board.signIn.tokenAuthMethod=private_key_jwt
+reject_values --set-string board.signIn.clientSecret.value=inline-value
 reject_values --set replicaCount=2
 reject_values --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=board.example.invalid
 reject_values --set serviceAccount.create=false

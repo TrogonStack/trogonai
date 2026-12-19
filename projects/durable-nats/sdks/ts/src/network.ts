@@ -203,7 +203,7 @@ function encodeWorkerSubjectToken(token: string): string {
       WORKER_TOKEN_ESCAPED.has(char) ||
       code < 0x20 ||
       code === 0x7f ||
-      /\s/u.test(char)
+      /\p{White_Space}/u.test(char)
     ) {
       for (const byte of encoder.encode(char)) {
         encoded += `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;

@@ -26,6 +26,7 @@ serves any request.
 | Flag | Environment | Default |
 | --- | --- | --- |
 | `--nats-url` | `SANDBOX_NATS_URL` | `nats://127.0.0.1:4222` |
+| `--nats-creds-file` | `SANDBOX_NATS_CREDS_FILE` | userinfo in `--nats-url`, if any |
 | `--ate-api-endpoint` | `SANDBOX_SUBSTRATE_API_ENDPOINT` | required |
 | `--tls-ca-file` | `SANDBOX_SUBSTRATE_TLS_CA_FILE` | plaintext |
 | `--tls-server-name` | `SANDBOX_SUBSTRATE_TLS_SERVER_NAME` | the endpoint host |

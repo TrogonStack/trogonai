@@ -122,6 +122,7 @@ fn a_script_that_repeats_the_same_invalid_call_after_being_told_ends_the_turn() 
         mutations: None,
         journal: None,
         script_replay: None,
+        turn_source: trogonai_harness_types::TurnSource::Process,
         subagent: None,
     });
     let provider = Scripted::new(vec![

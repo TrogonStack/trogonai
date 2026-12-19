@@ -30,6 +30,8 @@ pub struct ToolMachineParts {
     /// The session's portable journal, when one is attached, for a code-mode
     /// program to record its run in.
     script_replay: Option<crate::session_journal::SessionJournal>,
+    /// Where the turn's number came from; see [`ToolMachine::turn_source`].
+    turn_source: trogonai_harness_types::TurnSource,
 }
 
 impl ToolMachineParts {
@@ -98,6 +100,7 @@ impl ToolMachineParts {
                 .script_replay
                 .as_ref()
                 .map(|journal| journal as &dyn trogonai_harness_agent::script_run::ScriptReplayJournal),
+            turn_source: self.turn_source,
             subagent: None,
         }
     }
@@ -221,6 +224,7 @@ impl<Transport> AcpContext<Transport> {
                 .journal
                 .is_attached()
                 .then(|| handles.session.journal.clone()),
+            turn_source: self.turn_source(),
         }
     }
 

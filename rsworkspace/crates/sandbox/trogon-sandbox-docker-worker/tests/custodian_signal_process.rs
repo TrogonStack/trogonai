@@ -405,7 +405,7 @@ fn dispatch(worker_id: &trogon_sandbox_contract::WorkerId) -> anyhow::Result<Pro
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires actual Docker, cached Node22, nats-server and a static SANDBOX_DOCKER_COMMAND_SUPERVISOR; run with --ignored"]
+#[ignore = "requires actual Docker, cached Node22 and a static SANDBOX_DOCKER_COMMAND_SUPERVISOR; run with --ignored"]
 async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_kill() -> anyhow::Result<()> {
     let supervisor = Supervisor::configured()?;
     ensure!(
@@ -420,7 +420,7 @@ async fn actual_guest_cannot_destroy_strong_command_custody_and_escape_public_ki
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::LocalDocker))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = targeted_process_support::worker_with_supervisor(
         &nats,
         &directory.path().join("worker"),

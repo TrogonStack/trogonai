@@ -10,16 +10,22 @@ Follow [Run Board for a tenant](/how-to/board/run-for-a-tenant#provision-access)
 to provision the tenant's NATS account, SpiceDB schema and caller relationships.
 Use persistent JetStream storage and a NATS server with atomic batch publishing
 support. Prepare an HTTPS OIDC issuer and audience, and an HTTPS SpiceDB HTTP
-endpoint. The gateway must reach those services and their trusted certificate
-chains. The image includes the system CA bundle.
+endpoint. The gateway must reach those services and trust their certificate
+chains. NATS connections always use TLS and verify the server against the
+image's system CA bundle. OIDC and SpiceDB requests verify against the public
+roots built into the gateway; supply a CA bundle for a SpiceDB certificate from
+a private CA, as described in [Trust a private SpiceDB CA](#trust-a-private-spicedb-ca).
 
 Create the namespace and provision these existing Kubernetes Secrets through
 your secret manager before installing the chart:
 
 | Secret | Key | Content |
 | --- | --- | --- |
-| `board-nats-credentials` | `credentials.creds` | Tenant service NATS credentials file |
+| `board-nats-credentials` | `credentials.creds` | Tenant service NATS credentials file, when NATS authenticates with credentials |
+| `board-nats-tls` | `ca.crt`, `tls.crt`, `tls.key` | NATS CA bundle, client certificate and key, when NATS authenticates with mutual TLS |
+| `board-spicedb-ca` | `ca.crt` | PEM bundle for a SpiceDB certificate from a private CA, when needed |
 | `board-spicedb-token` | `token` | SpiceDB service credential |
+| `board-oidc-client` | `client-secret` | OIDC client secret, when browser sign-in is enabled |
 | `board-tls` | `tls.crt`, `tls.key` | Ingress certificate and key, when ingress is enabled |
 
 The names and keys are configurable. The chart references Secrets and does not
@@ -97,6 +103,100 @@ ingress:
   tlsSecretName: board-tls
 ```
 
+### Authenticate to NATS with a client certificate
+
+When the NATS server authenticates clients by certificate instead of a
+credentials file, clear the credentials Secret name and name a Secret holding
+`ca.crt`, `tls.crt` and `tls.key`. A Secret issued by cert-manager has this
+layout. The chart refuses to render unless exactly one NATS identity is set.
+
+```yaml
+board:
+  nats:
+    url: tls://nats.example.invalid:4222
+    credentialsSecret:
+      name: ""
+natsTLS:
+  existingSecret: board-nats-tls
+  mountPath: /var/run/board/nats-tls
+```
+
+The gateway presents `tls.crt` and verifies the server with `ca.crt` in
+addition to the system CA bundle. Map the certificate's identity to the tenant
+account on the NATS server, with the same permissions as a service credential.
+
+### Trust a private SpiceDB CA
+
+When SpiceDB presents a certificate from a private CA, name a Secret holding the
+PEM bundle. The gateway trusts it in addition to its built-in public roots.
+
+```yaml
+board:
+  spicedb:
+    caSecret:
+      name: board-spicedb-ca
+      key: ca.crt
+```
+
+### Enable browser sign-in
+
+To let people sign in to the issue UI and inspector from a browser, register
+a confidential client at the issuer as described in
+[Sign in from a browser](/how-to/board/run-for-a-tenant#sign-in-from-a-browser).
+Use the ingress origin as `publicUrl` and register that origin followed by
+`/auth/callback` as the redirect URI. Name the Secret that holds the client
+secret:
+
+```yaml
+board:
+  signIn:
+    publicUrl: https://board.example.invalid
+    clientId: board-web
+    clientSecret:
+      existingSecret: board-oidc-client
+      key: client-secret
+    sessionLifetimeSeconds: 28800
+```
+
+The chart mounts the secret as a file and passes only its path to the
+gateway. Set `publicUrl`, `clientId` and `clientSecret.existingSecret`
+together, or leave all of them empty to keep browser sign-in off; the chart
+refuses to render with only some of them. `sessionLifetimeSeconds` accepts
+300 to 604800. Set `tokenAuthMethod` to `client_secret_basic` or
+`client_secret_post` when the client is registered for only one of them.
+
+Without browser sign-in, the deployed pages offer no browser access. The
+local development token field is not a chart setting. The chart refuses
+`BOARD_BROWSER_TOKEN_ENTRY` in `extraEnv`, and it sets that variable to an
+empty value on the container, which turns the field off and overrides any
+ConfigMap or Secret in `extraEnvFrom` that names it; see
+[ADR#0018](../../adr/0018-connectrpc-gateway-for-browser-product-surfaces.md).
+
+### Route outbound requests through a proxy
+
+OIDC discovery, JWKS, token and SpiceDB requests honor `HTTPS_PROXY`, `HTTP_PROXY`,
+`ALL_PROXY` and `NO_PROXY`. Watcher deliveries and wakes ignore them. To reach
+the identity provider through a proxy sidecar while SpiceDB stays in-cluster,
+add the sidecar and the proxy settings:
+
+```yaml
+extraEnv:
+  - name: HTTPS_PROXY
+    value: http://127.0.0.1:3128
+  - name: NO_PROXY
+    value: .svc,.cluster.local
+extraContainers:
+  - name: egress-proxy
+    image: registry.example.invalid/egress-proxy:1.0.0
+```
+
+`extraEnvFrom`, `extraVolumes` and `extraVolumeMounts` add environment sources
+and files to the gateway container. `podAnnotations` and `podLabels` add
+metadata to the pod; they cannot replace the selector labels or the
+configuration checksum.
+
+### Install
+
 Preview the manifests, then install into the prepared namespace:
 
 ```sh
@@ -115,8 +215,8 @@ configuration. Configure that transport for your controller before using it;
 the generic ingress template does not select a controller-specific protocol.
 
 The pod runs as UID and GID 65532 with a read-only root filesystem, dropped
-capabilities and no Kubernetes API token. Its NATS credentials volume is
-group-readable using `fsGroup: 65532` and mode `0440`. A size-limited temporary
+capabilities and no Kubernetes API token. Its NATS, SpiceDB and OIDC client Secret volumes
+are group-readable using `fsGroup: 65532` and mode `0440`. A size-limited temporary
 volume supplies `/tmp`. Set resources and scheduling values for the chosen
 nodes. Network policies must allow DNS and the configured dependency traffic.
 
@@ -144,7 +244,9 @@ Exported metrics always use `service.name=trogonai-board` and default to
 ## Verify access
 
 The chart's startup, liveness and readiness probes request `/board`. The
-listener starts after OIDC discovery and NATS initialization. A successful
+listener starts after bearer OIDC discovery and NATS initialization. Browser
+sign-in does not hold it back: the gateway reaches the issuer for sign-in in the
+background and answers `503` on `/auth/` routes until it can. A successful
 probe confirms that the gateway serves HTTP; it does not continuously verify
 NATS, SpiceDB or the identity provider. SpiceDB is exercised by authenticated
 operations, rather than by the probe.
@@ -152,8 +254,8 @@ operations, rather than by the probe.
 Use the [authenticated client verification](/how-to/board/run-for-a-tenant#verify-with-an-authenticated-client)
 against the HTTPS ingress endpoint. Create a disposable board, post and read a
 message, and inspect effective access. Confirm an identity without the grant
-is denied. Open `/board/inspect` with the authorized board ID and bearer to
-check the same data in the browser.
+is denied. With browser sign-in enabled, open `/board/inspect`, sign in as the
+authorized identity, and connect with the board ID to check the same data.
 
 The native gateway does not require a Node container. Applications that embed
 the SDK and handle external connector callbacks run their own
@@ -167,8 +269,8 @@ This chart uses one replica and the `Recreate` strategy. Upgrades stop the old
 pod before starting its replacement and cause an interruption. Replicated
 gateway operation has not been qualified by this chart.
 
-Configuration changes update a pod-template checksum. After rotating either
-credential Secret, restart the Deployment so the process reloads credentials:
+Configuration changes update a pod-template checksum. After rotating a
+credential, certificate or CA Secret, restart the Deployment so the process reloads credentials:
 
 ```sh
 kubectl --namespace board rollout restart deployment/board-trogonai-board

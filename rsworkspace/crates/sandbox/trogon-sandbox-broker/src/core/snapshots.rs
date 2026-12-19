@@ -49,8 +49,10 @@ impl BrokerCore {
             Ok(reply) => reply,
             Err(error) => return backend(&error),
         };
-        let response: Response = match serde_json::from_slice(&reply) {
+        let response: Response = match decode_worker_reply("native_snapshot_delete", &reply) {
             Ok(response) => response,
+            // Already a backend error: wrapping its display would repeat the "backend error" prefix.
+            Err(LeaseError::Backend { message }) => return backend(&message),
             Err(error) => return backend(&error),
         };
         if matches!(response, Response::Deleted | Response::NotFound)
@@ -428,9 +430,7 @@ impl BrokerCore {
             .await
             .map_err(|e| LeaseError::Backend { message: e.to_string() })?;
 
-        let outcome: SnapshotExportOutcome = serde_json::from_slice(&reply).map_err(|e| LeaseError::Backend {
-            message: format!("checkpoint_running reply decode failed: {e}"),
-        })?;
+        let outcome: SnapshotExportOutcome = decode_worker_reply("checkpoint_running", &reply)?;
 
         match outcome {
             SnapshotExportOutcome::Ok(receipt) => {

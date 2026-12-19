@@ -217,6 +217,7 @@ fn context_over(log: crate::active_session::SessionLog) -> AcpContext<OfflineTra
     AcpContext::new(
         handles,
         CapturedTurnPolicy::captured_from(&PromptRequest {
+            input: Default::default(),
             id: None,
             params: None,
             mode: ModeId::new("inspect").expect("valid mode id"),

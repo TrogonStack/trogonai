@@ -697,6 +697,10 @@ fn run_large_catalog_child(mutation: ChildMcpScenario) {
 /// `left: "parent", right: "subagent#1"`, leaving every other
 /// assertion here green.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_native_subagents_tool_call_names_itself_in_the_rendered_trace_report_not_just_the_recorded_journal() {
     let transport = SharedScriptedTransport::new(
         ScriptedTransport::new()
@@ -1003,6 +1007,10 @@ fn file_parts(body: &serde_json::Value) -> Vec<&serde_json::Value> {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_child_sees_tool_images_when_its_parent_resolves_native_vision() {
     let body = child_follow_up_after_reading_an_image(Box::new(VisionCatalog));
     let files = file_parts(&body);
@@ -1012,6 +1020,10 @@ fn a_child_sees_tool_images_when_its_parent_resolves_native_vision() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_child_withholds_tool_images_when_its_parent_has_not_confirmed_vision() {
     let body = child_follow_up_after_reading_an_image(Box::new(
         trogonai_harness_gateway::capability_cache::CatalogCapabilities::new(),

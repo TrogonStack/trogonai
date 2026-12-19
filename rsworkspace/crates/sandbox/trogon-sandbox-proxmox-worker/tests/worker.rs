@@ -42,7 +42,7 @@ async fn the_worker_announces_targeted_dispatch_in_its_heartbeat() -> TestResult
         .client
         .subscribe(subjects::worker_heartbeat(ProviderKind::Proxmox, &running.worker_id))
         .await?;
-    running.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&running.client).await?;
     let message = tokio::time::timeout(Duration::from_secs(40), beats.next())
         .await?
         .ok_or("no heartbeat")?;
@@ -255,7 +255,7 @@ async fn the_authority_check_reclaims_the_exact_vm_after_a_heartbeat_confirmed_i
         .subscribe(subjects::worker_heartbeat(ProviderKind::Proxmox, &owner))
         .await?;
     let mut queries = client.subscribe(subjects::worker_authority_check(&owner)).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let checks = Arc::new(AtomicUsize::new(0));
     let (confirm, confirmed) = tokio::sync::oneshot::channel::<()>();
     let oracle = tokio::spawn({

@@ -24,6 +24,7 @@ mod chat_completions_reducer;
 mod chat_completions_stream;
 mod chat_stream_types;
 pub mod completion;
+mod constants;
 pub mod credential_lease;
 pub mod credits;
 mod diagnostic;
@@ -31,6 +32,7 @@ mod direct_responses_stream;
 pub mod endpoint;
 mod failure;
 pub mod history;
+mod host_provider_backend;
 mod marker;
 pub mod model_catalog;
 pub mod model_list;
@@ -41,6 +43,7 @@ mod openai_responses;
 mod openai_responses_error;
 mod pacing;
 pub mod premium_latency;
+mod primary_responses;
 pub mod provider;
 mod provider_set;
 mod provider_version_lookup;
@@ -100,6 +103,7 @@ pub use chat_completions_protocol::{
 };
 pub use chat_completions_stream::ConfiguredStreamProvider;
 pub use completion::{MalformedCompletion, MalformedCompletionError, parse_completion};
+pub use constants::{PRIMARY_MAX_OUTPUT_TOKENS, PRIMARY_MAX_TEXT_BYTES};
 pub use credential_lease::active_credential_lease;
 pub use credits::{Credits, CreditsReport, CreditsRequest, CreditsSnapshot, CreditsSource, NoCredits};
 pub use diagnostic::{error_message, recovery_diagnostic, schema_diagnostic};
@@ -114,6 +118,7 @@ pub use history::{
     BrokenHistory, BrokenHistoryError, PENDING_TOOL_REVIEW_RESULT, UnreviewableTurn, UnreviewableTurnError,
     pending_tool_review_history, validate_tool_message_history,
 };
+pub use host_provider_backend::{HostProviderBackend, ManagedProviderRegistration};
 pub use marker::marked_line;
 pub use model_catalog::{
     AccessLevel, AccessMetadata, CatalogEntry, CatalogFailure, CatalogFailureError, CatalogLoader, CatalogOutcome,
@@ -131,6 +136,7 @@ pub use openai_codex_models::{
     TITLE_MODEL as CODEX_TITLE_MODEL,
 };
 pub use openai_responses_error::OpenaiResponsesProtocolError;
+pub use primary_responses::{primary_relay_sse, primary_relay_text_stream, primary_text_stream};
 pub use provider::{
     Attempts, CredentialSeam, DEFAULT_MODEL, GatewayAuthorization, GatewayKeyCheck, GatewayProvider,
     PreparedCompletion, TITLE_MODEL,

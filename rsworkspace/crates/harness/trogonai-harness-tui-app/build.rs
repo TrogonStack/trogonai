@@ -10,10 +10,27 @@
 //! same way the CLI's does, so the release test knows whether the binary
 //! carries the hook. The CLI library does the embedding.
 //!
+//! `trogonai_missing_tool_components` follows the file-tool components the same
+//! way the CLI's build script does (its docs say why): the tests that launch the
+//! real `trogonai-tui` binary mark themselves
+//! `#[cfg_attr(trogonai_missing_tool_components, ignore = "..")]`. A binary built
+//! without the components exits at start-up, so without that each of them waits
+//! out its screen timeout and reports a dead pane instead of the missing
+//! prerequisite. A run that must not skip them sets
+//! `TROGONAI_REQUIRE_TOOL_COMPONENTS`, and the CLI's build script, which builds
+//! before this one, then fails the build instead; this script reads the same
+//! directory, so it never sees a missing component under that variable.
+//!
 //! `cargo:rerun-if-env-changed` is load bearing: without it a `--cfg` baked in
 //! by one build could survive in a cached artifact after the variable is unset.
 
 use std::io::{self, Write};
+use std::path::PathBuf;
+
+use constants::{TOOL_COMPONENTS, missing_tool_components};
+
+#[path = "build/constants.rs"]
+mod constants;
 
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
@@ -36,6 +53,33 @@ fn main() -> io::Result<()> {
     writeln!(directives, "cargo:rustc-check-cfg=cfg(trogonai_skip_release_pty_tests)")?;
     if std::env::var("TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS").is_ok_and(|value| value == "1") {
         writeln!(directives, "cargo:rustc-cfg=trogonai_skip_release_pty_tests")?;
+    }
+    // Read at run time, as the CLI's build script does: a build script compiled
+    // in one checkout can be reused by another sharing its target directory.
+    let directory = std::env::var_os("TROGONAI_HARNESS_COMPONENTS_DIR")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            let manifest = std::env::var_os("CARGO_MANIFEST_DIR")?;
+            Some(PathBuf::from(manifest).join("../../../target/components"))
+        })
+        .ok_or_else(|| io::Error::other("cargo sets CARGO_MANIFEST_DIR"))?;
+    writeln!(directives, "cargo:rerun-if-env-changed=TROGONAI_HARNESS_COMPONENTS_DIR")?;
+    writeln!(
+        directives,
+        "cargo:rustc-check-cfg=cfg(trogonai_missing_tool_components)"
+    )?;
+    for name in TOOL_COMPONENTS {
+        let path = directory.join(name);
+        // Watched even while missing, so building the components rebuilds this.
+        writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
+    }
+    if !missing_tool_components(&directory).is_empty() {
+        writeln!(directives, "cargo:rustc-cfg=trogonai_missing_tool_components")?;
+        writeln!(
+            directives,
+            "cargo:warning=tool components not built, so the tests that launch trogonai-tui are skipped; build them with `mise run harness:file-tool-components`"
+        )?;
     }
     Ok(())
 }

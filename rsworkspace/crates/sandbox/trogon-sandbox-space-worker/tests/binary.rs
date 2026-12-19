@@ -45,7 +45,7 @@ async fn serves_until_interrupted() -> TestResult {
     let space = Space::start().await;
     let (server, client) = nats_common::start_nats().await?;
     let mut beats = client.subscribe("sandbox.worker.heartbeat.>").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let dir = tempfile::tempdir()?;
     let mut child = worker(&space.uri(), &server.url(), dir.path()).spawn()?;
     tokio::time::timeout(Duration::from_secs(30), beats.next())

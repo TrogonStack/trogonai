@@ -6,12 +6,18 @@ runtime acceptance evidence.
 
 Explore [the TrogonAI stack](./stack.md) for the tools that model behavior,
 execute decisions, store events, deploy services, and observe them.
+Follow a Scheduler rule [from Atlas to production](./journey.md) to see
+what the team can check before coding, against the implementation and after deployment.
 
 ## Agent teams
 
 [Follow a checkout fix](./product/agent-teams.md) through a private handoff,
 a review channel and a tester reassignment. The interactive example uses
 sample data to explain the proposed coordination model.
+
+Read [Supervising running agents](./research/agent-platform/agent-supervision.md)
+to see what a Board reviewer can learn from a task, who can answer a
+permission request and what happens when a browser disconnects.
 
 ## Harness
 
@@ -100,6 +106,7 @@ ADR status or establish deployed adapter support.
 ## Third-party connections
 
 - [Receive LiveKit room and recording events](./product/connectors/livekit.md) through the gateway.
+- [Receive Enroute Git push events](./product/connectors/enroute.md) through the gateway.
 - Understand the [architecture](./architecture/third-party-connections.md).
 - Look up [security defaults](./reference/connector-security-profile.md),
   [resource parents](./reference/connector-resource-parents.md),

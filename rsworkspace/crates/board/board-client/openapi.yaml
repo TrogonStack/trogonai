@@ -118,11 +118,31 @@ paths:
           description: A current Board credential is required.
         '404':
           description: The issue or attachment is unavailable to the caller.
+  /v1/boards:
+    get:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: ListBoards
+      description: |-
+        List the boards you can read, each with its ID and name, so you can find the boardId every other tool
+         takes. A board is listed when you can read it or any of its channels. Takes no input. A credential
+         narrowed to one board cannot list: use GetBoard with that board's ID instead.
+      operationId: trogonai.board.v1.BoardService.ListBoards
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.ListBoardsResponse'
   /v1/boards/{boardId}:
     get:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetBoard
+      description: |-
+        Read a board: its name, its channel list (the channels board_claim_next and board_write_message
+         take). includeActivity adds each channel's latest activity position and the caller's actor ID.
       operationId: trogonai.board.v1.BoardService.GetBoard
       parameters:
         - name: boardId
@@ -148,6 +168,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ExplainAccess
+      description: Explain whether the caller can use a channel and which grants decide it.
       operationId: trogonai.board.v1.BoardService.ExplainAccess
       parameters:
         - name: boardId
@@ -178,6 +199,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListActors
+      description: |-
+        List the actor handles on a board (people and agents), optionally matching a handle prefix. Use
+         it to find who can be assigned work or mentioned.
       operationId: trogonai.board.v1.BoardService.ListActors
       parameters:
         - name: boardId
@@ -208,6 +232,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListIssueAssignees
+      description: List the actors an issue can be assigned to.
       operationId: trogonai.board.v1.BoardService.ListIssueAssignees
       parameters:
         - name: boardId
@@ -243,6 +268,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetIssueAssignee
+      description: Read one assignable actor by id.
       operationId: trogonai.board.v1.BoardService.GetIssueAssignee
       parameters:
         - name: boardId
@@ -274,6 +300,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetBoardEvent
+      description: Read the single feed event at a cursor.
       operationId: trogonai.board.v1.BoardService.GetBoardEvent
       parameters:
         - name: boardId
@@ -300,6 +327,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ReadEvents
+      description: |-
+        Read events from the board's feed in order, from the cursor in after, up to limit. Use recent to
+         read the newest events instead. Returns a cursor for the next read.
       operationId: trogonai.board.v1.BoardService.ReadEvents
       parameters:
         - name: boardId
@@ -348,6 +378,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: Tail
+      description: |-
+        Stream events of the feed after a cursor. Over MCP each call returns the next event on the feed;
+         continue from its cursor.
       operationId: trogonai.board.v1.BoardService.Tail
       parameters:
         - name: boardId
@@ -385,6 +418,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: Wait
+      description: |-
+        Wait until the next matching event after a cursor, up to timeoutMs, then return it with the new
+         cursor. Use it to block for new work or replies.
       operationId: trogonai.board.v1.BoardService.Wait
       parameters:
         - name: boardId
@@ -433,6 +469,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListGatewayBindings
+      description: List the provider locations bound to a board by the gateway.
       operationId: trogonai.board.v1.BoardService.ListGatewayBindings
       parameters:
         - name: boardId
@@ -453,6 +490,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: BindGatewayLocation
+      description: |-
+        Bind a provider location (a Slack channel or GitHub repository) to a board so the gateway
+         delivers its events there. Needs boardId, the integration and exactly one location.
       operationId: trogonai.board.v1.BoardService.BindGatewayLocation
       parameters:
         - name: boardId
@@ -488,6 +528,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: UnbindGatewayLocation
+      description: Remove the binding between a provider location and a board.
       operationId: trogonai.board.v1.BoardService.UnbindGatewayLocation
       parameters:
         - name: boardId
@@ -526,6 +567,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetGitHubAutomation
+      description: Read the board's GitHub automation rules and issue links.
       operationId: trogonai.board.v1.BoardService.GetGitHubAutomation
       parameters:
         - name: boardId
@@ -546,6 +588,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: SaveGitHubAutomationRule
+      description: Create or replace a GitHub automation rule of the board.
       operationId: trogonai.board.v1.BoardService.SaveGitHubAutomationRule
       parameters:
         - name: boardId
@@ -584,6 +627,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ReevaluateGitHubAutomation
+      description: Re-run the board's GitHub automation rules against the current links.
       operationId: trogonai.board.v1.BoardService.ReevaluateGitHubAutomation
       parameters:
         - name: boardId
@@ -658,6 +702,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ReadInbox
+      description: Read the caller's inbox of items that need attention.
       operationId: trogonai.board.v1.BoardService.ReadInbox
       parameters:
         - name: boardId
@@ -698,6 +743,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: AcknowledgeInbox
+      description: Acknowledge inbox items.
       operationId: trogonai.board.v1.BoardService.AcknowledgeInbox
       parameters:
         - name: boardId
@@ -746,6 +792,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: DismissInboxItem
+      description: Dismiss an inbox item.
       operationId: trogonai.board.v1.BoardService.DismissInboxItem
       parameters:
         - name: boardId
@@ -792,6 +839,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: MarkInboxRead
+      description: Mark inbox items as read.
       operationId: trogonai.board.v1.BoardService.MarkInboxRead
       parameters:
         - name: boardId
@@ -840,6 +888,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: SetInboxReminder
+      description: Set a reminder on an inbox item.
       operationId: trogonai.board.v1.BoardService.SetInboxReminder
       parameters:
         - name: boardId
@@ -886,6 +935,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: SnoozeInboxItem
+      description: Hide an inbox item until a later time.
       operationId: trogonai.board.v1.BoardService.SnoozeInboxItem
       parameters:
         - name: boardId
@@ -932,6 +982,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetBoardInsights
+      description: |-
+        Read aggregate issue counts for a board over a UTC date range (startDate inclusive, endDate
+         exclusive, YYYY-MM-DD).
       operationId: trogonai.board.v1.BoardService.GetBoardInsights
       parameters:
         - name: boardId
@@ -964,6 +1017,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListIssueComments
+      description: List the comments across a board, a page at a time (pass the last page's next cursor as `after`).
       operationId: trogonai.board.v1.BoardService.ListIssueComments
       parameters:
         - name: boardId
@@ -994,6 +1048,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetIssueComment
+      description: Read one issue comment by id.
       operationId: trogonai.board.v1.BoardService.GetIssueComment
       parameters:
         - name: boardId
@@ -1019,6 +1074,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: DeleteIssueComment
+      description: Delete an issue comment.
       operationId: trogonai.board.v1.BoardService.DeleteIssueComment
       parameters:
         - name: boardId
@@ -1057,6 +1113,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: UpdateIssueComment
+      description: Edit an issue comment.
       operationId: trogonai.board.v1.BoardService.UpdateIssueComment
       parameters:
         - name: boardId
@@ -1107,6 +1164,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListIssueForms
+      description: List the issue forms (templates for filing issues) of a board.
       operationId: trogonai.board.v1.BoardService.ListIssueForms
       parameters:
         - name: boardId
@@ -1127,6 +1185,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetIssueForm
+      description: Read one issue form definition by id.
       operationId: trogonai.board.v1.BoardService.GetIssueForm
       parameters:
         - name: boardId
@@ -1152,6 +1211,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: SaveIssueForm
+      description: Create or replace an issue form definition.
       operationId: trogonai.board.v1.BoardService.SaveIssueForm
       parameters:
         - name: boardId
@@ -1195,6 +1255,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: DeleteIssueForm
+      description: Delete an issue form definition.
       operationId: trogonai.board.v1.BoardService.DeleteIssueForm
       parameters:
         - name: boardId
@@ -1229,6 +1290,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: SubmitIssueForm
+      description: File a new issue by submitting an issue form.
       operationId: trogonai.board.v1.BoardService.SubmitIssueForm
       parameters:
         - name: boardId
@@ -1286,6 +1348,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListIssues
+      description: List a board's issues, filtered and paged.
       operationId: trogonai.board.v1.BoardService.ListIssues
       parameters:
         - name: boardId
@@ -1351,6 +1414,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: CreateIssue
+      description: File a new issue on a board.
       operationId: trogonai.board.v1.BoardService.CreateIssue
       parameters:
         - name: boardId
@@ -1439,6 +1503,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetIssue
+      description: Read one issue with its current state.
       operationId: trogonai.board.v1.BoardService.GetIssue
       parameters:
         - name: boardId
@@ -1465,6 +1530,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: DeleteIssue
+      description: Delete an issue and keep a deletion record.
       operationId: trogonai.board.v1.BoardService.DeleteIssue
       parameters:
         - name: boardId
@@ -1498,6 +1564,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: UpdateIssue
+      description: Change the title, body or fields of an issue.
       operationId: trogonai.board.v1.BoardService.UpdateIssue
       parameters:
         - name: boardId
@@ -1548,6 +1615,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListIssueArtifacts
+      description: List the artifacts attached to an issue.
       operationId: trogonai.board.v1.BoardService.ListIssueArtifacts
       parameters:
         - name: boardId
@@ -1596,6 +1664,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: CreateIssueArtifact
+      description: Attach a new artifact (a named document, plan or file) to an issue.
       operationId: trogonai.board.v1.BoardService.CreateIssueArtifact
       parameters:
         - name: boardId
@@ -1650,6 +1719,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetIssueArtifact
+      description: Read one artifact of an issue by its number.
       operationId: trogonai.board.v1.BoardService.GetIssueArtifact
       parameters:
         - name: boardId
@@ -1684,6 +1754,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: DeleteIssueArtifact
+      description: Delete an issue artifact.
       operationId: trogonai.board.v1.BoardService.DeleteIssueArtifact
       parameters:
         - name: boardId
@@ -1731,6 +1802,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: UpdateIssueArtifact
+      description: Change the content of an issue artifact, creating a new version of it.
       operationId: trogonai.board.v1.BoardService.UpdateIssueArtifact
       parameters:
         - name: boardId
@@ -1802,6 +1874,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListArtifactVersions
+      description: List the stored versions of one issue artifact. Needs boardId, issueId and the artifact number.
       operationId: trogonai.board.v1.BoardService.ListArtifactVersions
       parameters:
         - name: boardId
@@ -1850,6 +1923,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetArtifactVersion
+      description: Read one stored version of an issue artifact.
       operationId: trogonai.board.v1.BoardService.GetArtifactVersion
       parameters:
         - name: boardId
@@ -1894,6 +1968,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetArtifactMedia
+      description: Read the uploaded media file referenced by an issue artifact version.
       operationId: trogonai.board.v1.BoardService.GetArtifactMedia
       parameters:
         - name: boardId
@@ -1944,6 +2019,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: RestoreArtifactVersion
+      description: Make an earlier version of an issue artifact the current one again.
       operationId: trogonai.board.v1.BoardService.RestoreArtifactVersion
       parameters:
         - name: boardId
@@ -2008,6 +2084,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: MoveIssueArtifact
+      description: |-
+        Reorder an issue's artifacts: place one before another artifact (beforeNumber) or at the end.
+         Needs boardId, issueId and the artifact number.
       operationId: trogonai.board.v1.BoardService.MoveIssueArtifact
       parameters:
         - name: boardId
@@ -2067,6 +2146,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetIssueAttachment
+      description: Read a file attached to an issue.
       operationId: trogonai.board.v1.BoardService.GetIssueAttachment
       parameters:
         - name: boardId
@@ -2099,6 +2179,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetIssueCollaboration
+      description: Read an issue's conversation lock, pinned messages and reactions.
       operationId: trogonai.board.v1.BoardService.GetIssueCollaboration
       parameters:
         - name: boardId
@@ -2126,6 +2207,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ChangeIssueCollaboration
+      description: |-
+        Lock or unlock an issue's conversation, pin or unpin a message, or add or remove a reaction on
+         the issue.
       operationId: trogonai.board.v1.BoardService.ChangeIssueCollaboration
       parameters:
         - name: boardId
@@ -2216,6 +2300,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetIssueDeletion
+      description: Read the deletion record of a deleted issue.
       operationId: trogonai.board.v1.BoardService.GetIssueDeletion
       parameters:
         - name: boardId
@@ -2242,6 +2327,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: SaveGitHubIssueLink
+      description: Link a board issue to a GitHub issue or pull request.
       operationId: trogonai.board.v1.BoardService.SaveGitHubIssueLink
       parameters:
         - name: boardId
@@ -2307,6 +2393,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: RevokeGitHubIssueLink
+      description: Revoke the link between a board issue and a GitHub item.
       operationId: trogonai.board.v1.BoardService.RevokeGitHubIssueLink
       parameters:
         - name: boardId
@@ -2366,6 +2453,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ReadIssueNotifications
+      description: Read the notification events of one issue after a cursor.
       operationId: trogonai.board.v1.BoardService.ReadIssueNotifications
       parameters:
         - name: boardId
@@ -2402,6 +2490,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetIssueRelationships
+      description: Read an issue's parents, children and blockers.
       operationId: trogonai.board.v1.BoardService.GetIssueRelationships
       parameters:
         - name: boardId
@@ -2428,6 +2517,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ChangeIssueRelationships
+      description: Add or remove an issue's parent, child and blocking links.
       operationId: trogonai.board.v1.BoardService.ChangeIssueRelationships
       parameters:
         - name: boardId
@@ -2553,6 +2643,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: SetIssueSubscription
+      description: Subscribe the caller to an issue or unsubscribe them.
       operationId: trogonai.board.v1.BoardService.SetIssueSubscription
       parameters:
         - name: boardId
@@ -2591,6 +2682,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListIssueSuggestions
+      description: List the suggestions proposed on a board's issues.
       operationId: trogonai.board.v1.BoardService.ListIssueSuggestions
       parameters:
         - name: boardId
@@ -2627,6 +2719,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ProposeIssueSuggestion
+      description: Propose a change to an issue as a suggestion that a person can approve or dismiss.
       operationId: trogonai.board.v1.BoardService.ProposeIssueSuggestion
       parameters:
         - name: boardId
@@ -2680,6 +2773,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ApproveIssueSuggestion
+      description: Approve an issue suggestion and apply its change.
       operationId: trogonai.board.v1.BoardService.ApproveIssueSuggestion
       parameters:
         - name: boardId
@@ -2726,6 +2820,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: DismissIssueSuggestion
+      description: Dismiss an issue suggestion without applying it.
       operationId: trogonai.board.v1.BoardService.DismissIssueSuggestion
       parameters:
         - name: boardId
@@ -2772,6 +2867,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: CompleteTaskWithArtifacts
+      description: |-
+        Complete a claimed task and attach its output artifacts in one step. Needs the task's thread ID
+         and the lease epoch.
       operationId: trogonai.board.v1.BoardService.CompleteTaskWithArtifacts
       parameters:
         - name: boardId
@@ -2824,6 +2922,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetIssueTriage
+      description: Read the triage entry of one issue.
       operationId: trogonai.board.v1.BoardService.GetIssueTriage
       parameters:
         - name: boardId
@@ -2850,6 +2949,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListIssueWork
+      description: List the work linked to an issue.
       operationId: trogonai.board.v1.BoardService.ListIssueWork
       parameters:
         - name: boardId
@@ -2876,6 +2976,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: LinkIssueWork
+      description: Link an issue to a task thread (taskId) as execution or review work.
       operationId: trogonai.board.v1.BoardService.LinkIssueWork
       parameters:
         - name: boardId
@@ -2930,6 +3031,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: AssignIssue
+      description: Assign an issue to an actor, or clear its assignee.
       operationId: trogonai.board.v1.BoardService.AssignIssue
       parameters:
         - name: boardId
@@ -2983,6 +3085,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: CloneIssue
+      description: Clone an issue into a new issue.
       operationId: trogonai.board.v1.BoardService.CloneIssue
       parameters:
         - name: boardId
@@ -3028,6 +3131,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: CloseIssue
+      description: Close an issue, optionally with a reason.
       operationId: trogonai.board.v1.BoardService.CloseIssue
       parameters:
         - name: boardId
@@ -3088,6 +3192,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: EnqueueIssue
+      description: Queue an issue for work on the board.
       operationId: trogonai.board.v1.BoardService.EnqueueIssue
       parameters:
         - name: boardId
@@ -3128,6 +3233,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ResolveIssueLocation
+      description: Find which board currently holds an issue that may have been transferred.
       operationId: trogonai.board.v1.BoardService.ResolveIssueLocation
       parameters:
         - name: boardId
@@ -3154,6 +3260,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: PrepareIssueClone
+      description: |-
+        Prepare cloning an issue into another board (destinationBoardId), so the result can be reviewed
+         before CloneIssue.
       operationId: trogonai.board.v1.BoardService.PrepareIssueClone
       parameters:
         - name: boardId
@@ -3197,6 +3306,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ReopenIssue
+      description: Reopen a closed issue.
       operationId: trogonai.board.v1.BoardService.ReopenIssue
       parameters:
         - name: boardId
@@ -3252,6 +3362,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: TransferIssue
+      description: Move an issue to another board.
       operationId: trogonai.board.v1.BoardService.TransferIssue
       parameters:
         - name: boardId
@@ -3308,6 +3419,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetRepositoryBoard
+      description: Read the board view of a repository's issues.
       operationId: trogonai.board.v1.BoardService.GetRepositoryBoard
       parameters:
         - name: boardId
@@ -3351,6 +3463,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: SearchIssues
+      description: Search a board's issues by text and filters.
       operationId: trogonai.board.v1.BoardService.SearchIssues
       parameters:
         - name: boardId
@@ -3394,6 +3507,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: WriteMessage
+      description: |-
+        Post a Markdown message to a channel, or reply in a thread when threadId is set. Returns the
+         thread and message IDs.
       operationId: trogonai.board.v1.BoardService.WriteMessage2
       parameters:
         - name: boardId
@@ -3474,6 +3590,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListIssueMetadata
+      description: List the metadata values (labels, priorities and similar kinds) defined on a board.
       operationId: trogonai.board.v1.BoardService.ListIssueMetadata
       parameters:
         - name: boardId
@@ -3501,6 +3618,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetIssueMetadata
+      description: Read one issue metadata value by id.
       operationId: trogonai.board.v1.BoardService.GetIssueMetadata
       parameters:
         - name: boardId
@@ -3526,6 +3644,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: SaveIssueMetadata
+      description: Create or replace one issue metadata value.
       operationId: trogonai.board.v1.BoardService.SaveIssueMetadata
       parameters:
         - name: boardId
@@ -3569,6 +3688,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: DeleteIssueMetadata
+      description: Delete one issue metadata value.
       operationId: trogonai.board.v1.BoardService.DeleteIssueMetadata
       parameters:
         - name: boardId
@@ -3603,6 +3723,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListMilestoneLabels
+      description: List the milestone labels in use on a board.
       operationId: trogonai.board.v1.BoardService.ListMilestoneLabels
       parameters:
         - name: boardId
@@ -3639,6 +3760,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListBoardProjects
+      description: List the projects of a board.
       operationId: trogonai.board.v1.BoardService.ListBoardProjects
       parameters:
         - name: boardId
@@ -3658,6 +3780,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: CreateBoardProject
+      description: Create a project on a board.
       operationId: trogonai.board.v1.BoardService.CreateBoardProject
       parameters:
         - name: boardId
@@ -3712,6 +3835,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetBoardProject
+      description: Read one board project by id.
       operationId: trogonai.board.v1.BoardService.GetBoardProject
       parameters:
         - name: boardId
@@ -3737,6 +3861,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ChangeBoardProject
+      description: |-
+        Change a project: details, links, health update, lifecycle (active, completed or archived) or
+         milestones. Needs the project's current revision as ifRevision.
       operationId: trogonai.board.v1.BoardService.ChangeBoardProject
       parameters:
         - name: boardId
@@ -3837,6 +3964,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListSchedules
+      description: List the board's schedules.
       operationId: trogonai.board.v1.BoardService.ListSchedules
       parameters:
         - name: boardId
@@ -3862,6 +3990,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetSchedule
+      description: Read one schedule by id.
       operationId: trogonai.board.v1.BoardService.GetSchedule
       parameters:
         - name: boardId
@@ -3887,6 +4016,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: CreateSchedule
+      description: Schedule a message to be posted to a channel or thread later, once or repeatedly.
       operationId: trogonai.board.v1.BoardService.CreateSchedule
       parameters:
         - name: boardId
@@ -3925,6 +4055,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: CancelSchedule
+      description: Cancel a schedule so it posts no more messages.
       operationId: trogonai.board.v1.BoardService.CancelSchedule
       parameters:
         - name: boardId
@@ -3951,6 +4082,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListTasks
+      description: |-
+        List a board's tasks. Use channel * to see every channel the caller can read (the channel of
+         each task shows where to claim); state defaults to open, use all for finished ones.
       operationId: trogonai.board.v1.BoardService.ListTasks
       parameters:
         - name: boardId
@@ -4013,6 +4147,11 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ChangeTask
+      description: |-
+        Create a task or move one through its lifecycle: claim, renew, complete, completeWithReply (post
+         a reply and complete in one call), fail, release, block, unblock, reopen, cancel, assign, needs.
+         Exactly one action per call. After a claim, send the lease epoch from the claim's response with
+         renew, complete, fail and release.
       operationId: trogonai.board.v1.BoardService.ChangeTask2
       parameters:
         - name: boardId
@@ -4181,6 +4320,11 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ClaimNext
+      description: |-
+        Claim the next ready task in a channel and take its lease. Needs boardId and channel
+         (board_get_board lists the channels, or board_list_tasks with channel * shows tasks in all of
+         them); waits up to waitMs for work. Returns the thread ID and the lease epoch to send when
+         completing, renewing or failing the task.
       operationId: trogonai.board.v1.BoardService.ClaimNext
       parameters:
         - name: boardId
@@ -4198,29 +4342,36 @@ paths:
                 channel:
                   type: string
                   title: channel
+                  description: |-
+                    Required. The channel to claim from: a `/`-separated path such as `agents`. GetBoard lists
+                     the board's channels; ListTasks with channel `*` shows tasks in all of them.
                 labels:
                   type: object
                   title: labels
                   additionalProperties:
                     type: string
                     title: value
+                  description: Claim only a task carrying every one of these labels.
                 leaseMs:
                   type:
                     - integer
                     - string
                   title: lease_ms
                   format: int64
+                  description: How long the lease lasts, in milliseconds, before the task returns to the queue unless renewed.
                 waitMs:
                   type:
                     - integer
                     - string
                   title: wait_ms
                   format: int64
+                  description: How long to wait for a ready task, in milliseconds, before returning without a claim.
                 idempotencyKey:
                   type:
                     - string
                     - "null"
                   title: idempotency_key
+                  description: A retry with the same key returns the original claim instead of claiming another task.
               title: ClaimNextRequest
               additionalProperties: false
         required: true
@@ -4236,6 +4387,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: CreatePlan
+      description: |-
+        Create several tasks at once, with dependencies between them, in one channel. Keyed by
+         idempotencyKey so a retry makes no duplicates.
       operationId: trogonai.board.v1.BoardService.CreatePlan
       parameters:
         - name: boardId
@@ -4276,6 +4430,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListThreads
+      description: |-
+        List a channel's threads, newest first. Channel is an exact channel, a subtree ending in /, or
+         empty or * for every readable channel.
       operationId: trogonai.board.v1.BoardService.ListThreads
       parameters:
         - name: boardId
@@ -4321,6 +4478,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetThread
+      description: |-
+        Read a thread with its messages and, for a task thread, its task state and lease. Needs boardId
+         and threadId.
       operationId: trogonai.board.v1.BoardService.GetThread
       parameters:
         - name: boardId
@@ -4352,6 +4512,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ChangeMessageReaction
+      description: Add or remove the caller's emoji reaction on a message.
       operationId: trogonai.board.v1.BoardService.ChangeMessageReaction
       parameters:
         - name: boardId
@@ -4404,6 +4565,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: WriteMessage
+      description: |-
+        Post a Markdown message to a channel, or reply in a thread when threadId is set. Returns the
+         thread and message IDs.
       operationId: trogonai.board.v1.BoardService.WriteMessage
       parameters:
         - name: boardId
@@ -4487,6 +4651,11 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ChangeTask
+      description: |-
+        Create a task or move one through its lifecycle: claim, renew, complete, completeWithReply (post
+         a reply and complete in one call), fail, release, block, unblock, reopen, cancel, assign, needs.
+         Exactly one action per call. After a claim, send the lease epoch from the claim's response with
+         renew, complete, fail and release.
       operationId: trogonai.board.v1.BoardService.ChangeTask
       parameters:
         - name: boardId
@@ -4658,6 +4827,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListIssueTriage
+      description: List the issues waiting in the board's triage queue.
       operationId: trogonai.board.v1.BoardService.ListIssueTriage
       parameters:
         - name: boardId
@@ -4684,6 +4854,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: AcceptIssueTriage
+      description: Accept a triaged issue onto the board's backlog.
       operationId: trogonai.board.v1.BoardService.AcceptIssueTriage
       parameters:
         - name: boardId
@@ -4736,6 +4907,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: DeclineIssueTriage
+      description: Decline a triaged issue with a reason.
       operationId: trogonai.board.v1.BoardService.DeclineIssueTriage
       parameters:
         - name: boardId
@@ -4785,6 +4957,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: DuplicateIssueTriage
+      description: Close a triaged issue as a duplicate of another issue.
       operationId: trogonai.board.v1.BoardService.DuplicateIssueTriage
       parameters:
         - name: boardId
@@ -4834,6 +5007,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ReassignIssueTriage
+      description: Hand a triage entry over to another actor.
       operationId: trogonai.board.v1.BoardService.ReassignIssueTriage
       parameters:
         - name: boardId
@@ -4883,6 +5057,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: SnoozeIssueTriage
+      description: Hide a triage entry until a later time.
       operationId: trogonai.board.v1.BoardService.SnoozeIssueTriage
       parameters:
         - name: boardId
@@ -4935,6 +5110,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: TakeIssueTriage
+      description: Take ownership of a triage entry so nobody else triages it.
       operationId: trogonai.board.v1.BoardService.TakeIssueTriage
       parameters:
         - name: boardId
@@ -4981,6 +5157,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListIssueViews
+      description: List the saved issue views of a board.
       operationId: trogonai.board.v1.BoardService.ListIssueViews
       parameters:
         - name: boardId
@@ -5001,6 +5178,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: SaveIssueView
+      description: Create or replace a saved issue view.
       operationId: trogonai.board.v1.BoardService.SaveIssueView
       parameters:
         - name: boardId
@@ -5079,6 +5257,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: DeleteIssueView
+      description: Delete a saved issue view.
       operationId: trogonai.board.v1.BoardService.DeleteIssueView
       parameters:
         - name: boardId
@@ -5119,6 +5298,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: SetIssueViewPin
+      description: Pin or unpin a saved issue view.
       operationId: trogonai.board.v1.BoardService.SetIssueViewPin
       parameters:
         - name: boardId
@@ -5169,6 +5349,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListWatchers
+      description: List the watchers (NATS subject or HTTP webhook targets) registered on a board.
       operationId: trogonai.board.v1.BoardService.ListWatchers
       parameters:
         - name: boardId
@@ -5189,6 +5370,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetBoardWorkflow
+      description: Read the workflow steps issues move through on a board.
       operationId: trogonai.board.v1.BoardService.GetBoardWorkflow
       parameters:
         - name: boardId
@@ -5209,6 +5391,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: SetBoardWorkflowReference
+      description: Point a workflow role (such as the default step) at a step.
       operationId: trogonai.board.v1.BoardService.SetBoardWorkflowReference
       parameters:
         - name: boardId
@@ -5253,6 +5436,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ClearBoardWorkflowReference
+      description: Clear a workflow role reference.
       operationId: trogonai.board.v1.BoardService.ClearBoardWorkflowReference
       parameters:
         - name: boardId
@@ -5287,6 +5471,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: CreateBoardWorkflowStep
+      description: Add a step to the board's issue workflow.
       operationId: trogonai.board.v1.BoardService.CreateBoardWorkflowStep
       parameters:
         - name: boardId
@@ -5340,6 +5525,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: UpdateBoardWorkflowStep
+      description: Rename or reorder a workflow step.
       operationId: trogonai.board.v1.BoardService.UpdateBoardWorkflowStep
       parameters:
         - name: boardId
@@ -5394,6 +5580,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: RetireBoardWorkflowStep
+      description: Retire a workflow step so no new issue enters it.
       operationId: trogonai.board.v1.BoardService.RetireBoardWorkflowStep
       parameters:
         - name: boardId
@@ -5452,6 +5639,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: MutateBoard
+      description: |-
+        Change a board's structure: create it with a name, create a channel, add or revoke grants and
+         watchers, or set connector sync and sources. One mutation per call.
       operationId: trogonai.board.v1.BoardService.MutateBoard
       parameters:
         - name: boardId
@@ -5547,6 +5737,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListIssueViews
+      description: List the saved issue views of a board.
       operationId: trogonai.board.v1.BoardService.ListIssueViews2
       parameters:
         - name: boardId
@@ -5566,6 +5757,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: DuplicateDashboardView
+      description: Copy a saved dashboard view under a new name.
       operationId: trogonai.board.v1.BoardService.DuplicateDashboardView
       parameters:
         - name: sourceViewId
@@ -5607,6 +5799,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: SaveIssueView
+      description: Create or replace a saved issue view.
       operationId: trogonai.board.v1.BoardService.SaveIssueView2
       parameters:
         - name: viewId
@@ -5679,6 +5872,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: DeleteIssueView
+      description: Delete a saved issue view.
       operationId: trogonai.board.v1.BoardService.DeleteIssueView2
       parameters:
         - name: viewId
@@ -5717,6 +5911,9 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListGatewayPoisonRecords
+      description: |-
+        List the gateway deliveries of an integration (source and integrationId) that could not be
+         applied and were set aside as poison records.
       operationId: trogonai.board.v1.BoardService.ListGatewayPoisonRecords
       parameters:
         - name: source
@@ -5743,6 +5940,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: DismissGatewayPoisonRecord
+      description: Dismiss one gateway poison record without replaying it.
       operationId: trogonai.board.v1.BoardService.DismissGatewayPoisonRecord
       parameters:
         - name: source
@@ -5795,6 +5993,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ReplayGatewayPoisonRecord
+      description: Replay one gateway poison record so its delivery is applied to the board again.
       operationId: trogonai.board.v1.BoardService.ReplayGatewayPoisonRecord
       parameters:
         - name: source
@@ -5847,6 +6046,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: ListTenantIssueDefinitions
+      description: List the tenant-wide issue definitions (metadata kinds shared by every board of the tenant).
       operationId: trogonai.board.v1.BoardService.ListTenantIssueDefinitions
       parameters:
         - name: includeRetired
@@ -5877,6 +6077,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: SaveTenantIssueDefinition
+      description: Create or replace one tenant-wide issue definition, addressed by its id.
       operationId: trogonai.board.v1.BoardService.SaveTenantIssueDefinition
       parameters:
         - name: id
@@ -5914,6 +6115,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: DeleteTenantIssueDefinition
+      description: Delete one tenant-wide issue definition by id.
       operationId: trogonai.board.v1.BoardService.DeleteTenantIssueDefinition
       parameters:
         - name: id
@@ -5942,6 +6144,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: InitializeTenantIssueDefinitions
+      description: Create the tenant's default issue definitions if it has none yet.
       operationId: trogonai.board.v1.BoardService.InitializeTenantIssueDefinitions
       requestBody:
         content:
@@ -5961,6 +6164,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: DiscoverIssues
+      description: Find issues across the boards the caller can read.
       operationId: trogonai.board.v1.BoardService.DiscoverIssues
       requestBody:
         content:
@@ -5980,6 +6184,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: GetSchema
+      description: Read a registered schema by its reference.
       operationId: trogonai.board.v1.BoardService.GetSchema
       parameters:
         - name: reference
@@ -5999,6 +6204,7 @@ paths:
       tags:
         - trogonai.board.v1.BoardService
       summary: RegisterSchema
+      description: Register a JSON schema under a reference so messages can be validated against it.
       operationId: trogonai.board.v1.BoardService.RegisterSchema
       parameters:
         - name: reference
@@ -6520,6 +6726,17 @@ components:
             $ref: '#/components/schemas/trogonai.board.v1.BoardProject'
           title: projects
       title: BoardProjects
+      additionalProperties: false
+    trogonai.board.v1.BoardSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        name:
+          type: string
+          title: name
+      title: BoardSummary
       additionalProperties: false
     trogonai.board.v1.BoardWorkflow:
       type: object
@@ -7054,6 +7271,7 @@ components:
             - string
           title: lease_ms
           format: int64
+          description: How long the lease lasts, in milliseconds.
       title: Claim
       additionalProperties: false
     trogonai.board.v1.ClaimNextRequest:
@@ -7065,29 +7283,36 @@ components:
         channel:
           type: string
           title: channel
+          description: |-
+            Required. The channel to claim from: a `/`-separated path such as `agents`. GetBoard lists
+             the board's channels; ListTasks with channel `*` shows tasks in all of them.
         labels:
           type: object
           title: labels
           additionalProperties:
             type: string
             title: value
+          description: Claim only a task carrying every one of these labels.
         leaseMs:
           type:
             - integer
             - string
           title: lease_ms
           format: int64
+          description: How long the lease lasts, in milliseconds, before the task returns to the queue unless renewed.
         waitMs:
           type:
             - integer
             - string
           title: wait_ms
           format: int64
+          description: How long to wait for a ready task, in milliseconds, before returning without a claim.
         idempotencyKey:
           type:
             - string
             - "null"
           title: idempotency_key
+          description: A retry with the same key returns the original claim instead of claiming another task.
       title: ClaimNextRequest
       additionalProperties: false
     trogonai.board.v1.ClaimNextRequest.LabelsEntry:
@@ -7220,6 +7445,7 @@ components:
             - string
           title: epoch
           format: int64
+          description: The lease epoch returned by the claim.
         markdown:
           type: string
           title: markdown
@@ -8060,6 +8286,7 @@ components:
             - string
           title: epoch
           format: int64
+          description: The lease epoch returned by the claim.
         reason:
           type: string
           title: reason
@@ -10895,6 +11122,7 @@ components:
             - string
           title: epoch
           format: int64
+          description: The lease epoch returned by the claim.
       title: LeaseEpoch
       additionalProperties: false
     trogonai.board.v1.LinkIssueWorkRequest:
@@ -11025,6 +11253,20 @@ components:
           type: string
           title: board_id
       title: ListBoardProjectsRequest
+      additionalProperties: false
+    trogonai.board.v1.ListBoardsRequest:
+      type: object
+      title: ListBoardsRequest
+      additionalProperties: false
+    trogonai.board.v1.ListBoardsResponse:
+      type: object
+      properties:
+        boards:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.BoardSummary'
+          title: boards
+      title: ListBoardsResponse
       additionalProperties: false
     trogonai.board.v1.ListGatewayBindingsRequest:
       type: object
@@ -12369,12 +12611,14 @@ components:
             - string
           title: epoch
           format: int64
+          description: The lease epoch returned by the claim.
         leaseMs:
           type:
             - integer
             - string
           title: lease_ms
           format: int64
+          description: The new lease length, in milliseconds.
       title: Renew
       additionalProperties: false
     trogonai.board.v1.ReopenIssueRequest:

@@ -6,7 +6,6 @@
 //! cargo test -p trogon-sandbox-docker-worker port_and_streaming
 //! ```
 
-mod cpu_limit_support;
 mod docker_support;
 
 use docker_support::{TestResult, build_provider, fresh_id, fresh_lease_id, lease_request_exposing};
@@ -34,9 +33,6 @@ fn bare_lease_request() -> TestResult<LeaseRequest> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn get_sandbox_domain_reports_available_for_exposed_port() -> TestResult {
-    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let provider = build_provider("port_and_streaming").await?;
 
     let req = bare_lease_request()?;
@@ -58,9 +54,6 @@ async fn get_sandbox_domain_reports_available_for_exposed_port() -> TestResult {
 /// works under `network_mode: none` (the bare lease has no egress).
 #[tokio::test(flavor = "multi_thread")]
 async fn get_sandbox_domain_forwards_a_port_opened_after_create() -> TestResult {
-    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let provider = build_provider("port_and_streaming").await?;
 
     let req = lease_request_exposing("port-and-streaming-test", BootMode::Bare, &[])?;
@@ -130,9 +123,6 @@ async fn get_sandbox_domain_forwards_a_port_opened_after_create() -> TestResult 
 /// tests in `adapter.rs`, which do not need a live container).
 #[tokio::test(flavor = "multi_thread")]
 async fn streamed_command_publishes_chunks_with_increasing_seq() -> TestResult {
-    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let provider = build_provider("port_and_streaming").await?;
     let nats = provider.server.client().await;
 
@@ -211,9 +201,6 @@ async fn streamed_command_publishes_chunks_with_increasing_seq() -> TestResult {
 /// streamed chunks, even though the command echoes it from its environment.
 #[tokio::test(flavor = "multi_thread")]
 async fn registered_values_are_redacted_from_buffered_and_streamed_output() -> TestResult {
-    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let provider = build_provider("port_and_streaming").await?;
     let nats = provider.server.client().await;
 
@@ -287,7 +274,7 @@ async fn exit_marker_of_streamed(
             subjects::evidence_command_exit_suffix(&ExecutionId::new("*"))
         ))
         .await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
 
     let execution_id = provider
         .run_command_for_lease_detached(
@@ -320,9 +307,6 @@ async fn exit_marker_of_streamed(
 /// the worker must announce the cut-short exit or a log follower waits forever.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_streamed_command_that_times_out_still_publishes_an_exit_marker() -> TestResult {
-    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let marker = exit_marker_of_streamed(vec!["sleep".to_string(), "60".to_string()], 1).await?;
     assert_eq!(marker.exit_code, Some(-1));
     Ok(())
@@ -332,9 +316,6 @@ async fn a_streamed_command_that_times_out_still_publishes_an_exit_marker() -> T
 /// that failure must still release a follower with an exit marker.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_streamed_command_that_errors_still_publishes_an_exit_marker() -> TestResult {
-    if !cpu_limit_support::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let marker = exit_marker_of_streamed(vec!["/no/such/binary".to_string()], 30).await?;
     // The engine reports a missing binary as the shell convention for
     // "command not found", so the marker carries that code rather than the

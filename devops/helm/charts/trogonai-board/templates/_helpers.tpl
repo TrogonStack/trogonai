@@ -44,3 +44,42 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 {{- printf "%s:%s@%s" $repository $tag $digest -}}
 {{- end -}}
+
+{{- define "trogonai-board.natsIdentity" -}}
+{{- $credentials := .Values.board.nats.credentialsSecret.name -}}
+{{- $tls := .Values.natsTLS.existingSecret -}}
+{{- if and $credentials $tls -}}
+{{- fail "set exactly one NATS identity: board.nats.credentialsSecret.name or natsTLS.existingSecret, not both" -}}
+{{- else if $credentials -}}
+credentials
+{{- else if $tls -}}
+{{- if not (regexMatch "^/" (required "natsTLS.mountPath is required with natsTLS.existingSecret" .Values.natsTLS.mountPath)) -}}
+{{- fail "natsTLS.mountPath must be an absolute path" -}}
+{{- end -}}
+client-certificate
+{{- else -}}
+{{- fail "set exactly one NATS identity: board.nats.credentialsSecret.name or natsTLS.existingSecret" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "trogonai-board.signIn" -}}
+{{- $signIn := .Values.board.signIn | default dict -}}
+{{- $secret := $signIn.clientSecret | default dict -}}
+{{- $set := list -}}
+{{- $missing := list -}}
+{{- range $name, $value := dict "board.signIn.publicUrl" $signIn.publicUrl "board.signIn.clientId" $signIn.clientId "board.signIn.clientSecret.existingSecret" $secret.existingSecret -}}
+{{- if $value -}}
+{{- $set = append $set $name -}}
+{{- else -}}
+{{- $missing = append $missing $name -}}
+{{- end -}}
+{{- end -}}
+{{- if not $set -}}
+disabled
+{{- else if $missing -}}
+{{- fail (printf "browser sign-in needs board.signIn.publicUrl, clientId and clientSecret.existingSecret together; missing %s" (join ", " $missing)) -}}
+{{- else -}}
+{{- $_ := required "board.signIn.clientSecret.key is required" $secret.key -}}
+enabled
+{{- end -}}
+{{- end -}}

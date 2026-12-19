@@ -1,5 +1,6 @@
 import {renderMarkdown} from "/markdown.js";
 import {reactionCatalog} from "/board/inspect-emojis.js";
+import {adoptToken, mountSession, sessionFetch} from "/session.js";
 
 const byId = id => document.getElementById(id);
 const credentials = byId("credentials");
@@ -89,12 +90,10 @@ function submit(form, action) {
 }
 
 async function boardResponse(path, method, data, signal) {
-  const headers = {Authorization: "Bearer " + session.token};
+  const headers = {};
   if (data) headers["Content-Type"] = "application/json";
-  const response = await fetch(session.base + path, {
+  const response = await sessionFetch(session.base + path, {
     method,
-    cache: "no-store",
-    redirect: "error",
     headers,
     body: data ? JSON.stringify(data) : undefined,
     signal,
@@ -1079,14 +1078,12 @@ for (const form of [post, reply]) {
 }
 
 async function attachmentResponse(suffix, {method = "GET", file, signal} = {}) {
-  const headers = {Authorization: "Bearer " + session.token};
+  const headers = {};
   if (file) {
     headers["Content-Type"] = file.type || "application/octet-stream";
     headers["X-Board-Filename"] = encodeURIComponent(file.name);
   }
-  const response = await fetch(session.base + "/attachments" + suffix, {
-    method, headers, signal, body: file, cache: "no-store", redirect: "error",
-  });
+  const response = await sessionFetch(session.base + "/attachments" + suffix, {method, headers, signal, body: file});
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     throw Error(error.error?.message || error.message || "Attachment request failed (" + response.status + ").");
@@ -1633,9 +1630,9 @@ submit(credentials, async () => {
   invalidateExternalRequest();
   const board = credentials.elements.board.value.trim();
   if (!board) throw Error("Enter a board ID.");
+  if (!adoptToken()) return;
   session = {
     board,
-    token: credentials.elements.token.value,
     base: "/v1/boards/" + encodeURIComponent(board),
   };
   let result;
@@ -1970,3 +1967,4 @@ window.addEventListener("storage", event => {
   }
   channelRows();
 });
+mountSession();

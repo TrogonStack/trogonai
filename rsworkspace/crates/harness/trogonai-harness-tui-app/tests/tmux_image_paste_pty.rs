@@ -5,6 +5,9 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -85,7 +88,7 @@ impl Tmux {
             "-e",
             "TERM=xterm-256color",
             "-e",
-            &format!("TROGONAI_AGENT_FIXTURE_BINARY={}", env!("CARGO_BIN_EXE_trogonai-tui")),
+            &format!("TROGONAI_AGENT_FIXTURE_BINARY={}", tui_binary::path()),
             "read -r ready; exec \"$TROGONAI_AGENT_FIXTURE_BINARY\" tui",
         ]);
         tmux.run(&[
@@ -188,6 +191,10 @@ impl Drop for Tmux {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_pasted_image_path_reaches_a_vision_model_with_its_saved_copy_note() {
     let provider = Provider::new(vec![Reply::Text("TROGONAI_IMAGE_PASTE_SEEN")]);
     let profile = Profile::new("image-paste", Some(provider.url()), false);
@@ -229,6 +236,10 @@ fn a_pasted_image_path_reaches_a_vision_model_with_its_saved_copy_note() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn bracketed_paste_is_on_while_the_composer_runs_and_off_after_each_way_out() {
     for way_out in ["typing /exit", "SIGTERM", "SIGHUP"] {
         let profile = Profile::new("bracketed-paste", None, false);
@@ -263,6 +274,10 @@ fn bracketed_paste_is_on_while_the_composer_runs_and_off_after_each_way_out() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn simultaneous_fixture_timestamps_keep_actual_tmux_servers_isolated() {
     let first_profile = Profile::new("tmux-same-clock-first", None, false);
     let second_profile = Profile::new("tmux-same-clock-second", None, false);

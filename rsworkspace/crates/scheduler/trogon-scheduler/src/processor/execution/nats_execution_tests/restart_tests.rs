@@ -43,10 +43,34 @@ async fn interval_slots_missed_during_broker_restart_arrive_in_order() {
         RRuleWakeupPayload::decode(&armed.payload).unwrap().occurrence_at()
     };
 
+    // A stop call returns only after the engine has cleaned up, which on a busy rootless Podman took 8 s and more
+    // while the broker itself was gone 0.2 s after the call (#3054). So the moment the broker went down is taken
+    // from a connected client, which sees the connection drop as soon as the broker dies.
+    let (down_sender, down) = tokio::sync::oneshot::channel();
+    let down_sender = std::sync::Mutex::new(Some(down_sender));
+    let _watcher = async_nats::ConnectOptions::new()
+        .event_callback(move |event| {
+            let sender = matches!(event, async_nats::Event::Disconnected)
+                .then(|| down_sender.lock().unwrap().take())
+                .flatten();
+            if let Some(sender) = sender {
+                let _ = sender.send(Utc::now());
+            }
+            async {}
+        })
+        .connect(server.address())
+        .await
+        .unwrap();
     server.stop().await;
-    let stopped = Utc::now();
-    assert!(stopped < first_due, "broker must stop before the first slot");
-    tokio::time::sleep((first_due - stopped).to_std().unwrap() + period + Duration::from_millis(100)).await;
+    let down = down.await.unwrap();
+    assert!(
+        down < first_due,
+        "broker must be down before the first slot: it went down {:?} after the slot",
+        down - first_due
+    );
+    if let Ok(wait) = (first_due + period + Duration::from_millis(100) - Utc::now()).to_std() {
+        tokio::time::sleep(wait).await;
+    }
     server.restart().await;
 
     let client = async_nats::connect(server.address()).await.unwrap();

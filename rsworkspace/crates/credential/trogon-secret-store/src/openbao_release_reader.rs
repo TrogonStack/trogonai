@@ -1,14 +1,14 @@
 use std::fmt;
 use std::sync::Arc;
 
-use trogon_credential_domain::{AuditCorrelationId, CredentialRef};
+use trogon_credential_domain::{AuditCorrelationId, CredentialKey, CredentialRef, CredentialVersion};
 use trogon_std::{SecretString, SystemClock};
 
 use super::constants::{CHILD_TOKEN_DISPLAY_NAME, CHILD_TOKEN_USES};
 use super::openbao_app_role_session::OpenBaoClock;
 use super::{
     OpenBaoAppRole, OpenBaoCaller, OpenBaoChildTokens, OpenBaoLoginError, OpenBaoMount, OpenBaoSecretStore,
-    OpenBaoTransport, SecretMaterial, SecretStoreCorrelatedGet, SecretStoreError,
+    OpenBaoTransport, SecretMaterial, SecretStoreCorrelatedGet, SecretStoreError, StaticSecretRead,
 };
 
 /// Reads credential material for the secrets service's releases.
@@ -71,6 +71,21 @@ impl SecretStoreCorrelatedGet for OpenBaoReleaseReader {
         let child = self.mint_child(correlation_id).await?;
         self.store
             .read_material(credential, &OpenBaoCaller::correlated(child, correlation_id.clone()))
+            .await
+    }
+}
+
+impl StaticSecretRead for OpenBaoReleaseReader {
+    async fn get_static(
+        &self,
+        key: &CredentialKey,
+        version: CredentialVersion,
+        correlation: &AuditCorrelationId,
+    ) -> Result<SecretString, SecretStoreError> {
+        let child = self.mint_child(correlation).await?;
+        self.store
+            .for_child_token(child)
+            .get_static(key, version, correlation)
             .await
     }
 }

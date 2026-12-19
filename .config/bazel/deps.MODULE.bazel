@@ -110,6 +110,7 @@ mise.config(file = "//.config/mise:config.toml")
 mise.rust_channel(
     name = "mise_rust_nightly",
     channel = "nightly",
+    targets = ["wasm32-unknown-unknown"],
     version = "nightly-2026-04-16",
 )
 use_repo(mise, "mise", "mise_go", "mise_node", "mise_rust", "mise_rust_nightly", "mise_rust_nightly_toolchains")
@@ -130,6 +131,7 @@ rust.toolchain(versions = [])
 register_toolchains(
     "@mise_rust_nightly_toolchains//:rust_toolchain",
     "@mise_rust_nightly_toolchains//:cargo_toolchain",
+    "@mise_rust_nightly_toolchains//:rust_toolchain_wasm32-unknown-unknown",
 )
 
 register_toolchains(

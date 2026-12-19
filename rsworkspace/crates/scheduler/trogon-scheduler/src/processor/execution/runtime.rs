@@ -28,6 +28,17 @@ use crate::{
     store::EventStore,
 };
 
+// The wakeup recorder is composed here rather than on `Store` so the store
+// module stays independent of the processor modules that consume it.
+impl Store {
+    pub async fn durable_wakeup_processor(
+        &self,
+    ) -> Result<DurableRRuleWakeupProcessor<EventStore, JetStreamWakeupJournal>, WakeupJournalError> {
+        let journal = JetStreamWakeupJournal::open(self.event_store.as_jetstream()).await?;
+        Ok(DurableRRuleWakeupProcessor::new(self.event_store.clone(), journal))
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ExecutionRuntimeError {
     #[error(transparent)]

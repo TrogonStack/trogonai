@@ -13,7 +13,7 @@
 
 use crate::constants::RECOVER_COPY_COPY_CHUNK_BYTES as COPY_CHUNK_BYTES;
 use crate::constants::RECOVER_COPY_TRACE_SCOPE as TRACE_SCOPE;
-use crate::constants::RECOVERABLE_SCHEMA_VERSION;
+use crate::constants::{RECOVERABLE_SCHEMA_VERSION, RECOVERED_SESSION_ID_ATTEMPTS};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -23,7 +23,9 @@ use trogonai_harness_images::SnapshotUnavailableError;
 use trogonai_harness_types::chat::ImageAttachment;
 use trogonai_harness_types::history::HistoryTurn;
 use trogonai_harness_types::id::SessionId;
-use trogonai_harness_types::{ArtifactHandle, CommandOutputReplay, CommandOutputReplayDescriptor, ContentHash};
+use trogonai_harness_types::{
+    ArtifactHandle, CommandOutputReplay, CommandOutputReplayDescriptor, ContentHash, UnixMillis,
+};
 
 use crate::authority::{
     AuthorityClassification, AuthorityError, classify_authority, manifest_schema_version, read_optional_session_file,
@@ -34,10 +36,10 @@ use crate::conversation_storage::{load_conversation_recovery_state, read_convers
 use crate::durable_state::{DurableHistory, DurableSessionState};
 use crate::event_log::ReplacementReason;
 use crate::latest_publish::{HeldCommitWait, publish_recovered_latest_pointer};
-use crate::layout::{self, generate_session_id};
+use crate::layout::{self, generate_session_id, recovered_session_id};
 use crate::log::{
     Boundary, BoundaryRecoveryError, FailedTailDisposition, MarkerError, Options, SessionOpenError,
-    durable_states_equal, recover_manifest_boundary,
+    durable_states_equal, recover_manifest_boundary, session_leaf,
 };
 use crate::log_markers::MANIFEST_FILE;
 use crate::pristine::PristineDiscardDisposition;
@@ -335,40 +337,63 @@ impl SessionStore {
         .await?;
 
         let source_id = recovered.id.clone();
-        let recovered_id = generate_session_id(host.clock.as_ref(), host.entropy);
-        recovered.id = recovered_id.clone();
-        let initial = recovery_initial_state(&recovered);
+        recovered.updated_at = recovered_updated_at(recovered.updated_at, host.clock.now());
 
         let staging_lock = self
             .acquire_recovery_staging_lock(options.session_lock_deadline, host)
             .await?;
         let staging = RecoveryStaging::open(self).await?;
         staging.clean_abandoned(host.tracer).await?;
-        let outcome = self
-            .write_recovered_session(
-                Recovering {
-                    staging: &staging,
-                    source_children: &mut source_children,
-                    recovered: &mut recovered,
-                    initial,
-                    source_id: &source_id,
-                    recovered_id: &recovered_id,
-                },
-                options,
-                support,
-                wait,
-                host,
-            )
-            .await;
+        // The source stays locked for the whole loop, so no other recovery of it can claim one of
+        // its derived names between the look and the rename.
+        let names = (0..RECOVERED_SESSION_ID_ATTEMPTS)
+            .map(|attempt| recovered_session_id(&source_id, attempt))
+            .chain(std::iter::once_with(|| {
+                generate_session_id(host.clock.as_ref(), host.entropy)
+            }));
+        let mut outcome = Ok(None);
+        for recovered_id in names {
+            let mut attempt = recovered.clone();
+            attempt.id = recovered_id.clone();
+            let initial = recovery_initial_state(&attempt);
+            outcome = self
+                .write_recovered_session(
+                    Recovering {
+                        staging: &staging,
+                        source_children: &mut source_children,
+                        recovered: &mut attempt,
+                        initial,
+                        source_id: &source_id,
+                        recovered_id: &recovered_id,
+                    },
+                    options,
+                    support,
+                    wait,
+                    host,
+                )
+                .await;
+            if !matches!(outcome, Ok(None)) {
+                break;
+            }
+        }
         staging.close(host.tracer).await;
         staging_lock.release();
-        outcome
+        outcome?.ok_or_else(|| {
+            trace_log!(
+                host.tracer,
+                TRACE_SCOPE,
+                "event=session_recovery_target_indeterminate stage=name"
+            );
+            SessionRecoveryError::Indeterminate
+        })
     }
 
     /// Everything a recovery does once it holds the staging directory.
     ///
     /// A staged session is thrown away by an `async` call, which cannot be a drop, so the whole
-    /// of it is one call whose caller closes the staging directory whatever happens.
+    /// of it is one call whose caller closes the staging directory whatever happens. `None` means
+    /// the name is held by a session that is not this recovery's untouched copy, and the staged
+    /// session was thrown away so the caller can try the next name.
     async fn write_recovered_session(
         &self,
         recovering: Recovering<'_>,
@@ -376,7 +401,7 @@ impl SessionStore {
         support: &RecoverySupport<'_>,
         wait: &HeldCommitWait,
         host: &SessionHost<'_>,
-    ) -> Result<SessionRecoveryResult, SessionRecoveryError> {
+    ) -> Result<Option<SessionRecoveryResult>, SessionRecoveryError> {
         let Recovering {
             staging,
             source_children,
@@ -425,17 +450,32 @@ impl SessionStore {
             }
         }
 
-        let promotion = match staging.promote(self, recovered_id).await {
-            Ok(promotion) => promotion,
-            Err(error) => {
-                let error = error.name();
-                trace_log!(
-                    host.tracer,
-                    TRACE_SCOPE,
-                    "event=session_recovery_target_promotion_failed err={error}"
-                );
+        let (promotion, target) = match self.recovered_name(recovered_id, recovered, host).await {
+            RecoveredName::Vacant => match staging.promote(self, recovered_id).await {
+                Ok(promotion) => (promotion, Some(target)),
+                Err(error) => {
+                    let error = error.name();
+                    trace_log!(
+                        host.tracer,
+                        TRACE_SCOPE,
+                        "event=session_recovery_target_promotion_failed err={error}"
+                    );
+                    discard_staged(staging, target, host).await;
+                    return Err(SessionRecoveryError::Indeterminate);
+                }
+            },
+            RecoveredName::Untouched(updated_at) => {
+                // An earlier run moved this very copy into place and stopped before pointing at
+                // it. Nothing is deleted or overwritten: the staged twin goes, the copy is taken up.
+                trace_log!(host.tracer, TRACE_SCOPE, "event=session_recovery_target_reused");
                 discard_staged(staging, target, host).await;
-                return Err(SessionRecoveryError::Indeterminate);
+                recovered.updated_at = updated_at;
+                (RecoveryPromotionStatus::Promoted, None)
+            }
+            RecoveredName::Taken => {
+                trace_log!(host.tracer, TRACE_SCOPE, "event=session_recovery_target_name_taken");
+                discard_staged(staging, target, host).await;
+                return Ok(None);
             }
         };
         let mut result = SessionRecoveryResult {
@@ -445,7 +485,7 @@ impl SessionStore {
             status: SessionRecoveryStatus::Indeterminate,
         };
         if promotion == RecoveryPromotionStatus::Indeterminate {
-            return Ok(result);
+            return Ok(Some(result));
         }
 
         options
@@ -461,7 +501,7 @@ impl SessionStore {
                 TRACE_SCOPE,
                 "event=session_recovery_target_indeterminate stage=latest"
             );
-            return Ok(result);
+            return Ok(Some(result));
         }
         drop(target);
 
@@ -481,17 +521,48 @@ impl SessionStore {
                 TRACE_SCOPE,
                 "event=session_recovery_target_indeterminate stage=verify"
             );
-            return Ok(result);
+            return Ok(Some(result));
         };
         if !durable_states_equal(verified.state(), recovered)? {
-            return Ok(result);
+            return Ok(Some(result));
         }
         result.status = if unverified_artifacts {
             SessionRecoveryStatus::RecoveredWithUnverifiedArtifacts
         } else {
             SessionRecoveryStatus::Recovered
         };
-        Ok(result)
+        Ok(Some(result))
+    }
+
+    /// Who holds the name a recovered session is about to be moved in under.
+    ///
+    /// A copy counts as this recovery's own only when it reads back as exactly what was just
+    /// staged, its write time aside: anything a person has written to it since makes it theirs.
+    /// Whatever cannot be read, or cannot be told apart, is treated as theirs too, so the worst a
+    /// wrong answer here costs is one more copy, never a lost one.
+    async fn recovered_name(
+        &self,
+        recovered_id: &SessionId,
+        recovered: &DurableSessionState,
+        host: &SessionHost<'_>,
+    ) -> RecoveredName {
+        let (Ok(sessions), Ok(leaf)) = (self.root().require(), session_leaf(recovered_id.as_str())) else {
+            return RecoveredName::Taken;
+        };
+        match sessions.handle().stat_child(&leaf).await {
+            Ok(None) => return RecoveredName::Vacant,
+            Ok(Some(_)) => {}
+            Err(_) => return RecoveredName::Taken,
+        }
+        let Ok(existing) = self.load_read_only(recovered_id, &ResumeOptions::default(), host).await else {
+            return RecoveredName::Taken;
+        };
+        let mut expected = recovered.clone();
+        expected.updated_at = existing.updated_at;
+        if durable_states_equal(&existing, &expected).unwrap_or(false) {
+            return RecoveredName::Untouched(existing.updated_at);
+        }
+        RecoveredName::Taken
     }
 
     /// Writes the recovered session down and checks it still stands.
@@ -546,6 +617,16 @@ impl SessionStore {
     }
 }
 
+/// What sits under the name a recovered session is about to be moved in under.
+enum RecoveredName {
+    /// Nothing: the staged session is moved in.
+    Vacant,
+    /// An earlier run's copy of the same source, unwritten since, last dated as given.
+    Untouched(UnixMillis),
+    /// A session that is not this recovery's to take up.
+    Taken,
+}
+
 /// One recovery, from the moment the staging directory is held.
 ///
 /// Everything here travels together for exactly as long as the staging
@@ -576,6 +657,18 @@ async fn discard_staged(staging: &RecoveryStaging, target: WritableSession, host
             "event=session_recovery_staged_target_cleanup disposition={disposition}"
         );
     }
+}
+
+/// When a recovered session says it was last written.
+///
+/// It is the moment the recovery runs, and never earlier than a millisecond after the session it
+/// was read from. The copy is then always the later of the two, so walking the directories for the
+/// project's last session lands on it whether or not the latest pointer was ever written: a run
+/// stopped before the pointer, or a pointer lost afterwards, no longer leaves the choice to how two
+/// random names happen to sort.
+pub(crate) fn recovered_updated_at(source: UnixMillis, now: std::time::SystemTime) -> UnixMillis {
+    let after_source = UnixMillis::new(source.as_millis().saturating_add(1));
+    UnixMillis::from_system_time(now).map_or(after_source, |now| now.max(after_source))
 }
 
 /// The session a recovery starts from before it writes anything into it.

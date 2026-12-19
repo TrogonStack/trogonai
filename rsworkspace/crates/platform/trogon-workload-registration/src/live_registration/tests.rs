@@ -89,3 +89,19 @@ fn a_snapshot_of_another_scope_or_an_expired_one_is_refused() {
         Err(RegistrationProjectionError::Validity)
     ));
 }
+
+#[test]
+fn gateway_registration_requires_a_scoped_workload_without_an_agent_identity() {
+    let now = SystemTime::now();
+    let mut message = snapshot(now);
+    message.bindings[0].role = WireRole::WORKLOAD_ROLE_LLM_GATEWAY.into();
+    message.bindings[0].spiffe_id = "spiffe://trogon.example/acme/llm-gateway".into();
+    assert!(live().decode(&message.encode_to_vec(), now).is_err());
+    message.bindings[0].application_id = None;
+    let set = live()
+        .decode(&message.encode_to_vec(), now)
+        .expect("gateway registration");
+    assert_eq!(set.bindings()[0].role(), WorkloadRole::LlmGateway);
+    message.bindings[0].project = "other".into();
+    assert!(live().decode(&message.encode_to_vec(), now).is_err());
+}

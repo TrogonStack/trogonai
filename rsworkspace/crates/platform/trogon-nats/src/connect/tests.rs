@@ -1,5 +1,6 @@
 use async_nats::connection::State;
 
+mod connect_or_fail_tests;
 mod inbox_prefix_tests;
 mod reconnect_quarantine_tests;
 use async_nats::{ClientError, ConnectErrorKind, ServerError};

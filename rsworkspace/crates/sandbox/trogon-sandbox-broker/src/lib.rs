@@ -63,7 +63,6 @@ mod placement_gate;
 pub mod prewarm;
 mod prewarm_error;
 mod prewarm_store_error;
-mod profile_satisfaction;
 pub mod quota;
 pub mod resolved_digest;
 pub mod retention_sweep;

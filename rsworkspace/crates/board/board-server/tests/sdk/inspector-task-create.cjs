@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const {signIn} = require("./session.cjs");
 
 module.exports = async function createInspectorTasks(browser) {
   const endpoint = process.env.BOARD_ENDPOINT;
@@ -13,8 +14,8 @@ module.exports = async function createInspectorTasks(browser) {
   const page = await browser.newPage();
   page.setDefaultTimeout(6000);
   try {
+    await signIn(page, process.env.BOARD_TOKEN);
     await page.goto(endpoint + "/board/inspect?" + new URLSearchParams({board: process.env.BOARD_ID, channel: "task-composer"}));
-    await page.getByLabel("Access token").fill(process.env.BOARD_TOKEN);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     const form = page.locator("#post");
     await form.getByLabel("Create as task", {exact: true}).check();
@@ -110,7 +111,8 @@ module.exports = async function createInspectorTasks(browser) {
     assert.equal(tasks.filter(task => task.root.content.markdown === "A task from the task worklist.").length, 1);
 
     await page.getByRole("button", {name: "Disconnect", exact: true}).click();
-    await page.getByLabel("Access token").fill(process.env.BOARD_OBSERVER_TOKEN);
+    await signIn(page, process.env.BOARD_OBSERVER_TOKEN);
+    await page.reload();
     let composerVisibleDuringReconnect;
     await page.route(url => url.pathname === new URL(boardUrl + "/threads").pathname, async route => {
       composerVisibleDuringReconnect = await form.isVisible();

@@ -1,7 +1,7 @@
-use trogon_nats::ConnectError;
 use trogon_sandbox_contract::TokenError;
 use trogon_sandbox_oci::OciError;
 use trogon_sandbox_protocol::AttemptLedgerError;
+use trogon_sandbox_protocol::NatsConnectError as ConnectError;
 
 use crate::{
     ArgsError, HostControlError, ImageRetireError, InvokeError, ReconcileError, RunnerArtifactsError, WorkerError,
@@ -17,8 +17,12 @@ pub enum ServeError {
     #[error(transparent)]
     Images(#[from] ImageRetireError),
     /// The NATS server could not be reached.
-    #[error("failed to connect to NATS: {0}")]
-    Connect(#[from] ConnectError),
+    #[error("failed to connect to NATS at {url}: {source}")]
+    Connect {
+        url: String,
+        #[source]
+        source: ConnectError,
+    },
     /// The worker id was rejected.
     #[error(transparent)]
     WorkerId(#[from] TokenError),

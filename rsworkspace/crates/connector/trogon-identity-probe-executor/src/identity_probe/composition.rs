@@ -13,7 +13,7 @@ use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, Authoriza
 use trogonai_proto::secrets::exchange::v1alpha1::AccountIdentityReceipt;
 use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
 
-use super::executor::LinearIdentityProbeExecutor;
+use super::executor::IdentityProbeExecutor;
 use super::nats::NatsIdentityProbeExchange;
 use super::ports::{IdentityProbeAudit, IdentityProbeAuthority, IdentityProviderTransport, IdentityReceiptReader};
 use super::worker::IdentityProbeWorker;
@@ -55,7 +55,7 @@ impl IdentityReceiptReader for ConnectionsServiceIdentityReceipts {
 /// credentials and scoped inbox. `connections_service` must be the registered
 /// connections-service exchange. The two clients are never interchangeable.
 pub struct NatsIdentityProbeExecutor<A, U, P> {
-    inner: LinearIdentityProbeExecutor<
+    inner: IdentityProbeExecutor<
         A,
         U,
         NatsIdentityProbeExchange,
@@ -81,7 +81,7 @@ where
     ) -> Self {
         let receipts = ConnectionsServiceIdentityReceipts::from_exchange(connections_service);
         Self {
-            inner: LinearIdentityProbeExecutor::new(
+            inner: IdentityProbeExecutor::new(
                 worker,
                 authority,
                 audit,

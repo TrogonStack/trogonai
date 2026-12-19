@@ -111,6 +111,10 @@ struct Args {
 
     #[arg(long, env = "SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     nats_url: String,
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "SANDBOX_NATS_CREDS_FILE")]
+    nats_creds_file: Option<std::path::PathBuf>,
 
     #[arg(long, env = "SANDBOX_AGENT_BINARY")]
     agent_binary: String,
@@ -223,9 +227,10 @@ async fn serve() -> anyhow::Result<()> {
         &args.observability,
     )?;
 
-    let nats = async_nats::connect(&args.nats_url)
-        .await
-        .with_context(|| format!("failed to connect to NATS at {}", args.nats_url))?;
+    let nats =
+        trogon_sandbox_protocol::nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref())
+            .await
+            .with_context(|| format!("failed to connect to NATS at {}", args.nats_url))?;
     let js = jetstream::new(nats.clone());
 
     let bwrap_binary_path = bwrap_binary_path(&args);
@@ -253,7 +258,10 @@ async fn serve() -> anyhow::Result<()> {
         .with_workspace_registry(workspaces.clone())
         .with_port_forwards(port_forwards.clone())
         .with_terminals(Arc::clone(&terminals))
-        .with_credentials(Arc::new(NatsCredentialSources::new(args.nats_url.clone())))
+        .with_credentials(Arc::new(NatsCredentialSources::new(
+            args.nats_url.clone(),
+            args.nats_creds_file.clone(),
+        )))
         .with_committed_fence(trogon_sandbox_credential_broker::CommittedFence::new(
             Arc::new(trogon_sandbox_credential_broker::NatsKvCommittedPolicies::new(
                 trogon_sandbox_credential_broker::NatsKvCommittedPolicies::open_bucket(&js).await?,
@@ -297,6 +305,7 @@ async fn serve() -> anyhow::Result<()> {
     let legacy = true;
     #[cfg(target_os = "linux")]
     let legacy = targeted.is_none();
+    let (intake_ready, intake_open) = tokio::sync::oneshot::channel();
     let legacy_worker = if legacy {
         let worker_id = WorkerId::new(uuid::Uuid::now_v7().simple().to_string())?;
         let authority_guard = trogon_sandbox_protocol::AuthorityGuard::new(
@@ -311,7 +320,9 @@ async fn serve() -> anyhow::Result<()> {
             Arc::new(trogon_sandbox_subprocess_worker::worker_authority::SubprocessAuthorityHost::new(worker)),
         );
         tokio::spawn(authority_guard.run(cancel.clone()));
-        trogon_sandbox_subprocess_worker::heartbeat::spawn_heartbeat_task(
+        // The broker routes to any worker it has heard from, so the heartbeat waits for intake to open.
+        trogon_sandbox_subprocess_worker::heartbeat::spawn_heartbeat_after_intake(
+            intake_open,
             nats.clone(),
             worker_id.clone(),
             u32::try_from(args.max_concurrent_leases).unwrap_or(u32::MAX),
@@ -348,8 +359,13 @@ async fn serve() -> anyhow::Result<()> {
         nats,
         js,
         provider,
-        workspaces,
-        port_forwards,
+        trogon_sandbox_subprocess_worker::startup::Startup {
+            registries: trogon_sandbox_subprocess_worker::startup::Registries {
+                workspaces,
+                port_forwards,
+            },
+            intake_ready,
+        },
         cancel.clone(),
         legacy_worker,
     )

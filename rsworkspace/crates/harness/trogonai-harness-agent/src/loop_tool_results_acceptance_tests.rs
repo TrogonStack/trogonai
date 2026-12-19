@@ -243,6 +243,7 @@ fn run_journey(fail_final: bool, stream_text: bool) -> (Rig, Arc<JourneyProvider
         mutations: None,
         journal: Some(&journal),
         script_replay: None,
+        turn_source: trogonai_harness_types::TurnSource::Process,
         subagent: None,
     });
     let provider = Arc::new(JourneyProvider {

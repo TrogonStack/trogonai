@@ -20,7 +20,7 @@ use trogonai_harness_contracts::PermissionMode;
 use trogonai_harness_host::{CancelToken, Environment, FileSystem};
 use trogonai_harness_mcp::contract::ProfileConfigDiagnostic;
 use trogonai_harness_output::doctor::{Check, CheckStatus};
-use trogonai_harness_session::doctor::{Inspection, cleanup_for_doctor};
+use trogonai_harness_session::doctor::{Inspection, cleanup_for_doctor, remove_staged_leftover};
 use trogonai_harness_session::root::SessionsRoot;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::store_types::{DoctorDiagnostic, DoctorIssueKind};
@@ -353,6 +353,7 @@ async fn append_state_checks(checks: &mut Vec<Check>, files: &dyn FileSystem, se
     )
     .await;
     append_session_diagnostic_checks(checks, sessions, &result.diagnostics).await;
+    append_staged_leftover_checks(checks, sessions, &result.staged_leftovers).await;
     if result.truncated {
         append_session_diagnostics_truncated_check(checks, result.inspected_count);
     }
@@ -393,6 +394,35 @@ fn append_sessions_count_check(checks: &mut Vec<Check>, count: usize, latest_id:
         CheckStatus::Ok,
         format!("{count} saved session(s); latest={latest}"),
     ));
+}
+
+/// Removes the staging directories of session starts that died before publishing.
+///
+/// The library only removes one no live run holds, so a start in progress is left alone and
+/// shows up here as a directory that was not removed.
+async fn append_staged_leftover_checks(
+    checks: &mut Vec<Check>,
+    sessions: &SessionDiagnostics<'_>,
+    leftovers: &[trogonai_harness_host::LeafName],
+) {
+    for name in leftovers {
+        let (status, detail) = match remove_staged_leftover(sessions.cleanup_root, name, sessions.inspection.host).await
+        {
+            Ok(true) => (
+                CheckStatus::Ok,
+                format!("staged session {name}: leftover from a start that died; cleanup_removed=1"),
+            ),
+            Ok(false) => (
+                CheckStatus::Warn,
+                format!("staged session {name}: leftover held by a running start; cleanup_removed=0"),
+            ),
+            Err(error) => (
+                CheckStatus::Warn,
+                format!("staged session {name}: leftover from a start that died; report_only=true error={error}"),
+            ),
+        };
+        checks.push(Check::new("session", status, detail));
+    }
 }
 
 async fn append_session_diagnostic_checks(
@@ -481,7 +511,8 @@ fn session_issue_status(kind: DoctorIssueKind) -> CheckStatus {
         | DoctorIssueKind::CanonicalLogLarge
         | DoctorIssueKind::CanonicalLogCompactionOverdue
         | DoctorIssueKind::CanonicalLogCompactionFailed
-        | DoctorIssueKind::CleanupCandidate => CheckStatus::Warn,
+        | DoctorIssueKind::CleanupCandidate
+        | DoctorIssueKind::RecoveredCopyUnreferenced => CheckStatus::Warn,
         DoctorIssueKind::InvalidAuthorityTransition
         | DoctorIssueKind::MissingAuthority
         | DoctorIssueKind::InvalidAuthority
@@ -517,6 +548,7 @@ fn session_issue_kind_label(kind: DoctorIssueKind) -> &'static str {
         DoctorIssueKind::CanonicalLogCompactionFailed => "canonical_log_compaction_failed",
         DoctorIssueKind::CleanupCandidate => "cleanup_candidate",
         DoctorIssueKind::UnsafePath => "unsafe_path",
+        DoctorIssueKind::RecoveredCopyUnreferenced => "recovered_copy_unreferenced",
     }
 }
 
@@ -534,6 +566,9 @@ fn recovery_action_for_session_diagnostic(kind: DoctorIssueKind, session_id: &Se
         DoctorIssueKind::CanonicalLogCompactionFailed => {
             "inspect the failed compaction artifact; keep it until no writer is active".to_string()
         }
+        DoctorIssueKind::RecoveredCopyUnreferenced => format!(
+            "keep {session_id}: a stopped recovery left this whole copy and nothing points at it; recovering the same session again takes it up, and doctor never removes it"
+        ),
         DoctorIssueKind::OversizedLegacySnapshot => {
             "rerun migration with --allow-large only after verifying the legacy snapshot".to_string()
         }

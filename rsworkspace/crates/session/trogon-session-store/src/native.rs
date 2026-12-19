@@ -4,7 +4,7 @@ use trogon_decider_nats::{
     JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectScopeError,
     SubjectState, subject_current_position,
 };
-use trogon_decider_runtime::StreamRead;
+use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogon_nats::NatsToken;
 
 use crate::SessionKey;
@@ -52,6 +52,24 @@ impl SessionStreamProfile {
         js: jetstream::Context,
         snapshots_bucket: &str,
     ) -> Result<impl StreamRead<SessionKey> + 'static, SessionNativeError> {
+        self.attach(js, snapshots_bucket).await
+    }
+
+    /// Attach to pre-provisioned Session storage using a writer workload.
+    /// The runtime still requires independent admission for every command.
+    pub async fn open_writer(
+        &self,
+        js: jetstream::Context,
+        snapshots_bucket: &str,
+    ) -> Result<impl StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static + use<>, SessionNativeError> {
+        self.attach(js, snapshots_bucket).await
+    }
+
+    async fn attach(
+        &self,
+        js: jetstream::Context,
+        snapshots_bucket: &str,
+    ) -> Result<JetStreamStore<SessionSubjectResolver>, SessionNativeError> {
         let stream = js
             .get_stream(&self.stream_name)
             .await

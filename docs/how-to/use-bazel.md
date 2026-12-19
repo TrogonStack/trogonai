@@ -9,7 +9,7 @@ starts full verification of the current PR merge commit. Later pushes also get
 full verification while the label is present. The full run covers Bazel coverage and lint, Cargo,
 Dylint, sandbox conformance, Windows and sandbox ratchets in parallel where
 their dependencies allow. `Bazel result` requires all selected jobs to pass.
-CodeQL, title validation and DCO keep their own checks.
+CodeQL, title validation, DCO and the FOSSA license scan keep their own checks.
 
 ## What runs outside Bazel
 
@@ -21,6 +21,31 @@ CodeQL, title validation and DCO keep their own checks.
 | `CI pnpm Lockfiles` | `pnpm install --frozen-lockfile` for `docs` and `tsworkspace` | Bazel reads the lockfiles; it does not check them against each `package.json`. |
 | `CI Automation` | CI selection tests, the canary helper tests, and `bash -n` over the mise tasks | `.bazelignore` leaves `.config/mise/tasks` out of Bazel. |
 | `CI Bazel Fork Coverage` | Independently compare a fork's report and publish its PR comment | Publishing needs a trusted default-branch workflow with separate token permissions. |
+| `CI FOSSA` | Dependency license and vulnerability scan | It uploads dependency metadata to the hosted FOSSA service, which cannot run inside a Bazel target. |
+
+`CI FOSSA` uploads one dependency report per revision to the TrogonAI
+repository project. FOSSA stops looking for Cargo workspaces when it finds
+`rsworkspace/Cargo.toml`. The scan temporarily links the harness fuzz and
+script sandbox workspaces under `fossa-cargo/` at the repository root so the
+same report includes both. CI fails if any of these Cargo scans is missing.
+
+The workflow needs the `FOSSA_API_KEY` repository secret, a push-only token that
+can upload results but cannot read the FOSSA account. It downloads the pinned
+FOSSA CLI directly because the organization's Actions allowlist does not
+include the FOSSA action. The first scans only upload the dependency graph, so
+the baseline and the license policy can be reviewed in FOSSA. After that
+review, set the `FOSSA_BASELINE_READY` repository secret to `true` to turn
+on policy testing: `main` then tests the whole project, and pull requests test
+only the issues they introduce.
+
+Each push to `main` has its own scan queue. The policy
+test waits up to ten minutes for FOSSA to process the exact PR base and
+merge revision and return the comparison. If the base is missing, find the
+`CI FOSSA` push run on `main` for the SHA in the error. Wait for the report
+or rerun that push workflow if the upload failed. Then
+rerun the PR check. If the original run is unavailable, update the PR branch
+against a successfully scanned `main` and let the new PR run compare against
+its new base. A later upload alone cannot repair an older missing revision.
 
 On full PR runs, fork coverage comparison also gates `Bazel result` using a read-only job in
 `CI Bazel`. See the [fork coverage contract](../reference/bazel-fork-coverage.md)

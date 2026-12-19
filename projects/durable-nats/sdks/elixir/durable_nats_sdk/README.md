@@ -31,6 +31,10 @@ See [durable workflow patterns](docs/workflows.md) for races, timed waits,
 and the replay rules that keep their winner deterministic, and
 [the API reference](docs/api.md) for the branch shapes and typed results.
 
+Before upgrading the engine, workers or clients, [drain groups whose
+delivery subject changes](docs/readiness.md#drain-groups-before-upgrading-subject-encoding).
+A replacement worker can otherwise miss a suspended workflow when it resumes.
+
 See [worker readiness and reconnect](docs/readiness.md) for the worker state
 contract, connection ownership, option precedence, and shutdown behavior.
 

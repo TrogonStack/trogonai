@@ -2,7 +2,6 @@ pub mod constants;
 pub mod file_ops;
 pub mod network_policy_needs;
 mod profile;
-pub mod profile_satisfaction;
 
 pub use constants::PROFILE;
 pub use file_ops::WorkspaceRegistry;
@@ -52,6 +51,9 @@ pub mod relay_egress;
 pub mod resource_limits;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod ssh_bridge;
+
+pub mod startup;
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod subprocess;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

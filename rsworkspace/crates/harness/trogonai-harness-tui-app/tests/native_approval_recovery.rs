@@ -2,6 +2,9 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use std::time::{Duration, Instant};
 
 #[path = "../../trogonai-harness-cli/tests/support/pty_harness.rs"]
@@ -20,6 +23,10 @@ use terminal_acceptance::{Profile, Provider, Reply};
 const DELEGATION_BUDGET: Duration = Duration::from_secs(30);
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
     const TEST: &str = "a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -82,11 +89,11 @@ fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
     let mut command = {
         let mut command = std::process::Command::new("/usr/bin/sandbox-exec");
         command.args(["-p", &terminal_acceptance::sandbox_policy(profile.home())]);
-        command.arg(env!("CARGO_BIN_EXE_trogonai-tui"));
+        command.arg(tui_binary::path());
         command
     };
     #[cfg(not(target_os = "macos"))]
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_trogonai-tui"));
+    let mut command = std::process::Command::new(tui_binary::path());
     command
         .args([
             "ask",
@@ -180,6 +187,10 @@ fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn an_interactive_managed_child_is_refused_without_answer_delivery_on_reopen() {
     const TEST: &str = "an_interactive_managed_child_is_refused_without_answer_delivery_on_reopen";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -266,6 +277,10 @@ fn committed(profile: &Profile, terminal: &AcceptancePty, count: usize) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_fresh_resume_retires_an_interrupted_approval_and_accepts_each_new_answer_once() {
     const TEST: &str = "a_fresh_resume_retires_an_interrupted_approval_and_accepts_each_new_answer_once";
     const COMMAND: &str = "printf 'once\\n' >> approval-recovery.executions; printf 'APPROVAL_%s\\n' 'RECOVERY_EFFECT'";

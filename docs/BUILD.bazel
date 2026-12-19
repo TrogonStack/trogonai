@@ -45,6 +45,8 @@ js_run_binary(
         "//experiments:readmes",
         "//rsworkspace:wit_readmes",
         "//rsworkspace/crates/platform/sandbox-command-supervisor:readme",
+        "//rsworkspace/crates/provider/trogon-model-access:readme",
+        "//rsworkspace/crates/provider/trogon-provider-gateway:readme",
         "//.github:release_please_config",
     ],
     args = ["build"],

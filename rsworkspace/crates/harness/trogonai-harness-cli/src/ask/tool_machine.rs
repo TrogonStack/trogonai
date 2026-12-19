@@ -28,6 +28,7 @@ pub(crate) struct ToolMachineParts {
     dispatcher: Dispatcher,
     context: ToolContext,
     journal: Option<Arc<dyn ToolCallJournal>>,
+    turn_source: trogonai_harness_types::TurnSource,
 }
 
 impl ToolMachineParts {
@@ -81,6 +82,7 @@ impl ToolMachineParts {
             mutations: None,
             journal: self.journal.as_deref(),
             script_replay: None,
+            turn_source: self.turn_source,
             subagent: None,
         }
     }
@@ -165,6 +167,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             dispatcher,
             context,
             journal: self.journal.clone(),
+            turn_source: self.turn_source,
         })
     }
 

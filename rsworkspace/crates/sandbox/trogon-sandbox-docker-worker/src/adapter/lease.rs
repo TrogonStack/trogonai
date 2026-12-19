@@ -79,7 +79,8 @@ impl DockerWorkerProvider {
         lease_id: &LeaseId,
         assignment: Option<&trogon_sandbox_contract::LeaseAttemptIdentity>,
     ) -> anyhow::Result<ProviderLease> {
-        trogon_sandbox_protocol::reject_unsupported_privileged(&req.spec, &crate::profile::PROFILE)?;
+        trogon_sandbox_protocol::reject_unsupported_privileged(&req.spec, &self.profile)?;
+        trogon_sandbox_protocol::reject_unsupported_resources(&req.spec, &self.profile)?;
         #[cfg(unix)]
         if let Some(slots) = &self.workspace_slots {
             slots.check_external_mount(req.spec.workspace())?;
@@ -91,6 +92,7 @@ impl DockerWorkerProvider {
         if browser.is_none() {
             login_for_pull_secret(
                 &self.nats_url,
+                self.nats_creds_file.as_deref(),
                 &req.tenant,
                 req.spec.image(),
                 req.ttl_seconds,

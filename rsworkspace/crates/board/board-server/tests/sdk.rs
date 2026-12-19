@@ -4,6 +4,10 @@ use board_client::tasks::{RunTarget, create_plan, run};
 use buffa::Message;
 use futures_util::StreamExt;
 use std::time::Duration;
+#[path = "sdk/browser_session.rs"]
+mod browser_session_tests;
+#[path = "sdk/browser_sign_in.rs"]
+mod browser_sign_in_tests;
 #[path = "sdk/browser.rs"]
 mod browser_tests;
 #[path = "sdk/cli.rs"]
@@ -41,6 +45,8 @@ mod inspector_task_access_tests;
 mod inspector_tests;
 #[path = "sdk/issues.rs"]
 mod issue_api_tests;
+#[path = "sdk/list_boards.rs"]
+mod list_boards_tests;
 #[path = "sdk/message_reactions.rs"]
 mod message_reactions_tests;
 #[path = "sdk/multi_select.rs"]
@@ -103,11 +109,13 @@ mod vercel_watchers_tests;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_client::trogonai::board::v1 as api;
 use board_domain::board::{AccessContext, Permission, Principal};
 use board_runtime::{Store, access::Caller};
 use board_server::{Gateway, auth::Authority};
 use connectrpc::{ConnectError, ErrorCode, Protocol};
+use sha2::{Digest as _, Sha256};
 use ulid::Ulid;
 
 #[path = "sdk/thread_search.rs"]
@@ -185,6 +193,26 @@ impl Authority for TestAuthority {
             .caller(store, board, &self.machine_credential(), owner.profile.as_deref())
             .await?;
         Ok((caller.owner() == *owner).then_some(caller))
+    }
+    /// Browser tests sign in by setting the session cookie to the SHA-256 of one of these tokens.
+    async fn session_caller(
+        &self,
+        store: &Store,
+        board: &str,
+        session: &board_server::sign_in::SessionId,
+        profile: Option<&str>,
+    ) -> Result<Caller, ConnectError> {
+        let token = [
+            self.owner.clone(),
+            self.observer.clone(),
+            self.machine_credential(),
+            self.project_credential("preview"),
+            self.project_credential("production"),
+        ]
+        .into_iter()
+        .find(|token| URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes())) == session.as_str())
+        .ok_or_else(|| ConnectError::new(ErrorCode::Unauthenticated, "browser session expired or unknown"))?;
+        self.caller(store, board, &token, profile).await
     }
     async fn caller(&self, _: &Store, _: &str, token: &str, profile: Option<&str>) -> Result<Caller, ConnectError> {
         let is_owner = token == self.owner;

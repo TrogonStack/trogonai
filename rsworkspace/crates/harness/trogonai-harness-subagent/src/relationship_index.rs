@@ -607,8 +607,16 @@ impl<'store> RelationshipIndex<'store> {
                 stats.indexed_edges += 1;
             }
         }
-        self.advance_migration(continuation, migration_page.cursor, host)
-            .await?;
+        // A pass that met no session but the parent's own, and reached the end
+        // of the snapshot, has nothing worth remembering: starting over costs
+        // the same one-session read, and remembering it would make a session
+        // that has no children yet create its `subagent/` directory and index
+        // before its first provider request.
+        let met_another_session = migration_page.ids.iter().any(|id| id != self.parent_id);
+        if met_another_session || migration_page.has_more {
+            self.advance_migration(continuation, migration_page.cursor, host)
+                .await?;
+        }
         Ok(stats)
     }
 
@@ -658,6 +666,9 @@ impl<'store> RelationshipIndex<'store> {
         next_offset: u64,
         host: &SessionHost<'_>,
     ) -> Result<(), IndexError> {
+        if self.delivery_already_at(next_offset).await? {
+            return Ok(());
+        }
         let mut opened = self.open_writable().await?;
         let _lock = opened.acquire_lock(host).await?;
         let mut header = opened.load_header().await?;
@@ -676,6 +687,23 @@ impl<'store> RelationshipIndex<'store> {
             next_offset
         };
         opened.save_header(&header).await
+    }
+
+    /// Whether recording `next_offset` would write down what is already written.
+    ///
+    /// A parent with no children has no index, and a delivery pass over it ends where it began.
+    /// Writing that down would make the directory and the index for a session that has nothing to
+    /// index, so it is asked of the read-only view first, which makes nothing.
+    async fn delivery_already_at(&self, next_offset: u64) -> Result<bool, IndexError> {
+        let mut opened = self.open_read_only().await?;
+        let header = opened.load_stable_header().await?;
+        opened.verify_stable_header(&header).await?;
+        let target = if header.high_watermark == 0 || next_offset >= header.high_watermark {
+            0
+        } else {
+            next_offset
+        };
+        Ok(target == header.delivery_offset)
     }
 
     /// How far the migration that fills this index has read.

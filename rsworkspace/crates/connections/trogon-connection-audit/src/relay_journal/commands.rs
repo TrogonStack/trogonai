@@ -1,5 +1,5 @@
 use trogon_decider_runtime::{Decider, Decision, Events, WritePrecondition};
-use trogonai_proto::connections::audit::v1alpha1::WorkloadUse;
+use trogonai_proto::connections::audit::v1alpha1::{ModelInferenceUse, WorkloadUse};
 
 use super::acknowledgement::RelayAuditAcknowledgement;
 use super::event::{AcceptanceRecorded, Claimed, OwnerFenced, RelayInvocationEvent, SendIntent, Terminal};
@@ -122,6 +122,7 @@ pub struct RecordAcceptance {
     acknowledgement: RelayAuditAcknowledgement,
     input_rejected: bool,
     workload_use: Option<WorkloadUse>,
+    model_use: Option<ModelInferenceUse>,
     stream_id: String,
 }
 
@@ -139,6 +140,7 @@ impl RecordAcceptance {
             acknowledgement: acknowledgement.into(),
             input_rejected: false,
             workload_use: None,
+            model_use: None,
             stream_id,
         }
     }
@@ -153,6 +155,12 @@ impl RecordAcceptance {
     #[must_use]
     pub const fn with_input_rejection(mut self) -> Self {
         self.input_rejected = true;
+        self
+    }
+
+    #[must_use]
+    pub fn with_model_use(mut self, model_use: ModelInferenceUse) -> Self {
+        self.model_use = Some(model_use);
         self
     }
 
@@ -198,10 +206,12 @@ impl Decider for RecordAcceptance {
         if state.owner_fence() != command.owner_fence {
             return Err(RelayCommandError::OwnerFenceMismatch);
         }
-        if command.key.invocation() != command.acknowledgement.invocation_id().value {
+        if command.key.invocation() != command.acknowledgement.invocation_id().value
+            || (command.model_use.is_some() && (!state.is_workload() || command.workload_use.is_some()))
+        {
             return Err(RelayCommandError::InvalidAcceptance);
         }
-        let accepted = RelayInvocationEvent::AcceptanceRecorded(AcceptanceRecorded {
+        let accepted = RelayInvocationEvent::AcceptanceRecorded(Box::new(AcceptanceRecorded {
             event_id: command.key.audit_event_id(RelayAuditEvent::Acceptance),
             acknowledged_event_id: command.acknowledgement.event_id().to_owned(),
             stream: command.acknowledgement.stream().to_owned(),
@@ -211,7 +221,8 @@ impl Decider for RecordAcceptance {
             owner_fence: command.owner_fence,
             restore_epoch: command.restore_epoch,
             workload_use: command.workload_use.clone(),
-        });
+            model_use: command.model_use.clone(),
+        }));
         if command.input_rejected {
             let rejected = RelayInvocationEvent::Terminal(Terminal::NotSent {
                 event_id: command.key.completion_event_id(),

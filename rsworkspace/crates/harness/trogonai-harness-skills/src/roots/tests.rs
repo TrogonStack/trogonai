@@ -169,3 +169,21 @@ fn a_session_with_no_workspace_and_no_home_still_reads_what_was_installed() {
 
     assert_eq!(paths(&roots), ["/opt/trogonai/skills"]);
 }
+
+#[test]
+fn only_a_skill_directly_under_a_workspace_root_is_a_loader_read_skill_file() {
+    let source = |path: &str| workspace_skill_file_source(Path::new(path));
+    assert_eq!(
+        source(".agents/skills/release/SKILL.md"),
+        Some(SkillSource::WorkspaceAgents)
+    );
+    assert_eq!(source("skills/release/SKILL.md"), Some(SkillSource::WorkspaceShared));
+    // Deeper than `<root>/<skill>/`, beside a root, outside any root, or not
+    // the skill file: the loader never opens these.
+    assert_eq!(source(".agents/skills/release/nested/SKILL.md"), None);
+    assert_eq!(source(".agents/skills/SKILL.md"), None);
+    assert_eq!(source("docs/release/SKILL.md"), None);
+    assert_eq!(source("crates/a/skills/release/SKILL.md"), None);
+    assert_eq!(source(".agents/skills/release/README.md"), None);
+    assert_eq!(source("SKILL.md"), None);
+}

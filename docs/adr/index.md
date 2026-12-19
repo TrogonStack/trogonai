@@ -111,4 +111,5 @@ future implementation work.
 - [ADR#0110: Provider Files Are Downloaded Through a Bounded Streaming Relay Profile, `BOUNDED_DOWNLOAD_HTTPS_V1`, That Ends in a Verdict (Draft)](./0110-bounded-download-relay-transport-profile.md)
 - [ADR#0111: A Harness Style Is a Separate Binary That Composes the Harness Crates in Code, and Adds No Configuration (Draft)](./0111-harness-styles-are-binaries-composed-in-code.md)
 - [ADR#0113: Trogon Plans Occurrences and JetStream Provides One-Shot Timers (Draft)](./0113-scheduler-recurrence-and-jetstream-wakeups.md)
-- [ADR#0114: Rex Terminal Server NATS Binding (Draft)](./0114-rex-nats-binding.md)
+- [ADR#0114: Native Model Protocol Passthrough Is the Default (Draft)](./0114-native-model-protocol-passthrough.md)
+- [ADR#0115: Rex Terminal Server NATS Binding (Draft)](./0115-rex-nats-binding.md)

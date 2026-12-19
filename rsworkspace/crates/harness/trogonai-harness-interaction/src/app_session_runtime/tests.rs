@@ -531,6 +531,32 @@ fn navigation_clamps_at_both_ends_instead_of_wrapping() {
 }
 
 #[test]
+fn a_session_being_opened_holds_the_selection_and_search_until_refused_or_closed() {
+    let mut runtime = loaded_runtime(&["first", "second"], false);
+
+    assert!(runtime.begin_resume());
+    assert!(runtime.picker().is_resuming());
+    assert!(!runtime.begin_resume(), "a second Enter does not open another session");
+    assert!(!route_session_picker_move(&mut runtime, false, MenuStep::Next, 2));
+    assert_eq!(
+        runtime.picker().selected(),
+        0,
+        "the selection holds while the session opens"
+    );
+    runtime.search("needle", Duration::ZERO);
+    assert!(
+        runtime.take_page_request().is_none(),
+        "the search holds while the session opens"
+    );
+
+    runtime.refuse_selection(ResumeFailure::OpenElsewhere);
+    assert!(!runtime.picker().is_resuming(), "a refusal ends the open");
+    assert!(runtime.begin_resume());
+    runtime.cancel();
+    assert!(!runtime.picker().is_resuming(), "closing the picker ends the open");
+}
+
+#[test]
 fn searching_relists_the_first_page_with_the_query_and_a_new_generation() {
     let mut runtime = loaded_runtime(&["first", "second"], true);
     let opened = runtime.picker().generation;

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#MISE description="Resolve production dependencies for the FOSSA Mix analyzer"
+set -euo pipefail
+
+cd projects/durable-nats/sdks/elixir/durable_nats_sdk
+# Keep downloaded manifests outside the checkout so other analyzers skip them.
+export MIX_DEPS_PATH="$RUNNER_TEMP/mix-deps"
+export MIX_BUILD_PATH="$RUNNER_TEMP/mix-build"
+export MIX_ENV=prod
+mix deps.get --only prod --check-locked
+mix deps.compile
+printf 'MIX_DEPS_PATH=%s\nMIX_BUILD_PATH=%s\n' "$MIX_DEPS_PATH" "$MIX_BUILD_PATH" >> "$GITHUB_ENV"

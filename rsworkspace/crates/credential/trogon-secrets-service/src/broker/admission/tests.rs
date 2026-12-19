@@ -45,6 +45,9 @@ use super::*;
 use crate::broker::ports::BrokerAdmission;
 use crate::fixtures::{RUNTIME_SERVICE, tenant};
 
+#[cfg(feature = "connector-authority")]
+pub(crate) mod gateway_tests;
+
 pub(crate) const PROJECT: &str = "execution";
 pub(crate) const CUSTODY: &str = "custody";
 pub(crate) const GRANT: &str = "grant-1";
@@ -348,14 +351,14 @@ pub(crate) fn fixture() -> FakeState {
             value: CORRELATION.to_owned(),
         },
         accepted_at: now,
-        granted_use: GrantedUse {
+        authorized_use: InvocationUse::Session(GrantedUse {
             session_id: MessageField::some(SessionId {
                 value: "session-1".to_owned(),
             }),
             execution_attempt_id: "attempt-1".to_owned(),
             plan_digest: MessageField::some(digest(5)),
             grant_ref: MessageField::some(grant_ref()),
-        },
+        }),
         connection_ref: connection.clone(),
         mode: ConnectionUseMode::HttpProxy,
         authorization_generation: 1,
@@ -508,9 +511,9 @@ pub(crate) fn fixture() -> FakeState {
         },
         scope: EgressScope {
             tenant_id: node("tenant-node"),
-            session_id: SessionId {
+            holder: EgressHolder::Session(SessionId {
                 value: "session-1".to_owned(),
-            },
+            }),
             connection_ref: connection.clone(),
         },
     };
@@ -582,6 +585,41 @@ fn mcp_admission_requires_the_audited_binding_identity() {
     assert_eq!(validate(&evidence), Err(AdmissionError::Denied("invocation binding")));
     evidence.mcp_binding_id = Some(binding);
     assert_eq!(validate(&evidence), Ok(()));
+}
+
+#[tokio::test]
+async fn streaming_grant_requires_a_matching_release_profile() {
+    let mut state = fixture();
+    state
+        .grant
+        .terms
+        .proxy_binding
+        .get_or_insert_default()
+        .transport_profile = HttpTransportProfile::ModelSseHttpsV1.into();
+    let facts = FakeFacts::new(state);
+    let admission = test_admission(&facts);
+    assert!(admission.admit(&context(), &request()).await.is_err());
+    facts
+        .state
+        .lock()
+        .unwrap()
+        .standing
+        .release
+        .definition
+        .proxy
+        .get_or_insert_default()
+        .transport_profile = HttpTransportProfile::ModelSseHttpsV1.into();
+    assert!(admission.admit(&context(), &request()).await.is_ok());
+    facts
+        .state
+        .lock()
+        .unwrap()
+        .grant
+        .terms
+        .proxy_binding
+        .get_or_insert_default()
+        .transport_profile = HttpTransportProfile::FiniteBufferedHttpsV1.into();
+    assert!(admission.admit(&context(), &request()).await.is_err());
 }
 
 #[tokio::test]

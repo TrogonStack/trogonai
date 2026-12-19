@@ -10,6 +10,8 @@
 //! own gate applies them against each call's resolved target.
 
 pub mod events;
+mod managed;
+pub use managed::{ManagedComponent, ManagedTurn, run_managed_component};
 pub mod options;
 pub mod result;
 
@@ -122,6 +124,18 @@ pub async fn run_headless(
 pub async fn run_headless_component(
     engine: &Engine,
     component: &Component,
+    state: HostState,
+    run: HeadlessRun,
+    out: &mut (dyn Write + Send),
+    err: &mut (dyn Write + Send),
+    stop: impl Future<Output = StopSignal> + Send,
+) -> HeadlessExit {
+    run_linked(embed_linker(engine), component, state, run, out, err, stop).await
+}
+
+async fn run_linked(
+    linker: anyhow::Result<wasmtime::component::Linker<HostState>>,
+    component: &Component,
     mut state: HostState,
     run: HeadlessRun,
     out: &mut (dyn Write + Send),
@@ -130,7 +144,7 @@ pub async fn run_headless_component(
 ) -> HeadlessExit {
     state.activate_profile(ComponentProfile::Embed);
     let mut summary = RunSummary::default();
-    let exit = match drive(engine, component, state, &run, &mut summary, out, stop).await {
+    let exit = match drive(linker, component, state, &run, &mut summary, out, stop).await {
         Ok(Some(stopped)) => stopped,
         Ok(None) => summary.exit(),
         Err(error) => {
@@ -175,7 +189,7 @@ fn write_result(output: OutputFormat, summary: &RunSummary, exit: HeadlessExit, 
 /// Returns the ending a deadline, a signal or a refused rule imposed, or
 /// `None` when the turn ended on its own and `summary` says how.
 async fn drive(
-    engine: &Engine,
+    linker: anyhow::Result<wasmtime::component::Linker<HostState>>,
     component: &Component,
     state: HostState,
     run: &HeadlessRun,
@@ -183,7 +197,8 @@ async fn drive(
     out: &mut (dyn Write + Send),
     stop: impl Future<Output = StopSignal> + Send,
 ) -> anyhow::Result<Option<HeadlessExit>> {
-    let linker = embed_linker(engine)?;
+    let linker = linker?;
+    let engine = linker.engine();
     let mut store = store(engine, state);
     let _ticker = EpochTicker::start(engine, EPOCH_TICK);
     let instance = embed::Embed::instantiate_async(&mut store, component, &linker).await?;

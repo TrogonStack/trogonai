@@ -146,7 +146,9 @@ impl From<BindingError> for StaticMaterialError {
 impl From<SecretStoreError> for StaticMaterialError {
     fn from(error: SecretStoreError) -> Self {
         match error {
-            SecretStoreError::Missing { .. } | SecretStoreError::Unreadable { .. } => Self::Denied,
+            SecretStoreError::Missing { .. }
+            | SecretStoreError::Unreadable { .. }
+            | SecretStoreError::StaticVersionMismatch => Self::Denied,
             SecretStoreError::BackendUnavailable { .. } => Self::Unavailable,
             SecretStoreError::Unwritable { .. } | SecretStoreError::InvalidGenerated { .. } => Self::Internal,
         }

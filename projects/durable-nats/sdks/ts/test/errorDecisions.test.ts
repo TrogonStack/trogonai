@@ -19,11 +19,12 @@ import {
   runCoroutine,
 } from "../src/index.js";
 import {
+  CancellationError,
+  VERSION_MISMATCH_CODE,
   isInfrastructureError,
   isUnrecognizedReply,
   signalErrorCode,
   statusOf,
-  CancellationError,
 } from "../src/errors.js";
 import type { Network, NetworkRequestOptions } from "../src/network.js";
 import { VERSION } from "../src/wire.js";
@@ -51,6 +52,7 @@ interface NatsSpec {
   payload_shape?: string;
   reply?: string;
   reason?: string;
+  data_reason?: string;
 }
 
 interface HttpSpec {
@@ -60,6 +62,7 @@ interface HttpSpec {
   error?: string;
   reply?: string;
   reason?: string;
+  message_prefix?: string;
 }
 
 interface FixtureEntry {
@@ -121,6 +124,7 @@ type Observed =
       status: number;
       infrastructure: boolean;
       signalCode: string | undefined;
+      reason: string | undefined;
     }
   | {
       outcome: "unrecognized";
@@ -135,12 +139,17 @@ type Observed =
   | { outcome: "ok"; followUp: "continues" | "reconciles" }
   | { outcome: "unexpected"; name: string; message: string };
 
-function expectedStatus(status: number, signalCode?: string): Observed {
+function expectedStatus(
+  status: number,
+  signalCode?: string,
+  reason?: string,
+): Observed {
   return {
     outcome: "error",
     status,
     infrastructure: status === 0 || status === 408 || status === 429 || status >= 500,
     signalCode,
+    reason,
   };
 }
 
@@ -189,8 +198,8 @@ const EXPECTATIONS: Record<string, { nats?: Observed; http?: Observed }> = {
     http: expectedStatus(404),
   },
   lease_conflict_task_acquire_version_mismatch: {
-    nats: expectedStatus(409),
-    http: expectedStatus(409),
+    nats: expectedStatus(409, undefined, VERSION_MISMATCH_CODE),
+    http: expectedStatus(409, undefined, VERSION_MISMATCH_CODE),
   },
   malformed_input_function_version: {
     nats: expectedStatus(400),
@@ -311,6 +320,9 @@ const EXPECTATIONS: Record<string, { nats?: Observed; http?: Observed }> = {
 function decisionFor(observed: Observed): string {
   switch (observed.outcome) {
     case "error":
+      if (observed.status === 409 && observed.reason === VERSION_MISMATCH_CODE) {
+        return "correct_request";
+      }
       if (observed.signalCode === "expired" || observed.signalCode === "generation_closed") {
         return "correct_request";
       }
@@ -383,9 +395,14 @@ function connectErrorData(entry: FixtureEntry): Record<string, string> {
   const described = entry.sdk_errors.typescript ?? "";
   const data: Record<string, string> = { message: `fixture ${entry.id}` };
   const code = /data\.code ([A-Za-z0-9_]+)/.exec(described)?.[1];
-  const reason = /data\.reason ([A-Za-z0-9_]+)/.exec(described)?.[1];
+  const reason = entry.nats?.data_reason;
   if (code !== undefined) data["code"] = code;
-  if (reason !== undefined) data["reason"] = reason;
+  if (reason !== undefined) {
+    data["reason"] = reason;
+    // The engine's version-admission refusal carries the same token as its
+    // code and reason. Keep both fields when the fixture names only one.
+    if (data["code"] === undefined) data["code"] = reason;
+  }
   return data;
 }
 
@@ -449,10 +466,17 @@ function httpPlanFor(entry: FixtureEntry): HttpReplyPlan {
   }
   if (spec.status === null) throw new Error(`entry ${entry.id} has no HTTP status`);
   if (spec.status >= 400) {
+    const errorData = connectErrorData(entry);
+    if (spec.message_prefix !== undefined) {
+      return {
+        status: spec.status,
+        body: { code: spec.code, message: `${spec.message_prefix}fixture ${entry.id}` },
+      };
+    }
     if (entry.id.startsWith("signal_") || entry.id.startsWith("cancel_")) {
       // The Connect bridge formats engine refusals as
       // `<operation> failed: <code>: <detail>`.
-      const code = connectErrorData(entry)["code"];
+      const code = errorData["code"];
       const fallback = `${entry.operation} failed`;
       const message = code === undefined
         ? `${fallback}: fixture ${entry.id}`
@@ -735,13 +759,28 @@ function observeError(error: unknown): Observed {
   }
   const status = statusOf(error);
   if (status !== undefined) {
-    return expectedStatus(status, signalErrorCode(error) ?? rawErrorCode(error));
+    return expectedStatus(
+      status,
+      signalErrorCode(error) ?? rawErrorCode(error),
+      taskErrorReason(error),
+    );
   }
   return {
     outcome: "unexpected",
     name: error instanceof Error ? error.name : typeof error,
     message: error instanceof Error ? error.message : String(error),
   };
+}
+
+function taskErrorReason(error: unknown): string | undefined {
+  const data = (
+    error as { response?: { data?: unknown } } | undefined
+  )?.response?.data;
+  if (typeof data === "object" && data !== null) {
+    const reason = (data as Record<string, unknown>)["reason"];
+    if (typeof reason === "string") return reason;
+  }
+  return undefined;
 }
 
 function rawErrorCode(error: unknown): string | undefined {
@@ -1368,12 +1407,6 @@ describe("error decision fixture", () => {
           // Known disagreement: a 200 heartbeat is treated as proof of renewal.
           expect(decisionFor(observed)).toBe("stop");
           expect(entry.safe_action).toBe("reconcile");
-        } else if (entry.id === "lease_conflict_task_acquire_version_mismatch") {
-          // The fixture's correct_request action depends on data.reason, which
-          // this SDK does not expose on either error transport. Keep the
-          // existing 409 convention and reconcile without another effect.
-          expect(decisionFor(observed)).toBe("reconcile");
-          expect(entry.safe_action).toBe("correct_request");
         } else {
           expect(decisionFor(observed)).toBe(entry.safe_action);
         }
@@ -1436,6 +1469,52 @@ describe("fixture error surfaces", () => {
       head: { status: 409 },
       data: { reason: "version_mismatch" },
     });
+  });
+
+  it("uses the version_mismatch reason to correct task.acquire on both transports", async () => {
+    const entry = ENTRIES.get("lease_conflict_task_acquire_version_mismatch")!;
+    expect(entry.safe_action).toBe("correct_request");
+    for (const transport of ["nats", "http"] as const) {
+      const error = await captureError(entry, transport);
+      expect(responseOf(error)).toMatchObject({
+        kind: "task.acquire",
+        head: { status: 409 },
+        data: { reason: VERSION_MISMATCH_CODE },
+      });
+      expect(taskErrorReason(error)).toBe(VERSION_MISMATCH_CODE);
+      expect(decisionFor(observeError(error))).toBe("correct_request");
+    }
+  });
+
+  it("keeps unknown or ambiguous task ownership conflicts in reconcile", async () => {
+    const base = ENTRIES.get("lease_conflict_task_acquire_version_mismatch")!;
+    const unknownReason: FixtureEntry = {
+      ...base,
+      nats: { kind: "task.acquire", status: 409, data_shape: "connect_error" },
+      http: { status: 409, code: "already_exists", body_shape: "connect_error" },
+    };
+    for (const transport of ["nats", "http"] as const) {
+      const observed = await observeEntry(unknownReason, transport);
+      expect(observed).toMatchObject({ outcome: "error", status: 409 });
+      if (observed.outcome === "error") expect(observed.reason).toBeUndefined();
+      expect(decisionFor(observed)).toBe("reconcile");
+    }
+
+    for (const id of ["lease_conflict_fulfill", "lease_conflict_suspend"]) {
+      const entry = ENTRIES.get(id)!;
+      expect(entry.safe_action).toBe("reconcile");
+      for (const transport of ["nats", "http"] as const) {
+        const observed = await observeEntry(entry, transport);
+        expect(observed).toMatchObject({ outcome: "error", status: 409 });
+        expect(decisionFor(observed)).toBe("reconcile");
+      }
+    }
+
+    const ambiguous = ENTRIES.get("unknown_future_error")!;
+    expect(ambiguous.ambiguous).toBe(true);
+    for (const transport of ["nats", "http"] as const) {
+      expect(decisionFor(await observeEntry(ambiguous, transport))).toBe("reconcile");
+    }
   });
 
   it("exposes the unknown status and Connect code", async () => {

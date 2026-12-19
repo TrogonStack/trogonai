@@ -1,0 +1,63 @@
+{
+  "templates": {
+    "request": {
+      "type": "trogonai.model_access.provider_management.v1alpha1.RunSessionTurnRequest",
+      "payload": {
+        "parentNodeId": "project-example",
+        "connectionId": "connection-example",
+        "expectedRevision": "18446744073709551615",
+        "prompt": "What is a comet?"
+      }
+    },
+    "response": {
+      "type": "trogonai.model_access.provider_management.v1alpha1.RunSessionTurnResponse",
+      "payload": {
+        "parentNodeId": "project-example",
+        "connectionId": "connection-example",
+        "expectedRevision": "18446744073709551615",
+        "model": "bedrock/amazon.nova-micro-v1:0",
+        "text": "A comet is a small body made of ice and dust."
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "session-turn-request",
+      "template": "request",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/turnId",
+          "prefix": "aaaaaaaa-aaaa-4aaa-8aaa-",
+          "value": "a",
+          "repeat": 12
+        }
+      ]
+    },
+    {
+      "name": "session-turn-response",
+      "template": "response",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/turnId",
+          "prefix": "aaaaaaaa-aaaa-4aaa-8aaa-",
+          "value": "a",
+          "repeat": 12
+        }
+      ]
+    },
+    {
+      "name": "session-turn-request-requires-turn-id",
+      "template": "request",
+      "failure_phase": "parse",
+      "violations": ["required field"]
+    },
+    {
+      "name": "session-turn-response-requires-turn-id",
+      "template": "response",
+      "failure_phase": "parse",
+      "violations": ["required field"]
+    }
+  ]
+}

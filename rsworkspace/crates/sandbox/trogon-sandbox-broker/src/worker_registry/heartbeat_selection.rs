@@ -5,7 +5,7 @@ use trogon_sandbox_contract::{
     CapabilityRequirements, Digest, ProviderCapabilityProfile, ProviderKind, WorkerHeartbeat, WorkerId,
 };
 
-use crate::profile_satisfaction::ProfileSatisfies;
+use trogon_sandbox_protocol::ProfileSatisfies;
 
 pub(super) fn heartbeat_eligible(
     hb: &WorkerHeartbeat,

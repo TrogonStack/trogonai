@@ -24,10 +24,15 @@ Binaries are searched in `--bin-dir`, then next to this executable, then on `PAT
   the worker accepts only the matching public key.
 - `DevPlan` and `ProcessSpec` describe what to spawn, with which arguments and
   environment. `PlanError` says which binary is missing or which flag is required.
+- The docker worker needs an egress proxy image: `DevArgs::plan` passes `--egress-proxy-image`
+  (`SANDBOX_EGRESS_PROXY_IMAGE`, default `trogon-sandbox-egress-proxy:dev`) to it as
+  `SANDBOX_EGRESS_PROXY_IMAGE`, the variable a deployment sets.
 - `WorkerKind` selects the worker. `WorkerKind::resolve` is pure; the caller probes docker
   with `docker_available`.
 - `run` starts the plan, waits until nats-server and the gateway accept connections, and
-  until the broker answers a tenant limits request. It then calls the readiness callback
+  until the broker answers a tenant limits request and a worker publishes its first heartbeat
+  (workers heartbeat once they have opened intake, and the broker routes only to a worker it
+  has heard from). It then calls the readiness callback
   with a `DevReady` and supervises until the shutdown future resolves or one process exits.
   Every process is stopped before it returns. `DevError` covers each startup step.
 

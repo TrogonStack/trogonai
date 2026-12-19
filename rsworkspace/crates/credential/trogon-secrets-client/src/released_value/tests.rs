@@ -9,6 +9,7 @@ use nkeys::error::ErrorKind;
 
 use super::ReleasedValue;
 use crate::fixtures::{BUNDLE_GENERATION, VALUE, now, pinned, sealed_access};
+use crate::release_request::StaticVersionRequirement;
 use crate::{InvalidReleaseResponseError, RELEASE_HOLD_BOUND, ReleaseError, UnsealError};
 
 fn in_a_minute() -> SystemTime {
@@ -184,4 +185,24 @@ fn holds_a_value_no_longer_than_the_hold_bound() {
     assert_eq!(released.valid_until(), valid_until);
     assert_eq!(released.hold_until(), now() + RELEASE_HOLD_BOUND);
     assert!(!released.is_held_at(now() + RELEASE_HOLD_BOUND));
+}
+
+#[test]
+fn rejects_legacy_utf8_inside_a_static_version_reply() {
+    let service = XKey::new();
+    let requester = XKey::new();
+    let mut access = sealed_access(&service, &requester, VALUE.as_bytes(), in_a_minute());
+    access.bundle_generation = 0;
+    let result = ReleasedValue::open_static_version(
+        access,
+        &requester,
+        &pinned(&service),
+        now(),
+        StaticVersionRequirement { expected: None },
+    );
+
+    assert!(matches!(
+        result,
+        Err(ReleaseError::Unseal(UnsealError::StaticVersionFrame))
+    ));
 }

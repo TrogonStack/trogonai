@@ -135,30 +135,59 @@ fn setup(provider: Arc<RecordingModel>) -> PromptHandles<OfflineTransport> {
 }
 
 fn showing(handles: &PromptHandles<OfflineTransport>, png: &[u8]) -> PromptRequest {
-    PromptRequest {
-        id: Some(RequestId::Integer(7)),
-        params: Some(json!({
-            "sessionId": handles.session.session_id.as_str(),
-            "prompt": [
-                {"type": "text", "text": "what is this"},
-                {"type": "image", "data": trogonai_harness_text::base64::encode(png), "mimeType": "image/png"},
-            ]
-        })),
-        mode: handles.session.settings().mode.clone(),
-        permission_mode: trogonai_harness_contracts::PermissionMode::Auto,
-    }
+    crate::prompt::test_support::read_input(
+        handles,
+        PromptRequest {
+            input: Default::default(),
+            id: Some(RequestId::Integer(7)),
+            params: Some(json!({
+                "sessionId": handles.session.session_id.as_str(),
+                "prompt": [
+                    {"type": "text", "text": "what is this"},
+                    {"type": "image", "data": trogonai_harness_text::base64::encode(png), "mimeType": "image/png"},
+                ]
+            })),
+            mode: handles.session.settings().mode.clone(),
+            permission_mode: trogonai_harness_contracts::PermissionMode::Auto,
+        },
+    )
+}
+
+/// An image prompt that asks to carry on an interrupted turn the session never
+/// saved, which the handler refuses before it runs anything.
+fn continuing_nothing(handles: &PromptHandles<OfflineTransport>, png: &[u8]) -> PromptRequest {
+    crate::prompt::test_support::read_input(
+        handles,
+        PromptRequest {
+            input: Default::default(),
+            id: Some(RequestId::Integer(9)),
+            params: Some(json!({
+                "sessionId": handles.session.session_id.as_str(),
+                "_meta": {"trogonai": {"continueRecovery": true}},
+                "prompt": [
+                    {"type": "image", "data": trogonai_harness_text::base64::encode(png), "mimeType": "image/png"},
+                ]
+            })),
+            mode: handles.session.settings().mode.clone(),
+            permission_mode: trogonai_harness_contracts::PermissionMode::Auto,
+        },
+    )
 }
 
 fn asking(handles: &PromptHandles<OfflineTransport>, text: &str) -> PromptRequest {
-    PromptRequest {
-        id: Some(RequestId::Integer(8)),
-        params: Some(json!({
-            "sessionId": handles.session.session_id.as_str(),
-            "prompt": [{"type": "text", "text": text}]
-        })),
-        mode: handles.session.settings().mode.clone(),
-        permission_mode: trogonai_harness_contracts::PermissionMode::Auto,
-    }
+    crate::prompt::test_support::read_input(
+        handles,
+        PromptRequest {
+            input: Default::default(),
+            id: Some(RequestId::Integer(8)),
+            params: Some(json!({
+                "sessionId": handles.session.session_id.as_str(),
+                "prompt": [{"type": "text", "text": text}]
+            })),
+            mode: handles.session.settings().mode.clone(),
+            permission_mode: trogonai_harness_contracts::PermissionMode::Auto,
+        },
+    )
 }
 
 /// The parts of every user entry in the body the gateway would be sent.
@@ -451,6 +480,33 @@ fn an_undecodable_prompt_image_is_withheld_with_guidance_and_the_turn_still_runs
         told,
         "the prompt the provider sees must say why its image is missing: {:?}",
         first.messages
+    );
+}
+
+#[test]
+fn a_turn_refused_before_it_runs_leaves_no_image_snapshot_behind() {
+    let provider = Arc::new(RecordingModel::default());
+    let handles = setup(Arc::clone(&provider));
+    let request = continuing_nothing(&handles, &solid_png(8, 8));
+    let snapshots = &handles.session.component_image_snapshots;
+    assert_eq!(
+        snapshots.names().len(),
+        1,
+        "the prompt's image is snapshotted before the handler runs"
+    );
+
+    let outcome = futures_executor::block_on(AcpPromptHandler.handle_prompt(handles.clone(), request))
+        .expect("the prompt handler completes");
+
+    assert!(
+        matches!(&outcome, TerminalOutcome::RpcError(error) if error.message.contains("no saved turn to continue")),
+        "there is no turn to continue, got {outcome:?}"
+    );
+    assert!(provider.requests().is_empty(), "the turn never ran");
+    assert_eq!(
+        snapshots.names(),
+        Vec::<String>::new(),
+        "a refusal before the turn runs lets its snapshots go"
     );
 }
 

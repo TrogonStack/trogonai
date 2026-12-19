@@ -22,6 +22,10 @@ pub struct WorkerArgs {
 
     #[arg(long, env = "SANDBOX_NATS_URL", default_value = DEFAULT_NATS_URL)]
     pub nats_url: String,
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "SANDBOX_NATS_CREDS_FILE")]
+    pub nats_creds_file: Option<std::path::PathBuf>,
 
     /// The E2B API key. Read from the environment; never printed.
     #[arg(long, env = "E2B_API_KEY", hide_env_values = true)]

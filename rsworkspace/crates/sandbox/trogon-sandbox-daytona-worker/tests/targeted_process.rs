@@ -133,7 +133,7 @@ async fn start(nats: &JetStreamTestServer, fake: &Fake) -> Result<Worker, Boxed>
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Daytona))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let child = worker_command(nats, fake, &ledger.path().join("ledger.sqlite3"))
         .env("SANDBOX_DISPATCH_VERIFY", "require")
         .env(
@@ -259,7 +259,7 @@ async fn a_ledger_without_required_signatures_stays_on_legacy_dispatch() -> Test
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Daytona))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let _child = worker_command(&nats, &fake, &ledger.path().join("ledger.sqlite3")).spawn()?;
 
     let beat = first_heartbeat(&mut beats).await?;

@@ -136,7 +136,20 @@ async fn service_drop_and_timeout_close_owned_children() {
     timed_launch.command.timeout_millis = Some(5);
     service.open(timed_launch).await.expect("timed opened");
 
-    tokio::time::sleep(Duration::from_millis(25)).await;
+    // A runner that stalls the whole thread, as a loaded CI host does, must not
+    // change what the test sees.
+    std::thread::sleep(Duration::from_millis(40));
+    // The 5 ms timeout is enforced by a supervising task, which a loaded
+    // runner can leave unscheduled for far longer than any fixed sleep here.
+    // Wait for the close itself, bounded only so a lost close fails the test
+    // instead of hanging it.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while timed.closed().is_none() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the timed session was closed by its timeout");
     assert_eq!(timed.closed(), Some(Duration::from_millis(13)));
     drop(service);
     assert_eq!(dropped.closed(), Some(Duration::from_millis(13)));

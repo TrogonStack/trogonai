@@ -44,7 +44,7 @@ use trogonai_harness_tooling::command_admission::{HumanApprovalProvenance, Permi
 use trogonai_harness_tooling::mcp_registry::DynamicMcpTool;
 use trogonai_harness_tools::mcp_run_script::program;
 use trogonai_harness_types::hash::{ContentHash, ContentHasher};
-use trogonai_harness_types::{ToolCall, ToolCallId, ToolName};
+use trogonai_harness_types::{ToolCall, ToolCallId, ToolName, TurnId};
 
 use crate::portable_journal::{RecordedAnswer, RecordedStep, ScriptAnswer, ScriptRecord, ScriptStart};
 
@@ -263,6 +263,8 @@ pub struct ScriptRunTool<'m, 'a> {
     registered: &'m dyn Tool,
     machine: &'m ToolMachine<'a>,
     access: Access<'m>,
+    /// The turn the program runs in, which its MCP calls' idempotency keys name.
+    turn: Option<TurnId>,
     /// Held while the turn's approver judges one of the program's calls.
     /// Calls run side by side, but a person is asked one question at a time.
     approving: Mutex<()>,
@@ -278,9 +280,21 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             registered,
             machine,
             access,
+            turn: None,
             approving: Mutex::new(()),
             refusals: RefCell::new(Vec::new()),
         }
+    }
+
+    /// The same tool, running a program in `turn`.
+    ///
+    /// The program's calls take their ids from this call's, so they repeat
+    /// across turns as it does, and the turn is what keeps their MCP
+    /// idempotency keys apart.
+    #[must_use]
+    pub const fn in_turn(mut self, turn: Option<TurnId>) -> Self {
+        self.turn = turn;
+        self
     }
 
     /// The program's calls refused for what they asked, for the turn to count
@@ -674,7 +688,9 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         };
         let approved = answered.then(|| self.machine.dispatcher.admitting(&context.session_id, &call));
         let dispatcher = approved.as_ref().unwrap_or(self.machine.dispatcher);
-        let tool = DynamicMcpTool::new(call.name.clone(), Arc::clone(caller));
+        let tool = self
+            .machine
+            .scope_mcp_call(DynamicMcpTool::new(call.name.clone(), Arc::clone(caller)), self.turn);
         let Some(outcome) = dispatch_dynamic(dispatcher, &call, &inner_context, tool, self.access, None).await else {
             return ToolAnswer::Refused(format!("{name} could not be dispatched.")).into();
         };

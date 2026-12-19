@@ -31,7 +31,22 @@ export interface ValidationRequest {
   readonly binding: CredentialBinding;
 }
 
+export interface ProviderCredentialScope {
+  readonly parentNodeId: string;
+  readonly providerId: string;
+  readonly baseUrl: string;
+}
+
+export interface EligibleProviderCredential {
+  readonly secretRef: string;
+  readonly label: string;
+}
+
 export interface ProviderConnectionsClient {
+  readonly mode?: 'demo';
+  // A real implementation authorizes this scope using the operator's session.
+  // The response carries only display metadata and opaque custody references.
+  listEligibleCredentials?(scope: ProviderCredentialScope): Promise<readonly EligibleProviderCredential[]>;
   list(): Promise<readonly ProviderConnectionRecord[]>;
   get(connectionId: string): Promise<ProviderConnectionRecord | undefined>;
   history(connectionId: string): Promise<readonly StoredEvent[]>;

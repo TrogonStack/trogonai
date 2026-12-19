@@ -363,6 +363,14 @@ impl ::buffa::Message for AcquisitionEvent {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                __buffa::oneof::acquisition_event::Event::ModelAccepted(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -443,6 +451,14 @@ impl ::buffa::Message for AcquisitionEvent {
                 __buffa::oneof::acquisition_event::Event::ReplyOutcomeUnknown(x) => {
                     ::buffa::types::put_len_delimited_header(
                         9u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::acquisition_event::Event::ModelAccepted(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        10u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -649,6 +665,28 @@ impl ::buffa::Message for AcquisitionEvent {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.event = ::core::option::Option::Some(
                         __buffa::oneof::acquisition_event::Event::ReplyOutcomeUnknown(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::acquisition_event::Event::ModelAccepted(
+                        ref mut existing,
+                    ),
+                ) = self.event
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.event = ::core::option::Option::Some(
+                        __buffa::oneof::acquisition_event::Event::ModelAccepted(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -905,6 +943,30 @@ impl<'de> ::serde::Deserialize<'de> for AcquisitionEvent {
                                 );
                             }
                         }
+                        "modelAccepted" | "model_accepted" => {
+                            let v: ::core::option::Option<ModelAcquisitionAccepted> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            ModelAcquisitionAccepted,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_event.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'event'",
+                                        ),
+                                    );
+                                }
+                                __oneof_event = Some(
+                                    __buffa::oneof::acquisition_event::Event::ModelAccepted(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
                         _ => {
                             map.next_value::<::serde::de::IgnoredAny>()?;
                         }
@@ -1103,6 +1165,165 @@ pub const __ACQUISITION_ACCEPTED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry 
     type_url: "type.googleapis.com/trogonai.secrets.broker.v1alpha1.AcquisitionAccepted",
     to_json: ::buffa::type_registry::any_to_json::<AcquisitionAccepted>,
     from_json: ::buffa::type_registry::any_from_json::<AcquisitionAccepted>,
+    is_wkt: false,
+};
+/// Distinct genesis preserves the required Session grant on AcquisitionAccepted.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct ModelAcquisitionAccepted {
+    /// Field 1: `acquisition_ref`
+    #[serde(rename = "acquisitionRef", alias = "acquisition_ref")]
+    pub acquisition_ref: ::buffa::MessageField<
+        AcquisitionRef,
+        ::buffa::Inline<AcquisitionRef>,
+    >,
+    /// Field 2: `acceptance`
+    #[serde(rename = "acceptance")]
+    pub acceptance: ::buffa::MessageField<
+        AcquisitionEvidence,
+        ::buffa::Inline<AcquisitionEvidence>,
+    >,
+}
+impl ::core::fmt::Debug for ModelAcquisitionAccepted {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("ModelAcquisitionAccepted")
+            .field("acquisition_ref", &self.acquisition_ref)
+            .field("acceptance", &self.acceptance)
+            .finish()
+    }
+}
+impl ModelAcquisitionAccepted {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.broker.v1alpha1.ModelAcquisitionAccepted";
+}
+::buffa::impl_default_instance!(ModelAcquisitionAccepted);
+impl ::buffa::MessageName for ModelAcquisitionAccepted {
+    const PACKAGE: &'static str = "trogonai.secrets.broker.v1alpha1";
+    const NAME: &'static str = "ModelAcquisitionAccepted";
+    const FULL_NAME: &'static str = "trogonai.secrets.broker.v1alpha1.ModelAcquisitionAccepted";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.broker.v1alpha1.ModelAcquisitionAccepted";
+}
+impl ::buffa::Message for ModelAcquisitionAccepted {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.acquisition_ref.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.acquisition_ref.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.acceptance.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.acceptance.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.acquisition_ref.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.acquisition_ref.write_to(__cache, buf);
+        }
+        if self.acceptance.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.acceptance.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.acquisition_ref.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.acceptance.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.acquisition_ref = ::buffa::MessageField::none();
+        self.acceptance = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for ModelAcquisitionAccepted {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __MODEL_ACQUISITION_ACCEPTED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.secrets.broker.v1alpha1.ModelAcquisitionAccepted",
+    to_json: ::buffa::type_registry::any_to_json::<ModelAcquisitionAccepted>,
+    from_json: ::buffa::type_registry::any_from_json::<ModelAcquisitionAccepted>,
     is_wkt: false,
 };
 /// Acknowledged write-ahead intent for one custody operation, appended from

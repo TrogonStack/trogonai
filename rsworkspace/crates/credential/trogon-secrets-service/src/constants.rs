@@ -1,6 +1,11 @@
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
+/// On-demand refreshes per provider app on one broker replica (ADR 0095).
+pub(crate) const OAUTH_APP_REFRESH_LIMIT: usize = 8;
+/// Cooldown when a rate-limited provider supplies no positive retry interval.
+pub(crate) const OAUTH_REFRESH_BACKOFF: Duration = Duration::from_secs(30);
+
 /// The longest a released value may be held, per the ADR#0049 staleness bound.
 ///
 /// A policy may shorten it and never lengthen it, so a revoked credential
@@ -124,3 +129,7 @@ pub(crate) const INVALIDATION_PUBLISHER_ACK_WAIT: Duration = Duration::from_secs
 /// window, while a stream that refuses every notice is asked once a second
 /// per event rather than in a tight loop.
 pub(crate) const INVALIDATION_RETRY_DELAY: Duration = Duration::from_secs(1);
+
+/// Marker for authenticated static credential frames. Its leading byte is
+/// invalid UTF-8, so a legacy credential cannot be interpreted as a frame.
+pub(crate) const STATIC_VERSION_TAG: &[u8] = b"\xfftrogon-static-credential/v1:";

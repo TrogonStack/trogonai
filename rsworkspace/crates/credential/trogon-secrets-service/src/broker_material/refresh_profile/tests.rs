@@ -33,8 +33,8 @@ use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationRef;
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquisitionAcceptance, AcquisitionMethod, AcquisitionPurpose, AcquisitionRecipient, AcquisitionRef,
-    StoredOAuthGrant, acquisition_method, acquisition_purpose,
+    AcquisitionEvidence, AcquisitionMethod, AcquisitionPurpose, AcquisitionRecipient, AcquisitionRef, StoredOAuthGrant,
+    acquisition_method, acquisition_purpose,
 };
 use trogonai_proto::secrets::credentials::v1alpha1::{CredentialKind, CredentialLifecycle, CredentialPurpose};
 use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
@@ -178,8 +178,8 @@ fn selected() -> SelectedCredential {
     }
 }
 
-fn acceptance() -> AcquisitionAcceptance {
-    AcquisitionAcceptance {
+fn acceptance() -> AcquisitionEvidence {
+    AcquisitionEvidence {
         connection_ref: MessageField::some(connection_ref()),
         credential_role: MessageField::some(role()),
         recipient: MessageField::some(AcquisitionRecipient::default()),

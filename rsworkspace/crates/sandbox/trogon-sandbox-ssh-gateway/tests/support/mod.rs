@@ -313,7 +313,7 @@ pub async fn respond(
     answer: impl Fn(&async_nats::Message) -> Option<bytes::Bytes> + Send + Sync + 'static,
 ) -> TestResult<mpsc::UnboundedReceiver<async_nats::Message>> {
     let subscription = client.subscribe(subject.to_string()).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     let (seen_tx, seen_rx) = mpsc::unbounded_channel();
     let client = client.clone();
     let answer = Arc::new(answer);

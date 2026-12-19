@@ -16,6 +16,7 @@ import {
   defaultCodec,
   replay,
   signalErrorCode,
+  workerSubject,
 } from "../../../../sdks/ts/dist/index.js";
 
 const emit = (payload) => {
@@ -108,7 +109,7 @@ async function start(client, workerSdk, fn, rootId, value, codecMode) {
     param: paramFor(workerSdk, fn, value, codecMode),
     tags: {
       "workflow:fn": fn,
-      "workflow:target": `nats://workers.${client.group}`,
+      "workflow:target": `nats://${workerSubject(client.group)}`,
     },
   });
 }

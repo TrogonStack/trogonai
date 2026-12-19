@@ -530,14 +530,14 @@ fn duplicate_after_completion_config() -> RunConfig {
 
 async fn drift_against_broker(config: RunConfig) -> anyhow::Result<()> {
     use testcontainers::core::{IntoContainerPort, WaitFor};
-    use testcontainers::runners::AsyncRunner;
     use testcontainers::{GenericImage, ImageExt};
+    use trogon_nats::test_support::StartTied;
 
     let container = GenericImage::new("nats", "2.14.6")
         .with_exposed_port(4222.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
-        .start()
+        .start_tied()
         .await?;
     let port = container.get_host_port_ipv4(4222).await?;
     let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;

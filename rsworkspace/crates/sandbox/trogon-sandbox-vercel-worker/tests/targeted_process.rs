@@ -109,7 +109,7 @@ async fn a_signed_targeted_lease_is_dispatched_once_and_cleaned_up_only_when_exa
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Vercel))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let _child = worker_command(&nats, &fake, &directory.path().join("ledger.sqlite3"))
         .env("SANDBOX_DISPATCH_VERIFY", "require")
         .env(
@@ -164,7 +164,7 @@ async fn a_ledger_without_required_signatures_stays_on_legacy_dispatch() -> Test
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Vercel))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let _child = worker_command(&nats, &fake, &directory.path().join("ledger.sqlite3")).spawn()?;
 
     let beat = tokio::time::timeout(WAIT, beats.next()).await?.ok_or("no heartbeat")?;

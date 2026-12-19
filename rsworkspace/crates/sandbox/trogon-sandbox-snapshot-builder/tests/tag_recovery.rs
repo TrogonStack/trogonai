@@ -91,6 +91,7 @@ fn url_of(server: &JetStreamTestServer) -> String {
 fn fixture_config(server: &JetStreamTestServer) -> BuilderConfig {
     BuilderConfig {
         nats_url: url_of(server),
+        nats_creds_file: None,
         default_registry: "registry.invalid".to_string(),
         max_concurrent: NonZeroUsize::MIN,
         cosign_kms_uri: None,
@@ -178,7 +179,7 @@ async fn real_accounting_fixture(nats: Client) -> Boxed<AccountingFixture> {
     let quota = NatsKvQuotaStore::new(js.clone(), "tag-fixture-quota").await?;
     let live = NatsKvLiveSnapshotStore::open(js).await?;
     let mut requests = nats.subscribe(SNAPSHOT_ACCOUNTING_REQUEST).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     Ok(AccountingFixture(tokio::spawn(async move {
         while let Some(request) = requests.next().await {
             let Ok(event) = serde_json::from_slice::<SnapshotPublished>(&request.payload) else {
@@ -216,7 +217,7 @@ async fn fake_exporter(
     let repositories = Arc::new(Mutex::new(Vec::new()));
     let (observed, targets) = (calls.clone(), repositories.clone());
     let mut subscription = nats.subscribe(worker_snapshot_export(&WorkerId::new(WORKER)?)).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     let task = tokio::spawn(async move {
         while let Some(message) = subscription.next().await {
             let Ok(request) = serde_json::from_slice::<SnapshotExportRequest>(&message.payload) else {
@@ -283,7 +284,7 @@ async fn recovery_scenario() -> TestResult {
     })
     .await?;
     let mut published = nats.subscribe(SNAPSHOT_PUBLISHED).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
 
     let metrics = fresh_metrics()?;
     let builder = SnapshotBuilder::connect(fixture_config(&server), metrics.clone()).await?;
@@ -358,7 +359,7 @@ async fn one_release_is_exported_and_published_once_across_two_builders() -> Tes
     let receipt = fixture_receipt('a')?;
     let exporter = fake_exporter(nats.clone(), move |_| receipt.clone()).await?;
     let mut publications = nats.subscribe(SNAPSHOT_PUBLISHED).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     let mut first = start_builder(&server, fresh_metrics()?).await?;
     let mut second = start_builder(&server, fresh_metrics()?).await?;
     let event = fixture_release("one-release", 100, None)?;
@@ -400,7 +401,7 @@ async fn newer_identical_snapshot_advances_tag_order_and_retention_without_repla
     })
     .await?;
     let mut publications = nats.subscribe(SNAPSHOT_PUBLISHED).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     let mut builder = start_builder(&server, fresh_metrics()?).await?;
     let mut first = fixture_release("first-a", 100, Some("latest"))?;
     let mut identical = fixture_release("identical-a", 300, Some("latest"))?;
@@ -486,7 +487,7 @@ async fn billing_outage_scenario() -> TestResult {
     })
     .await?;
     let mut publications = nats.subscribe(SNAPSHOT_PUBLISHED).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     let mut builder = start_builder(&server, fresh_metrics()?).await?;
     let event = fixture_release("billing-outage", 100, Some("latest"))?;
     publish_release(&nats, &event).await?;
@@ -510,7 +511,7 @@ async fn billing_outage_scenario() -> TestResult {
     let mut builder = start_builder(&server, fresh_metrics()?).await?;
 
     let mut accounting = nats.subscribe(SNAPSHOT_ACCOUNTING_REQUEST).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     let refusals = [
         Some(SnapshotAccountingRefusal::Backend),
         Some(SnapshotAccountingRefusal::Pending),
@@ -613,7 +614,7 @@ async fn duplicate_release_cannot_export_again_while_the_original_receipt_is_pen
     let nats = server.client().await;
     let _accounting = real_accounting_fixture(nats.clone()).await?;
     let mut exports = nats.subscribe(worker_snapshot_export(&WorkerId::new(WORKER)?)).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     let mut config = fixture_config(&server);
     config.max_concurrent = NonZeroUsize::MIN.saturating_add(1);
     let mut builder = RunningBuilder::start(SnapshotBuilder::connect(config, fresh_metrics()?).await?);
@@ -652,7 +653,7 @@ async fn ambiguous_worker_export_outcome_is_abandoned_without_replaying_the_effe
     let server = JetStreamTestServer::start().await;
     let nats = server.client().await;
     let mut exports = nats.subscribe(worker_snapshot_export(&WorkerId::new(WORKER)?)).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     let mut builder = start_builder(&server, fresh_metrics()?).await?;
     let event = fixture_release("ambiguous-export", 100, None)?;
     publish_release(&nats, &event).await?;
@@ -728,7 +729,7 @@ async fn a_release_records_its_snapshot_digest_and_publishes_it() -> TestResult 
     })
     .await?;
     let mut publications = nats.subscribe(SNAPSHOT_PUBLISHED).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     let mut builder = start_builder(&server, fresh_metrics()?).await?;
     let parent = Digest::new(format!("sha256:{}", "b".repeat(64)))?;
     let mut event = fixture_release("records-and-publishes", 100, None)?;
@@ -770,7 +771,7 @@ async fn a_release_with_an_out_of_range_retention_is_dropped_without_export() ->
     let receipt = fixture_receipt('a')?;
     let exporter = fake_exporter(nats.clone(), move |_| receipt.clone()).await?;
     let mut publications = nats.subscribe(SNAPSHOT_PUBLISHED).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     let mut builder = start_builder(&server, fresh_metrics()?).await?;
     let refused = fixture_release("out-of-range-retention", 100, Some("latest"))?;
     let mut payload = serde_json::to_value(&refused)?;
@@ -794,5 +795,47 @@ async fn a_release_with_an_out_of_range_retention_is_dropped_without_export() ->
     );
     let capture = capture_store(&jetstream::new(nats.clone())).await?;
     assert!(capture.get(&refused.lease_id).await?.is_none());
+    builder.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unconfirmed_accounting_on_a_release_without_a_tag_is_not_reported_as_a_tag_failure() -> TestResult {
+    tokio::time::timeout(Duration::from_secs(30), untagged_unconfirmed_scenario()).await?
+}
+
+async fn untagged_unconfirmed_scenario() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let nats = server.client().await;
+    let js = jetstream::new(nats.clone());
+    let receipt = fixture_receipt('a')?;
+    let _exporter = fake_exporter(nats.clone(), {
+        let receipt = receipt.clone();
+        move |_| receipt.clone()
+    })
+    .await?;
+    nats.flush().await?;
+
+    // No accounting responder runs, so the broker never confirms the publication.
+    let metrics = fresh_metrics()?;
+    let mut builder = RunningBuilder::start(SnapshotBuilder::connect(fixture_config(&server), metrics.clone()).await?);
+    let event = fixture_release("untagged-unconfirmed", 100, None)?;
+    publish_release(&nats, &event).await?;
+    wait_capture(&capture_store(&js).await?, &event.lease_id).await?;
+
+    let failures = |reason| metrics.failed_total.with_label_values(&[reason]).get();
+    eventually(Duration::from_secs(5), || async {
+        Ok(failures("accounting_unconfirmed") + failures("tag_not_moved") > 0)
+    })
+    .await?;
+    assert_eq!(
+        failures("tag_not_moved"),
+        0,
+        "the release asked for no tag, so no tag can have failed to move"
+    );
+    assert_eq!(
+        failures("accounting_unconfirmed"),
+        1,
+        "the unconfirmed accounting is still reported"
+    );
     builder.stop().await
 }

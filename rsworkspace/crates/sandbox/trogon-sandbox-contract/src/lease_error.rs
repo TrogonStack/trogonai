@@ -75,6 +75,12 @@ pub enum LeaseError {
     LeaseNotFound { lease_id: LeaseId },
     #[error("lease is not running: {lease_id}")]
     LeaseNotRunning { lease_id: LeaseId },
+    /// The request's idempotency key already created `lease_id`, which has
+    /// since ended (released, cancelled or expired). A key creates at most
+    /// one lease, so the request is not replayed onto a new one: lease again
+    /// with a new idempotency key.
+    #[error("idempotency key already used for lease {lease_id}, which has ended; lease again with a new key")]
+    IdempotencyKeyLeaseEnded { lease_id: LeaseId },
     #[error("invalid tags: {reason}")]
     InvalidTags { reason: String },
     #[error("extension would exceed max lease lifetime of {max}s")]

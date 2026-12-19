@@ -2,6 +2,7 @@ import io
 import os
 import tempfile
 import runpy
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -16,9 +17,11 @@ class FixProofCargoTests(unittest.TestCase):
         task = runpy.run_path(str(TASK))
         run = task["Run"]
         commands = []
+        cappeds = []
 
-        def record(argv, timeout=None):
+        def record(argv, timeout=None, capped=None):
             commands.append(argv)
+            cappeds.append(capped)
             return run(0, "test example ... ok\n")
 
         with (
@@ -34,6 +37,8 @@ class FixProofCargoTests(unittest.TestCase):
             self.assertEqual(source.read_text(), "let value = 1;\n")
         self.assertEqual(len(commands), 4)
         self.assertEqual(commands[:2], commands[2:])
+        self.assertEqual(cappeds[:2], [None, None])
+        self.assertTrue(all(cappeds[2:]))
         return commands[:2]
 
     def test_standalone_library_and_integration_test_use_the_same_manifest_on_both_runs(self):
@@ -57,3 +62,10 @@ class FixProofCargoTests(unittest.TestCase):
         self.assertNotIn("--ignored", build)
         self.assertIn("--ignored", run[run.index("--") + 1:])
         self.assertNotIn("--ignored", self.commands()[1])
+
+    def test_the_wrapper_caps_lints_after_the_rustc_command_it_is_given(self):
+        task = runpy.run_path(str(TASK))
+        with tempfile.TemporaryDirectory() as directory:
+            wrapper = task["capped_wrapper"](directory)
+            result = subprocess.run([wrapper, "echo", "build"], capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout, "build --cap-lints=warn\n")

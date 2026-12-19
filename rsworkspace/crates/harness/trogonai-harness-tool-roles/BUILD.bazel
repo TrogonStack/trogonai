@@ -6,10 +6,16 @@ workspace_crate(
         "//rsworkspace:wit",
         # lib.rs includes the artifact helper from tests/support by path.
         "tests/support/**/*.rs",
+        # The unit test of the test components includes the shared list of them.
+        "//rsworkspace/crates/harness/trogonai-harness-cli:tool_components/constants.rs",
     ],
     # The artifact helper reads the built components and the WIT tree from
     # rsworkspace, relative to the runfiles root.
-    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
+    rustc_env = {
+        "CARGO_MANIFEST_DIR": "{package}",
+        # Dependent tests do not carry this crate's source directory in runfiles.
+        "TROGONAI_HARNESS_COMPONENTS_DIR": "rsworkspace/target/components",
+    },
     # These run the built tool components. Bazel builds them from the same
     # sources, with the provenance record the helper checks.
     unit_test_data = [

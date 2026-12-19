@@ -2,7 +2,8 @@
 
 mod health;
 mod http;
-pub mod provider_connection;
+pub mod llm;
+pub mod operator;
 mod readiness;
 
 pub use health::Health;

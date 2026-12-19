@@ -18,8 +18,11 @@ pub(super) fn tool_step(id: &str, tool: &str, arguments: String) -> ProviderComp
     }
 }
 
+/// A step calling `tool` under an id no other step of the test uses, as a turn's ids must be.
 fn stepped(tool: &str) -> ProviderCompletion {
-    tool_step("a-call", tool, "{}".to_owned())
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    tool_step(&format!("call-{id}"), tool, "{}".to_owned())
 }
 
 /// A tool that changes something and runs as an ordinary call, not through the file mutation path.

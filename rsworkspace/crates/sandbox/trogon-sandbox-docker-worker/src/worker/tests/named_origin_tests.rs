@@ -26,7 +26,7 @@ struct NamedLease {
 impl NamedLease {
     async fn start(prefix: &str) -> anyhow::Result<Self> {
         let docker = bollard::Docker::connect_with_defaults()?;
-        docker.info().await?;
+        docker.info().await.context("container engine info before the lease")?;
         let server = JetStreamTestServer::start().await;
         let client = server.client().await;
         let owner = format!("{prefix}-{}", fresh_id());
@@ -37,7 +37,10 @@ impl NamedLease {
         )?);
         let lease_id = LeaseId::new(fresh_id());
         let request = node_lease_request(lease_id.as_str())?;
-        let grant = provider.lease(&request, &lease_id).await?;
+        let grant = provider
+            .lease(&request, &lease_id)
+            .await
+            .with_context(|| format!("node lease {} for {owner} failed", lease_id.as_str()))?;
         let active = Arc::new(Mutex::new(HashMap::from([(
             lease_id.clone(),
             CancellationToken::new(),
@@ -58,9 +61,10 @@ impl NamedLease {
         if let Some(fields) = request.as_object_mut() {
             fields.insert("lease_id".into(), json!(self.lease_id.as_str()));
         }
+        let launch_key = request.get("launch_key").cloned();
         let inbox = self.client.new_inbox();
         let mut replies = self.client.subscribe(inbox.clone()).await?;
-        self.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&self.client).await?;
         let body = serde_json::to_vec(&request)?;
         let message = async_nats::Message {
             subject: RUN_COMMAND_SUBJECT.into(),
@@ -71,10 +75,17 @@ impl NamedLease {
             status: None,
             description: None,
         };
-        handle_run_command_msg(message, self.client.clone(), self.provider.clone(), self.active.clone()).await?;
-        let reply = tokio::time::timeout(Duration::from_secs(5), replies.next())
-            .await?
-            .context("named launch reply subscription closed")?;
+        handle_run_command_msg(message, self.client.clone(), self.provider.clone(), self.active.clone())
+            .await
+            .with_context(|| format!("run_command handler failed for launch_key={launch_key:?}"))?;
+        let reply = tokio::time::timeout(REPLY_LIMIT, replies.next())
+            .await
+            .with_context(|| {
+                format!(
+                    "no run_command reply within {REPLY_LIMIT:?} after the handler returned, launch_key={launch_key:?}"
+                )
+            })?
+            .with_context(|| format!("named launch reply subscription closed, launch_key={launch_key:?}"))?;
         Ok(serde_json::from_slice(&reply.payload)?)
     }
 
@@ -82,28 +93,50 @@ impl NamedLease {
         Ok(serde_json::from_value(self.launch_reply(request).await?)?)
     }
 
+    /// The provider's poll answer for one execution of this lease.
+    async fn poll(&self, execution_id: &str) -> Option<PollCommandResponse> {
+        self.provider
+            .poll_command_for_lease(&self.lease_id, &ExecutionId::new(execution_id.to_owned()))
+            .await
+    }
+
     async fn running(&self, execution_id: &str) -> bool {
-        matches!(
-            self.provider
-                .poll_command_for_lease(&self.lease_id, &ExecutionId::new(execution_id.to_owned()))
-                .await,
-            Some(PollCommandResponse::Running)
-        )
+        matches!(self.poll(execution_id).await, Some(PollCommandResponse::Running))
     }
 
     /// Cancels the lease and confirms the container is gone from the daemon.
     async fn close(&self) -> anyhow::Result<()> {
         let cleanup = self.provider.cancel(&self.lease_id).await;
         let absent = self.docker.inspect_container(self.sandbox_id.as_str(), None).await;
-        cleanup?;
+        cleanup.with_context(|| {
+            format!(
+                "cancel lease {} (container {}); inspect after cancel: {absent:?}",
+                self.lease_id.as_str(),
+                self.sandbox_id.as_str()
+            )
+        })?;
         ensure!(
             matches!(
                 absent,
                 Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
             ),
-            "owned native container absence was not confirmed"
+            "owned native container absence was not confirmed: {absent:?}"
         );
         Ok(())
+    }
+}
+
+/// How long a test waits for the reply after the handler has already published it.
+const REPLY_LIMIT: Duration = Duration::from_secs(5);
+
+/// The body's result, with a teardown failure reported beside a failing body instead of replacing it.
+fn with_teardown<T>(body: anyhow::Result<T>, teardown: anyhow::Result<()>) -> anyhow::Result<T> {
+    match (body, teardown) {
+        (body, Ok(())) => body,
+        (Ok(_), Err(teardown)) => Err(teardown.context("lease teardown failed")),
+        (Err(body), Err(teardown)) => Err(anyhow::anyhow!(
+            "test body failed: {body:#}\nlease teardown also failed: {teardown:#}"
+        )),
     }
 }
 
@@ -126,16 +159,18 @@ fn shell(script: &str) -> Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_named_launch_replies_identify_exactly_one_creation() -> anyhow::Result<()> {
-    if !crate::support_tests::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let lease = NamedLease::start("named-origin").await?;
     let observed = async {
         let (first, second) = tokio::join!(
             lease.launch_reply(named_sleeper("web", Some("creating-request"))),
             lease.launch_reply(named_sleeper("web", Some("joining-request"))),
         );
-        let replies = [first?, second?];
+        let replies = match (first, second) {
+            (Ok(first), Ok(second)) => [first, second],
+            (first, second) => anyhow::bail!(
+                "a concurrent named launch failed: creating-request={first:?}, joining-request={second:?}"
+            ),
+        };
         for reply in &replies {
             ensure!(
                 reply["outcome"] == "started",
@@ -150,23 +185,26 @@ async fn concurrent_named_launch_replies_identify_exactly_one_creation() -> anyh
             .context("second launch has no execution identity")?;
         ensure!(
             first_id == second_id,
-            "concurrent name reuse launched another execution"
+            "concurrent name reuse launched another execution: {replies:?}"
         );
         let ListProcessesResponse::Processes { processes } =
             lease.provider.list_processes_for_lease(&lease.lease_id).await
         else {
             anyhow::bail!("owned provider process inventory was unavailable");
         };
-        ensure!(processes.len() == 1, "named launch created duplicate processes");
         ensure!(
-            lease.running(first_id).await,
-            "the exact owned command must remain running before the origin assertion"
+            processes.len() == 1,
+            "named launch created duplicate processes: {processes:?}"
+        );
+        let poll = lease.poll(first_id).await;
+        ensure!(
+            matches!(poll, Some(PollCommandResponse::Running)),
+            "the exact owned command must remain running before the origin assertion: poll={poll:?}, replies={replies:?}"
         );
         Ok::<_, anyhow::Error>(replies)
     }
     .await;
-    lease.close().await?;
-    let replies = observed?;
+    let replies = with_teardown(observed, lease.close().await)?;
     let mut origins = replies.iter().map(|reply| reply["origin"].as_str()).collect::<Vec<_>>();
     origins.sort();
     ensure!(
@@ -178,9 +216,6 @@ async fn concurrent_named_launch_replies_identify_exactly_one_creation() -> anyh
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn unsupported_launch_cancellation_refuses_commands_before_native_effects() -> anyhow::Result<()> {
-    if !crate::support_tests::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     ensure!(
         !crate::PROFILE
             .isolation
@@ -231,8 +266,7 @@ async fn unsupported_launch_cancellation_refuses_commands_before_native_effects(
         Ok::<_, anyhow::Error>((foreground, detached, processes, markers))
     }
     .await;
-    lease.close().await?;
-    let (foreground, detached, processes, markers) = observed?;
+    let (foreground, detached, processes, markers) = with_teardown(observed, lease.close().await)?;
     let refused = |response: &RunCommandResponse| matches!(response, RunCommandResponse::Denied(LeaseError::InvalidSpec { reason }) if reason.contains("command launch cancellation"));
     let no_registration = matches!(
         processes,

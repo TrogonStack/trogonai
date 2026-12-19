@@ -17,7 +17,7 @@ use trogonai_proto::secrets::broker::custody::v1alpha1::{
     CredentialRefreshRef, CustodyOperationReceipt, CustodyOperationRef, CustodyRequestFailure, LiveCustodyResult,
 };
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquireCredentialRequest, AcquisitionAcceptance, AcquisitionFailureReason, AcquisitionRecipient, AcquisitionRef,
+    AcquireCredentialRequest, AcquisitionEvidence, AcquisitionFailureReason, AcquisitionRecipient, AcquisitionRef,
     ReplyWithholdingReason, SealedCredentialReply,
 };
 
@@ -125,7 +125,7 @@ impl AdmissionContext {
     ///
     /// The acceptance must name this acquisition and request digest, and its
     /// recipient must be the authenticated runtime service.
-    pub fn can_call(&self, acceptance: &AcquisitionAcceptance) -> bool {
+    pub fn can_call(&self, acceptance: &AcquisitionEvidence) -> bool {
         self.request_digest.is_some()
             && acceptance.request_digest.as_option() == self.request_digest.as_ref()
             && self.verify_recipient(acceptance.recipient.as_option())
@@ -145,7 +145,7 @@ impl AdmissionContext {
 
 /// Live admission facts for an accepted acquisition.
 pub struct AdmittedAcquisition<L> {
-    pub acceptance: AcquisitionAcceptance,
+    pub acceptance: AcquisitionEvidence,
     pub lease: L,
 }
 
@@ -185,7 +185,7 @@ pub trait BrokerAdmission: Send + Sync {
         &self,
         context: &AdmissionContext,
         lease: &Self::Lease,
-        acceptance: &AcquisitionAcceptance,
+        acceptance: &AcquisitionEvidence,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
@@ -298,7 +298,7 @@ pub struct CustodyCallContext {
 /// Admission facts custody needs before selecting or reading material.
 #[derive(Clone, Debug)]
 pub struct CustodyAdmissionGrant {
-    pub acceptance: AcquisitionAcceptance,
+    pub acceptance: AcquisitionEvidence,
     pub credential_generation: u64,
 }
 
@@ -318,7 +318,7 @@ pub trait CustodyAdmission: Send + Sync {
 #[derive(Clone, Debug)]
 pub struct CustodyMaterialRequest {
     pub operation: CustodyOperationRef,
-    pub acceptance: AcquisitionAcceptance,
+    pub acceptance: AcquisitionEvidence,
     pub credential_generation: u64,
     pub correlation_id: AuditCorrelationId,
 }

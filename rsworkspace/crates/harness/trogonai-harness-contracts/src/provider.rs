@@ -560,6 +560,36 @@ impl ProviderError {
     /// A compatible upstream error body for transports without a quota variant.
     pub const QUOTA_EXHAUSTED_BODY: &str = r#"{"error":{"code":"insufficient_quota"}}"#;
 
+    /// Exact code carried by the non-retryable `malformed` case in provider
+    /// WIT 0.1.0. Older readers keep their conservative retry behavior.
+    pub const WIT_OUTCOME_UNKNOWN: &str = "trogonai:provider/outcome-unknown@1";
+
+    /// Escape a diagnostic starting with the reserved code, including one
+    /// already escaped by an earlier hop. Never interpret provider prose.
+    #[must_use]
+    pub fn encode_wit_malformed(mut message: String) -> String {
+        if message.starts_with(Self::WIT_OUTCOME_UNKNOWN) {
+            message.insert_str(0, Self::WIT_OUTCOME_UNKNOWN);
+        }
+        message
+    }
+
+    /// Recover the delivery classification without passing host diagnostics
+    /// to the guest or treating a substring match as an uncertain result.
+    #[must_use]
+    pub fn from_wit_malformed(mut message: String) -> Self {
+        if message == Self::WIT_OUTCOME_UNKNOWN {
+            return Self::OutcomeUnknown("provider delivery could not be confirmed".into());
+        }
+        if message
+            .strip_prefix(Self::WIT_OUTCOME_UNKNOWN)
+            .is_some_and(|rest| rest.starts_with(Self::WIT_OUTCOME_UNKNOWN))
+        {
+            message.drain(..Self::WIT_OUTCOME_UNKNOWN.len());
+        }
+        Self::Malformed(message)
+    }
+
     /// Whether the agent may retry this attempt.
     #[must_use]
     pub fn is_retryable(&self) -> bool {

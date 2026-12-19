@@ -183,7 +183,7 @@ impl BrokerCore {
                 return None;
             }
         };
-        match serde_json::from_slice::<ResourceUsageResponse>(&reply) {
+        match decode_worker_reply::<ResourceUsageResponse>("resource_usage", &reply) {
             Ok(ResourceUsageResponse::Gauges(gauges)) => Some(gauges),
             Ok(ResourceUsageResponse::Unsupported) => None,
             Ok(ResourceUsageResponse::Denied(e)) => {
@@ -191,7 +191,7 @@ impl BrokerCore {
                 None
             }
             Err(e) => {
-                warn!(error = %e, lease_id = %record.lease_id, "resource gauges unavailable: reply decode failed");
+                warn!(error = %e, lease_id = %record.lease_id, "resource gauges unavailable: worker reply unusable");
                 None
             }
         }

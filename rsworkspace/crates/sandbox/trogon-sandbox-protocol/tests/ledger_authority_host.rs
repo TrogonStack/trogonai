@@ -419,7 +419,7 @@ async fn cleanup_requested_over_nats_purges_and_then_reports_settled() -> TestRe
     let identity = allocation(&ledger).await?;
     let subject = "sandbox.test.cleanup.owner".to_owned();
     let mut requests = client.subscribe(subject.clone()).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let responder = tokio::spawn({
         let ledger = ledger.clone();
         let client = client.clone();

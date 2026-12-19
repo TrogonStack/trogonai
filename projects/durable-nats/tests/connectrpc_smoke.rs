@@ -21,10 +21,10 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
     GenericImage, ImageExt,
 };
 use tokio::sync::watch;
+use trogon_nats::test_support::StartTied;
 
 // ---- Wire types for the NATS path (same as server_smoke.rs) ---- //
 
@@ -82,7 +82,7 @@ async fn connect_rpc_promise_create_returns_200() -> anyhow::Result<()> {
         .with_exposed_port(4222.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
-        .start()
+        .start_tied()
         .await
         .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
 

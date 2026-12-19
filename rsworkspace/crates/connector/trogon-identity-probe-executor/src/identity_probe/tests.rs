@@ -14,7 +14,7 @@ use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
 use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
-use super::executor::LinearIdentityProbeExecutor;
+use super::executor::IdentityProbeExecutor;
 use super::ports::{
     AuditAcceptanceState, AuthorizedIdentityProbe, IdentityCustody, IdentityProbeAudit, IdentityProbeAuditAcceptance,
     IdentityProbeAuditRequest, IdentityProbeAuthority, IdentityProviderTransport, IdentityReceiptReader,
@@ -86,6 +86,14 @@ fn issuer() -> types::Issuer {
     types::Issuer {
         value: LINEAR_ISSUER.to_owned(),
     }
+}
+
+fn linear_profile() -> &'static profile::ReviewedProfile {
+    profile::profiles()
+        .unwrap()
+        .iter()
+        .find(|p| p.query == REVIEWED_LINEAR_IDENTITY_QUERY)
+        .unwrap()
 }
 
 fn linear_probe() -> catalog_v1::IdentityProbe {
@@ -401,7 +409,7 @@ struct FakeProvider {
     error: Arc<Mutex<Option<IdentityError>>>,
     calls: Arc<Mutex<usize>>,
     queries: Arc<Mutex<Vec<LinearIdentityQuery>>>,
-    bearers: Arc<Mutex<Vec<Vec<u8>>>>,
+    bearer_matches: Arc<Mutex<Vec<bool>>>,
 }
 
 impl FakeProvider {
@@ -416,7 +424,7 @@ impl FakeProvider {
             error: Arc::new(Mutex::new(None)),
             calls: Arc::new(Mutex::new(0)),
             queries: Arc::new(Mutex::new(Vec::new())),
-            bearers: Arc::new(Mutex::new(Vec::new())),
+            bearer_matches: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -429,7 +437,7 @@ impl IdentityProviderTransport for FakeProvider {
     ) -> Result<ProviderIdentityResponse, IdentityError> {
         *self.calls.lock().expect("provider calls") += 1;
         self.queries.lock().expect("provider queries").push(*query);
-        self.bearers.lock().expect("provider bearers").push(bearer.to_vec());
+        self.bearer_matches.lock().expect("bearer check").push(bearer == TOKEN);
         if let Some(error) = self.error.lock().expect("provider error").clone() {
             return Err(error);
         }
@@ -533,8 +541,7 @@ impl IdentityReceiptReader for FakeCustody {
 }
 
 struct Harness {
-    executor:
-        LinearIdentityProbeExecutor<FakeAuthority, FakeAudit, FakeResolver, FakeProvider, FakeCustody, FakeCustody>,
+    executor: IdentityProbeExecutor<FakeAuthority, FakeAudit, FakeResolver, FakeProvider, FakeCustody, FakeCustody>,
     request: IdentityProbeRequest,
     authority: FakeAuthority,
     audit: FakeAudit,
@@ -568,7 +575,7 @@ fn harness() -> Harness {
         PinnedCustodyXkey::from_public_key(&resolve_service.public_key()).expect("resolve service pin"),
         PinnedCustodyXkey::from_public_key(&identity_custody.public_key()).expect("identity custody pin"),
     );
-    let executor = LinearIdentityProbeExecutor::new(
+    let executor = IdentityProbeExecutor::new(
         worker,
         authority.clone(),
         audit.clone(),
@@ -659,7 +666,7 @@ async fn executes_one_attempt_scoped_probe_and_hands_off_only_sealed_identity() 
         harness.provider.queries.lock().expect("queries")[0],
         REVIEWED_LINEAR_IDENTITY_QUERY
     );
-    assert_eq!(harness.provider.bearers.lock().expect("bearers")[0], TOKEN);
+    assert!(harness.provider.bearer_matches.lock().expect("bearer check")[0]);
 
     let fingerprint = &harness.custody.fingerprint_requests.lock().expect("fingerprints")[0];
     assert_eq!(fingerprint.correlation_id.as_option(), Some(&correlation()));
@@ -964,7 +971,7 @@ async fn an_absent_authoritative_receipt_is_reported_as_absence() {
 fn parser_rejects_duplicate_members_depth_and_partial_graphql() {
     let duplicate = br#"{"data":{"viewer":{"id":"a","id":"b","organization":{"id":"o"}}}}"#;
     assert!(matches!(
-        parse_identity(&response(duplicate), TOKEN),
+        parse_identity(&response(duplicate), TOKEN, linear_profile()),
         Err(IdentityError::ProbeFailed(_))
     ));
 
@@ -976,7 +983,7 @@ fn parser_rejects_duplicate_members_depth_and_partial_graphql() {
         ""
     );
     assert!(matches!(
-        parse_identity(&response(deep.as_bytes()), TOKEN),
+        parse_identity(&response(deep.as_bytes()), TOKEN, linear_profile()),
         Err(IdentityError::ProbeFailed(_))
     ));
 
@@ -988,7 +995,7 @@ fn parser_rejects_duplicate_members_depth_and_partial_graphql() {
         br#"[]"#.as_slice(),
     ] {
         assert!(matches!(
-            parse_identity(&response(body), TOKEN),
+            parse_identity(&response(body), TOKEN, linear_profile()),
             Err(IdentityError::ProbeFailed(_))
         ));
     }
@@ -999,7 +1006,7 @@ fn parser_discards_undeclared_fields_but_rejects_credential_echo() {
     let body = format!(
         r#"{{"data":{{"viewer":{{"id":"{ACCOUNT_ID}","organization":{{"id":"{ORGANIZATION_ID}"}},"email":"not-read@example.invalid"}}}},"extra":{{"nested":[1,2,3]}}}}"#
     );
-    let identity = parse_identity(&response(body.as_bytes()), TOKEN).expect("identity");
+    let identity = parse_identity(&response(body.as_bytes()), TOKEN, linear_profile()).expect("identity");
     assert_eq!(
         identity.account_id.as_option().map(|value| value.value.as_str()),
         Some(ACCOUNT_ID)
@@ -1014,7 +1021,7 @@ fn parser_discards_undeclared_fields_but_rejects_credential_echo() {
         String::from_utf8_lossy(TOKEN)
     );
     assert!(matches!(
-        parse_identity(&response(echoed.as_bytes()), TOKEN),
+        parse_identity(&response(echoed.as_bytes()), TOKEN, linear_profile()),
         Err(IdentityError::ProbeFailed(_))
     ));
 }
@@ -1027,16 +1034,29 @@ fn reviewed_profile_rejects_another_endpoint_issuer_or_query() {
     if let Some(catalog_v1::identity_probe::Request::GraphqlQuery(query)) = probe.request.as_mut() {
         query.path = "/other".to_owned();
     }
-    assert!(profile::validate_release(&release, &expected_ref, &probe, &issuer()).is_err());
+    assert!(
+        profile::validate_release(profile::profiles().unwrap(), &release, &expected_ref, &probe, &issuer()).is_err()
+    );
 
     let mut probe = linear_probe();
     probe.subject_kind = types::ProviderSubjectKind::User.into();
-    assert!(profile::validate_release(&release, &expected_ref, &probe, &issuer()).is_err());
+    assert!(
+        profile::validate_release(profile::profiles().unwrap(), &release, &expected_ref, &probe, &issuer()).is_err()
+    );
 
     let other_issuer = types::Issuer {
         value: "https://issuer.example.invalid".to_owned(),
     };
-    assert!(profile::validate_release(&release, &expected_ref, &linear_probe(), &other_issuer).is_err());
+    assert!(
+        profile::validate_release(
+            profile::profiles().unwrap(),
+            &release,
+            &expected_ref,
+            &linear_probe(),
+            &other_issuer
+        )
+        .is_err()
+    );
 }
 
 #[tokio::test]
@@ -1187,5 +1207,139 @@ fn response(body: &[u8]) -> ProviderIdentityResponse {
         content_type: Some("application/json; charset=utf-8".to_owned()),
         content_encoding: None,
         body: body.to_vec(),
+    }
+}
+
+#[test]
+fn reviewed_graphql_profile_selects_the_destination_and_identity_fields_together() {
+    let profiles: Vec<profile::ReviewedProfile> = serde_json::from_str(r#"[{
+        "issuer":"https://accounts.example.org",
+        "authorization_url":"https://accounts.example.org/authorize",
+        "exchange_url":"https://accounts.example.org/token",
+        "scope_separator":"space",
+        "required_scopes":["profile"],
+        "authorization_parameters":[],
+        "query":{"host":"api.example.org","port":8443,"path":"/v2/graphql","document":"query Identity { me { key team } }"},
+        "account_pointer":"/data/me/key",
+        "organization_pointer":"/data/me/team"
+    }]"#).unwrap();
+    let issuer = types::Issuer {
+        value: "https://accounts.example.org".into(),
+    };
+    let mut probe = linear_probe();
+    probe.fields[0].response_field = "/data/me/key".into();
+    probe.fields[1].response_field = "/data/me/team".into();
+    probe.request = Some(catalog_v1::identity_probe::Request::GraphqlQuery(Box::new(
+        catalog_v1::IdentityGraphqlQuery {
+            host: EgressHost {
+                host: "api.example.org".into(),
+                port: 8443,
+            }
+            .into(),
+            path: "/v2/graphql".into(),
+            document: "query Identity { me { key team } }".into(),
+        },
+    )));
+    let mut oauth = oauth_profile();
+    oauth.endpoints = Some(catalog_v1::o_auth_profile::Endpoints::Declared(Box::new(
+        catalog_v1::OAuthEndpoints {
+            issuer: issuer.clone().into(),
+            authorization_url: Some("https://accounts.example.org/authorize".into()),
+            exchange_url: "https://accounts.example.org/token".into(),
+            revocation_url: None,
+        },
+    )));
+    oauth.request_parameters = None.into();
+    oauth.scope_separator = catalog_v1::ScopeSeparator::Space.into();
+    oauth.required_scopes[0].value = "profile".into();
+    let release = release_with_definition(catalog_v1::ConnectorDefinition {
+        oauth: oauth.into(),
+        identity_probe: probe.clone().into(),
+        ..Default::default()
+    });
+    let pin = release_ref(&release);
+    assert!(profile::validate_release(profile::profiles().unwrap(), &release, &pin, &probe, &issuer).is_err());
+    let selected = profile::validate_release(&profiles, &release, &pin, &probe, &issuer).unwrap();
+    assert_eq!(
+        selected.query.url().unwrap().as_str(),
+        "https://api.example.org:8443/v2/graphql"
+    );
+    let body = response(br#"{"data":{"me":{"key":"user","team":"org"}}}"#);
+    let identity = parse_identity(&body, TOKEN, selected).unwrap();
+    assert_eq!(identity.account_id.as_option().unwrap().value, "user");
+    assert_eq!(identity.organization_id.as_option().unwrap().value, "org");
+    assert!(parse_identity(&body, TOKEN, linear_profile()).is_err());
+}
+
+#[tokio::test]
+async fn recomputed_digest_cannot_authorize_a_changed_exchange_url() {
+    let mut harness = harness();
+    let mut oauth = oauth_profile();
+    let Some(catalog_v1::o_auth_profile::Endpoints::Declared(endpoints)) = oauth.endpoints.as_mut() else {
+        panic!("expected declared endpoints");
+    };
+    endpoints.exchange_url = "https://other.example.org/token".into();
+    let release = release_with_definition(catalog_v1::ConnectorDefinition {
+        oauth: oauth.into(),
+        ..definition(linear_probe())
+    });
+    harness.request = request_for(&release);
+    harness
+        .authority
+        .state
+        .lock()
+        .unwrap()
+        .authorized
+        .as_mut()
+        .unwrap()
+        .connector_release = release;
+    assert!(matches!(
+        harness.executor.probe(harness.request.clone()).await,
+        Err(IdentityError::Invalid(_))
+    ));
+    assert_no_dispatch(&harness);
+}
+
+#[test]
+fn reviewed_destination_must_round_trip_without_changing_host_or_path() {
+    for (host, path) in [
+        ("user@api.example.org", "/graphql"),
+        ("api.example.org", "/a/../graphql"),
+        ("api.example.org", "/graphql?other"),
+    ] {
+        let query = profile::IdentityQuery {
+            host,
+            path,
+            ..REVIEWED_LINEAR_IDENTITY_QUERY
+        };
+        assert!(query.url().is_err());
+    }
+}
+
+#[test]
+fn reviewed_graphql_query_and_mapping_cannot_be_replaced_by_a_release() {
+    let mut destination = linear_probe();
+    let Some(catalog_v1::identity_probe::Request::GraphqlQuery(query)) = destination.request.as_mut() else {
+        panic!("expected GraphQL");
+    };
+    query.host = EgressHost {
+        host: "other.example.org".into(),
+        port: 443,
+    }
+    .into();
+    let mut mapping = linear_probe();
+    mapping.fields[0].response_field = "/data/viewer/displayName".into();
+    for probe in [destination, mapping] {
+        let release = release_with_definition(definition(probe.clone()));
+        assert!(
+            profile::validate_release(
+                profile::profiles().unwrap(),
+                &release,
+                &release_ref(&release),
+                &probe,
+                &issuer()
+            )
+            .is_err()
+        );
     }
 }

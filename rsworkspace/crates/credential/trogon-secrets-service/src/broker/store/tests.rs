@@ -9,7 +9,7 @@ use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationRef;
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquisitionAcceptance, AcquisitionId, AcquisitionPurpose, AcquisitionRef, ConnectorCredentialUse,
+    AcquisitionEvidence, AcquisitionId, AcquisitionPurpose, AcquisitionRef, ConnectorCredentialUse,
     acquisition_purpose, connector_credential_use,
 };
 
@@ -33,8 +33,8 @@ fn acquisition_ref() -> AcquisitionRef {
     }
 }
 
-fn acceptance() -> AcquisitionAcceptance {
-    AcquisitionAcceptance {
+fn acceptance() -> AcquisitionEvidence {
+    AcquisitionEvidence {
         r#use: MessageField::some(ConnectorCredentialUse {
             binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
                 ProxyBindingRef {

@@ -147,10 +147,11 @@ pub(super) async fn publish_completion(
     {
         return Err(CompletionError::InvalidReceipt.into());
     }
-    let authorization = if state.is_workload() {
-        AuditAuthorization::Workload(state.workload_use().cloned().ok_or(CompletionError::InvalidReceipt)?)
-    } else {
-        AuditAuthorization::Granted(grant_ref(key))
+    let authorization = match (state.is_workload(), state.workload_use(), accepted.model_use.as_ref()) {
+        (true, Some(files), None) => AuditAuthorization::Workload(files.clone()),
+        (true, None, Some(model)) => AuditAuthorization::ModelInference(model.clone()),
+        (false, None, None) => AuditAuthorization::Granted(grant_ref(key)),
+        _ => return Err(CompletionError::InvalidReceipt.into()),
     };
     let query = AuditReadQuery::new(
         NodeId {

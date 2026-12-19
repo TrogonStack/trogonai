@@ -44,6 +44,8 @@ Replay never contacts a worker and never mutates server state. It is a read-only
 
 The report's `calls` lists every call made, in order, with its sequence number, child ID, kind, function name, and the stored outcome of the child at that point (`Resolved`, `Rejected`, `Pending`, or `Absent`). The call that stopped the replay is included.
 
+One-time external waits report kind `External`; real timer sleeps report kind `Sleep`.
+
 ## Check pending runs before deploying
 
 `replay_pending` replays every pending run of one function against the code you are about to deploy, so a divergence shows up before the deploy instead of on the first resumed run.

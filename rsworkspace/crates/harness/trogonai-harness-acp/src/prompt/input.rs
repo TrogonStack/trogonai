@@ -179,14 +179,6 @@ impl ParsedPromptInput {
         }
     }
 
-    /// Whether nothing was read but whitespace: no text, image, or file.
-    fn says_nothing(&self) -> bool {
-        self.text.trim().is_empty()
-            && self.pending_images.is_empty()
-            && self.targets.is_empty()
-            && self.omissions.is_empty()
-    }
-
     /// Snapshots every pending image under `snapshots`.
     ///
     /// Only a failure nobody has words for aborts the whole capture, after the snapshots taken
@@ -233,6 +225,13 @@ impl ParsedPromptInput {
     /// Keeps captured snapshots when the turn finishes.
     pub fn retain_image_snapshots(&mut self) {
         self.retain_image_snapshots = true;
+    }
+
+    /// Whether this prompt's capture already opened the directory its
+    /// snapshots live in, which the earlier turns' images are read from too.
+    #[must_use]
+    pub const fn holds_snapshot_directory(&self) -> bool {
+        self.snapshot_dir.is_some()
     }
 
     /// Deletes snapshots that were captured but not retained.
@@ -284,7 +283,7 @@ impl ParsedPromptInput {
         };
         held.retain(|attachment| earlier_images().any(|user| user.images.contains(attachment)));
         let budget = CaptureBudget::unbounded().cancelled_by(cancel.clone());
-        if let Some(snapshots) = earlier_snapshots {
+        if let Some(snapshots) = self.snapshot_dir.as_ref().or(earlier_snapshots) {
             for user in earlier_images() {
                 if user
                     .images
@@ -328,7 +327,8 @@ impl ParsedPromptInput {
 pub struct ConversationImages<'a> {
     /// The turns the prompt follows, whose images the request shows again.
     pub earlier: &'a [HistoryTurn],
-    /// Where those turns' snapshots live, when the session keeps them.
+    /// Where those turns' snapshots live, when the prompt's own capture did
+    /// not already open that directory.
     pub earlier_snapshots: Option<&'a SnapshotDirectory>,
     /// The bytes already fitted, which this adds to and prunes to the
     /// conversation.
@@ -382,8 +382,9 @@ pub async fn parse_prompt_input(
 /// # Errors
 ///
 /// [`PromptInputFailure`] when an image block is malformed or too large, when
-/// the blocks say nothing but whitespace, and for a version 2 prompt with no
-/// block or with a block of a type this agent did not advertise.
+/// the blocks say nothing but whitespace or there are none (unless the prompt
+/// continues a recovery), and for a version 2 prompt with a block of a type
+/// this agent did not advertise.
 pub async fn parse_prompt_input_with_first_image_id(
     version: ProtocolVersion,
     files: &dyn FileSystem,
@@ -393,12 +394,8 @@ pub async fn parse_prompt_input_with_first_image_id(
     if first_image_id == 0 {
         return Err(PromptInputFailure::InvalidPromptImage);
     }
-    if version == ProtocolVersion::V2 {
-        check_v2_content(params)?;
-    }
-    let Some(object) = params.and_then(serde_json::Value::as_object) else {
-        return Ok(ParsedPromptInput::default());
-    };
+    // The images are read, and refused, as the blocks are read below.
+    check_prompt_shape(version, params)?;
     let extension_flag = |member| {
         crate::wire::trogonai::meta_field(params, member)
             .and_then(serde_json::Value::as_bool)
@@ -407,7 +404,9 @@ pub async fn parse_prompt_input_with_first_image_id(
     let continue_recovery = extension_flag("continueRecovery");
     let fresh_output = extension_flag("freshOutput");
 
-    let Some(blocks) = object.get("prompt").and_then(serde_json::Value::as_array) else {
+    let Some(blocks) = prompt_blocks(params).filter(|blocks| !blocks.is_empty()) else {
+        // Only a recovery gets here: it carries on a turn that is already
+        // open, so it has nothing new to say.
         return Ok(ParsedPromptInput::empty(continue_recovery, fresh_output));
     };
 
@@ -429,25 +428,7 @@ pub async fn parse_prompt_input_with_first_image_id(
                 }
             }
             "image" => {
-                let Some(data) = block.get("data").and_then(serde_json::Value::as_str) else {
-                    return Err(PromptInputFailure::InvalidPromptImage);
-                };
-                let Some(media_type) = block.get("mimeType").and_then(serde_json::Value::as_str) else {
-                    return Err(PromptInputFailure::InvalidPromptImage);
-                };
-                if media_type.is_empty() {
-                    return Err(PromptInputFailure::InvalidPromptImage);
-                }
-                let decoded = base64::decode(data).map_err(|_| PromptInputFailure::InvalidPromptImage)?;
-                if decoded.is_empty() {
-                    return Err(PromptInputFailure::InvalidPromptImage);
-                }
-                if decoded.len() > MAX_IMAGE_BYTES {
-                    return Err(PromptInputFailure::ImageTooLarge);
-                }
-                if base64::encode(&decoded) != data {
-                    return Err(PromptInputFailure::InvalidPromptImage);
-                }
+                let (media_type, decoded) = read_image_block(block)?;
                 let image_id = first_image_id
                     .checked_add(pending_images.len())
                     .ok_or(PromptInputFailure::InvalidPromptImage)?;
@@ -518,7 +499,7 @@ pub async fn parse_prompt_input_with_first_image_id(
         }
     }
 
-    let parsed = ParsedPromptInput {
+    Ok(ParsedPromptInput {
         text,
         continue_recovery,
         fresh_output,
@@ -527,13 +508,98 @@ pub async fn parse_prompt_input_with_first_image_id(
         omission_summary: omission_summary.finish(),
         pending_images,
         ..ParsedPromptInput::default()
-    };
-    // Version 1 still reads a prompt with no block as an empty message, so
-    // only blocks that turned out to say nothing are refused here.
-    if !blocks.is_empty() && !continue_recovery && parsed.says_nothing() {
-        return Err(PromptInputFailure::BlankPrompt);
+    })
+}
+
+fn prompt_blocks(params: Option<&serde_json::Value>) -> Option<&Vec<serde_json::Value>> {
+    params?.get("prompt")?.as_array()
+}
+
+/// The refusals that cost nothing to make: a prompt with no block (unless it
+/// carries on a recovery), a version 2 block of an unadvertised type, and a
+/// prompt that says nothing but whitespace. An image block counts as saying
+/// something here; its bytes are checked as the blocks are read.
+///
+/// # Errors
+///
+/// [`PromptInputFailure::EmptyPrompt`] for a version 2 prompt with no block,
+/// [`PromptInputFailure::UnadvertisedContent`] for a version 2 block of an
+/// unknown type, and [`PromptInputFailure::BlankPrompt`] for a version 1
+/// prompt with no block or a prompt that says nothing but whitespace.
+fn check_prompt_shape(version: ProtocolVersion, params: Option<&serde_json::Value>) -> Result<(), PromptInputFailure> {
+    if version == ProtocolVersion::V2 {
+        check_v2_content(params)?;
     }
-    Ok(parsed)
+    let recovery = crate::wire::trogonai::meta_field(params, "continueRecovery")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let Some(blocks) = prompt_blocks(params).filter(|blocks| !blocks.is_empty()) else {
+        if recovery {
+            return Ok(());
+        }
+        return Err(match version {
+            ProtocolVersion::V1 => PromptInputFailure::BlankPrompt,
+            ProtocolVersion::V2 => PromptInputFailure::EmptyPrompt,
+        });
+    };
+    // A file or link with a URI is read as a target or an omission, so it
+    // is something to say whatever the text beside it holds.
+    let mut says_something = false;
+    for block in blocks {
+        match block.get("type").and_then(serde_json::Value::as_str) {
+            Some("text") => {
+                says_something |= block
+                    .get("text")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|text| !text.trim().is_empty());
+            }
+            Some("image") => says_something = true,
+            Some("resource") => {
+                if let Some(resource) = block.get("resource").filter(|value| value.is_object()) {
+                    let field = |member| resource.get(member).and_then(serde_json::Value::as_str);
+                    says_something |= field("uri").is_some_and(|uri| !uri.is_empty())
+                        || field("text").is_some_and(|text| !text.trim().is_empty());
+                }
+            }
+            Some("resource_link") => {
+                says_something |= block
+                    .get("uri")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|uri| !uri.is_empty());
+            }
+            _ => {}
+        }
+    }
+    if recovery || says_something {
+        Ok(())
+    } else {
+        Err(PromptInputFailure::BlankPrompt)
+    }
+}
+
+/// Reads an image block's media type and bytes, refusing one that is
+/// malformed, empty, not canonical base64 or over the size limit.
+fn read_image_block(block: &serde_json::Value) -> Result<(&str, Vec<u8>), PromptInputFailure> {
+    let Some(data) = block.get("data").and_then(serde_json::Value::as_str) else {
+        return Err(PromptInputFailure::InvalidPromptImage);
+    };
+    let Some(media_type) = block.get("mimeType").and_then(serde_json::Value::as_str) else {
+        return Err(PromptInputFailure::InvalidPromptImage);
+    };
+    if media_type.is_empty() {
+        return Err(PromptInputFailure::InvalidPromptImage);
+    }
+    let decoded = base64::decode(data).map_err(|_| PromptInputFailure::InvalidPromptImage)?;
+    if decoded.is_empty() {
+        return Err(PromptInputFailure::InvalidPromptImage);
+    }
+    if decoded.len() > MAX_IMAGE_BYTES {
+        return Err(PromptInputFailure::ImageTooLarge);
+    }
+    if base64::encode(&decoded) != data {
+        return Err(PromptInputFailure::InvalidPromptImage);
+    }
+    Ok((media_type, decoded))
 }
 
 /// What version 2 refuses that version 1 skips: a prompt with no block, and

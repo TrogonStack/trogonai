@@ -106,6 +106,7 @@ impl ParsedHead {
             return Err(IngressError::BodyNotAllowed);
         }
         Ok(ParsedIngressRequest {
+            stream: None,
             method: self.method,
             target_uri: self.target_uri,
             headers: self.headers,
@@ -119,6 +120,7 @@ impl ParsedHead {
 /// have all been proven by [`FiniteHttp1Parser`].
 #[derive(Clone, Debug)]
 pub struct ParsedIngressRequest {
+    stream: Option<tokio::sync::mpsc::Sender<Vec<u8>>>,
     method: String,
     target_uri: String,
     headers: Vec<(String, String)>,
@@ -127,6 +129,11 @@ pub struct ParsedIngressRequest {
 }
 
 impl ParsedIngressRequest {
+    pub(crate) fn with_stream_sender(mut self, sender: tokio::sync::mpsc::Sender<Vec<u8>>) -> Self {
+        self.stream = Some(sender);
+        self
+    }
+
     #[must_use]
     pub fn method(&self) -> &str {
         &self.method
@@ -154,12 +161,16 @@ impl ParsedIngressRequest {
 
     #[must_use]
     pub fn as_admission_request(&self) -> super::super::http_admission::HttpAdmissionRequest<'_> {
-        super::super::http_admission::HttpAdmissionRequest::new(
+        let request = super::super::http_admission::HttpAdmissionRequest::new(
             &self.method,
             &self.target_uri,
             &self.headers,
             &self.body,
-        )
+        );
+        match &self.stream {
+            Some(sender) => request.with_stream_sender(sender),
+            None => request,
+        }
     }
 }
 

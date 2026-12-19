@@ -264,7 +264,7 @@ async fn the_nats_sink_publishes_on_the_subject_and_refuses_an_oversized_payload
     let server = JetStreamTestServer::start().await;
     let client = server.client().await;
     let mut subscriber = client.subscribe("sandbox.egress.violation.L1".to_string()).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let sink = NatsViolationSink::new(client.clone());
 
     sink.publish("sandbox.egress.violation.L1".to_string(), b"{}".to_vec())

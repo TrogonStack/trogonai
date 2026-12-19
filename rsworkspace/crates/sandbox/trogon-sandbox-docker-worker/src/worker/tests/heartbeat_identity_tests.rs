@@ -111,9 +111,6 @@ async fn clean_owned(
 
 #[tokio::test]
 async fn authority_grant_uses_the_same_worker_identity_as_its_published_heartbeat() -> anyhow::Result<()> {
-    if !crate::support_tests::engine_enforces_cpu_limit().await? {
-        return Ok(());
-    }
     let server = JetStreamTestServer::start().await;
     let client = server.client().await;
     let owner = format!("docker-authority-{}", fresh_id());
@@ -130,16 +127,9 @@ async fn authority_grant_uses_the_same_worker_identity_as_its_published_heartbea
     let mut heartbeats = client
         .subscribe(worker_heartbeat(ProviderKind::LocalDocker, &worker_id))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let cancel = CancellationToken::new();
-    spawn_heartbeat_task(
-        client.clone(),
-        worker_id.clone(),
-        Default::default(),
-        4,
-        docker.clone(),
-        cancel.clone(),
-    );
+    spawn_heartbeat_task(client.clone(), worker_id.clone(), 4, docker.clone(), cancel.clone());
     let worker = tokio::spawn(run(
         client.clone(),
         jetstream::new(client.clone()),

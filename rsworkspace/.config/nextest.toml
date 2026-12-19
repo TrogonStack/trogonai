@@ -1,3 +1,10 @@
+# The engine-slot wrapper script needs 0.9.98 (wrapper scripts) and 0.9.99 (`relative-to`). An older nextest
+# exits with a version error. The tested version is pinned in .config/mise/config.toml.
+nextest-version = { required = "0.9.99" }
+
+# Wrapper scripts are experimental in nextest.
+experimental = ["wrapper-scripts"]
+
 # CI logs show only failures; a passing test prints nothing.
 [profile.ci]
 status-level = "fail"
@@ -13,3 +20,21 @@ max-threads = 8
 [[profile.default.overrides]]
 filter = "package(board-runtime) | package(board-server) | package(board-mcp) | package(board-acp-worker)"
 test-group = "board-nats"
+
+# Most Docker worker tests drive a real container engine. Rootless Podman removes containers one at a time
+# (about 0.7 s each), so at 8 concurrent tests teardowns queue past the worker's disposal and test deadlines
+# (#2815); at 4 the full suite passes on the same engine. The group caps only its own run: the engine-slot
+# wrapper also caps overlapping runs of the same user together (#2909).
+[test-groups.docker-worker-engine]
+max-threads = 4
+
+[[profile.default.overrides]]
+filter = "package(trogon-sandbox-docker-worker)"
+test-group = "docker-worker-engine"
+
+[scripts.wrapper.engine-slot]
+command = { command-line = ".config/nextest-engine-slot.sh", relative-to = "workspace-root" }
+
+[[profile.default.scripts]]
+filter = "package(trogon-sandbox-docker-worker)"
+run-wrapper = "engine-slot"

@@ -5,7 +5,9 @@ use std::str::FromStr as _;
 use async_nats::jetstream::{self, kv, stream};
 use sha2::{Digest as _, Sha256};
 use trogon_connector_control::authorization_attempts::callback_gateway::{
-    AttemptProjectDirectory, KvAttemptProjectDirectory,
+    AttemptProjectDirectory, BrowserBindingKey, ConnectionsServiceXkey, ExchangeRoute, HmacCallbackBindings,
+    InitiatorBindingKeys, KvAttemptProjectDirectory, NatsAuthorizationCodeExchanger, RotatingStateVerifier,
+    SecretsServiceXkey, SharedStateAuthority, StateKeyring, StaticXkeyRegistration, XkeyCallbackSealer,
 };
 use trogon_connector_control::authorization_attempts::{
     AttemptStore, AuthorizationAttemptStore, BrowserProof, ConsentAction, ConsentAuthorizer, ConsentConnection,
@@ -13,6 +15,7 @@ use trogon_connector_control::authorization_attempts::{
     ConsentRedirect, ConsentService, KvConsentMutations, ResolvedStartConnect, StartConnectPrerequisites,
 };
 use trogon_connector_control::connections::{ReserveConnection, UpdateConnection};
+use trogon_connector_control::consent_redirect::{ConsentStateAudience, PinnedAuthorizationMetadata};
 use trogon_connector_control::consent_runtime::{ConsentRuntime, ConsentRuntimeConfig, ConsentRuntimeError};
 use trogon_connector_control::runtime::{ConnectorRuntime, RuntimeError};
 use trogon_decider_runtime::CommandId;
@@ -927,4 +930,59 @@ async fn exact_lost_ack_recovery_precedes_receipts() {
     let claim = mutations.load(&other_key).await.expect("load").expect("claim");
     assert_eq!(claim.claim.phase, ConsentMutationPhase::OutcomeUnknown);
     assert!(claim.claim.response.is_none());
+}
+
+#[tokio::test]
+async fn only_the_bound_consent_directory_tenant_can_route_to_custody() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (runtime, _) = provision(&js, connector_runtime(&js).await).await;
+    let client = server.client().await;
+    let state = SharedStateAuthority::new(RotatingStateVerifier::new(
+        StateKeyring::new(),
+        ConsentStateAudience {
+            environment: "test".into(),
+            callback_host: "console.example.invalid".into(),
+        },
+    ));
+    let build = |runtime: &ConsentRuntime, tenant: &str| {
+        let sender = nkeys::XKey::new();
+        let recipient = nkeys::XKey::new();
+        let exchange =
+            NatsAuthorizationCodeExchanger::new(client.clone(), &ExchangeRoute::new(tenant, "connections").unwrap())
+                .unwrap();
+        runtime.callback_ingress(
+            PinnedAuthorizationMetadata::new("test", [(app(), "https://console.example.invalid/callback".into())])
+                .unwrap(),
+            &state,
+            HmacCallbackBindings::new(
+                BrowserBindingKey::generate().unwrap(),
+                InitiatorBindingKeys::new(1, [3; 32]).unwrap(),
+            ),
+            XkeyCallbackSealer::new(
+                ConnectionsServiceXkey::from_seed(&sender.seed().unwrap()).unwrap(),
+                SecretsServiceXkey::from_public_key(&recipient.public_key()).unwrap(),
+                StaticXkeyRegistration::new([sender.public_key()]),
+            ),
+            exchange,
+        )
+    };
+    assert!(matches!(
+        build(&runtime, "tenant"),
+        Err(ConsentRuntimeError::CallbackTenantMismatch)
+    ));
+    let bucket = js
+        .create_key_value(kv::Config {
+            bucket: "CALLBACK_DIRECTORY".to_owned(),
+            storage: stream::StorageType::File,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let bound = runtime.with_callback_directory("tenant".into(), bucket).unwrap();
+    assert!(matches!(
+        build(&bound, "different"),
+        Err(ConsentRuntimeError::CallbackTenantMismatch)
+    ));
+    assert!(build(&bound, "tenant").is_ok());
 }

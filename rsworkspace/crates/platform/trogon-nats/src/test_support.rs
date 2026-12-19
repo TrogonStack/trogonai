@@ -5,13 +5,15 @@ mod configured_fixture_startup_error;
 mod configured_fixture_startup_stage_error;
 mod failed_start;
 mod lifeline;
+mod subscription_barrier;
 mod tls_cluster;
 
 pub use configured_fixture::{ConfiguredFixtureError, ConfiguredFixtureOwnership};
 pub use configured_fixture_startup_error::ConfiguredFixtureStartupError;
 pub use configured_fixture_startup_stage_error::ConfiguredFixtureStartupStageError;
 
-pub use lifeline::process_lifeline;
+pub use lifeline::{LABEL as LIFELINE_LABEL, StartTied, process_lifeline, process_lifeline_label};
+pub use subscription_barrier::{ConfirmSubscribedError, confirm_subscribed};
 pub use tls_cluster::TlsJetStreamCluster;
 
 use std::path::PathBuf;
@@ -24,7 +26,8 @@ use rcgen::{
 use tempfile::TempDir;
 use testcontainers_modules::nats::{Nats, NatsServerCmd};
 use testcontainers_modules::testcontainers::{
-    ContainerAsync, ContainerRequest, Image, ImageExt, TestcontainersError, core::IntoContainerPort,
+    ContainerAsync, ContainerRequest, Image, ImageExt, TestcontainersError,
+    core::{IntoContainerPort, error::WaitContainerError},
     runners::AsyncRunner,
 };
 use tokio::io::AsyncReadExt;
@@ -39,7 +42,14 @@ use crate::tls::NatsTls;
 const NATS_IMAGE_TAG: &str = "2.14.2-alpine";
 const ATOMIC_BATCH_NATS_IMAGE_TAG: &str = "2.14.2";
 const NATS_CLIENT_PORT: u16 = 4222;
+const NATS_MONITORING_PORT: u16 = 8222;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a container gets to start and report ready, replacing testcontainers' unstated 60 s default. A healthy
+/// start takes about a second, so the budget costs nothing on success; it is the slowest start seen on a loaded
+/// shared host (82 to 147 s at load ~57, trogonai#3303) plus margin.
+pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(240);
+/// How long a started container gets to publish its port and greet a client; it follows the container being ready,
+/// so it stays short.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const START_ATTEMPTS: u32 = 3;
 const START_RETRY_PAUSE: Duration = Duration::from_secs(2);
@@ -69,6 +79,7 @@ struct TestServer {
 }
 
 impl TestServer {
+    #[cfg(test)]
     async fn start(request: ContainerRequest<Nats>) -> Self {
         let request = std::sync::Mutex::new(Some(request));
         Self::start_attempting(1, true, || {
@@ -113,7 +124,7 @@ impl TestServer {
             let diagnostics = FixtureDiagnostics::for_request(&request);
             // A fixture that keeps failure evidence reads it from the container after it exits, so Docker
             // must not remove that one on its own.
-            let request = lifeline::tie_to_process(request, remove_on_exit && diagnostics.is_none()).await;
+            let request = lifeline::tie(request, remove_on_exit && diagnostics.is_none()).await;
             let evidence = diagnostics.as_ref();
             let started = failed_start::start_or_remove(request, |request| async move {
                 match evidence {
@@ -134,17 +145,16 @@ impl TestServer {
                 attempt += 1;
                 continue;
             }
+            let message = start_failure("start NATS testcontainer", &error);
             match diagnostics {
-                Some(_) => panic!("start NATS testcontainer failed; retained diagnostics follow"),
-                None => panic!("start NATS testcontainer: {error}"),
+                Some(_) => panic!("{message}; retained diagnostics follow"),
+                None => panic!("{message}"),
             }
         }
     }
 
     async fn reachable(container: ContainerAsync<Nats>, diagnostics: Option<FixtureDiagnostics>) -> Self {
-        let host = container.get_host().await.expect("get NATS testcontainer host");
-        let port = published_port(&container, NATS_CLIENT_PORT).await;
-        let address = format!("{host}:{port}");
+        let address = published_address(&container, NATS_CLIENT_PORT).await;
         wait_until_greeted(&address).await;
 
         Self {
@@ -165,6 +175,19 @@ impl TestServer {
             .connect(&self.address)
             .await
             .expect("connect to NATS testcontainer")
+    }
+}
+
+/// What a failed container start says. testcontainers reports a start that outlasts its budget as the bare
+/// "container startup timeout", which reads like a product failure; say it is the fixture's own budget instead.
+pub(crate) fn start_failure(what: &str, error: &TestcontainersError) -> String {
+    match error {
+        TestcontainersError::WaitContainer(WaitContainerError::StartupTimeout) => format!(
+            "{what}: container startup timed out after {}s; the host or its container engine is overloaded, not a \
+             product failure",
+            START_TIMEOUT.as_secs()
+        ),
+        error => format!("{what}: {error}"),
     }
 }
 
@@ -191,13 +214,24 @@ pub(crate) async fn first_start_gate<T, E>(start: impl std::future::Future<Outpu
 /// Docker reports the published port from its inspect data, which a loaded daemon can still be filling in
 /// when `start` returns, so a lookup right after start can fail with `PortNotExposed`. Retry within the
 /// readiness budget and report the last error.
+/// The `host:port` the host reaches `container_port` of the container on.
+async fn published_address<I: Image>(container: &ContainerAsync<I>, container_port: u16) -> String {
+    let host = container.get_host().await.expect("get NATS testcontainer host");
+    let port = published_port(container, container_port).await;
+    format!("{host}:{port}")
+}
+
 async fn published_port<I: Image>(container: &ContainerAsync<I>, container_port: u16) -> u16 {
     let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
     loop {
         match container.get_host_port_ipv4(container_port).await {
             Ok(port) => return port,
             Err(error) if tokio::time::Instant::now() >= deadline => {
-                panic!("get NATS testcontainer port: {error}")
+                panic!(
+                    "NATS testcontainer startup timed out: no published port for container port {container_port} \
+                     within {}s ({error}); the container engine is overloaded, not a product failure",
+                    READY_TIMEOUT.as_secs()
+                )
             }
             Err(_) => tokio::time::sleep(READY_POLL).await,
         }
@@ -215,7 +249,13 @@ async fn wait_until_greeted(address: &str) {
         }
     })
     .await
-    .expect("NATS testcontainer greets clients");
+    .unwrap_or_else(|_| {
+        panic!(
+            "NATS testcontainer startup timed out: {address} sent no INFO greeting within {}s; the host or its \
+             container port forwarder is overloaded, not a product failure",
+            READY_TIMEOUT.as_secs()
+        )
+    });
 }
 
 async fn greets(address: &str) -> bool {
@@ -380,6 +420,11 @@ impl ConfigFileTestServer {
     /// The `host:port` this server is reachable on.
     pub fn address(&self) -> &str {
         &self.0.address
+    }
+
+    /// The `host:port` of the HTTP monitoring endpoint, for a configuration that sets `http: 8222`.
+    pub async fn monitoring_address(&self) -> String {
+        published_address(&self.0.container, NATS_MONITORING_PORT).await
     }
 }
 
@@ -565,6 +610,17 @@ impl TlsTestServer {
     }
 
     async fn start_configured(clients: ClientCertificates, extra_flags: &[&str], configuration: Option<&str>) -> Self {
+        Self::start_shaped(clients, extra_flags, configuration, |request| request).await
+    }
+
+    /// [`Self::start_configured`] with `shape` applied to the request of every attempt, which is how a test makes
+    /// an attempt fail.
+    async fn start_shaped(
+        clients: ClientCertificates,
+        extra_flags: &[&str],
+        configuration: Option<&str>,
+        shape: impl Fn(ContainerRequest<Nats>) -> ContainerRequest<Nats>,
+    ) -> Self {
         let certificates = TestCertificates::generate();
         let files = tempfile::tempdir().expect("create a directory for TLS test files");
         for (name, pem) in [
@@ -578,24 +634,28 @@ impl TlsTestServer {
         let mut command = vec!["--tlscert", SERVER_CERT, "--tlskey", SERVER_KEY];
         command.extend(clients.server_flags());
         command.extend(extra_flags.iter().copied());
-        let request = match configuration {
-            None => image(command),
-            Some(configuration) => {
-                let configuration =
-                    format!("{configuration}\ntls {{cert_file: \"{SERVER_CERT}\", key_file: \"{SERVER_KEY}\"}}\n");
-                Nats::default()
-                    .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
-                    .with_cmd(["--config", "/tls/server.conf"])
-                    .with_copy_to("/tls/server.conf", configuration.into_bytes())
-            }
+        // Every attempt builds its own request, as `start_retrying` takes a closure, so the certificate bytes it
+        // copies in are cloned for each one.
+        let build = || {
+            let request = match configuration {
+                None => image(command.clone()),
+                Some(configuration) => {
+                    let configuration =
+                        format!("{configuration}\ntls {{cert_file: \"{SERVER_CERT}\", key_file: \"{SERVER_KEY}\"}}\n");
+                    Nats::default()
+                        .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
+                        .with_cmd(["--config", "/tls/server.conf"])
+                        .with_copy_to("/tls/server.conf", configuration.into_bytes())
+                }
+            };
+            shape(request)
+                .with_copy_to(SERVER_CERT, certificates.server.cert.clone().into_bytes())
+                .with_copy_to(SERVER_KEY, certificates.server.key.clone().into_bytes())
+                .with_copy_to(SERVER_CLIENT_CA, certificates.ca.clone().into_bytes())
         };
-        let request = request
-            .with_copy_to(SERVER_CERT, certificates.server.cert.into_bytes())
-            .with_copy_to(SERVER_KEY, certificates.server.key.into_bytes())
-            .with_copy_to(SERVER_CLIENT_CA, certificates.ca.into_bytes());
 
         Self {
-            server: TestServer::start(request).await,
+            server: TestServer::start_retrying(build).await,
             files,
         }
     }

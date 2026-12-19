@@ -4,19 +4,43 @@ board:
   tenant: TENANT_ACCOUNT
   nats:
     url: tls://nats.example.invalid:4222
+    # Set exactly one NATS identity: this credentials Secret, or natsTLS.existingSecret below.
     credentialsSecret:
       name: board-nats-credentials
       key: credentials.creds
   oidc:
     issuer: https://identity.example.invalid
     audience: board
+  # Browser sign-in: register <publicUrl>/auth/callback as the client's redirect URI.
+  signIn:
+    publicUrl: https://board.example.invalid
+    clientId: board-web
+    clientSecret:
+      existingSecret: board-oidc-client
+      key: client-secret
+    sessionLifetimeSeconds: 28800
   spicedb:
     endpoint: https://permissions.example.invalid
     tokenSecret:
       name: board-spicedb-token
       key: token
+    # Name a Secret holding a PEM bundle when SpiceDB presents a certificate from a private CA.
+    caSecret:
+      name: ""
+      key: ca.crt
   telemetry:
     otlpMetricsEndpoint: ""
+# For a client certificate instead of a credentials file, clear board.nats.credentialsSecret.name
+# and name a Secret with ca.crt, tls.crt and tls.key, such as one cert-manager issues.
+natsTLS:
+  existingSecret: ""
+  mountPath: /var/run/board/nats-tls
+# Route outbound HTTPS, such as OIDC discovery, through a proxy and keep in-cluster SpiceDB direct.
+extraEnv: []
+#  - name: HTTPS_PROXY
+#    value: http://127.0.0.1:3128
+#  - name: NO_PROXY
+#    value: .svc,.cluster.local
 ingress:
   enabled: true
   className: nginx

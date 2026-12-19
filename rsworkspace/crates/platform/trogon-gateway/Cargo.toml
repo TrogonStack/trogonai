@@ -29,6 +29,7 @@ bytes = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }
 confique = { workspace = true }
+ed25519-dalek = { workspace = true }
 form_urlencoded = "1"
 futures-core = { workspace = true }
 futures-util = { workspace = true }
@@ -38,6 +39,7 @@ hex = { workspace = true }
 hmac = { workspace = true }
 jsonwebtoken = { workspace = true }
 opentelemetry = { workspace = true }
+prost = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }

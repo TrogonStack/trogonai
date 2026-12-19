@@ -1,5 +1,7 @@
 use super::*;
 
+use trogon_nats::test_support::JetStreamTestServer;
+
 /// A child process the lane owns, with bounded and redacted diagnostic tails of its output.
 pub(super) struct ManagedChild {
     pub(super) role: &'static str,
@@ -176,34 +178,14 @@ pub(super) async fn grpc(address: &str, token: &str, method: &str, value: Value)
     Ok(serde_json::from_slice(&data)?)
 }
 
-pub(super) async fn nats(children: &mut Vec<ManagedChild>, directory: &Path) -> anyhow::Result<(Client, String)> {
-    let mut command = Command::new(
-        trogon_std::env::ReadEnv::var_os(&trogon_std::env::SystemEnv, "SANDBOX_TEST_NATS_SERVER")
-            .unwrap_or_else(|| "nats-server".into()),
-    );
-    command
-        .args(["-a", "127.0.0.1", "-p", "-1", "-js", "-sd"])
-        .arg(directory)
-        .arg("--ports_file_dir")
-        .arg(directory);
-    let child = ManagedChild::start("nats", &mut command, &[])?;
-    let pid = child.pid;
-    children.push(child);
-    let ports = directory.join(format!("nats-server_{pid}.ports"));
-    tokio::time::timeout(WAIT, async {
-        loop {
-            if let Ok(bytes) = std::fs::read(&ports)
-                && let Ok(value) = serde_json::from_slice::<Value>(&bytes)
-                && let Some(url) = value["nats"][0].as_str()
-                && let Ok(client) = async_nats::connect(url).await
-            {
-                return Ok((client, url.to_owned()));
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .context("owned NATS did not become ready")?
+/// Starts a JetStream NATS server through the shared test support, connects to it, and parks the server in `slot`.
+/// The server belongs to that handle, so dropping it, or the testcontainers watchdog after a killed run, removes the
+/// container.
+pub(super) async fn nats(slot: &mut Option<JetStreamTestServer>) -> anyhow::Result<(Client, String)> {
+    let server = slot.insert(JetStreamTestServer::start().await);
+    let url = format!("nats://{}", server.address());
+    let client = async_nats::connect(url.as_str()).await?;
+    Ok((client, url))
 }
 
 /// Sends a raw lease request, optionally carrying `bearer` as its API key, without the client SDK.
@@ -279,4 +261,13 @@ pub(super) fn inherit_runtime(command: &mut Command) {
             command.env(name, value);
         }
     }
+}
+
+pub(super) async fn remove_container(docker: &Docker, id: &str) {
+    let _ = docker
+        .remove_container(
+            id,
+            Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
+        )
+        .await;
 }

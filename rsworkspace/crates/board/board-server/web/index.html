@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Issues · Board</title><link rel="stylesheet" href="/board.css"><script src="/board.js" type="module"></script></head>
 <body>
-<header><strong class="brand">Board</strong><span class="divider">/</span><span id="repository">Issues</span><a id="channelInspector" href="/board/inspect">Channels</a><button id="attention" aria-label="Inbox" hidden>Inbox <span id="attentionCount" aria-hidden="true" hidden></span></button><button id="inbox" hidden>My issues</button><button id="disconnect" hidden>Disconnect</button></header>
+<header><strong class="brand">Board</strong><span class="divider">/</span><span id="repository">Issues</span><a id="channelInspector" href="/board/inspect">Channels</a><button id="attention" aria-label="Inbox" hidden>Inbox <span id="attentionCount" aria-hidden="true" hidden></span></button><button id="inbox" hidden>My issues</button><button id="disconnect" hidden>Disconnect</button><span id="identity" hidden></span><a id="signIn" href="/auth/login" hidden>Sign in</a><button id="signOut" type="button" hidden>Sign out</button></header>
 <main>
 <section id="connect"><h1>Open a board</h1><form id="credentials">
 <label>Board ID<input name="board" required placeholder="brd-…" autocomplete="off"></label>
-<label>Access token<input name="token" type="password" required autocomplete="off"></label>
+<label id="tokenField" hidden>Access token (Local development only)<input name="token" type="password" autocomplete="off"></label>
 <button class="primary">Connect</button><button id="connectInbox" type="button">Open my issues</button></form></section>
 <section id="workspace" hidden><div class="heading"><div><p class="eyebrow">Workspace</p><h1>Issues</h1></div><div class="actions"><button id="projects">Projects</button><button class="primary" id="new">New issue</button></div></div>
 <div id="repositoryLayout"><aside id="viewSidebar"><button id="toggleViews" type="button" aria-controls="views" aria-expanded="true">Collapse saved views</button><nav aria-label="Saved issue views" id="views"></nav></aside><div class="repository-content">

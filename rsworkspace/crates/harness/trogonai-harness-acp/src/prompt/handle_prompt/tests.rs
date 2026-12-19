@@ -29,6 +29,7 @@ type TestTurn = SharedTurn<trogonai_harness_host::memory::OfflineTransport>;
 fn streaming_turn(version: ProtocolVersion) -> (crate::fixture::Collected, TestTurn) {
     let sink = crate::fixture::Collected::default();
     let request = PromptRequest {
+        input: Default::default(),
         id: None,
         params: None,
         mode: trogonai_harness_types::ModeId::new("inspect").expect("valid mode id"),
@@ -261,12 +262,14 @@ fn observed_shared_turn() -> (
     let mut handles = state.prompt_handles().unwrap();
     handles.observation = Some(events.clone());
     let request = PromptRequest {
+        input: Default::default(),
         id: None,
         params: None,
         mode: trogonai_harness_types::ModeId::new("inspect").unwrap(),
         permission_mode: PermissionMode::Ask,
     };
-    let context = AcpContext::new(handles, CapturedTurnPolicy::captured_from(&request)).with_turn_id(TurnId::new(1));
+    let context = AcpContext::new(handles, CapturedTurnPolicy::captured_from(&request))
+        .with_turn(trogonai_harness_types::SourcedTurn::process(TurnId::new(1)));
     (SharedTurn::new(Rc::new(RefCell::new(context))), events)
 }
 

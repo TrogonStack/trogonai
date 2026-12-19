@@ -1,0 +1,58 @@
+name: CI OSV
+
+on:
+  schedule:
+    - cron: '23 7 * * 1'
+  pull_request:
+    paths:
+      - '.github/workflows/ci-osv.yml'
+      - '.config/mise/tasks/github/workflows/ci-osv/**'
+      - '**/Cargo.lock'
+      - '**/go.mod'
+      - '**/mix.lock'
+      - '**/package-lock.json'
+      - '**/pnpm-lock.yaml'
+      - '**/uv.lock'
+      - '**/osv-scanner.toml'
+
+concurrency:
+  group: ci-osv-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    name: OSV dependency advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: current
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Install mise
+        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        with:
+          install: false
+          working_directory: current
+
+      - name: Install OSV-Scanner
+        env:
+          VERSION: 2.8.0
+          SHA256: 8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494
+        working-directory: current
+        run: mise run --skip-tools github:workflows:ci-osv:install
+
+      - name: Report new PR advisories or the weekly inventory
+        working-directory: current
+        run: mise run --skip-tools github:workflows:ci-osv:report

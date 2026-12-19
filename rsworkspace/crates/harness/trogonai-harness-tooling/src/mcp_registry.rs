@@ -4,7 +4,8 @@
 //! not selected that tool yet" are different things to tell a model that is
 //! about to try again, and only the second one has a next move behind it.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::UNIX_EPOCH;
 
 use async_trait::async_trait;
 use serde::Serialize;
@@ -13,12 +14,13 @@ use trogonai_harness_contracts::{
     CallPresentation, ExecutionFailure, PermissionTarget, Tool, ToolContext, ToolError, ToolObservations, ToolOutcome,
     ToolRisk, ToolSpec, TurnEnding,
 };
+use trogonai_harness_host::Clock;
 use trogonai_harness_mcp::call_result::CallStatus;
 use trogonai_harness_mcp::runtime::{
     Access, CallMeta, DynamicToolCaller, RuntimeError, is_advertised_dynamic_tool_name,
 };
 use trogonai_harness_types::hash::ContentHasher;
-use trogonai_harness_types::{ToolActivityKind, ToolName};
+use trogonai_harness_types::{SessionId, ToolActivityKind, ToolName, TurnId, WorkId};
 
 mod constants;
 pub use constants::DYNAMIC_TOOL_DESCRIPTION;
@@ -27,7 +29,7 @@ pub use constants::DYNAMIC_TOOL_DESCRIPTION;
 #[derive(Debug)]
 pub enum Resolution {
     /// It does, and this is the tool.
-    Registered(DynamicMcpTool),
+    Registered(Box<DynamicMcpTool>),
     /// There is a runtime, but the model has not selected that tool this step.
     NotSelected,
     /// There is nothing behind that name at all.
@@ -50,7 +52,7 @@ pub fn resolve(advertised: &[&str], caller: Option<&Arc<dyn DynamicToolCaller>>,
     let Ok(tool_name) = ToolName::new(name) else {
         return Resolution::Unsupported;
     };
-    Resolution::Registered(DynamicMcpTool::new(tool_name, Arc::clone(caller)))
+    Resolution::Registered(Box::new(DynamicMcpTool::new(tool_name, Arc::clone(caller))))
 }
 
 /// What the model is told when it calls a name nothing answers to.
@@ -80,10 +82,63 @@ fn empty_object_schema() -> serde_json::Value {
     .expect("an object schema of fixed strings always serializes")
 }
 
+/// Names one run of this process, so a key can tell it from the run before a restart.
+///
+/// A session with no journal numbers its turns from a per-process counter, so a restart that
+/// keeps the session id starts them again from the beginning and a turn and call id repeat.
+/// This is what stays different across that restart; it is the same for the life of the
+/// process, so a call that is dispatched twice within one run keeps its key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestartNonce(u64);
+
+impl RestartNonce {
+    /// A nonce with this value, for a caller that names a run itself.
+    #[must_use]
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    /// The nonce of this process, fixed by the first time `clock` is read for it.
+    #[must_use]
+    pub fn of_process(clock: &dyn Clock) -> Self {
+        static PROCESS: OnceLock<u64> = OnceLock::new();
+        Self(*PROCESS.get_or_init(|| {
+            clock
+                .now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX))
+        }))
+    }
+}
+
+/// The subagent child turn a call runs in, for its idempotency key.
+///
+/// A child's tool context is cut from its parent's, so the context's session id names the
+/// parent, and every turn of every child is numbered the same. Without this, two child turns of
+/// one session whose models both name a call `call_0` would share a key, and so would a parent
+/// turn with the same number. It names the child's own session and the queued piece of work its
+/// turn runs, which is one per child turn and is kept in the child's record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildTurn {
+    child: SessionId,
+    work: WorkId,
+}
+
+impl ChildTurn {
+    /// The turn child `child` runs for the queued work `work`.
+    #[must_use]
+    pub const fn new(child: SessionId, work: WorkId) -> Self {
+        Self { child, work }
+    }
+}
+
 /// One dynamic MCP tool, standing in front of the runtime that runs it.
 pub struct DynamicMcpTool {
     spec: ToolSpec,
     caller: Arc<dyn DynamicToolCaller>,
+    turn: Option<TurnId>,
+    child: Option<ChildTurn>,
+    restart: Option<RestartNonce>,
 }
 
 impl DynamicMcpTool {
@@ -100,7 +155,43 @@ impl DynamicMcpTool {
                 permission_category: None,
             },
             caller,
+            turn: None,
+            child: None,
+            restart: None,
         }
+    }
+
+    /// The same tool, serving a call made in `turn`.
+    ///
+    /// The turn is part of the idempotency key: a provider that numbers call
+    /// ids per response reuses `call_0` in every turn, and the key must still
+    /// tell those calls apart. `None` is a call whose turn is not known, which
+    /// keeps the key to the session and call id alone.
+    #[must_use]
+    pub const fn in_turn(mut self, turn: Option<TurnId>) -> Self {
+        self.turn = turn;
+        self
+    }
+
+    /// The same tool, serving a call made in a subagent child's turn `child`, when it is one.
+    ///
+    /// The key then names the child and its work as well; see [`ChildTurn`].
+    #[must_use]
+    pub fn in_child_turn(mut self, child: Option<ChildTurn>) -> Self {
+        self.child = child;
+        self
+    }
+
+    /// The same tool, for a session whose turn ids do not survive a restart.
+    ///
+    /// Without a journal the turn id comes from a counter that starts over with the
+    /// process, so the key also names the run. A session with a journal keeps its turn
+    /// and call ids across a restart and a recovery has to keep its key, so it passes
+    /// `None`.
+    #[must_use]
+    pub const fn across_restarts(mut self, restart: Option<RestartNonce>) -> Self {
+        self.restart = restart;
+        self
     }
 }
 
@@ -136,15 +227,43 @@ impl Tool for DynamicMcpTool {
 
 /// The key an MCP server can deduplicate this tool call by.
 ///
-/// It digests the session and the call, so it stays the same when the journal
-/// reruns the call after a restart, differs between sessions whose models
-/// reuse a call id, and does not tell a third-party server the session id.
-fn idempotency_key(context: &ToolContext) -> String {
+/// It digests the session, the turn and the call id. A call id is unique within
+/// a turn (the turn refuses a reused one), but a provider that numbers ids per
+/// response hands out `call_0` again in the next turn, so the turn belongs in
+/// the key. It stays the same when the journal reruns the call after a
+/// restart, because the rerun keeps its turn and call id; it differs between
+/// sessions whose models reuse a call id, and it does not tell a third-party
+/// server the session id. A session with no journal also puts the run in the
+/// key, because its turn numbers start over after a restart. A subagent child's call also
+/// names the child and the work its turn runs, because it carries its parent's session id and
+/// a turn number every child turn shares; see [`ChildTurn`].
+fn idempotency_key(
+    context: &ToolContext,
+    turn: Option<TurnId>,
+    child: Option<&ChildTurn>,
+    restart: Option<RestartNonce>,
+) -> String {
     let mut hasher = ContentHasher::new();
-    hasher.update(b"trogonai.mcp.idempotency-key.v1\0");
+    hasher.update(b"trogonai.mcp.idempotency-key.v2\0");
     hasher.update(context.session_id.as_str().as_bytes());
     hasher.update(b"\0");
+    if let Some(ChildTurn { child, work }) = child {
+        hasher.update(b"child\0");
+        hasher.update(child.as_str().as_bytes());
+        hasher.update(b"\0");
+        hasher.update(work.as_str().as_bytes());
+        hasher.update(b"\0");
+    }
+    match turn {
+        Some(turn) => hasher.update(turn.get().to_string().as_bytes()),
+        None => hasher.update(b"-"),
+    }
+    hasher.update(b"\0");
     hasher.update(context.call_id.as_str().as_bytes());
+    if let Some(RestartNonce(run)) = restart {
+        hasher.update(b"\0run\0");
+        hasher.update(run.to_string().as_bytes());
+    }
     hasher.finish().to_string()
 }
 
@@ -165,7 +284,7 @@ impl DynamicMcpTool {
         // turn's trace when it is traced itself, and so it can recognise a
         // rerun of the same call.
         let traceparent = context.trace_parent.map(|span| span.traceparent());
-        let idempotency_key = idempotency_key(context);
+        let idempotency_key = idempotency_key(context, self.turn, self.child.as_ref(), self.restart);
         let answer = self
             .caller
             .call_with_meta(

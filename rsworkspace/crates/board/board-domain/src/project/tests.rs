@@ -1,3 +1,5 @@
+use trogon_decider::testing::TestCase;
+
 use super::*;
 
 fn create_intent() -> ProjectIntent {
@@ -23,14 +25,40 @@ fn command(intent: ProjectIntent) -> ProjectCommand {
     }
 }
 
+fn created_event() -> ProjectEvent {
+    ProjectEvent {
+        operation: "created".into(),
+        project: Project {
+            tenant_id: "tenant-a".into(),
+            home_board_id: "brd-00000000000000000000000001".into(),
+            id: "bpr-00000000000000000000000001".into(),
+            revision: 1,
+            name: "Billing reliability".into(),
+            outcome: "Duplicate invoices stop before they reach customers.".into(),
+            lead_id: "lead".into(),
+            start_date: Some("2026-12-01".into()),
+            target_date: Some("2026-12-31".into()),
+            lifecycle: ProjectLifecycle::Active,
+            milestones: Vec::new(),
+            memberships: BTreeMap::new(),
+            health_updates: Vec::new(),
+            created_at_ms: 1,
+            updated_at_ms: 1,
+        },
+    }
+}
+
 fn project() -> Project {
-    let mut state = ProjectState::default();
-    let event = ProjectCommand::decide(&state, &command(create_intent())).unwrap();
-    let Decision::Events(events) = event else {
-        panic!("unexpected act")
-    };
-    state = state.evolve(events.iter().next().unwrap()).unwrap();
-    state.projects.into_values().next().unwrap()
+    TestCase::<ProjectCommand>::new()
+        .given_no_history()
+        .when(command(create_intent()))
+        .then([created_event()])
+        .resulting_state()
+        .projects
+        .values()
+        .next()
+        .unwrap()
+        .clone()
 }
 
 fn issue_status(status: IssueStatus) -> ProjectProgress {
@@ -39,16 +67,15 @@ fn issue_status(status: IssueStatus) -> ProjectProgress {
 
 #[test]
 fn create_requires_name_outcome_lead_and_valid_dates() {
-    let state = ProjectState::default();
     let mut missing = create_intent();
     let ProjectIntent::Create(create) = &mut missing else {
         unreachable!()
     };
     create.outcome.clear();
-    assert!(matches!(
-        ProjectCommand::decide(&state, &command(missing)),
-        Err(ProjectError::Invalid("project"))
-    ));
+    TestCase::<ProjectCommand>::new()
+        .given_no_history()
+        .when(command(missing))
+        .then_error(ProjectError::Invalid("project"));
 
     let mut inverted = command(create_intent());
     let ProjectIntent::Create(create) = &mut inverted.intent else {
@@ -56,20 +83,19 @@ fn create_requires_name_outcome_lead_and_valid_dates() {
     };
     create.start_date = Some("2026-12-31".into());
     create.target_date = Some("2026-12-01".into());
-    assert!(matches!(
-        ProjectCommand::decide(&state, &inverted),
-        Err(ProjectError::Invalid("project"))
-    ));
+    TestCase::<ProjectCommand>::new()
+        .given_no_history()
+        .when(inverted)
+        .then_error(ProjectError::Invalid("project"));
 }
 
 #[test]
 fn duplicate_membership_is_one_entry_and_replays_are_noops() {
-    let mut state = ProjectState::default();
     let create = command(create_intent());
-    let Decision::Events(events) = ProjectCommand::decide(&state, &create).unwrap() else {
-        panic!("unexpected act")
-    };
-    state = state.evolve(events.iter().next().unwrap()).unwrap();
+    let created = TestCase::<ProjectCommand>::new()
+        .given_no_history()
+        .when(create.clone())
+        .then([created_event()]);
     let membership = ProjectMembership {
         board_id: "brd-00000000000000000000000002".into(),
         issue_id: "thr-00000000000000000000000002".into(),
@@ -85,10 +111,18 @@ fn duplicate_membership_is_one_entry_and_replays_are_noops() {
         },
         ..command(create_intent())
     };
-    let Decision::Events(events) = ProjectCommand::decide(&state, &link).unwrap() else {
-        panic!("unexpected act")
-    };
-    state = state.evolve(events.iter().next().unwrap()).unwrap();
+    let mut linked_project = created_event().project;
+    linked_project.revision = 2;
+    linked_project.updated_at_ms = 2;
+    linked_project.memberships.insert(membership.coordinate(), membership);
+    let linked = TestCase::<ProjectCommand>::new()
+        .given(created.history())
+        .when(link.clone())
+        .then([ProjectEvent {
+            operation: "memberships_linked".into(),
+            project: linked_project,
+        }]);
+    let state = linked.resulting_state();
     assert_eq!(state.projects[&link.project_id].memberships.len(), 1);
     assert_eq!(state.projects[&link.project_id].revision, 2);
 
@@ -96,10 +130,10 @@ fn duplicate_membership_is_one_entry_and_replays_are_noops() {
         expected_revision: 2,
         ..link
     };
-    assert!(matches!(
-        ProjectCommand::decide(&state, &replay),
-        Err(ProjectError::Unchanged)
-    ));
+    TestCase::<ProjectCommand>::new()
+        .given(linked.history())
+        .when(replay.clone())
+        .then_error(ProjectError::Unchanged);
     assert_eq!(state.projects[&replay.project_id].revision, 2);
 }
 
@@ -178,12 +212,12 @@ fn lifecycle_completion_is_independent_of_member_reopen_and_health() {
 
 #[test]
 fn milestone_outside_project_dates_is_rejected_without_changing_timeline() {
-    let mut state = ProjectState::default();
     let create = command(create_intent());
-    let Decision::Events(events) = ProjectCommand::decide(&state, &create).unwrap() else {
-        panic!("unexpected act")
-    };
-    state = state.evolve(events.iter().next().unwrap()).unwrap();
+    let created = TestCase::<ProjectCommand>::new()
+        .given_no_history()
+        .when(create.clone())
+        .then([created_event()]);
+    let state = created.resulting_state();
     let before = state.projects[&create.project_id].clone();
     let save = ProjectCommand {
         expected_revision: 1,
@@ -198,10 +232,10 @@ fn milestone_outside_project_dates_is_rejected_without_changing_timeline() {
         },
         ..create
     };
-    assert!(matches!(
-        ProjectCommand::decide(&state, &save),
-        Err(ProjectError::Invalid("project milestone"))
-    ));
+    TestCase::<ProjectCommand>::new()
+        .given(created.history())
+        .when(save.clone())
+        .then_error(ProjectError::Invalid("project milestone"));
     assert_eq!(state.projects[&save.project_id], before);
 }
 
@@ -227,13 +261,13 @@ fn health_retry_preserves_the_original_entry_after_a_lost_acknowledgement() {
         ..command(ProjectIntent::PostHealthUpdate { update })
     };
     update.created_at_ms = 3;
-    assert!(matches!(
-        ProjectCommand::decide(&state, &retry(update.clone())),
-        Err(ProjectError::Unchanged)
-    ));
+    TestCase::<ProjectCommand>::new()
+        .given_state(state.clone())
+        .when(retry(update.clone()))
+        .then_error(ProjectError::Unchanged);
     update.explanation = "Different content".into();
-    assert!(matches!(
-        ProjectCommand::decide(&state, &retry(update)),
-        Err(ProjectError::Invalid(_))
-    ));
+    TestCase::<ProjectCommand>::new()
+        .given_state(state)
+        .when(retry(update))
+        .then_error(ProjectError::Invalid("project health update id"));
 }

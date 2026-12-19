@@ -9,7 +9,7 @@ use testcontainers_modules::testcontainers::{
 use uuid::Uuid;
 
 use super::super::super::failed_start::tests::{has_network, taken_port};
-use super::super::super::{NATS_CLIENT_PORT, image};
+use super::super::super::{NATS_CLIENT_PORT, START_ATTEMPTS, image};
 use super::{is_port_collision, start_node};
 
 fn request(name: &str, network: &str) -> ContainerRequest<Nats> {
@@ -28,20 +28,24 @@ async fn assert_no_container(docker: &Docker, name: &str) {
     );
 }
 
-#[tokio::test]
-async fn a_node_whose_port_is_taken_starts_on_another_and_leaves_nothing_behind() {
+/// Starts a node whose first `taken` attempts publish on a port something else holds. Returns how many
+/// attempts the start made, after checking that nothing of any of them is left in Docker.
+async fn start_past_taken_ports(taken: usize) -> u32 {
     let network = format!("nats-node-{}", Uuid::now_v7().simple());
     let name = format!("{network}-0");
-    let (_listener, port) = taken_port();
+    let held: Vec<_> = (0..taken).map(|_| taken_port()).collect();
     let attempts = AtomicU32::new(0);
 
-    let node = start_node(|| match attempts.fetch_add(1, Ordering::Relaxed) {
-        0 => request(&name, &network).with_mapped_port(port, NATS_CLIENT_PORT.tcp()),
-        _ => request(&name, &network),
+    let node = start_node(|| {
+        let attempt = attempts.fetch_add(1, Ordering::Relaxed) as usize;
+        match held.get(attempt) {
+            Some((_, port)) => request(&name, &network).with_mapped_port(*port, NATS_CLIENT_PORT.tcp()),
+            None => request(&name, &network),
+        }
     })
     .await;
 
-    assert_eq!(attempts.load(Ordering::Relaxed), 2);
+    let attempts = attempts.load(Ordering::Relaxed);
     drop(node);
     let docker = docker_client_instance().await.expect("connect to Docker");
     assert_no_container(&docker, &name).await;
@@ -49,6 +53,27 @@ async fn a_node_whose_port_is_taken_starts_on_another_and_leaves_nothing_behind(
         !has_network(&docker, &network).await,
         "network {network} was left behind"
     );
+    attempts
+}
+
+#[tokio::test]
+async fn a_node_whose_port_is_taken_starts_on_another_and_leaves_nothing_behind() {
+    // Only the first attempt is forced onto a taken port. The replacement takes whichever port the daemon
+    // picks, and on a host running other containers that one can be taken too, which the start retries
+    // like any collision, so the count is bounded rather than fixed.
+    let attempts = start_past_taken_ports(1).await;
+
+    assert!(
+        (2..=START_ATTEMPTS).contains(&attempts),
+        "{attempts} attempts for one taken port"
+    );
+}
+
+#[tokio::test]
+async fn every_taken_port_costs_an_attempt_and_leaves_nothing_behind() {
+    // Each attempt reuses the node's container name, so a container a failed attempt left behind would fail
+    // the next one with a name conflict.
+    assert_eq!(start_past_taken_ports(2).await, 3);
 }
 
 #[tokio::test]

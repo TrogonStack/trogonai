@@ -8,6 +8,14 @@ The worker implements the provider side of `trogon-sandbox-protocol` for the `lo
 the daemon through `trogon-sandbox-providers`, reads leases and writes lifecycle events in the types of
 `trogon-sandbox-contract`, and pushes and pulls snapshots as OCI artifacts.
 
+## CPU limits
+
+A lease's CPU size rides on the container's CPU limit (`NanoCPUs`). A daemon without the CPU CFS scheduler or the
+cgroup `cpu` controller cannot set one; that is common on rootless Docker, where systemd does not delegate the `cpu`
+controller by default. The worker probes the daemon once at startup. When the daemon cannot set a limit, the worker
+logs a warning, creates its containers without one, leaves `vcpu_millis` out of the profile it advertises, and refuses
+any lease that asks for `vcpu_millis` instead of running it unlimited.
+
 ## Managed clone workspaces
 
 On Unix, initialize a dedicated workspace slot pool with the `trogon-sandbox-workspace-slots` tool.
@@ -132,7 +140,7 @@ migration image: restore it on the same host or a closely matched peer, and sche
 
 ## Testing
 
-`cargo test -p trogon-sandbox-docker-worker` runs the unit tests and the lanes that need only a local `nats-server`.
+`cargo test -p trogon-sandbox-docker-worker` runs the unit tests and the lanes that need only a container runtime for the test NATS server (see ADR 0010).
 Lanes that need a Docker daemon or prepared images are ignored by default. Prepare what the ignore reason names, then
 run one with `--ignored`:
 
@@ -144,21 +152,32 @@ In GitHub Actions, select **Docker live checkpoint restore** using the `docker_c
 **Sandbox Live Verification** workflow. Set the repository variable `SANDBOX_LIVE_DOCKER_CHECKPOINT` to
 `true` to include the same test in its nightly run.
 
-The worker asks the daemon for a CPU limit (`NanoCPUs`) on every container it creates, and a daemon without the CPU CFS
-scheduler or the cgroup `cpu` controller refuses all of them. That is common on rootless Docker, where systemd does
-not delegate the `cpu` controller by default. The Docker-backed tests probe for it once and, on such a daemon, print
-`skipped:` and pass without checking anything, so a green run there proves less. Make the controller available (for
-example, delegate `cpu` to the user's systemd slice) to run them.
+The tests whose leases ask for a CPU size (`vcpu_millis`) need a daemon that can set a CPU limit; see
+[CPU limits](#cpu-limits). On a daemon that cannot, they print `skipped:` and pass without checking anything. Make the
+controller available (for example, delegate `cpu` to the user's systemd slice) to run them.
 
 | Test target | Needs |
 | --- | --- |
 | `live_checkpoint` | Docker in experimental mode, CRIU, and a local zot registry. |
 | `calc_fork` | The live checkpoint host requirements and the Calc fixture built below. |
-| `egress_sidecar` | Docker, the `sandbox-egress-proxyd:dev` image (override with `SANDBOX_EGRESS_PROXY_IMAGE`), and a cached `busybox:1.36.1`. `only_proxied_tcp_leaves_the_sandbox` also needs internet access: it checks that DNS to `1.1.1.1` is refused and that `example.com` is reached through the proxy. |
-| `conformance_egress_probe` | `SANDBOX_DOCKER_EGRESS_PROBE_TEST=1`, a cached Python 3 image without `nc` named in `SANDBOX_DOCKER_PYTHON_NO_NC_IMAGE`, the cached egress image, Docker and `nats-server`. Its invalid endpoint lane runs by default. |
-| `command_readiness_process`, `custodian_signal_process`, `targeted_command_fence` | Docker, a cached `node:22`, `nats-server`, and a static command supervisor named in `SANDBOX_DOCKER_COMMAND_SUPERVISOR`. |
+| `egress_sidecar` | Docker, the `trogon-sandbox-egress-proxy:dev` image (the tag its Dockerfile builds; override with `SANDBOX_EGRESS_PROXY_IMAGE`), and a cached `busybox:1.36.1`. `only_proxied_tcp_leaves_the_sandbox` also needs internet access: it checks that DNS to `1.1.1.1` is refused and that `example.com` is reached through the proxy. |
+| `conformance_egress_probe` | `SANDBOX_DOCKER_EGRESS_PROBE_TEST=1`, a cached Python 3 image without `nc` named in `SANDBOX_DOCKER_PYTHON_NO_NC_IMAGE`, the cached egress image and Docker. Its invalid endpoint lane runs by default. |
+| `command_readiness_process`, `custodian_signal_process`, `targeted_command_fence` | Docker, a cached `node:22`, and a static command supervisor named in `SANDBOX_DOCKER_COMMAND_SUPERVISOR`. |
 | `trusted_native_observer` | `SANDBOX_DOCKER_TRUSTED_OBSERVER=1`, Docker on Unix, and cached `python:3.12-slim` and `node:22` images. |
-| `composed_named_cancellation` | `SANDBOX_DOCKER_COMPOSED_NAMED=1`, the command supervisor, Docker, cached `node:22`, SpiceDB and egress proxy images, `grpcurl`, `nats-server` and a built `trogon-sandbox-broker`. Its diagnostic tail lanes run by default. |
+| `composed_named_cancellation` | `SANDBOX_DOCKER_COMPOSED_NAMED=1`, the command supervisor, Docker, cached `node:22`, SpiceDB and egress proxy images, `grpcurl` and a built `trogon-sandbox-broker`. Its diagnostic tail lanes run by default. |
+
+### Runtime floors of the targeted process tests
+
+Measured per step on a shared Linux bench box in a quiet window (rootless Podman; engine contention from other runs
+swings totals 2–3x, so compare steps, not totals). What is left after the fixtures stopped paying for avoidable work:
+
+| Step | Time | Why it stays |
+| --- | --- | --- |
+| NATS testcontainer start | 1.0–1.7 s (up to 4.4 s under load) | The container is the price of [ADR 0010](../../../../docs/adr/0010-testcontainers-for-infrastructure-tests.md); each test is its own process, so nothing shares it. |
+| First worker heartbeat | 0.2–1.0 s | The live checkpoint probe runs after the worker starts serving, so the heartbeat no longer waits for it (it was 1.7 s, up to 4.3 s under load, [#3151](https://github.com/TrogonStack/trogonai/issues/3151)). The heartbeat reports no live checkpoint support until the probe passes. |
+| Snapshot fixture prepare | 4.2–4.3 s | Export of the ~200 MB Node rootfs plus fast gzip (1.7 s). The fixture drops the package managers, headers and docs from the rootfs; the `node` binary is half of what remains. |
+| First snapshot dispatch | 7.2 s | Pull 1.0 s, gunzip 0.8 s, Podman import 3.3 s; the layer is pulled twice per lease ([#3152](https://github.com/TrogonStack/trogonai/issues/3152)). |
+| `zot_support` / `snapshot_roundtrip` gzip | 0.45 s | Their rootfs is Alpine (8 MB), not the Node rootfs, so default-level gzip is under 5% of a test. `snapshot_roundtrip` keeps the product's `gzip_tar` on purpose. |
 
 ### Fork an unsaved Calc workbook
 

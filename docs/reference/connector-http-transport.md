@@ -1,13 +1,13 @@
 # Connector HTTP Transport
 
 `FINITE_BUFFERED_HTTPS_V1` is the ordinary connection relay's transport profile.
-The immutable ConnectorRelease and every admitted `ProxyBinding` name it
-explicitly. These contracts specify implementation requirements; they do not
-claim a running transport. The [relay reference](./connection-http-proxy.md)
+For personal model requests, the Session host can also select the
+[model SSE profile](#model-sse-profile). The immutable ConnectorRelease
+and the admitted `ProxyBinding` must select the same profile. The [relay reference](./connection-http-proxy.md)
 defines request proof and provenance, while [binding integration](./connector-binding-integration.md)
 defines destination selection.
 
-## Supported traffic
+## Finite buffered traffic
 
 The profile carries finite HTTPS requests and responses, fully buffered within
 the configured bounds. HTTP/1.1 or HTTP/2 may frame that traffic; a streaming
@@ -21,6 +21,67 @@ resolution or upstream dispatch. A response is completely received and checked
 before any headers or body are released to the workload. Exceeding a limit aborts
 the operation; a partial provider response is never returned as a successful
 empty response. No request or response body is persisted for recovery.
+
+## Model SSE profile
+
+The `MODEL_SSE_HTTPS_V1` profile requires an OAuth authorization code
+connection with bearer injection. A Session attempt can use the routes below.
+The [standalone LLM Gateway](../../rsworkspace/crates/provider/trogon-provider-gateway/README.md#run-the-standalone-llm-gateway)
+uses an `LLM_GATEWAY` workload grant for `MODEL_INFERENCE`. Its permit and
+release must each authorize every Messages path explicitly. Permission for
+generation does not include counting. File imports and buffered response
+policies cannot select this profile. Each request is a signed JSON POST to
+an approved destination.
+
+| Path | Body | Signed Accept |
+| --- | --- | --- |
+| `/v1/responses` | `stream: true` | `text/event-stream` |
+| `/v1/messages` | `stream: true` | `text/event-stream` |
+| `/v1/messages` | `stream` absent or false | `application/json` |
+| `/v1/messages/count_tokens` | `stream` absent | `application/json` |
+
+Messages paths require a model, a nonempty messages array and signed
+`anthropic-version: 2023-06-01`. They permit the exact query `?beta=true`
+and a signed `anthropic-beta` list when allowed by policy. Responses accepts
+no query. Finite replies use the bounded JSON path. The
+[native endpoint](../../rsworkspace/crates/provider/trogon-model-access/README.md#native-passthrough)
+preserves the JSON body and successful reply bytes. The Session adapter
+additionally enforces its text and usage contract.
+
+For streaming, the relay accepts HTTP 200 with `text/event-stream` and optional UTF-8
+charset. It checks complete lines for literal credential echoes before
+forwarding them. A bounded queue applies backpressure. The same total
+deadline, byte limits, concurrency and content coding rules apply as
+for finite traffic. The relay emits fixed HTTP/1.1 headers and chunked
+data. By default, provider error bodies stay inside the relay.
+
+The local Provider Settings demo enables native replies on `/v1/responses`.
+For HTTP 200 with a missing media type, `text/plain` or
+`application/octet-stream`, the relay checks the first complete event
+within 64 KiB, skipping blank lines and comments. It recognizes a single
+`data:` line carrying a JSON object of type `response.*` or `error`. An
+optional `event:` name must match that type. The relay sends the original
+bytes, including the prefix, through the same checked streaming path as
+`text/event-stream`. Other generic replies stay buffered.
+
+If a streaming request returns a finite reply with status 200, 4xx or 5xx,
+the relay preserves the status and body bytes. It accepts JSON, including
+`application/*+json`, plain text and octet streams. A missing content type
+becomes `application/octet-stream`. The relay checks framing, size, coding and
+credential echoes before releasing the buffered data. Error bodies have a
+16 KiB limit. Redirects, HTML and ambiguous framing are refused.
+
+The LLM Gateway forwards verified upstream replies to the authenticated
+client. The Console interprets the result for display and keeps private
+provider diagnostics out of the browser and traces. Messages and the default
+streaming profile retain their original media type requirements.
+
+Text is provisional. After the upstream transfer, the relay writes the
+zero-length HTTP chunk only if its journal confirms the terminal result
+and the byte counts match. A failure after the first chunk interrupts the
+response. Native clients must read through clean EOF. The Session adapter
+also requires a valid provider terminal event before sealing an answer. See the
+[personal OAuth setup](../../rsworkspace/crates/provider/trogon-provider-gateway/README.md#enable-personal-oauth).
 
 ## Bounds and accounting
 
@@ -97,7 +158,7 @@ GET and HEAD request bodies are refused. The supervisor handles `100 Continue`
 locally and does not forward a workload `Expect` field. Upstream informational
 responses are consumed locally, never treated as completion, and limited to four
 within the same aggregate header/deadline budget. `101 Switching Protocols` is
-unsupported. SSE is refused by its parsed `text/event-stream` media type before
+unsupported. The finite profile refuses SSE by its parsed `text/event-stream` media type before
 reading a body. Request `Range` and `If-Range`, upstream `206`, Content-Range and
 `multipart/byteranges` are unsupported; version 1 provides no range assembly.
 
