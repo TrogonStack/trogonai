@@ -29,6 +29,7 @@ impl Machine {
         let mut next = pc.wrapping_add(4);
         let bad = || Fault::Instruction { pc, op };
         match op {
+            _ if matches!(op & !31, 0xd538_fa00 | 0xd538_fa20 | 0xd518_fa40) && self.clone_register(op, dst)? => {}
             _ if matches!(op & 0xfff0_0000, 0xd530_0000 | 0xd510_0000) && self.interrupt_register(op, dst) => {}
             _ if op & 0xffff_ffe0 == 0xd53b_4400 => self.cpu.write(dst, false, self.cpu.fpcr),
             _ if op & 0xffff_ffe0 == 0xd53b_4420 => self.cpu.write(dst, false, self.cpu.fpsr),
@@ -98,7 +99,7 @@ impl Machine {
                     | 0xd508_87e0
                     | 0xd508_83e0
             ) => {}
-            _ if op & 0xffff_ffe0 == 0xd53b_e000 => self.cpu.write(dst, false, 1_000_000),
+            _ if op & 0xffff_ffe0 == 0xd53b_e000 => self.cpu.write(dst, false, self.board_clock.hertz()),
             _ if op & 0xffff_ffe0 == 0xd518_e100 => self.cpu.cntkctl = (self.cpu.read(dst, false) & 0x3ff) as u16,
             _ if op & 0xffff_ffe0 == 0xd538_e100 => self.cpu.write(dst, false, u64::from(self.cpu.cntkctl)),
             _ if op & 0xffdf_fe00 == 0xd51b_e200 => self.timer_register(op)?,
@@ -126,6 +127,9 @@ impl Machine {
             _ if op & 0x9fe0_fc00 == 0x0e80_9400 => self.dot_product_vector(op)?,
             _ if op & 0x9fbf_fc00 == 0x0ea0_f800 => self.vector_float_sign(op)?,
             _ if op & 0xbfff_fc00 == 0x0e20_5800 => self.count_vector_bits(op)?,
+            _ if op & 0xbfff_fc00 == 0x2e20_5800 => self.invert_vector_bits(op)?,
+            _ if op & 0x9f3f_fc00 == 0x0e20_6800 => self.accumulate_pairwise_long(op)?,
+            _ if op & 0xffff_fc00 == 0x5ef1_b800 || op & 0x9f20_fc00 == 0x0e20_bc00 => self.pairwise_add(op)?,
             _ if op & 0xbf3f_fc00 == 0x0e21_2800 => self.narrow_vector(op)?,
             _ if op & 0x9f3f_fc00 == 0x0e20_b800 || op & 0xdfff_fc00 == 0x5ee0_b800 => self.integer_sign(op)?,
             _ if matches!(op & 0x9f20_fc00, 0x0e20_1000 | 0x0e20_3000) => self.wide_arithmetic(op)?,
@@ -136,8 +140,11 @@ impl Machine {
             _ if op & 0x9f20_fc00 == 0x0e20_9400 => self.vector_integer(op)?,
             _ if matches!(op & 0xffbf_fc00, 0x1e20_4000 | 0x1e20_c000 | 0x1e21_4000) => self.scalar_float_unary(op)?,
             _ if op & 0xffbf_fc00 == 0x1e21_c000 => self.scalar_sqrt(op)?,
+            _ if matches!(op & 0xffff_fc00, 0x1e22_c000 | 0x1e62_4000) => self.scalar_precision(op)?,
             _ if op & 0xffa0_1fe0 == 0x1e20_1000 => self.scalar_float_immediate(op)?,
             _ if op & 0x7fbe_fc00 == 0x1e22_0000 => self.integer_to_float(op)?,
+            _ if op & 0x7f3e_fc00 == 0x1e38_0000 => self.float_to_integer(op)?,
+            _ if op & 0xff80_0000 == 0x1f00_0000 => self.scalar_fused(op)?,
             _ if op & 0xdfbf_fc00 == 0x5e21_d800 => self.simd_scalar_integer_to_float(op)?,
             _ if op & 0xffa0_0c00 == 0x1e20_0c00 => self.scalar_select(op)?,
             _ if op & 0xffa0_0c00 == 0x1e20_0400 => self.scalar_conditional_compare(op)?,
@@ -197,16 +204,22 @@ impl Machine {
             _ if op & 0xbfe0_8c00 == 0x0e00_0000 => self.table_lookup(op)?,
             _ if op & 0x9f80_fc00 == 0x0f00_a400 => self.widen_shift(op)?,
             _ if op & 0x0078_0000 != 0
-                && matches!(
+                && (matches!(
                     op & 0x9f80_fc00,
                     0x0f00_0400 | 0x0f00_1400 | 0x0f00_2400 | 0x0f00_3400 | 0x0f00_4400 | 0x0f00_5400
-                ) =>
+                ) || op & 0xff80_fc00 == 0x5f00_5400) =>
             {
                 self.shift_immediate(op)?
             }
+            _ if op & 0x0078_0000 != 0 && op & 0xbf80_fc00 == 0x0f00_8400 => self.shrn_vector(op)?,
             _ if op & 0xbfe0_8400 == 0x2e00_0000 => self.extract_vector(op)?,
             _ if op & 0x9f20_fc00 == 0x0e20_1c00 => self.vector_logic(op)?,
             _ if op & 0x9f20_fc00 == 0x0e20_4400 => self.shift_vector(op)?,
+            _ if op & 0xbf20_fc00 == 0x0e20_e000 => self.pmull(op)?,
+            _ if op & 0xffff_fc00 == 0x4e28_4800 => self.aes(op, crate::simd::AesOperation::Encrypt)?,
+            _ if op & 0xffff_fc00 == 0x4e28_5800 => self.aes(op, crate::simd::AesOperation::Decrypt)?,
+            _ if op & 0xffff_fc00 == 0x4e28_6800 => self.aes(op, crate::simd::AesOperation::MixColumns)?,
+            _ if op & 0xffff_fc00 == 0x4e28_7800 => self.aes(op, crate::simd::AesOperation::InverseMixColumns)?,
             _ if matches!(op & 0xbfe0_fc00, 0x0e00_0c00 | 0x0e00_0400) || op & 0xffe0_fc00 == 0x5e00_0400 => {
                 let imm5 = (op >> 16) & 31;
                 let size = imm5.trailing_zeros();

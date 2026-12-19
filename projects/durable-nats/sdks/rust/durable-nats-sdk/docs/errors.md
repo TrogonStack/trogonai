@@ -30,9 +30,9 @@ Signal refusals with an engine `data.code` are `ClientError::ServerReply`.
 `generation_closed`) from retryable capacity (`inbox_full`) and conflicts
 that must be reconciled (`conflict`, `workflow_finished`).
 `server_reply_data()` keeps the full payload, including the original receipt
-for a NATS send conflict. Connect errors carry only the code and message, so
-the SDK recovers the engine code from the message and the NATS-only fields
-are absent over HTTP. See
+for a send conflict. Connect engines attach the same fields as a typed
+signal error detail; the SDK uses it first and falls back to the legacy
+formatted message for older Connect engines. See
 [Signal inbox](signals.md#errors).
 
 `ClientError::is_ambiguous_reply()` identifies replies this SDK revision does

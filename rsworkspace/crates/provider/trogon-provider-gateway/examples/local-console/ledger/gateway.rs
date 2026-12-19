@@ -1,5 +1,6 @@
 //! Project stored gateway events into fixed labels. Never serialize a raw event,
 //! subject, provider identifier, free-form result or rejection reason to the UI.
+use ConnectionUseResult as R;
 use async_nats::jetstream::message::StreamMessage;
 use buffa::Message;
 use trogon_connection_audit::{
@@ -191,7 +192,6 @@ fn valid_status(code: &u16) -> bool {
 }
 
 fn result(value: Option<ConnectionUseResult>) -> &'static str {
-    use ConnectionUseResult as R;
     match value.unwrap_or(R::Unspecified) {
         R::Unspecified => "unknown",
         R::Completed => "completed",
@@ -271,6 +271,7 @@ fn terminal(detail: &mut Detail, outcome: RelayTerminal) {
 #[cfg(test)]
 mod tests {
     use buffa::MessageName;
+    use serde_json::json;
     use trogon_connection_audit::relay_journal::RELAY_TERMINAL_EVENT_TYPE;
     use trogonai_proto::connections::{
         audit::v1alpha1::{ConnectionUseCompleted, ConnectionUseDenied, ModelInferenceUse},
@@ -367,10 +368,7 @@ mod tests {
             ),
         ] {
             let row = describe("MODEL_EGRESS", &entry);
-            assert_eq!(
-                serde_json::to_value(&row).unwrap(),
-                serde_json::json!({ "event": name })
-            );
+            assert_eq!(serde_json::to_value(&row).unwrap(), json!({ "event": name }));
             assert_eq!(describe("MODEL_PERMISSIONS", &entry).event, "UnknownEvent");
         }
     }
@@ -399,10 +397,7 @@ mod tests {
             ),
         ] {
             let row = describe("PROVIDER_CLAIMS", &entry);
-            assert_eq!(
-                serde_json::to_value(&row).unwrap(),
-                serde_json::json!({ "event": name })
-            );
+            assert_eq!(serde_json::to_value(&row).unwrap(), json!({ "event": name }));
             assert_eq!(describe("MODEL_PERMISSIONS", &entry).event, "UnknownEvent");
         }
     }

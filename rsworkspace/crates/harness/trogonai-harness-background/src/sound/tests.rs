@@ -102,7 +102,7 @@ fn surroundings<'a>(
 #[test]
 fn a_cue_is_written_out_once_and_then_played_from_where_it_was_put() {
     let bell = CountingBell::default();
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/tmp/trogonai-test");
     let environment = temporary();
     let player = RecordingPlayer::working();
 
@@ -142,7 +142,7 @@ fn a_host_that_cannot_play_audio_rings_the_bell_and_writes_nothing() {
 #[test]
 fn attention_rings_once_and_also_plays_the_chime_when_available() {
     let bell = CountingBell::default();
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/tmp/trogonai-test");
     let environment = temporary();
     let player = RecordingPlayer::working();
 
@@ -184,7 +184,7 @@ fn a_chime_that_cannot_be_written_rings_the_bell_instead() {
 #[test]
 fn a_player_that_will_not_start_rings_the_bell_instead() {
     let bell = CountingBell::default();
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/tmp/trogonai-test");
     let environment = temporary();
     let player = RecordingPlayer::refusing();
 
@@ -253,7 +253,7 @@ fn writing_a_chime_over_a_link_leaves_what_the_link_pointed_at_alone() {
 #[test]
 fn a_missing_temporary_directory_variable_falls_back_to_the_usual_one() {
     let bell = CountingBell::default();
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/tmp");
     let environment = MapEnvironment::new();
     let player = RecordingPlayer::working();
 
@@ -266,7 +266,7 @@ fn a_missing_temporary_directory_variable_falls_back_to_the_usual_one() {
 #[test]
 fn a_temporary_directory_that_already_ends_in_a_separator_does_not_get_a_second_one() {
     let bell = CountingBell::default();
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/var/tmp");
     let environment = MapEnvironment::new().with(TEMP_DIR_VARIABLE, "/var/tmp/");
     let player = RecordingPlayer::working();
 

@@ -383,14 +383,18 @@ fn release_acquisition_to_pending(
     reason: OwnershipLossReason,
 ) {
     if let Some(task) = state.tasks.get_mut(task_id) {
-        task.state = "pending".to_owned();
-        task.ttl = None;
-        task.pid = None;
-        task.attempt_ended = true;
+        mark_pending(task);
     }
     state.task_acquired_at.remove(task_id);
     schedule_pending_offer(state, task_id, now);
     events::emit(events::OperationalEvent::TaskOwnershipLost { reason });
+}
+
+pub(crate) fn mark_pending(task: &mut StoredTask) {
+    task.state = "pending".to_owned();
+    task.ttl = None;
+    task.pid = None;
+    task.attempt_ended = true;
 }
 
 /// Marks the acquisition of an attempt on the task record. The first
@@ -802,6 +806,16 @@ pub fn handle_task_create(
     )
 }
 
+pub(crate) fn acquire_task(task: &mut StoredTask, pid: String, ttl: i64) {
+    task.state = "acquired".to_owned();
+    task.version += 1;
+    task.resumes = Vec::new();
+    task.ttl = Some(ttl);
+    task.pid = Some(pid);
+    task.parked = None;
+    begin_attempt(task);
+}
+
 pub fn handle_task_acquire(
     state: &mut OriginState,
     head: &RequestHead,
@@ -874,13 +888,7 @@ pub fn handle_task_acquire(
         state.task_acquired_at.remove(&data.id);
     }
     let task = state.tasks.get_mut(&data.id).unwrap();
-    task.state = "acquired".to_owned();
-    task.version += 1;
-    task.resumes = Vec::new();
-    task.ttl = Some(data.ttl);
-    task.pid = Some(data.pid.clone());
-    task.parked = None;
-    begin_attempt(task);
+    acquire_task(task, data.pid.clone(), data.ttl);
     arm_lease(state, &data.id, now, data.ttl);
     events::emit(events::OperationalEvent::TaskAcquired {
         transport: events::current_transport(),

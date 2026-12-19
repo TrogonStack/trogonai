@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const require = createRequire(join(process.argv[2], 'package.json'));
-const { z } = await import(pathToFileURL(require.resolve('zod')));
+const resolve = createRequire(join(process.argv[2], 'package.json')).resolve;
+const { z } = await import(pathToFileURL(resolve('zod')));
 const settings = z.object({
   package: z.string().min(1), url: z.string().url(), channel: z.string().min(1),
   mutate: z.string().url(), principal: z.string().min(1),
 }).parse(Object.fromEntries(['package', 'url', 'channel', 'mutate', 'principal'].map((key, index) => [key, process.argv[index + 2]])));
 const credentials = z.object({ BOARD_TOKEN: z.string().min(1), BOARD_MANAGER_TOKEN: z.string().min(1) }).safeParse(process.env);
 if (!credentials.success) throw new Error('The fixture credential variables are required');
-assert.equal(require('@vercel/board/package.json').version, '0.57.0');
-const { board } = await import(pathToFileURL(require.resolve('@vercel/board')));
-const { conformance } = await import(pathToFileURL(require.resolve('@vercel/board/conformance')));
+assert.equal(JSON.parse(readFileSync(resolve('@vercel/board/package.json'), 'utf8')).version, '0.57.0');
+const { board } = await import(pathToFileURL(resolve('@vercel/board')));
+const { conformance } = await import(pathToFileURL(resolve('@vercel/board/conformance')));
 const { o: http, u: connect } = await import(pathToFileURL(join(settings.package, 'dist/server-BSexF7Bk.mjs')));
 const identitySchema = z.object({ principal: z.string(), actor: z.string(), kind: z.string() }).passthrough();
 const checkSchema = z.object({ group: z.string(), name: z.string(), status: z.enum(['passed', 'failed', 'skipped']), detail: z.string().optional() }).passthrough();

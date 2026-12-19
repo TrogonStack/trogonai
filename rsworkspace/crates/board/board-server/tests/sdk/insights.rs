@@ -176,7 +176,7 @@ async fn insights_in_chromium() -> anyhow::Result<()> {
         .completed_issue(&owner, "secret", "Browser completion", api::IssueStatus::InProgress)
         .await?;
     let status = std::process::Command::new("node")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/insights-browser.cjs"))
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/insights-browser.mjs"))
         .env("BOARD_ENDPOINT", &fixture.endpoint)
         .env("BOARD_ID", &fixture.board)
         .env("BOARD_TOKEN", &fixture.auth.owner)

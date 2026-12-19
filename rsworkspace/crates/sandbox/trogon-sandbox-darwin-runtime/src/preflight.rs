@@ -59,6 +59,7 @@ pub(crate) async fn check(manifest: &Manifest) -> Result<Backend> {
             .arg(manifest.max_cpus.to_string())
             .arg("--boot-args")
             .arg(&manifest.boot_args);
+        manifest.configure_wasm_restore(&mut command, None);
     }
 
     let mut child = command

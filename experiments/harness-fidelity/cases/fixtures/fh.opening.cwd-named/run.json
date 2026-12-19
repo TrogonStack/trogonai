@@ -1,0 +1,122 @@
+{
+  "case_id": "fh.opening.cwd-named",
+  "cwd": "/synthetic/workspace/pkg",
+  "driver": {
+    "apply": {
+      "cwd": "/synthetic/workspace/pkg",
+      "effective_settings": {
+        "bash_timeout_s": 120,
+        "compaction_enabled": false,
+        "max_turns": 1000,
+        "parallel_tool_calls": true,
+        "reasoning_effort": "high",
+        "tools": [
+          "bash"
+        ]
+      },
+      "home": "/synthetic/home",
+      "host_limits": {
+        "credentials": "synthetic-none",
+        "network": "loopback-only-when-runtime-authorized",
+        "workspace_escape": "record host denial; do not widen"
+      },
+      "invocation": {
+        "argv": [
+          "freehand",
+          "-p",
+          "<task>"
+        ],
+        "mode": "headless",
+        "resume": "second -p run against the same session directory"
+      },
+      "model": {
+        "context_window": 200000,
+        "id": "synthetic-reasoner",
+        "supports_images": true,
+        "supports_reasoning": true
+      },
+      "time": {
+        "clock": "frozen",
+        "fixed_utc": "2026-12-13T15:00:00Z"
+      },
+      "trust": "trusted"
+    },
+    "kind": "synthetic_replay",
+    "missing_evidence": "unmeasured",
+    "observations": [
+      "record the first serialized request",
+      "record tool names, arguments and side effects when a call runs",
+      "leave runtime_evidence unmeasured until a paired run exists"
+    ],
+    "preconditions": [
+      "apply trust=trusted after restore",
+      "apply the recorded model id, context window and capability flags",
+      "freeze time at the recorded UTC instant",
+      "keep host_limits loopback-only-when-runtime-authorized with synthetic-none credentials",
+      "bind the declared protocol and invocation without starting an unpinned binary",
+      "initialize a disposable Git repository in the restored workspace before the agent starts"
+    ],
+    "protocol": "openai-responses",
+    "reference_sha": "67a968330f376e5b3791e2778caf27cd908c5781",
+    "restore_steps": [
+      "use an empty destination outside the source fixture",
+      "copy tree/home and tree/workspace into the destination",
+      "verify the published digest of restored bytes",
+      "map the recorded cwd into the restored workspace",
+      "map FREEHAND_HOME and the Pi agent directory onto the restored home"
+    ],
+    "runtime_evidence": "unmeasured",
+    "synthetic_client": true
+  },
+  "effective_settings": {
+    "bash_timeout_s": 120,
+    "compaction_enabled": false,
+    "max_turns": 1000,
+    "parallel_tool_calls": true,
+    "reasoning_effort": "high",
+    "tools": [
+      "bash"
+    ]
+  },
+  "expectation_kind": "source_derived",
+  "home": "/synthetic/home",
+  "host_limits": {
+    "credentials": "synthetic-none",
+    "network": "loopback-only-when-runtime-authorized",
+    "workspace_escape": "record host denial; do not widen"
+  },
+  "initial_filesystem": {
+    "digest": "0b3306bc339426ac4698e154c5d44e0d2a6f81d435ccfedfb199440ff1d94681",
+    "root": "tree"
+  },
+  "invocation": {
+    "argv": [
+      "freehand",
+      "-p",
+      "<task>"
+    ],
+    "mode": "headless",
+    "resume": "second -p run against the same session directory"
+  },
+  "model": {
+    "context_window": 200000,
+    "id": "synthetic-reasoner",
+    "supports_images": true,
+    "supports_reasoning": true
+  },
+  "reference_sha": "67a968330f376e5b3791e2778caf27cd908c5781",
+  "reply_script": [
+    {
+      "text": "Synthetic completion.",
+      "type": "message"
+    }
+  ],
+  "restore": "replace workspace and home from tree/",
+  "runtime_evidence": "unmeasured",
+  "style": "freehand",
+  "time": {
+    "clock": "frozen",
+    "fixed_utc": "2026-12-13T15:00:00Z"
+  },
+  "trust": "trusted"
+}

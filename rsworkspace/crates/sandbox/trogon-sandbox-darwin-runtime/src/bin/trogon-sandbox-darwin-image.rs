@@ -33,6 +33,9 @@ struct Args {
     /// WebAssembly core module used by the configured host.
     #[arg(long, requires = "packed_disk_digest")]
     module: Option<PathBuf>,
+    /// Private Wasm RAM template captured before any lease credentials were delivered.
+    #[arg(long, requires = "module")]
+    ram_template: Option<PathBuf>,
     /// Packed disk content digest printed by trogon-sandbox-pack-disk.
     #[arg(long, requires = "module")]
     packed_disk_digest: Option<Digest>,
@@ -107,6 +110,7 @@ fn main() -> Result<()> {
         kernel: artifact(&args.kernel)?,
         initrd: artifact(&args.initrd)?,
         module: args.module.as_deref().map(artifact).transpose()?,
+        ram_template: args.ram_template.as_deref().map(artifact).transpose()?,
         packed_disk_digest: args.packed_disk_digest,
         boot_args: args.boot_args,
         max_cpus: args.max_cpus,

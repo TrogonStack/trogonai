@@ -2,6 +2,9 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -438,7 +441,7 @@ fn headless_auth(open: bool, suppress: bool, denied: bool) {
     let path = capture_launcher(profile.home());
     let stdout = profile.home().join("auth-stdout.internal.trogonai.md");
     let stderr = profile.home().join("auth-stderr.internal.trogonai.md");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"));
+    let mut command = Command::new(tui_binary::path());
     command.args(["mcp", "auth", "api"]);
     if open {
         command.arg("--open");
@@ -834,7 +837,7 @@ fn top_level_http_add_completes_one_owned_oauth_exchange() {
     let profile = terminal_acceptance::Profile::new("mcp-cli-add-sign-in", None, false);
     let fixture = oauth_fixture(profile.home(), false);
     let path = capture_launcher(profile.home());
-    let mut child = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"))
+    let mut child = Command::new(tui_binary::path())
         .args([
             "mcp",
             "add",

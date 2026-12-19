@@ -5,6 +5,7 @@ fn main() {
             "proto/durable_nats/v1/cancel.proto",
             "proto/durable_nats/v1/compensation.proto",
             "proto/durable_nats/v1/engine.proto",
+            "proto/durable_nats/v1/object.proto",
             "proto/durable_nats/v1/promise.proto",
             "proto/durable_nats/v1/signal.proto",
             "proto/durable_nats/v1/task.proto",

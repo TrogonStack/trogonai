@@ -111,7 +111,7 @@ async def _start_with_timeout(
 async def _debug_tick(nats: NatsNetwork, at_ms: int) -> None:
     env = Envelope(
         kind="debug.tick",
-        head=Head(corrId="", version=VERSION, debug_time=at_ms),
+        head=Head(corrId="", version=VERSION),
         data={"time": at_ms},
     )
     resp = await nats.send(env)

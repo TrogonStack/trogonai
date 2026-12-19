@@ -90,13 +90,87 @@ One-time external wait settlement. See
 
 Durable signal inbox operations. See [`SignalNamespace`](#signalnamespace).
 
+### Durable actor submissions and workers
+
+Use `client.actor(name, key)` to obtain an `ActorClient` and
+`client.actorWorker(name, initialState, options?)` to create an `ActorWorker`.
+Use `new ActorClient(network, name, key)` and
+`new ActorWorker(network, name, initialState, options?)` for native NATS.
+Both transports require `OBJECT_INVOKE_CAPABILITY`. See the
+[shared contract](../../../docs/durable-actors.md) for rollout and recovery.
+
+- `await actor.submit(method, input, { invocationId, maxAttempts? })` returns
+  a retained invocation. A matching retry returns its current status.
+  A changed request raises `ActorConflictError`. Use JSON null for empty
+  input or output. The default attempt limit is three, including the first.
+- `await actor.get(id)` reads status and any progress or result.
+  `await actor.cancel(id)` stops future commits and preserves checkpoints.
+- `worker.register(method, handler)` installs a synchronous or async handler.
+  It receives `(ctx, input)`. Update `ctx.state`, await `ctx.checkpoint(progress)`
+  to publish it during the turn and return the final result. Each attempt
+  starts at handler entry with `ctx.key`, `ctx.invocationId`, `ctx.attempt`,
+  `ctx.progress` and `ctx.checkpointIndex`. An index of zero means no
+  checkpoint. Pass `ctx.signal` to cancellable work. Throw `ActorTerminalError`
+  to fail immediately. Other handler errors request a retry.
+- `await worker.runOnce(signal?)` returns the updated invocation or
+  `undefined` when idle. `await worker.run(signal)` polls until aborted
+  or a transport or protocol error interrupts it. The default `pollMs` is 100
+  and `leaseMs` is 30,000. Stopping a worker lets its lease expire.
+  Use multiple workers for parallel keys.
+
+After building, run `pnpm exec tsx docs/samples/durable-actor.ts`.
+The [example](samples/durable-actor.ts) retries after publishing a checkpoint
+and applies the addition once.
+
+### `client.object(definition, key)`
+
+Bind a definition made with `object({ name, initialState, handlers, views })`
+to a key in the client origin. Binding does no I/O. The returned
+`ObjectHandle` infers method names, input types and results from the
+definition. To use a native NATS connection directly, construct
+`new ObjectHandle(network, definition, key, codec)`. The codec is optional.
+
+- `await handle.view(method, input?)` evaluates a view against a freshly
+  decoded snapshot. A missing key uses the initial state.
+- `await handle.call(method, input, { commandId })` evaluates a synchronous
+  handler and conditionally commits the resulting state. The options are
+  optional. With a command ID, a matching retry returns the stored result.
+  Reuse with a different input or method raises `ObjectCommandConflictError`.
+  Repeated version conflicts raise `ObjectContentionError`. An active turn
+  or a pending queue can reject an optimistic commit with `ObjectTurnBusyError`.
+- `await handle.callExclusive(method, input, options?)` waits for ownership,
+  reads state and runs the handler at most once per invocation. It accepts
+  synchronous `handlers` and methods registered under `exclusiveHandlers`.
+  Only the latter can be async and receive `ctx.signal`. Keep the event loop
+  responsive and pass this signal to any cancellable work.
+
+Exclusive calls require `OBJECT_TURN_FIFO_CAPABILITY` and share the
+[per-key FIFO queue](../../../docs/durable-objects.md#which-caller-goes-first)
+with other SDKs. The engine orders registrations across both transports.
+Cancellation withdraws a pending entry when possible. Abandoned entries
+expire within five seconds of their last refresh.
+
+`ObjectTurnOptions` accepts `commandId`, `leaseMs` (1,000 to 300,000,
+default 30,000), `waitTimeoutMs` (default 60,000) and `signal`. Zero wait
+allows one immediate attempt. `ObjectTurnTimeoutError` means the key stayed
+busy. `ObjectTurnLostError` means the registration or lease was lost. A transport
+failure can also interrupt renewal. Cancellation is cooperative. A commit
+already in flight may still succeed. Use the same command ID to recover it.
+
+Run `pnpm exec tsx docs/samples/exclusive-turn.ts` after building the SDK.
+The [sample](samples/exclusive-turn.ts) holds Alice's first message while Bob
+makes progress. Set `DURABLE_NATS_E2E=1` to run against a development engine.
+
+See [durable objects](../../../docs/durable-objects.md) for retry rules,
+storage limits and the [account example](samples/durable-object.ts).
+
 ### `client.schedules: ScheduleNamespace`
 
 Schedule CRUD. See [`ScheduleNamespace`](#schedulenamespace).
 
 ### `client.promises: PromiseNamespace`
 
-Low-level promise CRUD (advanced / escape hatch). See [`PromiseNamespace`](#promisenamespace).
+Low-level promise CRUD (advanced / escape hatch). See [`PromiseNamespace`](#promisenamespace-advanced--low-level).
 
 ### `client.group: string`
 
@@ -1220,6 +1294,10 @@ class LocalClock {
 }
 
 interface LocalNetworkCapabilities {
+  objectState: boolean;
+  objectTurns: boolean;
+  objectTurnFifo: boolean;
+  objectInvocations: boolean;
   durableTimers: boolean;
   taskHeartbeat: boolean;
   compensation: boolean;
@@ -1437,9 +1515,9 @@ type ReplayOutcome =
   | { type: "frontier"; childId: string };
 
 interface ReplayCall {
-  seq: number | null; // null for effects built outside Context
+  seq: number | null; // null for external waits and effects built outside Context
   childId: string;
-  kind: "step" | "rpc" | "detached" | "sleep" | "race" | "version" | "now" | "random" | "uuid" | "signal-bind" | "signal-receive";
+  kind: "step" | "rpc" | "detached" | "sleep" | "external" | "race" | "version" | "now" | "random" | "uuid" | "signal-bind" | "signal-receive";
   fnName: string | undefined; // the change ID for a version call, the reserved name for a recorded value
   stored: StoredOutcome;
 }

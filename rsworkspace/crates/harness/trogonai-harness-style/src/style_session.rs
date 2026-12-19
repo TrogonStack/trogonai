@@ -10,12 +10,17 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use trogonai_harness_acp::embedding::{Disposition, SessionRuntime};
+use trogonai_harness_config::PromptPolicy;
 use trogonai_harness_host::FileSystem;
 use trogonai_harness_host::http::HttpTransport;
 use trogonai_harness_output::session_event::{SessionEvent, SessionObserver, TextOrigin};
 use trogonai_harness_types::{SessionId, TurnId, TurnPresentationOutcome};
 
-use crate::instructions::{Instructions, InstructionsError, load_instructions};
+use crate::instructions::{
+    DiscoveredInstruction, InstructionDiscovery, Instructions, InstructionsError, append_discovered_to_system_prompt,
+    discover_instructions, prepend_discovered,
+};
+use crate::opening::{Opening, OpeningContext, OpeningError, compose_opening};
 use crate::session_files::SessionFiles;
 use crate::style::{InstructionPlacement, Style};
 
@@ -27,6 +32,8 @@ pub struct StyleSession<T> {
     runtime: SessionRuntime<T>,
     paths: SessionFiles,
     instructions: Option<Instructions>,
+    discovered: Vec<DiscoveredInstruction>,
+    opening: Option<OpeningContext>,
     placement: InstructionPlacement,
     prompts: Cell<u64>,
     observed: Rc<Observed>,
@@ -50,6 +57,9 @@ pub enum StyleSessionError {
     /// The workspace's guidance file exists and could not be used.
     #[error(transparent)]
     Instructions(#[from] InstructionsError),
+    /// Opening context could not be composed from the granted files.
+    #[error(transparent)]
+    Opening(#[from] OpeningError),
     /// The session would not take the prompt.
     #[error("the prompt was refused: {0}")]
     Refused(String),
@@ -76,7 +86,43 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
         files: Arc<dyn FileSystem>,
         workspace: &Path,
     ) -> Result<Self, StyleSessionError> {
-        Self::take_over(style, runtime, files, workspace, 0).await
+        Self::start_with_discovery(
+            style,
+            runtime,
+            files,
+            &InstructionDiscovery::workspace_root(workspace, style.instruction_files),
+        )
+        .await
+    }
+
+    /// Like [`Self::start`] with an explicit guidance policy and host grant.
+    ///
+    /// # Errors
+    /// Fails if the session has no directory or a selected file cannot be read.
+    pub async fn start_with_discovery(
+        style: &Style,
+        runtime: SessionRuntime<T>,
+        files: Arc<dyn FileSystem>,
+        discovery: &InstructionDiscovery<'_>,
+    ) -> Result<Self, StyleSessionError> {
+        Self::take_over(style, runtime, files, discovery, None, 0).await
+    }
+
+    /// Like [`Self::start_with_discovery`], composing `opening` for the first prompt
+    /// or the system prompt.
+    ///
+    /// # Errors
+    /// Fails if the session has no directory, a selected file cannot be read,
+    /// or the opening cannot be composed.
+    pub async fn start_with_opening(
+        style: &Style,
+        runtime: SessionRuntime<T>,
+        files: Arc<dyn FileSystem>,
+        discovery: &InstructionDiscovery<'_>,
+        opening: &Opening<'_>,
+    ) -> Result<Self, StyleSessionError> {
+        let composed = compose_opening(files.as_ref(), discovery, opening).await?;
+        Self::take_over(style, runtime, files, discovery, Some(composed), 0).await
     }
 
     /// Takes over `runtime`, a session loaded again after an earlier run
@@ -94,25 +140,70 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
         files: Arc<dyn FileSystem>,
         workspace: &Path,
     ) -> Result<Self, StyleSessionError> {
-        Self::take_over(style, runtime, files, workspace, 1).await
+        Self::resume_with_discovery(
+            style,
+            runtime,
+            files,
+            &InstructionDiscovery::workspace_root(workspace, style.instruction_files),
+        )
+        .await
+    }
+
+    /// Like [`Self::resume`] with an explicit guidance policy and host grant.
+    ///
+    /// # Errors
+    /// Fails if the session has no directory or a selected file cannot be read.
+    pub async fn resume_with_discovery(
+        style: &Style,
+        runtime: SessionRuntime<T>,
+        files: Arc<dyn FileSystem>,
+        discovery: &InstructionDiscovery<'_>,
+    ) -> Result<Self, StyleSessionError> {
+        Self::take_over(style, runtime, files, discovery, None, 1).await
+    }
+
+    /// Like [`Self::resume_with_discovery`], composing `opening` again so a
+    /// resumed system prompt still carries it, without repeating first-user
+    /// context.
+    ///
+    /// # Errors
+    /// Fails as [`Self::start_with_opening`] does.
+    pub async fn resume_with_opening(
+        style: &Style,
+        runtime: SessionRuntime<T>,
+        files: Arc<dyn FileSystem>,
+        discovery: &InstructionDiscovery<'_>,
+        opening: &Opening<'_>,
+    ) -> Result<Self, StyleSessionError> {
+        let composed = compose_opening(files.as_ref(), discovery, opening).await?;
+        Self::take_over(style, runtime, files, discovery, Some(composed), 1).await
     }
 
     async fn take_over(
         style: &Style,
         runtime: SessionRuntime<T>,
         files: Arc<dyn FileSystem>,
-        workspace: &Path,
+        discovery: &InstructionDiscovery<'_>,
+        opening: Option<OpeningContext>,
         prompted: u64,
     ) -> Result<Self, StyleSessionError> {
         let directory = runtime.directory().ok_or(StyleSessionError::NoDirectory)?;
         let paths = SessionFiles::in_directory(&directory);
-        let instructions = load_instructions(files.as_ref(), workspace, style.instruction_files).await?;
+        let discovered = discover_instructions(files.as_ref(), discovery).await?;
+        let instructions = discovered.first().map(DiscoveredInstruction::as_instructions);
         let policy = (style.definition)(&paths).policy();
-        let policy = match &instructions {
-            Some(found) if style.instruction_placement == InstructionPlacement::InSystemPrompt => {
-                found.join_system_prompt(&policy)
-            }
-            _ => policy,
+        let policy = if let Some(system) = opening.as_ref().and_then(OpeningContext::system_prompt) {
+            let shared = policy.shared();
+            PromptPolicy::new(system.to_owned())
+                .with_turn_guidance(shared.turn_guidance().to_owned())
+                .with_finish_review(shared.finish_review().unwrap_or_default().to_owned())
+        } else if style.instruction_placement == InstructionPlacement::InSystemPrompt && !discovered.is_empty() {
+            let shared = policy.shared();
+            PromptPolicy::new(append_discovered_to_system_prompt(&discovered, shared.system_prompt()))
+                .with_turn_guidance(shared.turn_guidance().to_owned())
+                .with_finish_review(shared.finish_review().unwrap_or_default().to_owned())
+        } else {
+            policy
         };
         runtime.use_prompt_policy(policy);
         if let Some(hook) = style.call_hook {
@@ -127,6 +218,8 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
             runtime,
             paths,
             instructions,
+            discovered,
+            opening,
             placement: style.instruction_placement,
             prompts: Cell::new(prompted),
             observed,
@@ -145,7 +238,13 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
         &self.paths
     }
 
-    /// The guidance file found in the workspace, when there is one.
+    /// All guidance in placement order.
+    #[must_use]
+    pub fn discovered(&self) -> &[DiscoveredInstruction] {
+        &self.discovered
+    }
+
+    /// The first guidance file, when there is one.
     #[must_use]
     pub const fn instructions(&self) -> Option<&Instructions> {
         self.instructions.as_ref()
@@ -158,9 +257,10 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
     pub async fn prompt(&self, text: &str) -> Result<Reply, StyleSessionError> {
         let index = self.prompts.get();
         self.prompts.set(index.saturating_add(1));
-        let text = match &self.instructions {
-            Some(instructions) if self.placement.applies_to(index) => instructions.prepend_to(text),
-            _ => text.to_owned(),
+        let text = if let Some(opening) = &self.opening {
+            prompt_with_opening(index, Some(opening), text)
+        } else {
+            prompt_with_discovered(self.placement, index, &self.discovered, text)
         };
         let request_id = format!("{PROMPT_REQUEST_PREFIX}{index}");
         self.observed.begin();
@@ -193,6 +293,33 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
     }
 }
 
+/// The prompt text after the style's guidance placement.
+///
+/// Resume starts at prompt index 1, so guidance that belongs only on the first
+/// prompt is not put in front of the next one.
+pub(super) fn prompt_with_discovered(
+    placement: InstructionPlacement,
+    index: u64,
+    discovered: &[DiscoveredInstruction],
+    text: &str,
+) -> String {
+    if discovered.is_empty() || !placement.applies_to(index) {
+        text.to_owned()
+    } else {
+        prepend_discovered(discovered, text)
+    }
+}
+
+/// The prompt text after opening context, when a session composed one.
+///
+/// Resume starts at prompt index 1, so a first-user opening is not repeated.
+pub(super) fn prompt_with_opening(index: u64, opening: Option<&OpeningContext>, text: &str) -> String {
+    match opening {
+        Some(opening) if index == 0 => opening.apply_first_prompt(text),
+        _ => text.to_owned(),
+    }
+}
+
 /// What the session showed during the prompt that is running.
 #[derive(Default)]
 struct Observed {
@@ -201,6 +328,7 @@ struct Observed {
 
 #[derive(Default)]
 struct Turn {
+    generating: Option<trogonai_harness_types::StepId>,
     answer: String,
     notices: Vec<String>,
     failure: Option<String>,
@@ -231,6 +359,20 @@ impl SessionObserver for Observed {
             // Text before a tool call is the model thinking aloud; only the
             // reply that ends the prompt is its answer.
             SessionEvent::ToolStarted { .. } => turn.answer.clear(),
+            // A cutoff can start another answer without running a tool. Keep
+            // streamed chunks within that step together, including after thinking.
+            SessionEvent::TurnPhase {
+                step_id,
+                phase: trogonai_harness_types::TurnPhase::Generating,
+            } => {
+                if turn
+                    .generating
+                    .replace(step_id)
+                    .is_some_and(|previous| previous != step_id)
+                {
+                    turn.answer.clear();
+                }
+            }
             SessionEvent::Error { message } => {
                 if turn.failure.is_none() {
                     turn.failure = Some(message);

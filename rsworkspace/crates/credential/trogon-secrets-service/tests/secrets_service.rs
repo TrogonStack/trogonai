@@ -29,6 +29,10 @@ use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
+#[cfg(feature = "connector-authority")]
+use trogon_connector_control::admin::{AdminAction, AdminContext, AdminParent};
+#[cfg(feature = "connector-authority")]
+use trogon_connector_control::operator_admission::{ActionAuthority, AuthorityError, AuthorityFacts};
 use trogon_credential_aggregate::proto::revoked_to_proto;
 use trogon_credential_aggregate::{CREDENTIAL_EVENT_SUBJECT_PREFIX, CREDENTIAL_STREAM, credential_event_subject};
 use trogon_credential_domain::{
@@ -51,14 +55,22 @@ use trogon_secrets_service::authorization_code_custody::{
     XkeySealedCodeOpener, XkeySealedVerifierOpener,
 };
 use trogon_secrets_service::broker::admission::{NativeAdmission, UnavailableFacts};
+#[cfg(feature = "connector-authority")]
+use trogon_secrets_service::broker::startup::{BrokerStartupError, NativeConnectorExchangeRoute};
 use trogon_secrets_service::broker::store::RESTORE_FENCE_BUCKET;
 use trogon_secrets_service::broker::{BrokerStoreConfig, NativeBroker, NativeBrokerPorts, RestoreFence};
 use trogon_secrets_service::broker_credential_history::CredentialHistoryStoreConfig;
+#[cfg(feature = "connector-authority")]
+use trogon_secrets_service::broker_material::ValidityPolicy;
 use trogon_secrets_service::capsule::{
     CAPSULE_BUCKET, CAPSULE_BUCKET_MIN_MAX_AGE, CapsuleCaller, UnavailableCapsuleRegistry,
 };
 use trogon_secrets_service::custody_startup::{NativeCustody, NativeCustodyError, NativeCustodyPorts};
 use trogon_secrets_service::provider_grants::{ProviderGrantError, ProviderTokens};
+#[cfg(feature = "connector-authority")]
+use trogon_secrets_service::stage_custody::material_adapter::{
+    StageDestroyContext, StageMaterialAdapterError, StagePromotionContext, StagePromotionContextSource,
+};
 use trogon_secrets_service::stage_custody::{
     AttemptStageFacts, CommittedActivation, PromotedStageMaterial, StageAuthority, StageCaller, StageError,
     StageMaterial, StageMaterialPromotion,
@@ -984,14 +996,6 @@ async fn a_revocation_appended_while_the_service_runs_reaches_its_holder_as_one_
 #[cfg(feature = "connector-authority")]
 #[tokio::test]
 async fn personal_gateway_refuses_disabled_broker_before_opening_provider_or_custody() {
-    use trogon_connector_control::admin::{AdminAction, AdminContext, AdminParent};
-    use trogon_connector_control::operator_admission::{ActionAuthority, AuthorityError, AuthorityFacts};
-    use trogon_secrets_service::broker::startup::{BrokerStartupError, NativeConnectorExchangeRoute};
-    use trogon_secrets_service::broker_material::ValidityPolicy;
-    use trogon_secrets_service::stage_custody::material_adapter::{
-        StageDestroyContext, StageMaterialAdapterError, StagePromotionContext, StagePromotionContextSource,
-    };
-
     #[derive(Clone)]
     struct Unreachable;
     impl ActionAuthority for Unreachable {

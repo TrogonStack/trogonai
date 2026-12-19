@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+#MISE description="Build the Bazel packages whose manifests or locked dependencies this branch changes"
+set -euo pipefail
+
+# BUILD_BASE: compare against where the branch left this ref.
+ROOT="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+
+scope="$(node "$ROOT/.config/mise/lib/bazel-affected.mjs" "$ROOT" "${BUILD_BASE:-origin/main}")"
+if [[ -z $scope ]]; then
+  echo "no member Cargo.toml, Cargo.lock or MODULE.bazel.lock change needs a build"
+  exit 0
+fi
+
+targets=()
+while IFS= read -r target; do targets+=("$target"); done <<<"$scope"
+printf 'building %s\n' "${targets[@]}"
+
+# --keep_going so one broken package does not hide the others.
+exec bazel build --config=ci --keep_going "${targets[@]}"

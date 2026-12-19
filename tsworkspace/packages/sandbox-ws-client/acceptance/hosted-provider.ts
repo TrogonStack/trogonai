@@ -115,7 +115,11 @@ async function requireTrackingBound(sandbox: Sandbox, path: string): Promise<voi
   requireThat(activeClient !== undefined);
   const count = await sandbox.runCommand({
     cmd: 'node',
-    args: ['-e', `process.stdout.write(String(require('node:fs').readdirSync('${path}').length));`],
+    args: [
+      '--input-type=module',
+      '-e',
+      `import fs from 'node:fs';process.stdout.write(String(fs.readdirSync('${path}').length));`,
+    ],
   });
   count.throwIfFailed();
   requireThat(count.stdout() === '100001');
@@ -259,20 +263,23 @@ try {
 
   phase = 'signed_preview';
   requireThat(sandbox.supports('port_preview'));
-  const previewProgram = `require('node:http').createServer((req,res)=>res.end('${nonce}')).listen(3333,'0.0.0.0')`;
+  const previewProgram = `import http from 'node:http';http.createServer((req,res)=>res.end('${nonce}')).listen(3333,'0.0.0.0')`;
   let server: Command | undefined;
   if (sandbox.provider === 'instabox') {
     (
       await sandbox.runCommand({
         cmd: 'bash',
-        args: ['-c', `nohup node -e "$PREVIEW_PROGRAM" >/tmp/provider-acceptance-${nonce}.log 2>&1 &`],
+        args: [
+          '-c',
+          `nohup node --input-type=module -e "$PREVIEW_PROGRAM" >/tmp/provider-acceptance-${nonce}.log 2>&1 &`,
+        ],
         env: { PREVIEW_PROGRAM: previewProgram },
       })
     ).throwIfFailed();
   } else {
     server = await sandbox.runCommand({
       cmd: 'node',
-      args: ['-e', previewProgram],
+      args: ['--input-type=module', '-e', previewProgram],
       detached: true,
       deadline: 'lease',
     });
@@ -329,8 +336,9 @@ try {
         await sandbox.runCommand({
           cmd: 'node',
           args: [
+            '--input-type=module',
             '-e',
-            `const fs=require('node:fs');for(let i=0;i<8193;i++)fs.closeSync(fs.openSync('${watchPath}/event-'+i,'w'));`,
+            `import fs from 'node:fs';for(let i=0;i<8193;i++)fs.closeSync(fs.openSync('${watchPath}/event-'+i,'w'));`,
           ],
           timeoutSeconds: 120,
         })
@@ -433,8 +441,9 @@ try {
       await sandbox.runCommand({
         cmd: 'node',
         args: [
+          '--input-type=module',
           '-e',
-          `const fs=require('node:fs');fs.mkdirSync('${largeHome}');for(let i=0;i<100001;i++)fs.closeSync(fs.openSync('${largeHome}/entry-'+i,'w'));`,
+          `import fs from 'node:fs';fs.mkdirSync('${largeHome}');for(let i=0;i<100001;i++)fs.closeSync(fs.openSync('${largeHome}/entry-'+i,'w'));`,
         ],
         timeoutSeconds: 120,
       })

@@ -92,7 +92,7 @@ fn making_the_same_parents_twice_is_success_both_times() {
 }
 
 #[test]
-fn a_file_standing_where_a_directory_has_to_go_is_named_rather_than_replaced() {
+fn a_file_standing_where_a_directory_has_to_go_is_refused_rather_than_replaced() {
     // Resolution refuses this before it ever gets here, so the only way to
     // reach it is what actually happens: the tree changed between the
     // resolution and the write it was for.
@@ -103,14 +103,22 @@ fn a_file_standing_where_a_directory_has_to_go_is_named_rather_than_replaced() {
         Path::new("/w/deep"),
         b"not a directory",
     ))
-    .expect("the map holds whatever it is handed");
+    .expect("the workspace directory takes a file");
 
     let error =
         block_on(resolver(&files).ensure_parent_directories(&target)).expect_err("a file cannot hold a directory");
 
     assert!(
-        matches!(&error, trogonai_harness_host::FsError::WrongKind(path) if path == Path::new("/w/deep")),
-        "the refusal names the file in the way rather than the path asked for: {error:?}"
+        matches!(&error, trogonai_harness_host::FsError::WrongKind(path) if path == Path::new("/w/deep/inside")),
+        "the refusal names the directory asked for, as a real host does: {error:?}"
+    );
+    assert_eq!(
+        block_on(trogonai_harness_host::FileSystem::read(
+            files.as_ref(),
+            Path::new("/w/deep")
+        ))
+        .expect("the file in the way is still there"),
+        b"not a directory"
     );
 }
 

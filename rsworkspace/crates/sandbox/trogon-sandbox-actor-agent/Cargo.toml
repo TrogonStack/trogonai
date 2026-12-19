@@ -15,9 +15,12 @@ path = "src/main.rs"
 required-features = ["server"]
 
 [features]
-default = ["server"]
+default = ["server", "native-workspace"]
 # The worker links this crate for the guest protocol types alone and must not
 # pull in the HTTP server, so everything the in-actor binary needs is gated.
+# Native workspace preparation (vendored libgit2) is a separate default so
+# Darwin minimal actor builds can keep `--features server` without git2.
+native-workspace = ["server", "trogon-sandbox-workspace-index/native"]
 server = [
     "dep:anyhow",
     "dep:axum",
@@ -29,7 +32,6 @@ server = [
     "dep:hyper-util",
     "dep:hyper",
     "dep:trogon-sandbox-file-ops",
-    "trogon-sandbox-workspace-index/native",
     "dep:tokio-rustls",
     "dep:libc",
     "dep:nix",
@@ -80,6 +82,7 @@ uuid = { workspace = true, optional = true }
 tokio-vsock = { workspace = true, optional = true }
 
 [dev-dependencies]
+toml.workspace = true
 trogon-workload-identity = { workspace = true, features = ["test-support"] }
 rcgen = { workspace = true }
 base64 = { workspace = true }

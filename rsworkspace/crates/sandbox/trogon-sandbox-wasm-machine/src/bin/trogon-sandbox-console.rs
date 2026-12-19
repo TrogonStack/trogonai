@@ -85,6 +85,9 @@ enum Start {
         memory_mib: NonZeroU32,
         #[arg(long, default_value = "", allow_hyphen_values = true)]
         boot_args: String,
+        /// Boot a clone-aware Darwin image with host UTC and XNU entropy.
+        #[arg(long)]
+        darwin_ram_clones: bool,
     },
     /// Resume a checkpoint that matches the selected module and packed disk.
     Restore { checkpoint: PathBuf },
@@ -343,7 +346,14 @@ fn run(cli: Cli) -> Result<(), Error> {
             initrd,
             memory_mib,
             boot_args,
-        } => assets.cold_boot(kernel, initrd, *memory_mib, boot_args)?,
+            darwin_ram_clones,
+        } => {
+            if *darwin_ram_clones {
+                assets.cold_boot_managed(kernel, initrd, *memory_mib, &format!("{boot_args} -trgclone"))?
+            } else {
+                assets.cold_boot(kernel, initrd, *memory_mib, boot_args)?
+            }
+        }
         Start::Restore { checkpoint } => assets.restore(checkpoint)?,
     };
     let mut relay = cli

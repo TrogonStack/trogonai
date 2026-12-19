@@ -1,8 +1,16 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+
 use futures_executor::block_on;
 use trogonai_harness_config::context_limits::{Limit, LimitSource};
 use trogonai_harness_host::memory::MemoryFileSystem;
 
 use super::*;
+use crate::hooked_directories::{HandleUse, HookedDirectories};
+
+fn deploy() -> SkillDirectory {
+    SkillDirectory::resolved(PathBuf::from("/work/.trogonai-agent/skills/deploy"))
+}
 
 fn bytes(max: usize) -> Resolved {
     Resolved {
@@ -13,8 +21,8 @@ fn bytes(max: usize) -> Resolved {
 
 fn read(files: &MemoryFileSystem, resource: &str, limit: Resolved) -> SkillResourceRead {
     block_on(read_skill_resource(
-        files,
-        Path::new("/work/.trogonai-agent/skills/deploy"),
+        SkillHost::new(files, Some(files)),
+        &deploy(),
         resource,
         limit,
         None,
@@ -24,8 +32,8 @@ fn read(files: &MemoryFileSystem, resource: &str, limit: Resolved) -> SkillResou
 
 fn refusal(files: &MemoryFileSystem, resource: &str) -> SkillResourceError {
     block_on(read_skill_resource(
-        files,
-        Path::new("/work/.trogonai-agent/skills/deploy"),
+        SkillHost::new(files, Some(files)),
+        &deploy(),
         resource,
         bytes(4096),
         None,
@@ -141,8 +149,8 @@ fn a_file_past_the_emergency_ceiling_has_no_digest() {
     );
 
     let read = block_on(read_skill_resource_with_ceiling(
-        &files,
-        Path::new("/work/.trogonai-agent/skills/deploy"),
+        SkillHost::new(&files, Some(&files)),
+        &deploy(),
         "SKILL.md",
         bytes(4096),
         6,
@@ -158,8 +166,8 @@ fn a_character_straddling_the_ceiling_is_not_mistaken_for_a_file_that_is_not_tex
     let files = MemoryFileSystem::new().with_file("/work/.trogonai-agent/skills/deploy/SKILL.md", "aaaa\u{2603}bbbb\n");
 
     let read = block_on(read_skill_resource_with_ceiling(
-        &files,
-        Path::new("/work/.trogonai-agent/skills/deploy"),
+        SkillHost::new(&files, Some(&files)),
+        &deploy(),
         "SKILL.md",
         bytes(4096),
         6,
@@ -212,10 +220,10 @@ fn a_name_written_with_backslashes_reaches_the_same_place() {
     assert_eq!(read(&files, "assets\\plan.md", bytes(4096)).text, "the plan\n");
 }
 
-/// A [`FileSystem`] that blocks the *second* [`FileSystem::read_range`]
-/// call wide enough to be a [`READ_CHUNK_BYTES`] pass (as opposed to a
-/// [`VALIDATION_CHUNK_BYTES`] one), so a test can cancel while a chunked
-/// read is genuinely underway rather than before it starts.
+/// Handles that block the *second* read wide enough to be a
+/// [`READ_CHUNK_BYTES`] pass (as opposed to a [`VALIDATION_CHUNK_BYTES`]
+/// one), so a test can cancel while a chunked read is genuinely underway
+/// rather than before it starts.
 ///
 /// Also holds the same [`CancelToken`] the caller cancels, so it can
 /// panic rather than merely fail an assertion if a third wide pass is
@@ -223,76 +231,36 @@ fn a_name_written_with_backslashes_reaches_the_same_place() {
 /// that only checks the token once, before the loop starts, would sail
 /// through to a third call here, and the counterfactual should be caught
 /// loudly at the seam rather than quietly discovered from the outcome.
-struct ChunkGated {
-    inner: MemoryFileSystem,
+fn chunk_gated(
+    files: &MemoryFileSystem,
     cancel: CancelToken,
-    wide_calls: std::sync::Mutex<usize>,
-    started: std::sync::mpsc::Sender<()>,
-    proceed: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
-}
-
-#[async_trait::async_trait]
-impl FileSystem for ChunkGated {
-    async fn read(&self, path: &Path) -> Result<Vec<u8>, FsError> {
-        self.inner.read(path).await
-    }
-    async fn write(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
-        self.inner.write(path, contents).await
-    }
-    async fn metadata(&self, path: &Path) -> Result<trogonai_harness_host::Metadata, FsError> {
-        self.inner.metadata(path).await
-    }
-    async fn read_dir(&self, path: &Path) -> Result<Vec<PathBuf>, FsError> {
-        self.inner.read_dir(path).await
-    }
-    async fn remove(&self, path: &Path) -> Result<(), FsError> {
-        self.inner.remove(path).await
-    }
-    async fn remove_dir(&self, path: &Path) -> Result<(), FsError> {
-        self.inner.remove_dir(path).await
-    }
-    async fn create_dir_all(&self, path: &Path) -> Result<(), FsError> {
-        self.inner.create_dir_all(path).await
-    }
-    async fn rename(&self, from: &Path, to: &Path) -> Result<(), FsError> {
-        self.inner.rename(from, to).await
-    }
-    async fn canonicalize(&self, path: &Path) -> Result<PathBuf, FsError> {
-        self.inner.canonicalize(path).await
-    }
-    async fn read_link(&self, path: &Path) -> Result<Option<PathBuf>, FsError> {
-        self.inner.read_link(path).await
-    }
-    async fn entry_identity(&self, path: &Path) -> Result<trogonai_harness_types::FileIdentity, FsError> {
-        self.inner.entry_identity(path).await
-    }
-
-    async fn read_range(&self, path: &Path, offset: u64, len: usize) -> Result<Vec<u8>, FsError> {
-        if len >= VALIDATION_CHUNK_BYTES * 2 {
-            let mut wide_calls = self.wide_calls.lock().expect("not poisoned");
-            *wide_calls += 1;
-            let call_number = *wide_calls;
-            if call_number == 2 {
-                drop(wide_calls);
-                self.started.send(()).expect("test still listening");
-                self.proceed
-                    .lock()
-                    .expect("not poisoned")
-                    .recv()
-                    .expect("test still holding the sender");
-            } else {
-                drop(wide_calls);
-            }
-            assert!(
-                !(call_number >= 3 && self.cancel.is_cancelled()),
-                "a chunked read requested a third wide pass after cancellation had \
-                     already been observed -- this is the single-check-at-the-top shape \
-                     this test exists to rule out: the loop must recheck the cancel token \
-                     at every chunk boundary, not only once before it starts"
-            );
+    wide_calls: Arc<AtomicUsize>,
+    started: mpsc::Sender<()>,
+    proceed: mpsc::Receiver<()>,
+) -> HookedDirectories {
+    let proceed = Mutex::new(proceed);
+    HookedDirectories::new(files, move |event| {
+        let HandleUse::Reading(_, len) = event else { return };
+        if len < VALIDATION_CHUNK_BYTES * 2 {
+            return;
         }
-        self.inner.read_range(path, offset, len).await
-    }
+        let call_number = wide_calls.fetch_add(1, Ordering::SeqCst) + 1;
+        if call_number == 2 {
+            started.send(()).expect("test still listening");
+            proceed
+                .lock()
+                .expect("not poisoned")
+                .recv()
+                .expect("test still holding the sender");
+        }
+        assert!(
+            !(call_number >= 3 && cancel.is_cancelled()),
+            "a chunked read requested a third wide pass after cancellation had \
+                 already been observed -- this is the single-check-at-the-top shape \
+                 this test exists to rule out: the loop must recheck the cancel token \
+                 at every chunk boundary, not only once before it starts"
+        );
+    })
 }
 
 /// Rules out the implementation that checks `cancel` once before the
@@ -304,7 +272,7 @@ impl FileSystem for ChunkGated {
 /// second pass has genuinely started (via the `started`/`proceed`
 /// rendezvous below, with an anti-vacuity check that it has not already
 /// been cancelled), and an assertion that the read stopped after that
-/// second pass rather than continuing to a third. [`ChunkGated`] also
+/// second pass rather than continuing to a third. [`chunk_gated`] also
 /// panics outright if a third pass is ever requested post-cancellation,
 /// so the single-check-at-the-top shape fails loudly at the call site
 /// rather than only being inferred from the final counts.
@@ -312,25 +280,20 @@ impl FileSystem for ChunkGated {
 fn a_cancellation_that_lands_mid_read_stops_the_chunk_loop_rather_than_finishing_it() {
     // Four `read_range` calls result: three full READ_CHUNK_BYTES passes
     // (each `>= VALIDATION_CHUNK_BYTES * 2`, so each counts as "wide" in
-    // `ChunkGated`) plus a short remainder that does not. Two full
+    // `chunk_gated`) plus a short remainder that does not. Two full
     // passes alone would leave the short remainder as the only call a
     // broken single-check-at-the-top implementation could reach after
-    // cancellation, and that call is never "wide," so `ChunkGated`'s
+    // cancellation, and that call is never "wide," so `chunk_gated`'s
     // `call_number >= 3` guard would never see it fire -- it takes a
     // third genuinely wide pass to give the guard something to catch.
     let content = "a".repeat(READ_CHUNK_BYTES * 3 + 1024);
-    let inner = MemoryFileSystem::new().with_file("/work/.trogonai-agent/skills/deploy/SKILL.md", &content);
+    let files = MemoryFileSystem::new().with_file("/work/.trogonai-agent/skills/deploy/SKILL.md", &content);
 
     let cancel = CancelToken::new();
-    let (started_tx, started_rx) = std::sync::mpsc::channel();
-    let (proceed_tx, proceed_rx) = std::sync::mpsc::channel();
-    let files = ChunkGated {
-        inner,
-        cancel: cancel.clone(),
-        wide_calls: std::sync::Mutex::new(0),
-        started: started_tx,
-        proceed: std::sync::Mutex::new(proceed_rx),
-    };
+    let (started_tx, started_rx) = mpsc::channel();
+    let (proceed_tx, proceed_rx) = mpsc::channel();
+    let wide_calls = Arc::new(AtomicUsize::new(0));
+    let directories = chunk_gated(&files, cancel.clone(), Arc::clone(&wide_calls), started_tx, proceed_rx);
 
     let canceller_cancel = cancel.clone();
     let canceller = std::thread::spawn(move || {
@@ -346,8 +309,8 @@ fn a_cancellation_that_lands_mid_read_stops_the_chunk_loop_rather_than_finishing
     });
 
     let outcome = block_on(read_skill_resource(
-        &files,
-        Path::new("/work/.trogonai-agent/skills/deploy"),
+        SkillHost::new(&files, Some(&directories)),
+        &deploy(),
         "SKILL.md",
         bytes(content.len() + 3),
         Some(&cancel),
@@ -356,7 +319,7 @@ fn a_cancellation_that_lands_mid_read_stops_the_chunk_loop_rather_than_finishing
 
     assert!(matches!(outcome, Err(SkillResourceError::Cancelled)));
     assert_eq!(
-        *files.wide_calls.lock().expect("not poisoned"),
+        wide_calls.load(Ordering::SeqCst),
         2,
         "the loop should stop after its second chunk rather than requesting a third"
     );

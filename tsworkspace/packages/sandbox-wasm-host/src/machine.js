@@ -1,4 +1,5 @@
 import { resolveAsset } from './asset.js';
+import { fillBootSeed } from './boot-entropy.js';
 import { checkpointBlob, readCheckpoint } from './checkpoint.js';
 import { sha256 } from './digest.js';
 import { prepareDisk } from './disk.js';
@@ -119,7 +120,24 @@ export class CoreMachine {
         boot.kind === 'checkpoint'
           ? await readCheckpoint(boot.state, this.#runtimeDigest, this.#diskDigest)
           : new Uint8Array(await (await resolveAsset(boot.state)).arrayBuffer());
-      this.#withInput(state, (p, n) => this.#check(this.#api.vm_restore_snapshot(p, n)));
+      const tag = text.decode(state.subarray(0, 8));
+      if (tag === 'TRGARM25') throw new Error('Darwin checkpoint requires a fresh kernel resume boundary');
+      if (tag === 'TRGARM26') {
+        if (typeof this.#api.vm_restore_clone !== 'function') throw new Error('Core lacks Darwin RAM clone support');
+        this.#withInput(state, (p, n) => {
+          const seed = new Uint8Array(32);
+          try {
+            crypto.getRandomValues(seed);
+            if (!seed.some(Boolean)) throw new Error('Unusable clone entropy');
+            const epoch = BigInt(Date.now()) * 1000n;
+            this.#withInput(seed, (sp, sn) => this.#check(this.#api.vm_restore_clone(p, n, epoch, sp, sn)));
+          } finally {
+            seed.fill(0);
+          }
+        });
+      } else {
+        this.#withInput(state, (p, n) => this.#check(this.#api.vm_restore_snapshot(p, n)));
+      }
       return;
     }
     if (boot.kind !== 'cold') throw new TypeError('Unknown boot mode');
@@ -134,7 +152,7 @@ export class CoreMachine {
       new Uint8Array(kernel),
       new Uint8Array(initrd),
       new TextEncoder().encode(boot.arguments),
-      crypto.getRandomValues(new Uint8Array(32)),
+      fillBootSeed(boot.entropy),
     ];
     const pointers = [];
     try {
@@ -155,6 +173,7 @@ export class CoreMachine {
         ),
       );
     } finally {
+      inputs[3].fill(0);
       for (const [p, n] of pointers) this.#api.wasm_dealloc(p, n);
     }
   }

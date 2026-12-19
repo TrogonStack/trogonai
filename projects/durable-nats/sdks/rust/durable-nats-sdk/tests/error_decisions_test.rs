@@ -41,7 +41,7 @@ struct Fixture {
     entries: Vec<Entry>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct Entry {
     id: String,
     #[allow(dead_code)]
@@ -60,6 +60,14 @@ fn fixture_path() -> PathBuf {
         return PathBuf::from(path);
     }
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../conformance/errors/decisions.json")
+}
+
+fn fixture_entry(id: &str) -> &'static Entry {
+    fixture()
+        .entries
+        .iter()
+        .find(|entry| entry.id == id)
+        .unwrap_or_else(|| panic!("fixture entry {id} is missing"))
 }
 
 fn fixture() -> &'static Fixture {
@@ -94,6 +102,7 @@ enum Observed {
     ServerReply {
         code: i32,
         data_code: Option<String>,
+        data_reason: Option<String>,
     },
     CancelRefusal {
         status: i32,
@@ -138,6 +147,10 @@ fn observe(error: &ClientError) -> Observed {
             data_code: data
                 .get("code")
                 .and_then(|code| code.as_str())
+                .map(str::to_owned),
+            data_reason: data
+                .get("reason")
+                .and_then(|reason| reason.as_str())
                 .map(str::to_owned),
         },
         ClientError::CancelNotFound { .. } => Observed::CancelRefusal {
@@ -188,12 +201,21 @@ fn status_decision(code: i32) -> &'static str {
 fn decision_for(observed: &Observed) -> &'static str {
     match observed {
         Observed::ServerError { code } => status_decision(*code),
-        Observed::ServerReply { code, data_code } => match data_code.as_deref() {
-            // The engine distinguishes these refusals from a generic
-            // conflict only through `data.code`.
-            Some("expired") | Some("generation_closed") => "correct_request",
-            _ => status_decision(*code),
-        },
+        Observed::ServerReply {
+            code,
+            data_code,
+            data_reason,
+        } => {
+            if *code == 409 && data_reason.as_deref() == Some("version_mismatch") {
+                return "correct_request";
+            }
+            match data_code.as_deref() {
+                // The engine distinguishes these refusals from a generic
+                // conflict only through `data.code`.
+                Some("expired") | Some("generation_closed") => "correct_request",
+                _ => status_decision(*code),
+            }
+        }
         Observed::CancelRefusal { status, .. } => status_decision(*status),
         Observed::MalformedReply => "reconcile",
         Observed::NetworkError => "retry_same_identity",
@@ -206,13 +228,7 @@ fn decision_for(observed: &Observed) -> &'static str {
 }
 
 fn expected_safe_action(entry: &Entry) -> &str {
-    match entry.id.as_str() {
-        // The fixture's correct_request action depends on data.reason,
-        // which the status-only error does not expose. Keep the
-        // conservative status mapping and reconcile first.
-        "lease_conflict_task_acquire_version_mismatch" => "reconcile",
-        _ => &entry.safe_action,
-    }
+    &entry.safe_action
 }
 
 fn signal_data_code(entry: &Entry) -> Option<String> {
@@ -315,6 +331,14 @@ fn expectations() -> BTreeMap<&'static str, (Option<Observed>, Option<Observed>)
         Some(Observed::ServerReply {
             code,
             data_code: Some(data_code.to_owned()),
+            data_reason: None,
+        })
+    };
+    let task_version_mismatch = || {
+        Some(Observed::ServerReply {
+            code: 409,
+            data_code: Some("version_mismatch".to_owned()),
+            data_reason: Some("version_mismatch".to_owned()),
         })
     };
     let cancel_refusal = |status, code| Some(Observed::CancelRefusal { status, code });
@@ -338,7 +362,7 @@ fn expectations() -> BTreeMap<&'static str, (Option<Observed>, Option<Observed>)
         ("missing_evidence_task_acquire", (server(404), server(404))),
         (
             "lease_conflict_task_acquire_version_mismatch",
-            (server(409), server(409)),
+            (task_version_mismatch(), task_version_mismatch()),
         ),
         (
             "malformed_input_function_version",
@@ -660,6 +684,19 @@ fn nats_reply_template(entry: &Entry) -> String {
         Some("object") if entry.id == "corrupt_payload_value_decode" => {
             json!({"promise": corrupt_promise_json("corrupt")})
         }
+        Some("connect_error") => {
+            let mut data = json!({"message": format!("fixture {}", entry.id)});
+            if let Some(code) = signal_data_code(entry) {
+                data["code"] = json!(code);
+            }
+            if let Some(reason) = spec["data_reason"].as_str() {
+                data["reason"] = json!(reason);
+                if data.get("code").is_none() {
+                    data["code"] = json!(reason);
+                }
+            }
+            data
+        }
         Some("object") => {
             let mut data = json!({});
             if let Some(code) = signal_data_code(entry) {
@@ -796,6 +833,13 @@ fn connect_transport(url: String, timeout_ms: u64) -> Arc<Transport> {
 }
 
 fn http_error_message(entry: &Entry) -> String {
+    if let Some(prefix) = entry
+        .http
+        .as_ref()
+        .and_then(|spec| spec["message_prefix"].as_str())
+    {
+        return format!("{prefix}fixture {}", entry.id);
+    }
     if entry.id.starts_with("signal_") || entry.id.starts_with("cancel_") {
         if let Some(code) = signal_data_code(entry) {
             // Match the engine's Connect error message. The SDK recovers
@@ -1083,6 +1127,81 @@ async fn every_fixture_entry_matches_the_decision_table_on_http() {
             entry.id
         );
         assert!(!entry.irreversible_effect_authorized);
+    }
+}
+
+#[tokio::test]
+async fn version_mismatch_reason_selects_correct_request_on_both_transports() {
+    let entry = fixture_entry("lease_conflict_task_acquire_version_mismatch");
+    assert_eq!(entry.safe_action, "correct_request");
+    for observed in [probe_nats(entry).await, probe_http(entry).await] {
+        assert!(
+            matches!(
+                &observed,
+                Observed::ServerReply {
+                    code: 409,
+                    data_code,
+                    data_reason,
+                } if data_code.as_deref() == Some("version_mismatch")
+                    && data_reason.as_deref() == Some("version_mismatch")
+            ),
+            "{observed:?}"
+        );
+        assert_eq!(decision_for(&observed), "correct_request");
+    }
+}
+
+#[test]
+fn version_mismatch_requires_a_task_refusal_not_a_mention() {
+    for (kind, message) in [
+        (
+            "task.acquire",
+            "ownership lost during version_mismatch check",
+        ),
+        (
+            "task.acquire",
+            "task.acquire failed: other: version_mismatch",
+        ),
+        (
+            "task.fulfill",
+            "task.acquire failed: version_mismatch: incompatible",
+        ),
+    ] {
+        let reply = durable_nats_sdk::connect_network::reconstruct_response(
+            kind,
+            "corr",
+            409,
+            json!({"code": "already_exists", "message": message}),
+        );
+        assert_eq!(reply["data"], message);
+    }
+}
+
+#[tokio::test]
+async fn unknown_task_reason_keeps_reconcile_on_both_transports() {
+    let mut entry = fixture_entry("lease_conflict_task_acquire_version_mismatch").clone();
+    entry.nats.as_mut().unwrap()["data_reason"] = Json::Null;
+    entry.http.as_mut().unwrap()["message_prefix"] = Json::Null;
+    for observed in [probe_nats(&entry).await, probe_http(&entry).await] {
+        assert_eq!(observed, Observed::ServerError { code: 409 });
+        assert_eq!(decision_for(&observed), "reconcile");
+    }
+}
+
+#[tokio::test]
+async fn task_ownership_conflicts_keep_reconcile_on_both_transports() {
+    for id in ["lease_conflict_fulfill", "lease_conflict_suspend"] {
+        let entry = fixture_entry(id);
+        assert_eq!(entry.safe_action, "reconcile");
+        for observed in [probe_nats(entry).await, probe_http(entry).await] {
+            assert_eq!(decision_for(&observed), "reconcile", "{id}");
+        }
+    }
+
+    let ambiguous = fixture_entry("unknown_future_error");
+    assert_eq!(ambiguous.safe_action, "reconcile");
+    for observed in [probe_nats(ambiguous).await, probe_http(ambiguous).await] {
+        assert_eq!(decision_for(&observed), "reconcile");
     }
 }
 

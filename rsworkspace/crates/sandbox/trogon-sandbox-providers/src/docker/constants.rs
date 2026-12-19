@@ -6,6 +6,9 @@ pub const DOCKER_LABEL_LEASE_ID: &str = "sandbox.trogon.live/lease-id";
 pub const DOCKER_LABEL_ATTEMPT_ID: &str = "sandbox.trogon.live/attempt-id";
 /// Label naming what a container is for: `workload`, `egress-sidecar`, `warm` or `restored`.
 pub const DOCKER_LABEL_ROLE: &str = "sandbox.trogon.live/role";
+/// Label naming the test process lifeline a container goes with; only a test harness sets it, through
+/// `BollardEngine::with_test_lifeline`. The same label as `trogon_nats::test_support::LIFELINE_LABEL`.
+pub const TEST_LIFELINE_LABEL: &str = "org.trogonai.test-lifeline";
 
 /// Mount point inside the sandbox container for the tenant's workspace,
 /// whether it arrives via git clone (`spec.clone`) or a host bind mount
