@@ -1,6 +1,7 @@
 //! Starting the host, its browser sessions and the HTTPS Console's routes.
 use super::*;
 use request::conflict;
+use tracing::Instrument as _;
 
 impl Session {
     pub fn expired(&self) -> bool {
@@ -126,7 +127,7 @@ impl Host {
 
     pub fn router(self: &Arc<Self>) -> Router {
         Router::new()
-            .fallback(post(handle))
+            .fallback(post(receive))
             .layer(DefaultBodyLimit::max(16384))
             .with_state(self.clone())
     }
@@ -195,6 +196,19 @@ impl Host {
             )),
         ))
     }
+}
+
+/// Both operations can remove a credential, which takes several steps. Run them
+/// apart from the request, so a caller that gives up can't stop them partway.
+async fn receive(host: State<Arc<Host>>, uri: Uri, headers: HeaderMap, body: axum::body::Bytes) -> Reply {
+    let removes = matches!(uri.path().rsplit('/').next(), Some("disconnect" | "status"));
+    let request = Box::pin(handle(host, uri, headers, body));
+    if removes {
+        return tokio::spawn(request.in_current_span())
+            .await
+            .map_err(|_| constants::DOWN)?;
+    }
+    request.await
 }
 
 async fn handle(State(host): State<Arc<Host>>, uri: Uri, headers: HeaderMap, body: axum::body::Bytes) -> Reply {

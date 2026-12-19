@@ -109,10 +109,13 @@ const localAccount = account.or(
 export type PersonalAccount = z.infer<typeof localAccount>;
 export type BoundAccount = z.infer<typeof boundAccount>;
 
+// Disconnect answers only once its cleanup is done, so allow it as long as a prompt.
+const slow = new Set(['/auth/provider/test', '/auth/provider/disconnect']);
+
 async function post(path: string, signal: AbortSignal, body?: URLSearchParams | string) {
   const response = await sessionFetch(path, {
     method: 'POST',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(path === '/auth/provider/test' ? 90_000 : 15_000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(slow.has(path) ? 90_000 : 15_000)]),
     headers:
       path === '/auth/provider/status' || path === '/auth/provider/test'
         ? { Accept: 'application/json' }
