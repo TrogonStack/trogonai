@@ -1050,6 +1050,32 @@ fn package_and_mise_walks_do_not_follow_links_out_of_the_workspace() {
     }
 }
 
+#[test]
+fn a_walk_refuses_a_start_directory_that_links_out_of_the_workspace() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "x")
+        .with_file("/w/inside/a.md", "x")
+        .with_file("/outside/tasks/deploy", "")
+        .with_link("/w/tasks", "/outside/tasks")
+        .with_link("/w/same", "/w/inside");
+    let authorities = SymlinkAuthorities::default();
+    let skipped = BTreeSet::new();
+    let limits = GatherLimits::default();
+    block_on(async {
+        let bounds = Bounds::new(&fs, Path::new("/w"), &authorities).await;
+        let mut walker = Walker::new(&fs, Path::new("/w"), &skipped, limits, &bounds);
+
+        let refused = walker.files_under(Path::new("tasks")).await;
+        assert!(matches!(refused, Err(FsError::PermissionDenied(_))), "{refused:?}");
+        assert_eq!(walker.budget, limits.max_entries, "a refused start spends nothing");
+
+        // A link that stays inside is walked, as is the root itself.
+        let inside = walker.files_under(Path::new("same")).await.expect("inside link");
+        assert_eq!(inside, [PathBuf::from("same/a.md")]);
+        assert!(walker.files_under(Path::new("")).await.is_ok());
+    });
+}
+
 fn named_run(fs: &MemoryFileSystem, limits: GatherLimits) -> Report {
     block_on(lint_workspace(
         fs,
