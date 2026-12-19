@@ -1748,8 +1748,11 @@ fn scripted_runtime(
     actions.push(ScriptedAction::ReturnAnswers);
     {
         let mut state = block_on(runtime.state.lock());
-        let platform = state.host.platform.clone();
-        state.host.platform = platform.with_script_sandbox(Arc::new(ScriptedSandbox::new(actions)));
+        let host = Rc::get_mut(&mut state.host).unwrap();
+        host.platform = host
+            .platform
+            .clone()
+            .with_script_sandbox(Arc::new(ScriptedSandbox::new(actions)));
     }
     runtime
 }
