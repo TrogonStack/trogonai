@@ -114,6 +114,19 @@ git commit -s -m "test: keep removal terminal across competing Scheduler command
 
 One client pauses and resumes a schedule. Another removes and recreates it. The [scenario](../../examples/repository/hydro/removal.rs) checks each of the six possible orderings that preserve each client's command order. The control deliberately restores an enabled state after a rejected resume and must detect the defect in five orderings.
 
+The starter pins both counts in `expected_executions`. Set this field for your own scenarios to reject a partial run, even when every reported assertion passed.
+
+```json
+{
+  "expected_executions": {
+    "removal_stays_terminal": 6,
+    "resurrection_is_detected": 6
+  }
+}
+```
+
+Include each test and control exactly once. Each value is the total number of executions, including orderings that keep the property intact. The control above checks six orderings and detects a violation in five. Older configurations without this field require at least two executions per scenario.
+
 Hydro explores a finite set of executions. The [JetStream race](evidence.md#race-a-resume-against-removal) separately checks what happens between deciding and appending. Keep Hydro local. The CLI rejects `--github` for this starter and refuses to run Hydro in CI.
 
 ### Check prerequisites
@@ -286,7 +299,7 @@ Use version `1`, profile `checks` and 1 to 32 entries in `.config/trogon/verify.
 | --- | --- | --- |
 | `lean` | `file`, `theorems`, `control` | A self-contained Lean file with the named axiom-free theorems. The control must refute the first theorem's identical statement using `by decide`. |
 | `tlc` | `file`, `control`, `violation` | Two `.cfg` files for the same TLA+ module. Start them with `\* expect: pass` and `\* expect: violation AtMostOnce` respectively, substituting the named invariant. Select the model with `\* spec: Model.tla` on line two if needed. Requires Docker. |
-| `hydro` | `manifest`, `target`, `tests`, `controls` | A Cargo package with a direct `hydro_lang` dependency and adjacent `Cargo.lock`. Each named test and control must pass and report multiple Hydro executions. Runs locally only. |
+| `hydro` | `manifest`, `target`, `tests`, `controls` | A Cargo package with a direct `hydro_lang` dependency and adjacent `Cargo.lock`. Each named test and control must pass and report multiple Hydro executions. Use `expected_executions` to require exact counts. Runs locally only. |
 
 For TLC, a check object can look like this.
 

@@ -88,6 +88,71 @@ class HydroStarter(unittest.TestCase):
                 checks.run(root, [self.spec], self.work / "evidence")
             execute.assert_not_called()
 
+    def test_execution_counts_cover_each_scenario_and_control(self):
+        expected = {"removal_stays_terminal": 6, "resurrection_is_detected": 6}
+        self.assertEqual(self.spec.get("expected_executions"), expected)
+        for counts in (
+            None,
+            [],
+            {},
+            {"removal_stays_terminal": 6},
+            {"resurrection_is_detected": 6},
+            dict(expected, unknown=6),
+            *(dict(expected, removal_stays_terminal=n) for n in (True, 0, 1, "6", 6.0)),
+        ):
+            with (
+                self.subTest(counts=counts),
+                self.assertRaisesRegex(ValueError, "execution"),
+            ):
+                checks.validate([dict(self.spec, expected_executions=counts)])
+
+    @patch.dict(os.environ, {"GITHUB_ACTIONS": "", "CI": ""})
+    def test_incomplete_and_excess_runs_fail_before_storage_and_on_inspection(self):
+        root = self.work / "consumer"
+        self.install(root)
+        store = self.work / "evidence"
+        output = """test removal_stays_terminal ... ok
+test resurrection_is_detected ... ok
+---- removal_stays_terminal stdout ----
+removal: 6 Hydro executions of production deciders
+---- resurrection_is_detected stdout ----
+resurrection control: 6 Hydro executions
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;
+"""
+        for label, name, count in (
+            ("removal", "removal_stays_terminal", 5),
+            ("resurrection control", "resurrection_is_detected", 7),
+        ):
+            changed = output.replace(f"{label}: 6", f"{label}: {count}")
+            with (
+                patch.object(checks, "_execute", return_value=changed),
+                self.assertRaisesRegex(ValueError, name),
+            ):
+                checks.run(root, [self.spec], store)
+            self.assertFalse(store.exists())
+        with patch.object(checks, "_execute", return_value=output):
+            (row,) = checks.run(root, [self.spec], store)
+        raw = evidence.get(store, row["digest"])
+        for name in self.spec["tests"] + self.spec["controls"]:
+            packet = json.loads(raw)
+            packet["observation"]["executions"][name] = 5
+            with self.assertRaisesRegex(ValueError, name):
+                checks.validate_packet(self.spec, packet)
+        packet = json.loads(raw)
+        packet["check"]["expected_executions"]["removal_stays_terminal"] = 6.0
+        with self.assertRaises(ValueError):
+            checks.validate_packet(self.spec, packet)
+        legacy = dict(self.spec)
+        del legacy["expected_executions"]
+        with patch.object(
+            checks, "_execute", return_value=output.replace("6 Hydro", "5 Hydro")
+        ):
+            (row,) = checks.run(root, [legacy], store)
+        packet = json.loads(evidence.get(store, row["digest"]))
+        checks.validate_packet(legacy, packet, row)
+        with self.assertRaises(ValueError):
+            checks.validate_packet(self.spec, packet)
+
     @unittest.skipUnless(
         os.environ.get("VERIFY_HYDRO_STARTER") == "1"
         and not any(os.environ.get(k) for k in ("CI", "GITHUB_ACTIONS")),
