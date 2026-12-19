@@ -1,8 +1,8 @@
 // Private, single-machine demo only. OpenBao owns all provider material.
 // This helper passes bootstrap authority only to the backend's private pipe.
-const { createCipheriv, createDecipheriv, randomBytes } = require('node:crypto');
-const { open, readFile } = require('node:fs/promises');
-const { setTimeout: delay } = require('node:timers/promises');
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { open, readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const address = 'http://127.0.0.1:8200/v1/';
 
@@ -77,9 +77,9 @@ async function main() {
   process.stdout.write(JSON.stringify(authority));
 }
 
-module.exports = { bootstrap };
+export { bootstrap };
 
-if (require.main === module) {
+if (import.meta.main) {
   main().catch(() => {
     console.error('Unable to open the demo custody volumes. Restore the matching set before starting.');
     process.exitCode = 1;

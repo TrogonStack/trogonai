@@ -2,10 +2,11 @@
 
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 
-const require = createRequire(
+const resolve = createRequire(
   new URL("../../../tsworkspace/packages/proto/package.json", import.meta.url),
-);
+).resolve;
 
 function reportFailure(stage, code) {
   return { kind: "runtime_error", stage, code, violations: [] };
@@ -113,9 +114,11 @@ try {
   if (!isRequest(request)) throw new Error("Invalid validation request");
 
   stage = "dependencies";
-  const protobuf = require("@bufbuild/protobuf");
-  const { FileDescriptorSetSchema } = require("@bufbuild/protobuf/wkt");
-  const protovalidate = require("@bufbuild/protovalidate");
+  const protobuf = await import(pathToFileURL(resolve("@bufbuild/protobuf")).href);
+  const { FileDescriptorSetSchema } = await import(
+    pathToFileURL(resolve("@bufbuild/protobuf/wkt")).href
+  );
+  const protovalidate = await import(pathToFileURL(resolve("@bufbuild/protovalidate")).href);
 
   stage = "descriptor";
   // Binary descriptors retain custom options before a registry exists. Parsing

@@ -9,10 +9,8 @@
 //
 // vm is not a security boundary. This is an experiment harness for programs
 // a model writes against a synthetic workload, not a sandbox for real tools.
-'use strict';
-
-const readline = require('node:readline');
-const vm = require('node:vm');
+import readline from 'node:readline';
+import vm from 'node:vm';
 
 const MAX_CONSOLE_BYTES = 4000;
 
