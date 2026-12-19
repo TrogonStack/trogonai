@@ -422,12 +422,68 @@ async fn switching_oidc_accounts_replaces_directory_access_and_discards_the_prev
     check_directory(&current, "project-b", "project-a", &second_ref).await;
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/activation.rs"]
 mod activation;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/enrollment.rs"]
 mod enrollment;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/oauth_tests.rs"]
 mod oauth_tests;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/registration_tests.rs"]
 mod registration_tests;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/revocation_tests.rs"]
 mod revocation_tests;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/session_tests.rs"]
 mod session_tests;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/status_tests.rs"]
 mod status_tests;
 
 #[tokio::test]

@@ -2,15 +2,11 @@
 //! short-lived completion is joined by the gateway's full, server-minted trace ID.
 use super::*;
 use buffa::Message as _;
-use serde_json::json;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use trogon_provider_gateway::llm::telemetry::{WorkerCompletion, WorkerObserver};
 use trogonai_proto::platform::audit::v1::{
     AuditDecision, AuditRecord, EnforcementMode, GatewaySurface, audit_actor::Kind, audit_record::Detail,
 };
-
-const WINDOW: usize = 128;
-const LIMIT: usize = 25;
 
 pub(super) struct Usage {
     observer: WorkerObserver,
@@ -100,7 +96,10 @@ impl Audit {
         let state = &stream.cached_info().state;
         let target = rule_id(id);
         let mut rows = Vec::new();
-        for sequence in (state.first_sequence.max(1)..=state.last_sequence).rev().take(WINDOW) {
+        for sequence in (state.first_sequence.max(1)..=state.last_sequence)
+            .rev()
+            .take(constants::WINDOW)
+        {
             let message = stream.get_raw_message(sequence).await.ok()?;
             let record = AuditRecord::decode_from_slice(&message.payload).ok()?;
             let Some(mut row) = project(&record, self.identity.tenant().as_str(), &target) else {
@@ -112,8 +111,8 @@ impl Audit {
             {
                 row.completion = usage.lookup(trace).await;
             }
-            rows.push(json!(row));
-            if rows.len() == LIMIT {
+            rows.push(serde_json::to_value(row).ok()?);
+            if rows.len() == constants::LIMIT {
                 break;
             }
         }
@@ -132,12 +131,12 @@ fn project<'a>(record: &'a AuditRecord, tenant: &str, target: &str) -> Option<Ac
     let facts = record.attribution.as_option()?;
     if record.tenant.value != tenant
         || record.project.value != "project"
-        || !identity::AGENTS.contains(&actor)
+        || !constants::AGENTS.contains(&actor)
         || gateway.surface.as_known() != Some(GatewaySurface::GATEWAY_SURFACE_EGRESS)
         || !matches!(gateway.target.as_str(), "models" | "responses")
         || facts.enforcement_mode.as_known() != Some(EnforcementMode::ENFORCEMENT_MODE_ENFORCE)
         || facts.would_deny
-        || facts.policy_source.as_deref() != Some(SOURCE)
+        || facts.policy_source.as_deref() != Some(constants::SOURCE)
         || facts.rule_ids.as_slice() != [target]
     {
         return None;
@@ -183,7 +182,7 @@ mod tests {
         );
         let mut facts = DecisionFacts::new(Surface::Egress, AuditName::new(operation).unwrap(), outcome);
         facts.rule_ids.push(AuditName::new(rule_id("first")).unwrap());
-        facts.policy_source = Some(AuditName::new(SOURCE).unwrap());
+        facts.policy_source = Some(AuditName::new(constants::SOURCE).unwrap());
         facts.projection_revision = Some(15);
         let stamp = Stamper::new(SystemClock, UuidV7Generator).stamp();
         Record::decision(scope, facts, stamp).message().clone()
@@ -210,6 +209,13 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        allow(
+            serde_json_macro,
+            reason = "test compares a deliberately dynamic projected audit JSON value"
+        )
+    )]
     fn only_a_valid_trace_prefix_and_safe_decision_fields_leave_the_audit_stream() {
         let mut record = decision(DecisionOutcome::Deny, "models", "worker-c");
         record.trace_id = Some("0123456789abcdef1111111111111111".into());

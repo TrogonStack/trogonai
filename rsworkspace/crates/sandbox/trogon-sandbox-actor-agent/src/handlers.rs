@@ -59,7 +59,7 @@ pub(crate) fn bind_receipt(
 }
 
 pub(crate) async fn bind(State(state): Shared, Json(request): Json<BindLeaseRequest>) -> Response {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "native-workspace"))]
     let Some(_startup) = state.binding.allow_binding(&request.lease_id).await else {
         return StatusCode::CONFLICT.into_response();
     };

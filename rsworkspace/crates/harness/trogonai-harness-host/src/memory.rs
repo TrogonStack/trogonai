@@ -44,7 +44,7 @@ use crate::{
 };
 
 mod constants;
-use constants::{MAX_LINK_HOPS, MEMORY_DEVICE, MUTATION_LOCK, PARENT_NAME};
+use constants::{DIRECTORY_CHECK, MAX_LINK_HOPS, MEMORY_DEVICE, MUTATION_LOCK, PARENT_NAME};
 
 /// A timer that moves a [`FixedClock`] instead of waiting.
 ///
@@ -251,15 +251,17 @@ struct StoredLink {
     target: PathBuf,
 }
 
-/// Why a walk through the map did not reach a name.
+/// Why a walk through the map did not reach a name, or could not create one.
 #[derive(Debug, Clone, Copy)]
 enum WalkError {
     /// The link chain never ended.
     Endless,
-    /// The walk had to step up out of a directory that is not there.
+    /// The walk had to go through a directory that is not there.
     Missing,
-    /// The walk had to step up out of a file.
+    /// The walk had to go through a file.
     NotADirectory,
+    /// Something already answers to the name being created.
+    Occupied,
 }
 
 impl WalkError {
@@ -269,6 +271,7 @@ impl WalkError {
         match self {
             Self::Endless | Self::Missing => FsError::NotFound(path.to_path_buf()),
             Self::NotADirectory => FsError::WrongKind(path.to_path_buf()),
+            Self::Occupied => FsError::AlreadyExists(path.to_path_buf()),
         }
     }
 
@@ -279,7 +282,7 @@ impl WalkError {
                 path: path.to_path_buf(),
                 message: endless.to_owned(),
             },
-            Self::Missing | Self::NotADirectory => self.at(path),
+            Self::Missing | Self::NotADirectory | Self::Occupied => self.at(path),
         }
     }
 }
@@ -504,39 +507,36 @@ impl Contents {
     /// link is the directory the link led to, as a real host applies it. Folding
     /// it lexically first would let `/w/link/../x` name a different file here
     /// than on disk. For the same reason a `..` has to step up out of a
-    /// directory that is there: after a name that is missing, or is a file, the
-    /// walk fails as a real host's does.
+    /// directory that is there, and so does a name reached through a link: a
+    /// link to nothing is not something a real host walks through, or creates
+    /// on the way.
     ///
-    /// A missing name with no `..` after it resolves fine; whether anything is
-    /// at the far end is a separate question, and the callers that care ask it
-    /// afterwards.
+    /// A missing name spelled outright with no `..` after it resolves fine;
+    /// whether anything is at the far end is a separate question, and the
+    /// callers that care ask it afterwards.
     fn resolve(&self, path: &Path) -> Result<PathBuf, WalkError> {
-        self.walk(path, |_| Err(WalkError::Missing))
+        self.walk(path, FinalSymlinkPolicy::Follow)
     }
 
-    /// [`Contents::resolve`], asking `missing` what to make of a `..` that steps
-    /// up out of a directory that is not there.
-    fn walk(&self, path: &Path, mut missing: impl FnMut(&Path) -> Result<(), WalkError>) -> Result<PathBuf, WalkError> {
+    /// [`Contents::resolve`], with a link named last either followed or kept.
+    fn walk(&self, path: &Path, final_symlink: FinalSymlinkPolicy) -> Result<PathBuf, WalkError> {
         let mut hops = 0_usize;
         let mut walked = PathBuf::from("/");
         let mut pending = stack_of(path);
 
         while let Some(name) = pending.pop() {
             if name == PARENT_NAME {
-                // The root is there even in a map holding nothing.
-                if walked.parent().is_some() {
-                    if self.file_along(&walked).is_some() {
-                        return Err(WalkError::NotADirectory);
-                    }
-                    if !self.is_directory(&walked) {
-                        missing(&walked)?;
-                    }
-                }
+                self.require_directory(&walked)?;
                 walked.pop();
                 continue;
             }
+            if name == DIRECTORY_CHECK {
+                self.require_directory(&walked)?;
+                continue;
+            }
             let candidate = walked.join(&name);
-            let Some(stored) = self.links.get(&candidate) else {
+            let kept = pending.is_empty() && final_symlink == FinalSymlinkPolicy::NoFollow;
+            let Some(stored) = self.links.get(&candidate).filter(|_| !kept) else {
                 walked = candidate;
                 continue;
             };
@@ -548,10 +548,29 @@ impl Contents {
             if stored.target.is_absolute() {
                 walked = PathBuf::from("/");
             }
-            pending.extend(stack_of(&stored.target));
+            // Names still to come need the link to lead to a directory, and
+            // every name of its target but the last has to be one.
+            for name in stack_of(&stored.target) {
+                if !pending.is_empty() {
+                    pending.push(OsString::from(DIRECTORY_CHECK));
+                }
+                pending.push(name);
+            }
         }
 
         Ok(walked)
+    }
+
+    /// Refuses a walk that has to go through something other than a directory.
+    fn require_directory(&self, path: &Path) -> Result<(), WalkError> {
+        if self.file_along(path).is_some() {
+            return Err(WalkError::NotADirectory);
+        }
+        // The root is there even in a map holding nothing.
+        if path.parent().is_some() && !self.is_directory(path) {
+            return Err(WalkError::Missing);
+        }
+        Ok(())
     }
 
     /// Where a name's directory lands once every link along it is followed,
@@ -564,9 +583,49 @@ impl Contents {
         if !path.is_absolute() {
             return Ok(path.to_path_buf());
         }
-        match (path.components().next_back(), path.parent()) {
-            (Some(Component::Normal(name)), Some(parent)) => Ok(self.resolve(parent)?.join(name)),
-            _ => self.resolve(path),
+        self.walk(path, FinalSymlinkPolicy::NoFollow)
+    }
+
+    /// Creates one directory as `mkdir` does: links above the name are followed
+    /// and the name itself is not, so a link of any kind is already there.
+    fn make_directory(&mut self, path: &Path) -> Result<(), WalkError> {
+        let entry = self.walk(path, FinalSymlinkPolicy::NoFollow)?;
+        let Some(parent) = entry.parent() else {
+            return Err(WalkError::Occupied);
+        };
+        if self.occupied(&entry) {
+            return Err(WalkError::Occupied);
+        }
+        self.require_directory(parent)?;
+        self.add_directory(entry);
+        Ok(())
+    }
+
+    /// Whether the name, links followed, is a directory.
+    fn leads_to_directory(&self, path: &Path) -> bool {
+        self.resolve(path)
+            .is_ok_and(|landing| self.require_directory(&landing).is_ok())
+    }
+
+    /// The calls [`std::fs::create_dir_all`] makes, in its order, so that a name
+    /// is refused where a real host refuses it and what was created on the way
+    /// there stays.
+    fn make_directories(&mut self, path: &Path) -> Result<(), WalkError> {
+        if path.as_os_str().is_empty() {
+            return Ok(());
+        }
+        match self.make_directory(path) {
+            Ok(()) => return Ok(()),
+            Err(WalkError::Missing) => {}
+            Err(_) if self.leads_to_directory(path) => return Ok(()),
+            Err(error) => return Err(error),
+        }
+        if let Some(parent) = path.parent() {
+            self.make_directories(parent)?;
+        }
+        match self.make_directory(path) {
+            Err(error) if !self.leads_to_directory(path) => Err(error),
+            _ => Ok(()),
         }
     }
 
@@ -916,24 +975,9 @@ impl FileSystem for MemoryFileSystem {
     }
 
     async fn create_dir_all(&self, path: &Path) -> Result<(), FsError> {
-        let mut contents = crate::lock(&self.contents);
-        // A real host creates a missing directory even when the name goes on to
-        // step back out of it.
-        let mut stepped_out_of = Vec::new();
-        let landing = contents
-            .walk(path, |directory| {
-                stepped_out_of.push(directory.to_path_buf());
-                Ok(())
-            })
-            .map_err(|error| error.or_endless(path, "the link chain never ended"))?;
-        if let Some(occupied) = contents.file_along(&landing) {
-            return Err(FsError::WrongKind(occupied.to_path_buf()));
-        }
-        for directory in stepped_out_of {
-            contents.add_directory(directory);
-        }
-        contents.add_directory(landing);
-        Ok(())
+        crate::lock(&self.contents)
+            .make_directories(path)
+            .map_err(|error| error.or_endless(path, "the link chain never ended"))
     }
 
     async fn metadata(&self, path: &Path) -> Result<Metadata, FsError> {

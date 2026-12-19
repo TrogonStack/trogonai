@@ -343,4 +343,12 @@ fn signed_login(issuer: &Issuer, nonce: &str, subject: &str) -> (String, Value, 
     (token, jwks, now)
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser integration tests grouped under the OIDC test directory"
+    )
+)]
+#[path = "tests/browser_tests.rs"]
 mod browser_tests;

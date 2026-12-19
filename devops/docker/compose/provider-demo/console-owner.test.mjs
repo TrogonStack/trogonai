@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { ownerStore } from './bootstrap.cjs';
+import { ownerStore } from './bootstrap.mjs';
 import { provisionOwner } from './console-owner.mjs';
 import { ownerUsername } from './realm.mjs';
 

@@ -64,7 +64,7 @@ impl Host {
             let owner = storage
                 .resource_owner(&login.operator)
                 .await
-                .map_err(|_| eprintln!("Console owner binding failed."))?;
+                .map_err(|_| terminal::error("Console owner binding failed."))?;
             (Some(login), owner)
         } else {
             if !cfg!(test) || !simulated {

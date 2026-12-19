@@ -27,3 +27,12 @@ pub(super) const STREAM: &str = concat!(
     "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ready\"}\n\n",
     "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-6\",\"output\":[{\"id\":\"m\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"ready\"}]}],\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"input_tokens_details\":{\"cached_tokens\":1},\"output_tokens_details\":{\"reasoning_tokens\":1}}}}\n\n"
 );
+
+pub(super) const SOURCE: &str = "AGENT_CONNECTION_PERMISSIONS";
+pub(super) const WINDOW: usize = 128;
+pub(super) const LIMIT: usize = 25;
+pub(super) const SOCKET: &str = "/run/spire/agent.sock";
+pub(super) const GATEWAY: &str = "spiffe://provider.test/gateway";
+pub(super) const CONTROL: &str = "spiffe://provider.test/connector-control";
+pub(super) const AGENTS: [&str; 3] = ["worker-a", "worker-b", "worker-c"];
+pub(super) const MAX_EVENTS: u64 = 4096;

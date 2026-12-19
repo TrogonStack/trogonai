@@ -2,9 +2,8 @@
 mod constants;
 mod oauth;
 #[cfg(test)]
-mod oidc {
-    mod tests;
-}
+#[path = "console/oidc/tests.rs"]
+mod oidc_tests;
 mod relay;
 
 use std::net::{Ipv4Addr, SocketAddr};

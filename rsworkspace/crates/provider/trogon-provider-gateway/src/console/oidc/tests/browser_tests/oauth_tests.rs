@@ -242,9 +242,34 @@ async fn check_handoff(flow: CallbackMode) {
     assert_eq!(session.principal_id(), person.principal_id().as_str());
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep gateway scenarios grouped under the OAuth test directory"
+    )
+)]
+#[path = "oauth_tests/gateway_tests.rs"]
 mod gateway_tests;
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep gateway scenarios grouped under the OAuth test directory"
+    )
+)]
+#[path = "oauth_tests/local_gateway_tests/mod.rs"]
 mod local_gateway_tests;
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep gateway scenarios grouped under the OAuth test directory"
+    )
+)]
+#[path = "oauth_tests/local_stack_tests.rs"]
 mod local_stack_tests;
 #[path = "../../../../../../../credential/trogon-secrets-service/tests/support/managed_broker.rs"]
 mod managed_broker;

@@ -15,8 +15,32 @@ use trogon_std::env::{ReadEnv as _, SystemEnv};
 use trogonai_proto::connections::control::v1alpha1 as rpc;
 use trogonai_proto::connections::types::v1alpha1::{ProjectResourceParent, connection_owner::Owner};
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep local stack scenarios grouped under the local-stack test directory"
+    )
+)]
+#[path = "local_stack_tests/enroll_tests.rs"]
 mod enroll_tests;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep local stack scenarios grouped under the local-stack test directory"
+    )
+)]
+#[path = "local_stack_tests/issuer.rs"]
 mod issuer;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep local stack scenarios grouped under the local-stack test directory"
+    )
+)]
+#[path = "local_stack_tests/live_tests.rs"]
 mod live_tests;
 use local_gateway_tests::bus;
 use managed_broker::NativeBrokerFixture;

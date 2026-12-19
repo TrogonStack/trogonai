@@ -10,11 +10,6 @@ use trogon_workload_identity::{
     WorkloadRole,
 };
 
-const SOCKET: &str = "/run/spire/agent.sock";
-const GATEWAY: &str = "spiffe://provider.test/gateway";
-const CONTROL: &str = "spiffe://provider.test/connector-control";
-pub(super) const AGENTS: [&str; 3] = ["worker-a", "worker-b", "worker-c"];
-
 pub struct Identities {
     agents: Vec<RegistrationBinding>,
     gateway: RegistrationBinding,
@@ -49,14 +44,14 @@ impl Caller {
 
 impl Identities {
     pub async fn open(tenant: &TenantAccount) -> Result<Arc<Self>, ()> {
-        let endpoint = UnixEndpoint::new(&format!("unix://{SOCKET}")).map_err(|_| ())?;
+        let endpoint = UnixEndpoint::new(&format!("unix://{}", constants::SOCKET)).map_err(|_| ())?;
         let (source, driver) = JwtBundleSource::new(endpoint.clone());
         let verifier = |audience| {
             JwtSvidVerifier::new(JwtAudience::new(audience).map_err(|_| ())?, source.clone())
                 .with_leeway(Duration::ZERO)
                 .map_err(|_| ())
         };
-        let agents = AGENTS
+        let agents = constants::AGENTS
             .into_iter()
             .map(|name| {
                 RegistrationBinding::new(
@@ -69,14 +64,20 @@ impl Identities {
             })
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| ())?;
-        let gateway = RegistrationBinding::new(GATEWAY, tenant.as_str(), "project", WorkloadRole::LlmGateway, None)
-            .map_err(|_| ())?;
+        let gateway = RegistrationBinding::new(
+            constants::GATEWAY,
+            tenant.as_str(),
+            "project",
+            WorkloadRole::LlmGateway,
+            None,
+        )
+        .map_err(|_| ())?;
         let identities = Arc::new(Self {
             agents,
             gateway,
             endpoint,
-            ingress: verifier(GATEWAY)?,
-            control: verifier(CONTROL)?,
+            ingress: verifier(constants::GATEWAY)?,
+            control: verifier(constants::CONTROL)?,
             shutdown: CancellationToken::new(),
         });
         tokio::spawn(driver.run(identities.shutdown.clone()));
@@ -135,7 +136,7 @@ impl Identities {
     async fn fetch_gateway(&self) -> Result<(), ()> {
         // Bind hop evidence to the actual Workload API transport. A reconnect
         // requires a new peer check, so this channel only accepts one stream.
-        let socket = UnixStream::connect(SOCKET).await.map_err(|_| ())?;
+        let socket = UnixStream::connect(constants::SOCKET).await.map_err(|_| ())?;
         let hop = ConfidentialHop::unix_socket(&socket).map_err(|_| ())?;
         let mut socket = Some(socket);
         let channel = tonic::transport::Endpoint::from_static("http://localhost")
@@ -151,7 +152,7 @@ impl Identities {
             .map_err(|_| ())?;
         let client = WorkloadApiClient::new_with_channel(self.endpoint.endpoint(), channel);
         let svid = client
-            .fetch_jwt_svid([CONTROL], Some(self.gateway.spiffe_id()))
+            .fetch_jwt_svid([constants::CONTROL], Some(self.gateway.spiffe_id()))
             .await
             .map_err(|_| ())?;
         let verified = self.control.verify(svid.token(), &hop).map_err(|_| ())?;
@@ -176,7 +177,7 @@ pub struct Gateway {
 #[async_trait::async_trait]
 impl local_gateway_tests::GatewayIdentity for Gateway {
     fn spiffe_id(&self) -> &str {
-        GATEWAY
+        constants::GATEWAY
     }
     fn app_id(&self) -> &str {
         &self.app

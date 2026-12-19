@@ -3,6 +3,8 @@
 
 use std::time::SystemTime;
 
+use crate::constants;
+
 use async_nats::jetstream;
 use buffa::{Message as _, MessageField, MessageName as _};
 use trogon_decider_nats::{
@@ -27,8 +29,6 @@ use trogonai_proto::{
         subjects::v1alpha1::{PolicySubject, policy_subject},
     },
 };
-
-const MAX_EVENTS: u64 = 4096;
 
 #[derive(Clone)]
 struct Subjects(SubjectScope);
@@ -263,11 +263,11 @@ impl ModelPolicy {
                     stream_id: agent,
                     from: ReadFrom::Beginning,
                 },
-                MAX_EVENTS + 1,
+                constants::MAX_EVENTS + 1,
             )
             .await
             .map_err(|_| ())?;
-        if history.events.len() as u64 > MAX_EVENTS
+        if history.events.len() as u64 > constants::MAX_EVENTS
             || history.events.last().map(|event| event.stream_position) != history.current_position
         {
             return Err(());
@@ -331,7 +331,7 @@ impl ModelPolicy {
         CommandExecution::new(&self.store, &change)
             .with_command_id(CommandId::derive(&uuid::Uuid::NAMESPACE_URL, &key))
             .with_expected_revision(revision)
-            .with_replay_limit(ReplayLimit::try_new(MAX_EVENTS - 1).map_err(|_| ())?)
+            .with_replay_limit(ReplayLimit::try_new(constants::MAX_EVENTS - 1).map_err(|_| ())?)
             .execute()
             .await
             .map(|_| ())

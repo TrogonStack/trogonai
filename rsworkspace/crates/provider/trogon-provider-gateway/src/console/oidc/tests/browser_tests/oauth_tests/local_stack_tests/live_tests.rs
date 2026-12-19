@@ -121,8 +121,7 @@ async fn explicit_registration_form_matches_workspace_and_saved_state() {
         for (registered, intent) in [(false, "register"), (true, "reconnect")] {
             let routes = launch_page(
                 Router::new(),
-                Sessions::default(),
-                SubjectPrincipal::from_tokens("person", "alice").unwrap(),
+                axum::http::HeaderValue::from_static("trogonai-test=owner"),
                 slot,
                 registered,
             );

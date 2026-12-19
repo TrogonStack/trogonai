@@ -14,8 +14,6 @@ use trogon_std::{time::SystemClock, uuid::UuidV7Generator};
 #[path = "worker_activity.rs"]
 mod activity;
 
-const SOURCE: &str = "AGENT_CONNECTION_PERMISSIONS";
-
 fn rule_id(id: &str) -> String {
     format!("connection-{}", hex::encode(Sha256::digest(id.as_bytes())))
 }
@@ -106,7 +104,7 @@ impl Audit {
             facts
                 .rule_ids
                 .push(AuditName::new(rule_id(id)).map_err(|_| constants::DOWN)?);
-            facts.policy_source = Some(AuditName::new(SOURCE).map_err(|_| constants::DOWN)?);
+            facts.policy_source = Some(AuditName::new(constants::SOURCE).map_err(|_| constants::DOWN)?);
         }
         if let Decision::Permit(_, revision) = decision {
             facts.projection_revision = Some(revision);

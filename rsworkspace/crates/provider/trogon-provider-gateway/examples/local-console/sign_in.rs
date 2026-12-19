@@ -75,7 +75,7 @@ impl SignIn {
             Some(&ca),
         )
         .await
-        .map_err(|_| eprintln!("Console OIDC discovery failed."))?;
+        .map_err(|_| terminal::error("Console OIDC discovery failed."))?;
         Ok(Self {
             operator: member.principal().clone(),
             tenant: member.tenant().clone(),

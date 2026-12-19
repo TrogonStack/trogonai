@@ -22,6 +22,6 @@
 !rsworkspace/crates/harness/*/src/secrets/*.rs
 !rsworkspace/crates/harness/*/src/target/*.rs
 !docs/public/connector-fixtures/linear-response-policy-v1.json
-!devops/docker/compose/provider-demo/bootstrap.cjs
+!devops/docker/compose/provider-demo/bootstrap.mjs
 !devops/docker/compose/provider-demo/console-owner.mjs
 !devops/docker/compose/provider-demo/realm.mjs

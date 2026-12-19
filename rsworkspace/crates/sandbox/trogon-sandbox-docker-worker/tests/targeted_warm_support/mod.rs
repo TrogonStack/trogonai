@@ -176,7 +176,7 @@ pub async fn command(
     expected: &[u8],
 ) -> anyhow::Result<()> {
     let request: RunCommandRequest = serde_json::from_value(serde_json::json!({
-        "lease_id": assigned.lease_id, "command": ["node", "-e", script], "timeout_seconds": 5, "max_output_bytes": 4096
+        "lease_id": assigned.lease_id, "command": ["node", "--input-type=module", "-e", script], "timeout_seconds": 5, "max_output_bytes": 4096
     }))?;
     let response: RunCommandResponse = rpc(
         nats,
@@ -224,7 +224,7 @@ pub async fn old_command_probe(
 ) -> anyhow::Result<OldCommandOutcome> {
     let request: RunCommandRequest = serde_json::from_value(serde_json::json!({
         "lease_id": prior.lease_id,
-        "command": ["node", "-e", format!("require('fs').writeFileSync({marker:?},'forbidden-old-owner')")],
+        "command": ["node", "--input-type=module", "-e", format!("import fs from 'node:fs';fs.writeFileSync({marker:?},'forbidden-old-owner')")],
         "timeout_seconds": 5, "max_output_bytes": 4096
     }))?;
     let subject = trogon_sandbox_protocol::subjects::provider_run_command(ProviderKind::LocalDocker, &prior.lease_id);

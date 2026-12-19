@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { isHostModule } from './browser-fixture.js';
 import { exchangeCheckpoint } from './checkpoint-exchange.js';
 import { OwnedBrowserProcess } from './owned-browser-process.js';
 import { SafariWebDriver } from './safari-webdriver.js';
@@ -104,7 +105,7 @@ for (const [name, guest, page] of [
             path === '/tests/arm64-firmware.js' ||
             path === '/tests/arm64-gpu-firmware.js' ||
             path === '/tests/metal-translation.js' ||
-            /^\/src\/[a-z]+\.js$/.test(path)
+            isHostModule(path)
           ) {
             res
               .writeHead(200, { 'Content-Type': 'text/javascript' })

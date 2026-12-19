@@ -11,8 +11,12 @@ use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
 use trogon_secrets_client::TenantAccount;
 use url::Url;
 
-const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
-const MAX_ISSUANCE_AGE: Duration = Duration::from_secs(300);
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(redundant_module_path, reason = "keep OIDC constants beside the OIDC implementation")
+)]
+#[path = "oidc/constants.rs"]
+mod constants;
 
 #[derive(Debug, thiserror::Error)]
 pub enum OidcError {
@@ -222,13 +226,15 @@ async fn document<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, Oid
         .ok_or(OidcError::Request)?;
     if response.status() != StatusCode::OK
         || !(ty.eq_ignore_ascii_case("application/json") || ty.eq_ignore_ascii_case("application/jwk-set+json"))
-        || response.content_length().is_some_and(|n| n > MAX_DOCUMENT_BYTES as u64)
+        || response
+            .content_length()
+            .is_some_and(|n| n > constants::MAX_DOCUMENT_BYTES as u64)
     {
         return Err(OidcError::Request);
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| OidcError::Request)? {
-        if bytes.len().saturating_add(chunk.len()) > MAX_DOCUMENT_BYTES {
+        if bytes.len().saturating_add(chunk.len()) > constants::MAX_DOCUMENT_BYTES {
             return Err(OidcError::Request);
         }
         bytes.extend_from_slice(&chunk);
@@ -278,7 +284,7 @@ impl LoginClaims {
             || !audience_matches
             || self.azp.as_deref().is_some_and(|party| party != client)
             || expiry <= now
-            || now.duration_since(issued).map_err(|_| OidcError::Rejected)? > MAX_ISSUANCE_AGE
+            || now.duration_since(issued).map_err(|_| OidcError::Rejected)? > constants::MAX_ISSUANCE_AGE
         {
             return Err(OidcError::Rejected);
         }

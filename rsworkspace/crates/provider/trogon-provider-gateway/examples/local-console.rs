@@ -1,6 +1,13 @@
 //! Single-user development host. The HTTPS Console is a separate process.
 //! Compose persists custody and verifies the operator through Console sign-in.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        acyclic_modules,
+        reason = "the local demo keeps its durable host and service adapters mutually coordinated"
+    )
+)]
 use async_nats::jetstream;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use nkeys::KeyPair;

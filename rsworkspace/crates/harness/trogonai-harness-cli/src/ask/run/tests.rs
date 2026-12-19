@@ -10379,9 +10379,14 @@ fn optional_credential_field_equal_treats_absent_fields_as_equal() {
 mod cancellation_acceptance_tests;
 
 fn run_refused(arguments: &[&str]) -> (u8, String, String) {
+    run_refused_with_stdin(arguments, StdinSource::default())
+}
+
+fn run_refused_with_stdin(arguments: &[&str], stdin_source: StdinSource) -> (u8, String, String) {
     let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
         crate::ask::test_fixtures::test_process_queued_prompt(),
     );
+    deps.stdin_source = stdin_source;
     let (write_stdout, stdout) = capturing_write();
     let (write_stderr, stderr) = capturing_write();
     deps.write_stdout = write_stdout;
@@ -10436,6 +10441,31 @@ fn a_json_run_keeps_the_error_names_it_reported_before() {
         let document: serde_json::Value = serde_json::from_str(stdout.trim()).expect("the run wrote one JSON object");
         assert_eq!(document["error"], error, "{arguments:?}");
     }
+}
+
+/// The JSON error document a run with empty stdin wrote to stdout when its arguments were
+/// refused, checking nothing went to stderr.
+fn refused_json_error(arguments: &[&str]) -> serde_json::Value {
+    let (code, stdout, stderr) = run_refused_with_stdin(arguments, StdinSource::Bytes(Vec::new()));
+
+    assert_eq!(code, AskExit::Usage.code(), "{arguments:?}");
+    assert_eq!(stderr, "", "{arguments:?}");
+    let document: serde_json::Value = serde_json::from_str(stdout.trim()).expect("the run wrote one JSON object");
+    document
+}
+
+#[test]
+fn a_json_run_reports_a_missing_prompt_as_json_when_a_flag_value_is_dashdash() {
+    let document = refused_json_error(&["--system", "--", "--json"]);
+
+    assert_eq!(document["error"], "MissingPrompt");
+}
+
+#[test]
+fn a_json_run_reports_no_save_with_resume_as_json_when_a_flag_value_is_dashdash() {
+    let document = refused_json_error(&["--system", "--", "--json", "--no-save", "--resume", "last", "x"]);
+
+    assert_eq!(document["error"], "InvalidAskArgs");
 }
 
 /// What one run writes to stderr when its only tool call opens a "Reading note.txt" row,

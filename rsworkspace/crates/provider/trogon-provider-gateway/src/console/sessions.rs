@@ -1,9 +1,23 @@
 //! The browser holds only an opaque cookie. A consumed login stays revocable
 //! while the Console relay exchanges the authorization code outside the lock.
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep session support files grouped under the sessions directory"
+    )
+)]
 #[path = "sessions/constants.rs"]
 mod constants;
 #[cfg(test)]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep session tests grouped under the sessions directory"
+    )
+)]
 #[path = "sessions/tests.rs"]
 mod tests;
 

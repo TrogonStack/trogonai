@@ -73,7 +73,8 @@ test(
       initrd: await blob('initrd.cpio.gz'),
       initrdGzip: true,
       memoryMiB: 512,
-      arguments: 'serial=3 rd=disk0s2 -s',
+      arguments: 'serial=3 rd=disk0s2 -s -trgclone',
+      entropy: 'darwin-xnu',
     };
     const restored = { kind: 'bootSnapshot', state: await blob('snapshot.kwsn') };
     for (const source of [cold, restored]) {

@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
 demo=devops/docker/compose/provider-demo
 compose=(docker compose -f "$demo/compose.yaml" -f "$demo/check.yaml")
-COMPOSE_PROJECT_NAME="trogonai-provider-demo-check-$(node -p 'crypto.randomUUID().replaceAll("-", "")')"
+COMPOSE_PROJECT_NAME="trogonai-provider-demo-check-$(node --input-type=module -e 'process.stdout.write(crypto.randomUUID().replaceAll("-", ""))')"
 export COMPOSE_PROJECT_NAME
 unset TROGONAI_CONSOLE_CONFIG_FILE TROGONAI_DEMO_OTLP_TRACES_ENDPOINT
 node --test "$demo"/*.test.mjs

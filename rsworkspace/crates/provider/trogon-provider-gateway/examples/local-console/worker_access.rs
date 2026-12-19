@@ -1,7 +1,6 @@
 //! Account-scoped Console view of the same grants managed by the local owner.
 use super::*;
 use crate::constants::{BAD, DENIED, DOWN};
-use serde_json::json;
 use trogon_connector_control::connection_permissions::ConnectionPermissionRead;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -12,6 +11,14 @@ enum Assignment {
     Responses,
     Both,
     Elsewhere,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Row<'a> {
+    agent: &'a str,
+    revision: String,
+    access: Assignment,
 }
 
 impl Assignment {
@@ -48,7 +55,12 @@ impl Assignment {
 
     fn row(self, agent: &str, revision: u64) -> Value {
         let visible = if self == Self::Elsewhere { 0 } else { revision };
-        json!({"agent":agent, "revision":visible.to_string(), "access":self})
+        serde_json::to_value(Row {
+            agent,
+            revision: visible.to_string(),
+            access: self,
+        })
+        .expect("worker access row is serializable")
     }
 }
 
@@ -62,8 +74,8 @@ pub async fn workers(host: &Host, index: usize, id: &str, deployment: &Binding) 
         .await
         .map_err(|_| DOWN)?
         .ok_or(DENIED)?;
-    let mut rows = Vec::with_capacity(identity::AGENTS.len());
-    for agent in identity::AGENTS {
+    let mut rows = Vec::with_capacity(constants::AGENTS.len());
+    for agent in constants::AGENTS {
         if !storage.identities.registered(&host.tenant, agent) {
             return Err(DOWN);
         }
@@ -72,7 +84,7 @@ pub async fn workers(host: &Host, index: usize, id: &str, deployment: &Binding) 
         let mut row = access.row(agent, current.stream_revision);
         if matches!(access, Assignment::Responses | Assignment::Both) {
             let pin = storage.models.pin(agent).await.map_err(|_| DOWN)?;
-            row["model"] = json!(pin.as_str());
+            row["model"] = Value::String(pin.as_str().to_owned());
         }
         rows.push(row);
     }
@@ -166,6 +178,13 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        allow(
+            serde_json_macro,
+            reason = "test compares a deliberately dynamic worker-access JSON value"
+        )
+    )]
     fn only_verified_revocation_frees_a_worker_on_another_connection() {
         assert_eq!(Assignment::other(Some(ConnectionLifecycle::Revoked)), Assignment::Off);
         for lifecycle in [

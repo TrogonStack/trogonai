@@ -1,9 +1,30 @@
 //! One backend runtime per durable ChatGPT connection. The slot lock serializes
 //! activation, service calls, revocation and changes to the browser binding.
 use super::*;
-use serde_json::json;
 use std::time::UNIX_EPOCH;
 use uuid::Uuid;
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ActiveStatus {
+    state: &'static str,
+    connection_id: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReconnectStatus {
+    state: &'static str,
+    connection_id: String,
+    requires_reconnection: bool,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerStatus {
+    workers: Vec<Value>,
+    activity: Option<Vec<Value>>,
+}
 
 impl Plan {
     pub fn enrolled(&mut self, connection: Connection) {
@@ -70,14 +91,18 @@ impl Plan {
                 .map_err(|_| constants::DOWN)?
                 .is_some()
             {
-                return Ok(Json(json!({
-                    "state": "active",
-                    "connectionId": saved.id,
-                    "requiresReconnection": true
-                }))
+                return Ok(Json(ReconnectStatus {
+                    state: "active",
+                    connection_id: saved.id,
+                    requires_reconnection: true,
+                })
                 .into_response());
             }
-            return Ok(Json(json!({"state": "active", "connectionId": saved.id})).into_response());
+            return Ok(Json(ActiveStatus {
+                state: "active",
+                connection_id: saved.id,
+            })
+            .into_response());
         }
         view.status(host, index, true, pending).await
     }
@@ -130,7 +155,7 @@ impl Plan {
                 form.only(&["slot", "connectionId"])?;
                 let workers = permissions::workers(host, index, &saved.id, &saved.deployment).await?;
                 let activity = storage.audit.recent(&saved.id).await;
-                return Ok(Json(json!({ "workers": workers, "activity": activity })).into_response());
+                return Ok(Json(WorkerStatus { workers, activity }).into_response());
             }
             "worker-access" => {
                 Box::pin(permissions::change(host, index, &saved.id, &saved.deployment, form)).await?;
