@@ -86,21 +86,21 @@ impl Proofs {
         }
         for (key, grant) in &self.requests {
             if let Some(t) = self.tasks.get(&grant.task) {
-                if !self.checks.contains_key(key) {
-                    propose(
-                        key,
-                        t.revision,
-                        Action::RequestCheck(RequestCheck {
-                            task: grant.task.clone(),
-                        }),
-                    );
-                } else if grant.authorization.as_ref().is_some_and(|a| a.deadline <= now) {
+                if grant.authorization.as_ref().is_some_and(|a| a.deadline <= now) {
                     propose(
                         key,
                         t.revision,
                         Action::ReportInterruption(ReportInterruption {
                             timed_out: true,
                             diagnostic: "check deadline elapsed".into(),
+                        }),
+                    );
+                } else if !self.checks.contains_key(key) {
+                    propose(
+                        key,
+                        t.revision,
+                        Action::RequestCheck(RequestCheck {
+                            task: grant.task.clone(),
                         }),
                     );
                 }
