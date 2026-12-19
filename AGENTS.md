@@ -16,6 +16,9 @@ when a run is killed.
 In a cloud sandbox whose network policy blocks the `helm` or `skills` downloads,
 build the harness components with
 `MISE_DISABLE_TOOLS="helm,aqua:helm/helm,npm:skills" mise run harness:components`.
+On a local Mac, if `npm:skills` fails its sigstore provenance check, use
+`MISE_DISABLE_TOOLS=npm:skills mise run harness:components`. The component tasks
+don't need `npm:skills`; only the `skills:*` tasks do.
 CLI and TUI tests that register file tools need those components.
 
 The `trogonai-harness-agent` tests need only the ten file tool components: build them
