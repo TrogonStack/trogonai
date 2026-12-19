@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-tlc-starter https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-hydro-starter https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -54,6 +54,22 @@ git commit -s -m "test: guard retries against duplicate appends"
 ```
 
 The [retry model](../../examples/repository/tlc/RetryGuard.tla) starts with an empty journal, one delayed command and up to two retries. Weak fairness prevents an enabled step from stalling forever. The guarded version uses the original journal position. The control refreshes that position and must violate `AtMostOnce`. A different violation or a failed TLC process fails the check. Review the bound, fairness and invariants before applying the example to your own protocol.
+
+### Explore Scheduler interleavings locally
+
+Choose the Hydro starter for a new project on a trusted workstation. Follow the [Hydro setup](../../../hydro-verification/README.md) in the tool checkout. The generated Cargo project pins the Scheduler domain and Hydro sources. The first build needs access to those public Git revisions and the Rust package registry.
+
+```sh
+"$TROGON" verify init --project orders --example hydro
+git add .config/trogon/verify.json verification/hydro
+git commit -s -m "test: keep removal terminal across competing Scheduler commands"
+"$TROGON" verify preflight --only scheduler-interleavings
+"$TROGON" verify check
+```
+
+One client pauses and resumes a schedule. Another removes and recreates it. The [scenario](../../examples/repository/hydro/removal.rs) checks each of the six possible orderings that preserve each client's command order. The control deliberately restores an enabled state after a rejected resume and must detect the defect in five orderings.
+
+Hydro explores a finite set of executions. The [JetStream race](evidence.md#race-a-resume-against-removal) separately checks what happens between deciding and appending. Keep Hydro local. The CLI rejects `--github` for this starter and refuses to run Hydro in CI.
 
 ### Check prerequisites
 
