@@ -96,6 +96,15 @@ class SchedulerTests(unittest.TestCase):
             ):
                 self.cli.status()
 
+    def test_wait_for_inflight_install_before_treating_missing_target_as_a_failure(self):
+        installing = dict(self.view, busy=True, progress=None, target_unavailable=True)
+        status = self.cli._status(installing)
+        self.assertEqual(status["stage"], "processing")
+        self.assertTrue(status["busy"])
+        self.assertIsNone(status["review"])
+        self.assertEqual(self.cli._status(dict(installing, busy=False))["stage"], "blocked")
+        self.assertEqual(self.cli._status(dict(installing, withdrawn=["proof"]))["stage"], "blocked")
+
     def test_never_offer_review_or_resume_during_restriction_or_transition(self):
         document = self.pending()
         for change in (

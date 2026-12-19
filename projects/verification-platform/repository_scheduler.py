@@ -253,7 +253,8 @@ class Scheduler:
         blocked = (
             view["withdrawn"]
             or view["route_expired"]
-            or view["target_unavailable"]
+            # The deployment event can arrive before the operator finishes installing the target.
+            or (view["target_unavailable"] and not view["busy"])
             or any(row["held"] for row in view["lifecycle"])
             or (view["receipts"] and view["receipts"][-1]["refusal"])
         )
