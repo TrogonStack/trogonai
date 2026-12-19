@@ -5,6 +5,9 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt as _;
@@ -351,7 +354,7 @@ impl TmuxTrogonai {
             &format!("TROGONAI_AGENT_GATEWAY_CHAT_URL={chat_url}"),
             "-e",
             "NO_PROXY=127.0.0.1,localhost",
-            &format!("{} tui", env!("CARGO_BIN_EXE_trogonai-tui")),
+            &format!("{} tui", tui_binary::path()),
         ]);
         server.pane = server.tmux(&["display-message", "-p", "#{pane_id}"]);
         server.wait_for_screen("the composer", |screen| screen.contains('┃'));
@@ -445,6 +448,10 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_failed_catalog_retries_in_the_background_without_stalling_prompts() {
     let gateway = ScriptedGateway::new(|number| match number {
         1 => CatalogReply::Unavailable,
@@ -474,6 +481,10 @@ fn a_failed_catalog_retries_in_the_background_without_stalling_prompts() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn opening_the_picker_shows_a_model_released_mid_session_with_one_extra_request() {
     let released = Arc::new(AtomicBool::new(false));
     let published = Arc::clone(&released);
@@ -515,6 +526,10 @@ fn opening_the_picker_shows_a_model_released_mid_session_with_one_extra_request(
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_prompt_uses_a_failed_catalogs_retry_without_blocking_the_native_ui() {
     struct ReleaseCatalog(Arc<AtomicBool>);
     impl Drop for ReleaseCatalog {

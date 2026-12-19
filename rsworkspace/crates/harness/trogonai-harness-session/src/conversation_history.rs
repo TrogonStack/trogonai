@@ -106,10 +106,6 @@ impl ConversationHistoryReader {
         }
     }
 
-    pub(crate) fn set_visible_length(&mut self, length: u64) {
-        self.length = length;
-    }
-
     /// The next complete turn, or nothing when the log is exhausted.
     ///
     /// # Errors

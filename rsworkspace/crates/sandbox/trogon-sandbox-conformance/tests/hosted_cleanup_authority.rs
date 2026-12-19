@@ -82,7 +82,7 @@ async fn cleanup_case(
         provider_dispatch(KIND)
     };
     let mut dispatch = client.subscribe(subject).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let calls = Arc::new(Mutex::new(NativeCalls::default()));
     let run = {
         let reads = calls.clone();
@@ -226,7 +226,7 @@ async fn an_unselected_legacy_grant_remains_evidence_without_native_delete_autho
     target.exec = ExecModel::None;
     target.timeout = Duration::from_secs(3);
     let mut dispatch = client.subscribe(provider_dispatch(KIND)).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let deletes = Arc::new(Mutex::new(Vec::new()));
     let run = {
         let ledger = ledger.clone();

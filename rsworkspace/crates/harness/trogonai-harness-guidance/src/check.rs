@@ -9,7 +9,7 @@ use trogonai_harness_types::TokenCount;
 
 use trogonai_harness_skills::{WORKSPACE_ROOTS, workspace_skill_file_source};
 
-use crate::facts::{PackageManager, WorkspaceFacts};
+use crate::facts::{PackageManager, Walk, WalkLimit, WorkspaceFacts};
 use crate::scan::{Document, DocumentKind, Position, Reference, Runner, Stance};
 
 /// How much a finding should stop someone.
@@ -59,6 +59,18 @@ pub enum Code {
     UnreadSkill,
     /// Two skills the loader reads that resolve to the same name.
     DuplicateSkill,
+    /// The skill roots hold more entries than one run lists, so some skills
+    /// or duplicate names went unchecked.
+    IncompleteSkillCheck,
+    /// The workspace holds more entries than one run walks, so guidance files
+    /// past where the walk stopped went unchecked.
+    IncompleteGuidanceCheck,
+    /// A guidance file found by walking that links out of the workspace, so
+    /// lint did not read it.
+    OutsideWorkspace,
+    /// An `AGENTS.md` link whose target leaves the directory holding it, which
+    /// the agent refuses to load, so lint did not read it either.
+    UnloadedInstructions,
 }
 
 impl Code {
@@ -77,6 +89,10 @@ impl Code {
             Self::InvalidSkill => "invalid-skill",
             Self::UnreadSkill => "unread-skill",
             Self::DuplicateSkill => "duplicate-skill",
+            Self::IncompleteSkillCheck => "incomplete-skill-check",
+            Self::IncompleteGuidanceCheck => "incomplete-guidance-check",
+            Self::OutsideWorkspace => "outside-workspace",
+            Self::UnloadedInstructions => "unloaded-instructions",
         }
     }
 
@@ -88,13 +104,17 @@ impl Code {
             | Self::MissingTask
             | Self::MissingCargoPackage
             | Self::InstructionTruncated
-            | Self::InvalidSkill => Severity::Error,
+            | Self::InvalidSkill
+            | Self::IncompleteSkillCheck
+            | Self::IncompleteGuidanceCheck => Severity::Error,
             Self::MissingPath
             | Self::LockfileConflict
             | Self::ConflictingInstructions
             | Self::UnreadInstructions
             | Self::UnreadSkill
-            | Self::DuplicateSkill => Severity::Warning,
+            | Self::DuplicateSkill
+            | Self::OutsideWorkspace
+            | Self::UnloadedInstructions => Severity::Warning,
         }
     }
 }
@@ -247,6 +267,9 @@ pub fn lint(documents: &[Document], facts: &WorkspaceFacts, options: Options) ->
     }
 
     conflict_findings(&claims, &mut findings);
+    catalog_cut_finding(facts, &mut findings);
+    walk_cut_finding(facts, &mut findings);
+    outside_findings(facts, &mut findings);
     findings.sort();
     findings.dedup();
     summaries.sort_by(|a, b| a.path.cmp(&b.path));
@@ -387,12 +410,17 @@ fn duplicate_skill_findings(document: &Document, facts: &WorkspaceFacts, finding
     let Some(duplicate) = facts.duplicate_skills.get(&document.path) else {
         return;
     };
-    let others = duplicate
+    // A file name can hold a newline or a terminal escape; shown raw it would
+    // forge report lines or drive the terminal.
+    let mut others = duplicate
         .others
         .iter()
-        .map(|p| format!("`{}`", p.display()))
+        .map(|p| format!("`{}`", escape_control(&p.display().to_string())))
         .collect::<Vec<_>>()
         .join(", ");
+    if duplicate.omitted > 0 {
+        others.push_str(&format!(" and {} more", duplicate.omitted));
+    }
     findings.push(Finding {
         path: document.path.clone(),
         at: Position { line: 1, column: 1 },
@@ -403,6 +431,110 @@ fn duplicate_skill_findings(document: &Document, facts: &WorkspaceFacts, finding
         ),
         hint: Some("give each skill its own name, or delete the copies".to_owned()),
     });
+}
+
+/// A run that stopped listing skills cannot pass as if it had checked them all.
+fn catalog_cut_finding(facts: &WorkspaceFacts, findings: &mut Vec<Finding>) {
+    let Some(cut) = &facts.skill_catalog_cut else {
+        return;
+    };
+    let (unchecked, hint) = if cut.skills_unchecked {
+        (
+            "skills listed after this point were not checked, and no skill was checked for a duplicate name",
+            "remove skill directories nobody uses, or lint the rest by naming their `SKILL.md` files",
+        )
+    } else {
+        (
+            "no named skill was checked for a duplicate name",
+            "remove skill directories nobody uses",
+        )
+    };
+    findings.push(Finding {
+        path: cut.root.clone(),
+        at: Position { line: 1, column: 1 },
+        code: Code::IncompleteSkillCheck,
+        message: format!(
+            "the skill roots hold more than {} entries, the most one run lists; {unchecked}",
+            cut.limit
+        ),
+        hint: Some(hint.to_owned()),
+    });
+}
+
+/// A run whose walk stopped early cannot pass as if it had checked every file.
+fn walk_cut_finding(facts: &WorkspaceFacts, findings: &mut Vec<Finding>) {
+    for cut in &facts.walk_cuts {
+        let unseen = match cut.walk {
+            Walk::Guidance => "guidance files from here on were not checked",
+            Walk::PackageManifests => {
+                "`package.json` files from here on were not read, so a package script named in guidance may be reported missing"
+            }
+            Walk::MiseTasks => {
+                "mise task files from here on were not read, so a mise task named in guidance may be reported missing"
+            }
+        };
+        let message = match cut.limit {
+            WalkLimit::Entries(limit) => {
+                format!("the workspace holds more than {limit} entries, the most one run walks; {unseen}")
+            }
+            WalkLimit::Depth(limit) => {
+                format!("this directory is more than {limit} levels deep, the deepest one run walks; {unseen}")
+            }
+        };
+        let hint = match (cut.walk, cut.limit) {
+            (Walk::Guidance, WalkLimit::Entries(_)) => {
+                "ignore large generated directories in `.gitignore`, or lint the rest by naming their directories"
+            }
+            (Walk::Guidance, WalkLimit::Depth(_)) => "lint them by naming this directory",
+            (_, WalkLimit::Entries(_)) => "ignore large generated directories in `.gitignore`",
+            (_, WalkLimit::Depth(_)) => "ignore deep generated directories in `.gitignore`",
+        };
+        findings.push(Finding {
+            path: cut.at.clone(),
+            at: Position { line: 1, column: 1 },
+            code: Code::IncompleteGuidanceCheck,
+            message,
+            hint: Some(hint.to_owned()),
+        });
+    }
+}
+
+fn outside_findings(facts: &WorkspaceFacts, findings: &mut Vec<Finding>) {
+    for path in &facts.outside_workspace {
+        findings.push(Finding {
+            path: path.clone(),
+            at: Position { line: 1, column: 1 },
+            code: Code::OutsideWorkspace,
+            message: "this file links out of the workspace, so lint did not read it".to_owned(),
+            hint: Some(
+                "the agent does not load an instruction file that links out of its directory either; copy the file into the workspace"
+                    .to_owned(),
+            ),
+        });
+    }
+    for path in &facts.unloaded_instructions {
+        findings.push(Finding {
+            path: path.clone(),
+            at: Position { line: 1, column: 1 },
+            code: Code::UnloadedInstructions,
+            message: "this file links out of its own directory, so the agent does not load it and lint did not read it"
+                .to_owned(),
+            hint: Some("replace the link with a regular file, or link to a file in the same directory".to_owned()),
+        });
+    }
+}
+
+/// `text` with control characters written as `\u{..}` escapes.
+fn escape_control(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() {
+                c.escape_unicode().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
 }
 
 /// `base` joined with `relative`, with `.` and `..` folded. `None` when the

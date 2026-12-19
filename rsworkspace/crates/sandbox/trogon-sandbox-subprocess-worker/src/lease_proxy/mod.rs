@@ -48,6 +48,8 @@ use crate::proxy_env::{CaCertificate, ProxyCredentials, ProxyEndpoint, ProxyEnvi
 #[derive(Debug, Clone)]
 pub struct BrokerEndpoint {
     pub nats_url: String,
+    /// The NATS credentials file the proxy authenticates to the broker with.
+    pub nats_creds_file: Option<PathBuf>,
     pub tenant: TenantId,
     /// The committed policy revision the lease's credential fetches carry.
     pub fence: Option<trogon_sandbox_contract::PolicyFence>,
@@ -368,6 +370,9 @@ fn proxy_command(
         command
             .env("EGRESS_PROXY_CREDENTIAL_BROKER_NATS_URL", &broker.nats_url)
             .env("EGRESS_PROXY_CREDENTIAL_BROKER_TENANT_ID", broker.tenant.as_str());
+        if let Some(creds_file) = &broker.nats_creds_file {
+            command.env("EGRESS_PROXY_CREDENTIAL_BROKER_NATS_CREDS_FILE", creds_file);
+        }
         if let Some(fence) = &broker.fence {
             command
                 .env("EGRESS_PROXY_CREDENTIAL_BROKER_LEASE_ID", fence.lease_id.as_str())

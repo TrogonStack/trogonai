@@ -1,0 +1,54 @@
+package durable:nats@1.0.0;
+
+interface workflow {
+    now: func() -> s64;
+    random: func() -> f64;
+    sleep: func(millis: s64);
+    version: func(change-id: string, latest: u32) -> u32;
+
+    call: func(name: string, arg: s64) -> s64;
+    try-call: func(name: string, arg: s64) -> result<s64, string>;
+
+    /// Arguments are a JSON array. Successful results are JSON text.
+    rpc: func(name: string, args: string) -> result<string, string>;
+    detached: func(name: string, args: string) -> string;
+    await-child: func(handle: string) -> result<string, string>;
+    external: func(id: string) -> result<string, string>;
+
+    /// Call immediately before dispatch. Keep this key for subsequent lookups.
+    /// Reading it does not advance the workflow sequence.
+    next-provider-key: func() -> string;
+
+    record http-response {
+        status: u16,
+        body: list<u8>,
+    }
+
+    variant http-error {
+        transport(string),
+        /// Policy prevented dispatch. No request reached the provider.
+        denied(string),
+        /// The child ID identifies an attempt whose provider outcome is unknown.
+        interrupted(string),
+        /// The request reached the provider but its response exceeded the cap.
+        response-too-large,
+    }
+
+    /// All HTTP statuses, including 4xx and 5xx, are responses.
+    http: func(method: string, url: string, body: list<u8>) -> result<http-response, http-error>;
+}
+
+world worker {
+    import workflow;
+    export run: func(input: s64) -> s64;
+}
+
+/// Available only to a patch during offline replay.
+interface diagnostics {
+    debug: func(text: string);
+}
+
+world replay-patch {
+    include worker;
+    import diagnostics;
+}

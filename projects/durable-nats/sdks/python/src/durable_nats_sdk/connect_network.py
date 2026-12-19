@@ -9,6 +9,7 @@ import httpx
 from pydantic import TypeAdapter
 
 from durable_nats_sdk.errors import (
+    SIGNAL_ERROR_CODE_CONNECT_HTTP,
     SIGNAL_ERROR_CODE_STATUS,
     SIGNAL_ERROR_CODES,
     PayloadTooLargeError,
@@ -16,7 +17,9 @@ from durable_nats_sdk.errors import (
     compensation_error_from_reply,
     payload_too_large_from_http_body_reply,
     payload_too_large_from_state_reply,
+    signal_error_data_from_details,
     signal_error_code_token,
+    task_error_data_from_message,
 )
 from durable_nats_sdk.network import (
     LazyNatsNetwork,
@@ -680,7 +683,11 @@ def _reconstruct_response(kind: str, corr_id: str, http_body: dict[str, Any], re
 
 
 def _signal_connect_error(
-    kind: str, code: str, message: object, http_status: int
+    kind: str,
+    code: str,
+    message: object,
+    http_status: int,
+    details: object = None,
 ) -> Exception:
     expected_http_status = SIGNAL_CONNECT_CODE_TO_HTTP.get(code)
     if expected_http_status is None or expected_http_status != http_status:
@@ -691,12 +698,34 @@ def _signal_connect_error(
             code=code or None,
         )
 
+    structured = signal_error_data_from_details(details, message)
+    if structured is not None:
+        if SIGNAL_ERROR_CODE_CONNECT_HTTP[structured["code"]] != http_status:
+            return UnknownReplyError(
+                http_status,
+                kind,
+                message,
+                code=structured["code"],
+            )
+        return ServerError(
+            SIGNAL_ERROR_CODE_STATUS[structured["code"]],
+            kind,
+            structured,
+        )
+
     token = signal_error_code_token(message)
     if token is None:
         return ServerError(expected_http_status, kind, message)
     if token not in SIGNAL_ERROR_CODES:
         return UnknownReplyError(
             expected_http_status,
+            kind,
+            message,
+            code=token,
+        )
+    if SIGNAL_ERROR_CODE_CONNECT_HTTP[token] != http_status:
+        return UnknownReplyError(
+            http_status,
             kind,
             message,
             code=token,
@@ -791,12 +820,14 @@ class ConnectNetwork(Network):
 
         if response.status_code >= 400:
             try:
-                err = response.json()
-                code = err.get("code", "")
-                message = err.get("message", response.text)
-            except Exception:
+                parsed = response.json()
+            except ValueError:
+                parsed = None
+            err = parsed if isinstance(parsed, dict) else {}
+            code = err.get("code", "")
+            if not isinstance(code, str):
                 code = ""
-                message = response.text
+            message = err.get("message", response.text)
             body_limit_error = payload_too_large_from_http_body_reply(
                 kind, response.status_code, code, message
             )
@@ -804,7 +835,11 @@ class ConnectNetwork(Network):
                 raise body_limit_error
             if kind.startswith("signal."):
                 raise _signal_connect_error(
-                    kind, code, message, response.status_code
+                    kind,
+                    code,
+                    message,
+                    response.status_code,
+                    err.get("details"),
                 )
             compensation_status = _CONNECT_ERROR_CODE_TO_STATUS.get(
                 code, response.status_code
@@ -845,6 +880,9 @@ class ConnectNetwork(Network):
             )
             if state_limit_error is not None:
                 raise state_limit_error
+            task_error_data = task_error_data_from_message(kind, status, message)
+            if task_error_data is not None:
+                raise ServerError(status, kind, task_error_data)
             raise ServerError(status, kind, message)
 
         try:

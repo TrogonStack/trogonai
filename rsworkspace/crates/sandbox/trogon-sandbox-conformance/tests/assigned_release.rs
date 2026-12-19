@@ -119,7 +119,7 @@ async fn release_case(
     let mut dispatches = client.subscribe(dispatch_subject).await?;
     let mut targeted = client.subscribe(worker_cleanup(KIND, &worker)).await?;
     let mut legacy = client.subscribe("sandbox.provider.mock.cancel.>").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let mut operation = Operation(tokio::spawn(async move { measure_latency(&target, 1, None).await }));
 
     let message = wire::local(wire::next(&mut dispatches).await)?;

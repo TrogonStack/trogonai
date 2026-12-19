@@ -884,8 +884,8 @@ pub struct ReplayReport {
 pub struct ReplayCall {
     pub seq: u32,
     pub child_id: String,
-    pub kind: CallKind,              // Step, Rpc, Detached, Sleep, Now, Random, Uuid
-    pub function: Option<String>,    // None for sleep
+    pub kind: CallKind,              // Step, Rpc, Detached, Sleep, External, Now, Random, Uuid
+    pub function: Option<String>,    // None for sleep and external waits
     pub stored: StoredOutcome,       // Resolved(Value), Rejected(Value), Pending, Absent
 }
 
@@ -1146,8 +1146,10 @@ pub enum ClientError {
 `ClientError::ServerReply` carries a structured non-2xx engine reply.
 `server_reply_data()` returns its `data` payload and `data_code()` returns
 the engine's string `data.code` when present. Signal refusals use this
-variant so `expired` and `generation_closed` remain distinguishable from a
-generic conflict.
+variant on both NATS and Connect. New Connect engines attach a typed
+`durable_nats.v1.SignalErrorDetail`; older engines are still handled through
+the legacy formatted message fallback, so `expired` and
+`generation_closed` remain distinguishable from a generic conflict.
 
 `ClientError::PayloadTooLarge` carries `operation`, `observed` when the byte
 count is known, `limit`, `kind` (`Transport` or `State`), and the engine or

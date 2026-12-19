@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const {signIn} = require("./session.cjs");
 
 module.exports = async function verifyDeletion(browser) {
   const reader = await browser.newPage();
@@ -22,8 +23,8 @@ module.exports = async function verifyDeletion(browser) {
   permalink.searchParams.set("board",board);
   permalink.searchParams.set("issue",issue.id);
   async function open(page, token) {
+    await signIn(page, token);
     await page.goto(permalink.href);
-    await page.getByLabel("Access token").fill(token);
     const access = page.waitForResponse(r => r.url().includes("/access:explain?") && r.ok());
     await page.getByRole("button",{name:"Connect",exact:true}).click();
     await access;

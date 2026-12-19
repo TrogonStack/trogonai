@@ -49,6 +49,20 @@ pub(super) fn launching(lease_id: LeaseId) -> LeaseResponse {
     })
 }
 
+/// Whether `record`'s lease has ended: it stopped, or it is running past its
+/// deadline. A paused or suspended lease keeps its reap time in `deadline`
+/// and can still resume, so its deadline does not end it here.
+pub(super) fn lease_ended(record: &LeaseRecord, now: SystemTime) -> bool {
+    record.is_stopped() || (record.status == LeaseStatus::Running && record.deadline <= now)
+}
+
+/// The answer to a repeated request whose idempotency key already created
+/// `lease_id`, which has since ended. A key creates at most one lease, so the
+/// caller leases again with a new key.
+pub(super) fn key_lease_ended(lease_id: LeaseId) -> LeaseResponse {
+    LeaseResponse::Denied(LeaseError::IdempotencyKeyLeaseEnded { lease_id })
+}
+
 pub(super) fn backend(error: impl std::fmt::Display) -> LeaseError {
     LeaseError::Backend {
         message: error.to_string(),

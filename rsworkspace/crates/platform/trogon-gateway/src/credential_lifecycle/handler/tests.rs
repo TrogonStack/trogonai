@@ -5,7 +5,6 @@ use chrono::Utc;
 use testcontainers_modules::testcontainers::{
     ContainerAsync, GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
 };
 use trogon_credential_aggregate::proto::{
     activated_to_proto, decode_active_state, pending_write_to_proto_state, revoked_to_proto,
@@ -16,6 +15,7 @@ use trogon_decider_runtime::{
     ReadSnapshotResponse, ReadStreamResponse, Snapshot, SnapshotRead, SnapshotWrite, StreamEvent, StreamPosition,
     StreamWritePrecondition, WriteSnapshotRequest, WriteSnapshotResponse,
 };
+use trogon_nats::test_support::StartTied;
 
 use super::*;
 use crate::credential_runtime_projection::{
@@ -380,7 +380,7 @@ impl OpenBaoServer {
                 "-dev-root-token-id=dev-only-token",
                 "-dev-listen-address=0.0.0.0:8200",
             ])
-            .start()
+            .start_tied()
             .await
             .expect("start OpenBao testcontainer");
         let host = container.get_host().await.expect("get OpenBao testcontainer host");

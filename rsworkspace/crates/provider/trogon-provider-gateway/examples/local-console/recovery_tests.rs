@@ -1,0 +1,349 @@
+//! Exercise the Console's request boundary with real broker history and local OAuth and HTTP peers.
+use super::*;
+use issuer::RefreshError;
+use local_gateway_tests::{Recovery, RequestError};
+use trogon_model_access::provider_connection::validation::session::responses_invocation_id;
+use uuid::Uuid;
+
+struct Fixture {
+    _home: tempfile::TempDir,
+    host: Arc<Host>,
+    slot: Slot,
+    issuer: Arc<issuer::Provider>,
+    listener: tokio::task::JoinHandle<()>,
+    account: String,
+}
+
+async fn body(response: Response) -> Value {
+    let bytes = axum::body::to_bytes(response.into_body(), 65536).await.unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+impl Fixture {
+    async fn start() -> Self {
+        let mut fixture = Box::pin(Self::enroll()).await;
+        assert_eq!(fixture.models().await.status(), Code::OK);
+        fixture.issuer.check(1, 1);
+        fixture
+    }
+
+    async fn enroll() -> Self {
+        assert!(!compose(), "recovery tests require isolated storage");
+        trogon_std::tls::install_default_crypto_provider();
+        let home = tempfile::Builder::new().prefix("recovery").tempdir_in("/tmp").unwrap();
+        let (issuer, provider, listener) = issuer::Provider::start().await;
+        let host = Host::start(home.path().to_owned(), 8443, provider, true).await.unwrap();
+        let mut session = Session {
+            expires: Instant::now() + Duration::from_secs(3600),
+            pending: None,
+            slots: Default::default(),
+        };
+        let binding = [0; 32];
+        let connect = Form::parse(b"slot=personal&intent=register&deployment=trogonai.local").unwrap();
+        let start = auth::begin(&host, &mut session, binding, &connect, 0, true)
+            .await
+            .unwrap();
+        assert_eq!(start.status(), Code::SEE_OTHER);
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(15))
+            .build()
+            .unwrap();
+        let mut url = Url::parse(start.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+        for _ in 0..2 {
+            assert_eq!(url.host_str(), Some("127.0.0.1"));
+            let response = http
+                .get(url)
+                .send()
+                .await
+                .map_err(|_| ())
+                .expect("loopback grant failed");
+            assert_eq!(response.status(), Code::SEE_OTHER);
+            url = Url::parse(response.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+        }
+        assert_eq!(url.origin().ascii_serialization(), host.origin);
+        assert_eq!(url.path(), "/auth/provider/callback");
+        let receipt = Form::parse(url.query().unwrap().as_bytes()).unwrap();
+        let response = Box::pin(auth::finish(&host, &mut session, binding, &receipt, false))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), Code::SEE_OTHER);
+        let [mut slot, _] = session.slots;
+        let account = format!("slot=personal&connectionId={}", slot.active.as_ref().unwrap().id);
+        // The initial access token lasts just 20 seconds. Reading status must
+        // leave it alone even when it is already inside the refresh window.
+        for _ in 0..2 {
+            let status = slot.status(&host, 0, true, false).await.unwrap();
+            assert_eq!(body(status).await["state"], "active");
+        }
+        issuer.check(1, 0);
+        Self {
+            _home: home,
+            host,
+            slot,
+            issuer,
+            listener,
+            account,
+        }
+    }
+
+    fn connection(&self) -> &Connection {
+        self.slot.active.as_deref().expect("connection remains active")
+    }
+
+    fn queue(&self, status: Code) {
+        self.connection().service.queue_model_status(status.as_u16());
+    }
+
+    async fn models(&mut self) -> Response {
+        let form = Form::parse(self.account.as_bytes()).unwrap();
+        Box::pin(self.slot.operate("models", &form, true)).await.unwrap()
+    }
+
+    async fn prompt(&mut self, prompt: &str) -> Response {
+        let form = Form::parse(format!("{}&model=gpt-6&prompt={prompt}", self.account).as_bytes()).unwrap();
+        Box::pin(self.slot.operate("test", &form, true)).await.unwrap()
+    }
+
+    async fn history(&mut self) -> Vec<Value> {
+        let mut events = Vec::new();
+        let mut query = self.account.clone();
+        loop {
+            let form = Form::parse(query.as_bytes()).unwrap();
+            let reply = Box::pin(self.slot.operate("ledger", &form, true)).await.unwrap();
+            assert_eq!(reply.status(), Code::OK);
+            let page = body(reply).await;
+            events.extend_from_slice(page["events"].as_array().unwrap());
+            let total = page["total"].as_u64().unwrap() as usize;
+            let Some(cursor) = page["next"].as_str() else {
+                assert_eq!(events.len(), total);
+                events.reverse();
+                return events;
+            };
+            assert!(events.len() < total);
+            query = format!("{}&cursor={cursor}", self.account);
+        }
+    }
+
+    async fn stop(mut self) {
+        if let Some(connection) = self.slot.active.take() {
+            Box::pin(connection.stop()).await;
+        }
+        self.listener.abort();
+        self.host.shutdown().await;
+    }
+}
+
+fn recovery(reply: &Response, expected: &str) {
+    assert_eq!(reply.status(), Code::UNAUTHORIZED);
+    assert_eq!(reply.headers()["x-trogonai-recovery"], expected);
+}
+
+// Pair each invocation with its terminal HTTP result across page boundaries.
+// A replayed prompt or a third GET must fail even if the visible result matches.
+fn assert_calls(events: &[Value], expected: &[(&str, u16)], rotations: usize) {
+    let mut calls = Vec::new();
+    for claim in events.iter().filter(|e| e["event"] == "InvocationClaimed") {
+        let terminal = events
+            .iter()
+            .find(|e| e["event"] == "InvocationTerminal" && e["relay"] == claim["relay"])
+            .unwrap();
+        calls.push((
+            claim["operation"].as_str().unwrap(),
+            u16::try_from(terminal["httpStatus"].as_u64().unwrap()).unwrap(),
+        ));
+    }
+    assert_eq!(calls, expected);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["event"] == "CredentialRefreshCommitted")
+            .count(),
+        rotations
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker, OpenBao and Node"]
+async fn native_responses_checks_the_model_and_key_before_access_and_never_replays_a_rejected_post() {
+    let mut f = Box::pin(Fixture::start()).await;
+    let before = f.history().await;
+    let key = Uuid::new_v4();
+    let body = bytes::Bytes::from_static(
+        br#"{
+            "model":"gpt-6", "stream":true, "store":false,
+            "input":[{"role":"user","content":[{"type":"input_text","text":"fixture-unauthorized"}]}],
+            "tools":[], "future":1.00
+        }"#,
+    );
+    for (model, invalid_key) in [("wrong-model", key), ("gpt-6", Uuid::nil())] {
+        let request = f
+            .connection()
+            .service
+            .native_responses(model, body.clone(), invalid_key);
+        assert!(matches!(Box::pin(request).await, Err(RequestError::Unavailable)));
+    }
+    assert_eq!(f.history().await, before);
+    f.issuer.check(1, 1);
+    let request = f.connection().service.native_responses("gpt-6", body, key);
+    assert!(matches!(
+        Box::pin(request).await,
+        Err(RequestError::UpstreamUnauthorized(Recovery::Recovered))
+    ));
+    f.issuer.check(1, 2);
+    let events = f.history().await;
+    assert_calls(&events, &[("models", 200), ("responses", 401), ("models", 200)], 2);
+    let invocation = responses_invocation_id(key);
+    let correlation = hex::encode(&Sha256::digest(invocation.to_string().as_bytes())[..8]);
+    assert!(events.iter().any(|event| {
+        event["operation"] == "responses"
+            && event["event"] == "InvocationClaimed"
+            && event["correlation"] == correlation
+    }));
+    Box::pin(f.stop()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker, OpenBao and Node"]
+async fn recovery_retries_signed_reads_once_without_replaying_prompts() {
+    let mut f = Box::pin(Fixture::start()).await;
+    let generation = f.connection().broker.generation().await;
+    f.queue(Code::UNAUTHORIZED);
+    let models = f.models().await;
+    assert_eq!(models.status(), Code::OK);
+    assert_eq!(body(models).await["data"][0]["id"], "gpt-6");
+    f.issuer.check(1, 2);
+    let prompt = f.prompt("fixture-unauthorized").await;
+    recovery(&prompt, "recovered");
+    assert_eq!(prompt.headers()["x-trogonai-upstream"], "1");
+    f.issuer.check(1, 3);
+    f.queue(Code::UNAUTHORIZED);
+    f.queue(Code::UNAUTHORIZED);
+    recovery(&f.models().await, "rejected");
+    f.issuer.check(1, 4);
+    assert!(f.connection().service.active().await.unwrap());
+    assert_eq!(f.connection().broker.generation().await, generation + 3);
+    let events = f.history().await;
+    let replacements: Vec<_> = events
+        .iter()
+        .filter(|event| event["outcome"] == "replacement")
+        .collect();
+    assert_eq!(replacements.len(), 3);
+    assert!(replacements.iter().all(|event| event["operation"] == "models"));
+    assert_calls(
+        &events,
+        &[
+            ("models", 200),
+            ("models", 401),
+            ("models", 200),
+            ("responses", 401),
+            ("models", 200),
+            ("models", 401),
+            ("models", 401),
+        ],
+        4,
+    );
+    f.issuer.check(1, 4);
+    Box::pin(f.stop()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker, OpenBao and Node"]
+async fn recovery_preserves_access_for_provider_errors_and_refresh_throttling() {
+    let mut f = Box::pin(Fixture::start()).await;
+    let generation = f.connection().broker.generation().await;
+    for status in [Code::FORBIDDEN, Code::TOO_MANY_REQUESTS, Code::SERVICE_UNAVAILABLE] {
+        f.queue(status);
+        let reply = f.models().await;
+        assert_eq!(reply.status(), status);
+        assert!(!reply.headers().contains_key("x-trogonai-recovery"));
+    }
+    assert_eq!(f.prompt("fixture-quota").await.status(), Code::TOO_MANY_REQUESTS);
+    f.issuer.check(1, 1);
+    f.issuer.fail_next_refresh(RefreshError::RateLimited);
+    f.queue(Code::UNAUTHORIZED);
+    recovery(&f.models().await, "unavailable");
+    f.issuer.check(1, 2);
+    assert!(f.connection().service.active().await.unwrap());
+    assert_eq!(f.connection().broker.generation().await, generation);
+    // Another user request inside Retry-After must not spend a second refresh.
+    f.queue(Code::UNAUTHORIZED);
+    recovery(&f.models().await, "unavailable");
+    f.issuer.check(1, 2);
+    assert_eq!(f.connection().broker.generation().await, generation);
+    Box::pin(f.stop()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker, OpenBao and Node"]
+async fn recovery_requires_reconnect_on_explicit_invalid_grant() {
+    let mut f = Box::pin(Fixture::start()).await;
+    f.issuer.fail_next_refresh(RefreshError::InvalidGrant);
+    f.queue(Code::UNAUTHORIZED);
+    recovery(&f.models().await, "reconnect");
+    assert!(f.slot.active.is_none());
+    let status = f.slot.status(&f.host, 0, true, false).await.unwrap();
+    assert_eq!(body(status).await["intent"], "reconnect");
+    assert_eq!(f.models().await.status(), Code::CONFLICT);
+    f.issuer.check(1, 2);
+    Box::pin(f.stop()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker, OpenBao and Node"]
+async fn recovery_does_not_repeat_an_uncertain_refresh_or_destroy_the_connection() {
+    let mut f = Box::pin(Fixture::start()).await;
+    f.issuer.fail_next_refresh(RefreshError::Ambiguous);
+    f.queue(Code::UNAUTHORIZED);
+    recovery(&f.models().await, "unavailable");
+    f.issuer.check(1, 2);
+    let form = Form::parse(f.account.as_bytes()).unwrap();
+    assert!(Box::pin(f.slot.operate("models", &form, true)).await.is_err());
+    assert!(f.connection().service.active().await.unwrap());
+    assert!(
+        f.history()
+            .await
+            .iter()
+            .any(|row| row["event"] == "CredentialRefreshOutcomeUnknown")
+    );
+    f.issuer.check(1, 2);
+    Box::pin(f.stop()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker, OpenBao and Node"]
+async fn recovery_during_ordinary_expiry_does_not_claim_the_prompt_reached_the_provider() {
+    let mut f = Box::pin(Fixture::enroll()).await;
+    f.issuer.fail_next_refresh(RefreshError::InvalidGrant);
+    let reply = f.prompt("not-sent").await;
+    recovery(&reply, "reconnect");
+    assert!(!reply.headers().contains_key("x-trogonai-upstream"));
+    assert!(f.slot.active.is_none());
+    f.issuer.check(1, 1);
+    Box::pin(f.stop()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires Docker, OpenBao and Node"]
+async fn recovery_honors_the_issuers_earliest_refresh_even_after_a_confirmed_401() {
+    let mut f = Box::pin(Fixture::enroll()).await;
+    f.issuer.defer_next_rotation();
+    assert_eq!(f.models().await.status(), Code::OK);
+    f.issuer.check(1, 1);
+    let generation = f.connection().broker.generation().await;
+    f.queue(Code::UNAUTHORIZED);
+    recovery(&f.models().await, "unavailable");
+    assert!(f.connection().service.active().await.unwrap());
+    assert_eq!(f.connection().broker.generation().await, generation);
+    assert_eq!(
+        f.history()
+            .await
+            .iter()
+            .filter(|event| event["event"] == "CredentialRefreshDispatched")
+            .count(),
+        1
+    );
+    f.issuer.check(1, 1);
+    Box::pin(f.stop()).await;
+}

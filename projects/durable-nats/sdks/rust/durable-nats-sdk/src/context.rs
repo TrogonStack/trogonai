@@ -212,6 +212,7 @@ pub enum CallKind {
     Rpc,
     Detached,
     Sleep,
+    External,
     Now,
     Random,
     Uuid,
@@ -660,18 +661,11 @@ impl Context {
         Ok(fallback.to_vec())
     }
 
-    fn retained_result(&self, promise: &DurablePromise) -> Result<Value> {
-        #[cfg(feature = "payload-protection")]
-        if self.codec().is_protected() {
-            return self.codec().decode_to_clear(
-                &promise.value,
-                &promise.id,
-                Field::Value,
-                Some(Outcome::Resolved),
-                None,
-            );
-        }
-        Ok(promise.value.clone())
+    async fn cache_outcome(&self, settled: DurablePromise) -> Result<Value> {
+        // Another attempt may have settled the child before our request arrived.
+        let outcome = self.outcome_of(&settled);
+        self.cache.insert(settled).await;
+        outcome
     }
 
     fn child_args_digest(&self, args: &[Value]) -> Result<ArgsDigest> {
@@ -837,7 +831,7 @@ impl Context {
         self.cancellation.is_canceled()
     }
 
-    /// A cheap clonable cancellation signal for this execution.
+    /// A cheap cloneable cancellation signal for this execution.
     pub fn cancellation(&self) -> RunCancellation {
         self.cancellation.clone()
     }
@@ -925,7 +919,8 @@ impl Context {
     /// - If the child is locally registered, it is executed inline and the
     ///   result is settled on the server. A locally registered function that
     ///   is not idempotent and was left pending by a previous attempt is not
-    ///   run again: the call returns `ClientError::Interrupted`.
+    ///   run again. The call returns `ClientError::Interrupted` if interruption
+    ///   wins the race to settle the child, or the outcome already recorded.
     /// - Otherwise the parent task is suspended; the server will re-deliver an
     ///   `execute` message once the child settles.
     ///
@@ -981,6 +976,18 @@ impl Context {
         let id = format!("{}/{}", self.task_id, self.sequencer.position().await);
         let stored = self.cache.get(&id).await;
         NextChild { id, stored }
+    }
+
+    /// Check a candidate argument encoding without claiming a child. Protected
+    /// fingerprints use the key recorded with the child, even after rotation.
+    pub fn matches_args_digest(&self, recorded: &ArgsDigest, args: &[Value]) -> Result<bool> {
+        #[cfg(feature = "payload-protection")]
+        if self.codec().is_protected() {
+            return self
+                .codec()
+                .verify_fingerprint(recorded.as_str(), &serde_json::to_value(args)?);
+        }
+        Ok(recorded == &ArgsDigest::of(args)?)
     }
 
     async fn call(
@@ -1041,8 +1048,8 @@ impl Context {
             && self.registry.get_versioned(fn_name, version).is_some()
             && !self.registry.is_idempotent_versioned(fn_name, version)
         {
-            promises.reject(&child_id, interrupted_value()).await?;
-            return Err(ClientError::Interrupted { child_id });
+            let settled = promises.reject(&child_id, interrupted_value()).await?;
+            return self.cache_outcome(settled).await;
         }
 
         let engine = DurableEngine::new(self.transport.clone());
@@ -1113,21 +1120,7 @@ impl Context {
             match result {
                 Ok(val) => {
                     let settled = promises.resolve(&child_id, val).await?;
-                    let result_value = self.retained_result(&settled)?;
-                    self.cache
-                        .insert(DurablePromise {
-                            id: child_id,
-                            state: "resolved".to_owned(),
-                            param: child_promise.param.clone(),
-                            value: settled.value,
-                            tags: child_promise.tags.clone(),
-                            timeout_at: i64::MAX,
-                            created_at: 0,
-                            settled_at: Some(0),
-                            settlement_seq: None,
-                        })
-                        .await;
-                    return Ok(result_value);
+                    return self.cache_outcome(settled).await;
                 }
                 Err(e) => {
                     if e.settles_child() {
@@ -1515,29 +1508,48 @@ impl Context {
         self.note_abort(result)
     }
 
+    async fn replay_wait(
+        &self,
+        sink: &ReplaySink,
+        id: &str,
+        external: bool,
+    ) -> Result<Option<DurablePromise>> {
+        let promise = match PromiseClient::new(self.transport.clone()).get(id).await {
+            Ok(promise) => Some(promise),
+            Err(ClientError::ServerError { code: 404, .. }) => None,
+            Err(error) => return Err(error),
+        };
+        if external {
+            sink.record(ReplayCall {
+                seq: self.sequencer.position().await,
+                child_id: id.to_owned(),
+                kind: CallKind::External,
+                function: None,
+                stored: stored_outcome(promise.as_ref()),
+            });
+        }
+        Ok(promise)
+    }
+
     async fn await_promise_inner(&self, id: &str, create: bool) -> Result<Value> {
         self.ensure_running()?;
         if id.is_empty() {
             return Err(ClientError::Terminal("promise id must not be empty".into()));
         }
-        let promises = PromiseClient::new(self.transport.clone());
-
         if let Some(sink) = &self.replay {
-            return match promises.get(id).await {
-                Ok(p) if p.is_settled() => self.outcome_of(&p),
-                Ok(_) => Err(sink.stop(ReplayOutcome::Frontier {
+            return match self.replay_wait(sink, id, create).await? {
+                Some(p) if p.is_settled() => self.outcome_of(&p),
+                Some(_) => Err(sink.stop(ReplayOutcome::Frontier {
                     child_id: id.to_owned(),
                 })),
-                Err(ClientError::ServerError { code: 404, .. }) => {
-                    Err(sink.stop(ReplayOutcome::NewEffect {
-                        child_id: id.to_owned(),
-                    }))
-                }
-                Err(e) => Err(e),
+                None => Err(sink.stop(ReplayOutcome::NewEffect {
+                    child_id: id.to_owned(),
+                })),
             };
         }
 
         self.effect_tracker.mark();
+        let promises = PromiseClient::new(self.transport.clone());
         let promise = if create {
             let (promise, _handle) = promises
                 .create(CreateOptions::new(id, i64::MAX).tag("workflow:external", "true"))
@@ -2185,18 +2197,12 @@ impl Context {
                     });
                 }
                 ResolvedRaceBranchKind::External { id } => {
-                    let promise = match PromiseClient::new(self.transport.clone()).get(id).await {
-                        Ok(promise) => Some(promise),
-                        Err(ClientError::ServerError { code: 404, .. })
-                            if index == choice.winner =>
-                        {
-                            return Err(sink.stop(ReplayOutcome::NewEffect {
-                                child_id: id.clone(),
-                            }))
-                        }
-                        Err(ClientError::ServerError { code: 404, .. }) => None,
-                        Err(error) => return Err(error),
-                    };
+                    let promise = self.replay_wait(&sink, id, true).await?;
+                    if promise.is_none() && index == choice.winner {
+                        return Err(sink.stop(ReplayOutcome::NewEffect {
+                            child_id: id.clone(),
+                        }));
+                    }
                     prepared.push(PreparedRaceBranch {
                         id: id.clone(),
                         kind: PreparedRaceBranchKind::External,

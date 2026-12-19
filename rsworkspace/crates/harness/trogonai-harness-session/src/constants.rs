@@ -328,6 +328,12 @@ pub(crate) const RECOVERY_ATTEMPTS: usize = 4;
 /// How many unguessable bytes a minted conversation identifier carries.
 pub(crate) const SESSION_ID_RANDOM_BYTES: usize = 9;
 
+/// How many names derived from its source a recovered session tries before it takes a random one.
+///
+/// Each derived name is either free, an earlier run's copy nobody has written to since, or a
+/// session somebody kept writing in. Only the last kind pushes a recovery on to the next name.
+pub(crate) const RECOVERED_SESSION_ID_ATTEMPTS: u8 = 4;
+
 /// How many unguessable bytes a minted terminal-session identifier carries.
 pub(crate) const TERMINAL_SESSION_ID_RANDOM_BYTES: usize = 16;
 
@@ -586,6 +592,10 @@ pub(crate) const RESUME_VIEW_MAGIC: &[u8] = b"TROGONAIRV";
 
 pub(crate) const RESUME_VIEW_SCHEMA_VERSION: u8 = 2;
 
+/// What fills the back half of the run a conversation log's cached screen is
+/// keyed to, so it never reads as an event log's random run identifier.
+pub(crate) const RESUME_VIEW_CONVERSATION_TAG: &[u8; 8] = b"conv-log";
+
 pub(crate) const FIXED_HEADER_BYTES: usize = RESUME_VIEW_MAGIC.len() + 1 + 2 + 2 + 2 + 1 + 16 + 8 + 8 + 4;
 
 pub(crate) const RESUME_VIEW_MAX_SIDECAR_BYTES: usize = FIXED_HEADER_BYTES + 255 + MAX_TEXT_BYTES;
@@ -806,3 +816,14 @@ pub(crate) const MODE: DiscoveryMode = DiscoveryMode::WorkspaceWritableLast;
 /// When history trimming has to cut, it cuts this share of the budget more than
 /// it must, so the next turns fit without another cut.
 pub(crate) const HISTORY_TRIM_HEADROOM_DIVISOR: usize = 4;
+
+/// What every staging directory's name starts with. A published session id can never start with
+/// it, because `+` is not a byte a `SessionId` allows, so the sessions directory never confuses
+/// the two; `doctor` sweeps what a start that died left under it.
+pub(crate) const STAGED_SESSION_PREFIX: &str = "creating+";
+
+/// The lock, beside the sessions, a start holds from before it makes its staging directory until
+/// it has taken that directory's own lock. `doctor` holds it too while it judges staging
+/// directories, so a staging directory with no lock in it is never one a live start is still
+/// making. The `+` keeps it from ever being read as a session id.
+pub(crate) const STAGED_SESSION_LOCK: &str = "staging+sessions.lock";

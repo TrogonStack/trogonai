@@ -46,7 +46,7 @@ the default Docker run establishes multi-host behavior. Run
 directory for separate Linux guests on a shared hypervisor. Record independent
 physical host or production deployment results separately.
 
-## Exercise SDKs and the WASM worker
+## Exercise SDKs
 
 Install each SDK's development dependencies first. Run the ordinary suites in their component directories.
 
@@ -56,10 +56,66 @@ Install each SDK's development dependencies first. Run the ordinary suites in th
 (cd sdks/rust/durable-nats-sdk && cargo test --offline)
 (cd sdks/rust/durable-nats-macros && cargo test --offline)
 (cd sdks/elixir/durable_nats_sdk && mix test)
-(cd runtimes/wasm-worker && cargo test --offline)
 ```
 
-Record passes, failures, skips, and ignored cases separately. Run the associated live targets for contracts changed by the release, including caller deadlines, request encoding, worker admission, drain, interrupted effects, and reconciliation after a lost reply. The WASM child-run target exercises child execution over the broker and HTTP transports with real workers. [Live SDK search tests](live-sdk-tests.md) · [WASM child-run tests](../runtimes/wasm-worker/tests/live_child_runs_test.rs)
+Record passes, failures, skips, and ignored cases separately. Run the associated live targets for contracts changed by the release, including [search](live-sdk-tests.md), caller deadlines, request encoding, worker admission, drain, interrupted effects, and reconciliation after a lost reply.
+
+## Verify opt-in Wasm support
+
+For a release that offers the [Wasm worker](determinism.md#when-to-opt-into-the-wasm-worker),
+install the [Rust component prerequisites](wasm-runtime.md#build-and-test-the-rust-component).
+Run the opt-in check from the repository root.
+
+```sh
+mise exec -- bazel run --config=ci //projects/durable-nats:wasm_worker
+```
+
+The check builds the engine, compiles the Rust guest for
+`wasm32-unknown-unknown`, wraps it with `wasm-tools component new` and
+runs the worker suite serially, including ignored Docker tests. The
+[WIT component tests](../runtimes/wasm-worker/tests/component_http_test.rs)
+cover explicit lease release. The [Wasm process recovery test](../runtimes/wasm-worker/tests/process_recovery_test.rs)
+exercises automatic lease recovery after worker loss over NATS and Connect-RPC.
+It uses a simulated provider on the test host. Repeat the recovery scenario
+with the deployment's provider and retention policy before release.
+
+Keep a separate record for each supported OS and architecture over NATS
+and Connect-RPC. Identify the actual host, transport and provider for each
+run. Keep failures, skips, unsupported inputs and missing evidence visible.
+
+- [ ] Retain original and candidate engine, worker, debugger and guest
+  artifacts by digest. Record compiler and component tool versions, WIT
+  import version or core ABI, resolved Wasmtime version, journal version,
+  fuel, memory and batch limits, HTTP policy and payload caps.
+- [ ] Inspect the compiled guest's imports and exports. Verify that the
+  live host refuses unknown imports, WASI, patch diagnostics and incorrect
+  WIT types before dispatching effects. Check that a wrong guest digest
+  leaves a pinned run available to the correct worker.
+- [ ] Kill the Wasm worker process after a provider accepts a write and
+  before the reply is journaled. Start a separate process and observe lease
+  recovery without manual release. Record process identities, task versions,
+  provider key, lookup result and write count. Verify no duplicate write
+  and keep an unknown provider outcome distinct from a confirmed success.
+- [ ] [Capture and replay offline](how-to/replay-a-wasm-run.md) pending,
+  resolved and rejected runs from each transport. Compare the original
+  guest on the original and candidate runtimes with identical inputs and
+  limits. Check the wait position, results, traps, fuel use and exhaustion
+  point, memory failures and earlier effects. Require no live dispatch
+  during replay. Investigate divergence or missing history before rollout.
+- [ ] Compare guest changes separately with offline patch replay. Rehearse
+  [deployment and rollback](wasm-runtime.md#roll-out-and-roll-back-a-guest)
+  with pending runs from both releases. The [guest rollback test](../runtimes/wasm-worker/tests/guest_rollback_test.rs)
+  controls which worker receives each task. The [artifact routing test](../runtimes/wasm-worker/tests/artifact_routing_test.rs)
+  uses real broker delivery and a replacement SDK worker over NATS and
+  Connect. Its local registry selects files by an allowlisted digest,
+  releases work on missing or substituted bytes and retries after atomic
+  restoration. It verifies both pins, zero charged retries and offline
+  replay. The worker selects artifacts locally. The broker only routes
+  the task to a group. Repeat with the deployment's
+  artifact store and worker routing. Verify each run resumes on its pinned
+  bytes, including runs created by the release being rolled back. Record
+  the task versions, retry counts and final results. A matching patch
+  report alone cannot authorize changing a live pin.
 
 ## Rehearse the deployment
 

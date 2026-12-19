@@ -1,3 +1,5 @@
+mod component;
+
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,8 +13,9 @@ use durable_nats_sdk::promises::{CreateOptions, PromiseClient};
 use durable_nats_sdk::recorded::{EpochMillis, UnitInterval, FLUSH_FUNCTION};
 use durable_nats_sdk::wire::Value;
 use durable_nats_sdk::worker::{RegistrationOptions, Registry};
-use wasmtime::{Caller, Extern, Linker, Memory, Module, Store, Trap};
+use wasmtime::{Caller, Extern, Linker, Memory, Store, Trap};
 
+use self::component::Host;
 use crate::batch::{Batch, BatchEntry};
 use crate::capture::{Wait, WAIT_HEADER};
 use crate::child::{rejection_text, result_text, FunctionName, JsonArgs, PromiseId};
@@ -21,10 +24,10 @@ use crate::http::{
     HTTP_FUNCTION,
 };
 use crate::limits::{Fuel, Governor, Limits};
-use crate::module::{ModuleCache, ModuleHash, MODULE_TAG};
+use crate::module::{CompiledGuest, ModuleCache, ModuleHash, MODULE_TAG};
 use crate::policy::{ByteLimit, HttpPolicy};
-use crate::replay::Playback;
-use crate::WasmError;
+use crate::replay::{EngineFailure, Playback};
+use crate::{Runtime, WasmError, RUNTIME_TAG};
 
 const IMPORT_MODULE: &str = "durable";
 const FAILED: i32 = -1;
@@ -149,7 +152,7 @@ impl HostState {
 #[derive(Clone)]
 pub struct WasmWorker {
     cache: ModuleCache,
-    module: Module,
+    module: CompiledGuest,
     hash: ModuleHash,
     transport: Arc<Transport>,
     limits: Limits,
@@ -167,7 +170,7 @@ impl WasmWorker {
         transport: Arc<Transport>,
         cache: &ModuleCache,
     ) -> std::result::Result<Self, WasmError> {
-        let (hash, module) = cache.load(wasm)?;
+        let (hash, module) = cache.load_guest(wasm)?;
         let policy = HttpPolicy::default();
         Ok(Self {
             cache: cache.clone(),
@@ -201,6 +204,7 @@ impl WasmWorker {
     }
 
     pub async fn start(&self, run_id: &str, function: &str, input: i64) -> Result<()> {
+        let runtime = Runtime::current(&self.module, self.limits, self.http_policy.request_limit());
         PromiseClient::new(self.transport.clone())
             .create(
                 CreateOptions::new(run_id, i64::MAX)
@@ -208,7 +212,8 @@ impl WasmWorker {
                     .tag("workflow:target", "nats://workers.wasm")
                     .tag("workflow:fn", function)
                     .tag(MODULE_TAG, self.hash.as_str())
-                    .tag(JOURNAL_TAG, "1"),
+                    .tag(JOURNAL_TAG, "1")
+                    .tag(RUNTIME_TAG, serde_json::to_string(&runtime)?),
             )
             .await?;
         Ok(())
@@ -294,7 +299,7 @@ impl WasmWorker {
 
 pub(crate) struct Guest<'a> {
     pub cache: &'a ModuleCache,
-    pub module: &'a Module,
+    pub module: &'a CompiledGuest,
     pub limits: Limits,
     pub request_cap: ByteLimit,
     pub transport: Arc<Transport>,
@@ -306,7 +311,6 @@ impl Guest<'_> {
     pub async fn execute(&self, ctx: Context, args: Vec<Value>) -> Result<Execution> {
         let input = first_i64(&args)?;
 
-        let linker = self.linker()?;
         let mut store = Store::new(
             self.cache.engine(),
             HostState {
@@ -328,30 +332,35 @@ impl Guest<'_> {
             .set_fuel(self.limits.fuel.get())
             .map_err(|e| WasmError::Instantiate(e.to_string()))?;
 
-        let instance = match linker.instantiate_async(&mut store, self.module).await {
-            Ok(instance) => instance,
-            Err(e) => return Err(classify(&mut store, e, self.limits, true)),
-        };
-        let run = instance
-            .get_typed_func::<i64, i64>(&mut store, "run")
-            .map_err(|e| WasmError::Instantiate(e.to_string()))?;
-
-        match run.call_async(&mut store, input).await {
-            Ok(output) => {
-                let remaining = store.get_fuel().unwrap_or(0);
-                let state = store.data_mut();
-                if let Some(playback) = &state.playback {
-                    playback.finish(&state.ctx, state.pending.consumed).await?;
-                }
-                Ok(Execution {
-                    output,
-                    trace: std::mem::take(&mut state.trace),
-                    tail: std::mem::take(&mut state.pending.buffer),
-                    fuel_used: Fuel::new(self.limits.fuel.get().saturating_sub(remaining)),
-                })
+        let output = match self.module {
+            CompiledGuest::Component(component) => {
+                component::execute(&mut store, component, input).await?
             }
-            Err(trap) => Err(classify(&mut store, trap, self.limits, false)),
+            CompiledGuest::Core(module) => {
+                let instance = self
+                    .linker()?
+                    .instantiate_async(&mut store, module)
+                    .await
+                    .map_err(|e| classify(&mut store, e, self.limits, true))?;
+                let run = instance
+                    .get_typed_func::<i64, i64>(&mut store, "run")
+                    .map_err(|e| WasmError::Instantiate(e.to_string()))?;
+                run.call_async(&mut store, input)
+                    .await
+                    .map_err(|e| classify(&mut store, e, self.limits, false))?
+            }
+        };
+        let remaining = store.get_fuel().unwrap_or(0);
+        let state = store.data_mut();
+        if let Some(playback) = &state.playback {
+            playback.finish(&state.ctx, state.pending.consumed).await?;
         }
+        Ok(Execution {
+            output,
+            trace: std::mem::take(&mut state.trace),
+            tail: std::mem::take(&mut state.pending.buffer),
+            fuel_used: Fuel::new(self.limits.fuel.get().saturating_sub(remaining)),
+        })
     }
 
     fn linker(&self) -> Result<Linker<HostState>> {
@@ -363,17 +372,7 @@ impl Guest<'_> {
                 IMPORT_MODULE,
                 "now",
                 |mut caller: Caller<'_, HostState>, (): ()| {
-                    Box::new(async move {
-                        let result = fine(caller.data_mut(), FineKind::Now).await;
-                        settle(
-                            &mut caller,
-                            result.map(|entry| match entry {
-                                BatchEntry::Now(now) => now.as_i64(),
-                                BatchEntry::Random(_) => unreachable!("kind was checked"),
-                            }),
-                        )
-                        .inspect(|millis| caller.data_mut().trace.push(HostValue::Now(*millis)))
-                    })
+                    Box::new(async move { caller.data_mut().now().await })
                 },
             )
             .map_err(wrap)?;
@@ -383,17 +382,7 @@ impl Guest<'_> {
                 IMPORT_MODULE,
                 "random",
                 |mut caller: Caller<'_, HostState>, (): ()| {
-                    Box::new(async move {
-                        let result = fine(caller.data_mut(), FineKind::Random).await;
-                        settle(
-                            &mut caller,
-                            result.map(|entry| match entry {
-                                BatchEntry::Random(random) => random.as_f64(),
-                                BatchEntry::Now(_) => unreachable!("kind was checked"),
-                            }),
-                        )
-                        .inspect(|value| caller.data_mut().trace.push(HostValue::Random(*value)))
-                    })
+                    Box::new(async move { caller.data_mut().random().await })
                 },
             )
             .map_err(wrap)?;
@@ -403,20 +392,7 @@ impl Guest<'_> {
                 IMPORT_MODULE,
                 "sleep",
                 |mut caller: Caller<'_, HostState>, (millis,): (i64,)| {
-                    Box::new(async move {
-                        let duration = Duration::from_millis(millis.max(0) as u64);
-                        let result = coarse(
-                            caller.data_mut(),
-                            ChildIdentity::Timer,
-                            &format!("sleep({millis})"),
-                            |ctx, headers| async move { ctx.sleep_with(duration, &headers).await },
-                        )
-                        .await
-                        .and_then(|(_, outcome)| outcome);
-                        settle(&mut caller, result)?;
-                        caller.data_mut().trace.push(HostValue::Slept(millis));
-                        Ok(())
-                    })
+                    Box::new(async move { caller.data_mut().sleep(millis).await })
                 },
             )
             .map_err(wrap)?;
@@ -427,20 +403,9 @@ impl Guest<'_> {
                 "call",
                 |mut caller: Caller<'_, HostState>, (ptr, len, arg): (i32, i32, i64)| {
                     Box::new(async move {
-                        let result = async {
-                            let function = read_string(&mut caller, ptr, len)?;
-                            let result = call_child(caller.data_mut(), &function, arg, "call")
-                                .await
-                                .and_then(|(_, outcome)| outcome)?;
-                            Ok((function, result))
-                        }
-                        .await;
-                        let (function, result) = settle(&mut caller, result)?;
-                        caller
-                            .data_mut()
-                            .trace
-                            .push(HostValue::Call { function, result });
-                        Ok(result)
+                        let name = read_string(&mut caller, ptr, len)
+                            .map_err(|e| caller.data_mut().fail(e))?;
+                        caller.data_mut().call(name, arg).await
                     })
                 },
             )
@@ -452,37 +417,19 @@ impl Guest<'_> {
                 "try_call",
                 |mut caller: Caller<'_, HostState>, (ptr, len, arg, out): (i32, i32, i64, i32)| {
                     Box::new(async move {
-                        let result = async {
-                            let function = read_string(&mut caller, ptr, len)?;
-                            let (child_id, outcome) =
-                                call_child(caller.data_mut(), &function, arg, "try_call").await?;
-                            let state = caller.data_mut();
-                            let result = match outcome {
-                                Ok(value) => Ok(value),
-                                Err(error) => {
-                                    Err(recorded_rejection(state, &child_id, error).await?)
-                                }
-                            };
-                            Ok((function, result))
-                        }
-                        .await;
-                        let (function, result) = settle(&mut caller, result)?;
-                        let status = match &result {
+                        let name = read_string(&mut caller, ptr, len)
+                            .map_err(|e| caller.data_mut().fail(e))?;
+                        match caller.data_mut().try_call(name, arg).await? {
                             Ok(value) => {
                                 let written = write_bytes(&mut caller, out, &value.to_le_bytes());
                                 settle(&mut caller, written)?;
-                                0
+                                Ok(0i32)
                             }
                             Err(message) => {
-                                caller.data_mut().outcome = message.clone().into_bytes();
-                                FAILED
+                                caller.data_mut().outcome = message.into_bytes();
+                                Ok(FAILED)
                             }
-                        };
-                        caller
-                            .data_mut()
-                            .trace
-                            .push(HostValue::TryCall { function, result });
-                        Ok(status)
+                        }
                     })
                 },
             )
@@ -494,22 +441,13 @@ impl Guest<'_> {
                 "version",
                 |mut caller: Caller<'_, HostState>, (ptr, len, latest): (i32, i32, i32)| {
                     Box::new(async move {
-                        let result = async {
-                            let change_id = read_string(&mut caller, ptr, len)?;
-                            let ctx = caller.data().ctx.clone();
-                            if let Some(playback) = &caller.data().playback {
-                                playback.version(&change_id)?;
-                            }
-                            let version = ctx.version(&change_id, latest as u32).await?;
-                            Ok((change_id, version))
-                        }
-                        .await;
-                        let (change_id, version) = settle(&mut caller, result)?;
+                        let name = read_string(&mut caller, ptr, len)
+                            .map_err(|e| caller.data_mut().fail(e))?;
                         caller
                             .data_mut()
-                            .trace
-                            .push(HostValue::Version { change_id, version });
-                        Ok(version as i32)
+                            .version(name, latest as u32)
+                            .await
+                            .map(|v| v as i32)
                     })
                 },
             )
@@ -539,14 +477,6 @@ impl Guest<'_> {
                                 url: HttpUrl::new(read_string(&mut caller, url_ptr, url_len)?),
                                 body: Body::new(read_bytes(&mut caller, body_ptr, body_len)?),
                             };
-                            let cap = caller.data().request_cap;
-                            if request.body.as_bytes().len() > cap.get() {
-                                return Err(WasmError::HttpRequestTooLarge {
-                                    cap: cap.get(),
-                                    size: request.body.as_bytes().len(),
-                                }
-                                .into());
-                            }
                             http_effect(caller.data_mut(), &request).await
                         }
                         .await;
@@ -580,22 +510,10 @@ impl Guest<'_> {
                 |mut caller: Caller<'_, HostState>,
                  (fn_ptr, fn_len, args_ptr, args_len): (i32, i32, i32, i32)| {
                     Box::new(async move {
-                        let result = async {
-                            let function =
-                                FunctionName::new(read_string(&mut caller, fn_ptr, fn_len)?);
-                            let args = read_args(&mut caller, args_ptr, args_len)?;
-                            let (child_id, outcome) =
-                                rpc_child(caller.data_mut(), &function, args).await?;
-                            let outcome =
-                                child_outcome(caller.data_mut(), &child_id, outcome).await?;
-                            Ok((function, outcome))
-                        }
-                        .await;
-                        let (function, outcome) = settle(&mut caller, result)?;
-                        let state = caller.data_mut();
-                        let status = publish(state, &outcome);
-                        state.trace.push(HostValue::Rpc { function, outcome });
-                        Ok(status)
+                        let args = read_child(&mut caller, fn_ptr, fn_len, args_ptr, args_len);
+                        let (name, args) = settle(&mut caller, args)?;
+                        let outcome = caller.data_mut().rpc(name, args).await?;
+                        Ok(publish(caller.data_mut(), &outcome))
                     })
                 },
             )
@@ -608,18 +526,10 @@ impl Guest<'_> {
                 |mut caller: Caller<'_, HostState>,
                  (fn_ptr, fn_len, args_ptr, args_len): (i32, i32, i32, i32)| {
                     Box::new(async move {
-                        let result = async {
-                            let function =
-                                FunctionName::new(read_string(&mut caller, fn_ptr, fn_len)?);
-                            let args = read_args(&mut caller, args_ptr, args_len)?;
-                            let handle = detached_child(caller.data_mut(), &function, args).await?;
-                            Ok((function, handle))
-                        }
-                        .await;
-                        let (function, handle) = settle(&mut caller, result)?;
-                        let state = caller.data_mut();
-                        state.outcome = handle.as_str().as_bytes().to_vec();
-                        state.trace.push(HostValue::Detached { function, handle });
+                        let args = read_child(&mut caller, fn_ptr, fn_len, args_ptr, args_len);
+                        let (name, args) = settle(&mut caller, args)?;
+                        let id = caller.data_mut().detached(name, args).await?;
+                        caller.data_mut().outcome = id.into_bytes();
                         Ok(0i32)
                     })
                 },
@@ -632,17 +542,10 @@ impl Guest<'_> {
                 "await_child",
                 |mut caller: Caller<'_, HostState>, (ptr, len): (i32, i32)| {
                     Box::new(async move {
-                        let result = async {
-                            let handle = PromiseId::new(read_string(&mut caller, ptr, len)?);
-                            let outcome = wait_for(caller.data_mut(), &handle, false).await?;
-                            Ok((handle, outcome))
-                        }
-                        .await;
-                        let (handle, outcome) = settle(&mut caller, result)?;
-                        let state = caller.data_mut();
-                        let status = publish(state, &outcome);
-                        state.trace.push(HostValue::Awaited { handle, outcome });
-                        Ok(status)
+                        let name = read_string(&mut caller, ptr, len)
+                            .map_err(|e| caller.data_mut().fail(e))?;
+                        let outcome = caller.data_mut().await_child(name).await?;
+                        Ok(publish(caller.data_mut(), &outcome))
                     })
                 },
             )
@@ -654,17 +557,10 @@ impl Guest<'_> {
                 "external",
                 |mut caller: Caller<'_, HostState>, (ptr, len): (i32, i32)| {
                     Box::new(async move {
-                        let result = async {
-                            let id = PromiseId::new(read_string(&mut caller, ptr, len)?);
-                            let outcome = wait_for(caller.data_mut(), &id, true).await?;
-                            Ok((id, outcome))
-                        }
-                        .await;
-                        let (id, outcome) = settle(&mut caller, result)?;
-                        let state = caller.data_mut();
-                        let status = publish(state, &outcome);
-                        state.trace.push(HostValue::External { id, outcome });
-                        Ok(status)
+                        let name = read_string(&mut caller, ptr, len)
+                            .map_err(|e| caller.data_mut().fail(e))?;
+                        let outcome = caller.data_mut().external(name).await?;
+                        Ok(publish(caller.data_mut(), &outcome))
                     })
                 },
             )
@@ -725,21 +621,31 @@ fn classify(
     if let Some(failure) = store.data_mut().failure.take() {
         return failure;
     }
-    if error.downcast_ref::<Trap>() == Some(&Trap::OutOfFuel) {
-        return WasmError::FuelExhausted(limits.fuel.get()).into();
-    }
-    if let Some(desired) = store.data().governor.denied() {
-        return WasmError::MemoryLimit {
-            cap: limits.memory.get(),
-            desired,
-        }
-        .into();
-    }
-    if instantiating {
-        WasmError::Instantiate(error.to_string()).into()
+    let (failure, reason) = if error.downcast_ref::<Trap>() == Some(&Trap::OutOfFuel) {
+        (
+            EngineFailure::FuelExhausted,
+            WasmError::FuelExhausted(limits.fuel.get()),
+        )
+    } else if let Some(desired) = store.data().governor.denied() {
+        (
+            EngineFailure::MemoryLimit,
+            WasmError::MemoryLimit {
+                cap: limits.memory.get(),
+                desired,
+            },
+        )
+    } else if instantiating {
+        (
+            EngineFailure::Instantiation,
+            WasmError::Instantiate(error.to_string()),
+        )
     } else {
-        WasmError::Trap(error.to_string()).into()
+        (EngineFailure::Trap, WasmError::Trap(error.to_string()))
+    };
+    if let Some(playback) = &store.data().playback {
+        playback.engine_failure(failure);
     }
+    reason.into()
 }
 
 async fn fine(state: &mut HostState, kind: FineKind) -> Result<BatchEntry> {
@@ -883,9 +789,19 @@ async fn call_child(
     Ok((child_id, outcome))
 }
 
-fn read_args(caller: &mut Caller<'_, HostState>, ptr: i32, len: i32) -> Result<JsonArgs> {
-    let cap = caller.data().request_cap;
-    let size = len as u32 as usize;
+fn read_child(
+    caller: &mut Caller<'_, HostState>,
+    fn_ptr: i32,
+    fn_len: i32,
+    args_ptr: i32,
+    args_len: i32,
+) -> Result<(String, String)> {
+    let name = read_string(caller, fn_ptr, fn_len)?;
+    check_args_size(caller.data().request_cap, args_len as u32 as usize)?;
+    Ok((name, read_string(caller, args_ptr, args_len)?))
+}
+
+fn check_args_size(cap: ByteLimit, size: usize) -> Result<()> {
     if size > cap.get() {
         return Err(WasmError::ChildArgsTooLarge {
             cap: cap.get(),
@@ -893,7 +809,7 @@ fn read_args(caller: &mut Caller<'_, HostState>, ptr: i32, len: i32) -> Result<J
         }
         .into());
     }
-    JsonArgs::parse(&read_bytes(caller, ptr, len)?)
+    Ok(())
 }
 
 fn publish(state: &mut HostState, outcome: &std::result::Result<String, String>) -> i32 {
@@ -1067,7 +983,39 @@ async fn flush_before_wait(state: &mut HostState) -> Result<()> {
 }
 
 async fn http_effect(state: &mut HostState, request: &HttpRequest) -> Result<HttpOutcome> {
-    let args = vec![codec::encode(request)?];
+    let cap = state.request_cap.get();
+    if request.body.as_bytes().len() > cap {
+        return Err(WasmError::HttpRequestTooLarge {
+            cap,
+            size: request.body.as_bytes().len(),
+        }
+        .into());
+    }
+    // The SDK hashes the encoded bytes. Cargo feature unification can turn
+    // on serde_json/preserve_order, so choose the wire order explicitly.
+    let mut sorted = serde_json::to_value(request)?;
+    sorted.sort_all_objects();
+    let mut args = vec![codec::encode(&sorted)?];
+    if let Some(stored) = state.ctx.peek_next().await.stored {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use durable_nats_sdk::durable::ArgsDigest;
+        // Legacy preserve_order builds serialized method, url, body. Derive
+        // those bytes from the current request, never from stored input.
+        if let Some(digest) = ArgsDigest::stored(&stored) {
+            if !state.ctx.matches_args_digest(&digest, &args)? {
+                let legacy = Value {
+                    headers: None,
+                    data: Some(STANDARD.encode(serde_json::to_vec(request)?)),
+                };
+                if state
+                    .ctx
+                    .matches_args_digest(&digest, std::slice::from_ref(&legacy))?
+                {
+                    args[0] = legacy;
+                }
+            }
+        }
+    }
     let (_, outcome) = coarse(
         state,
         ChildIdentity::Function(HTTP_FUNCTION.to_owned()),

@@ -2,7 +2,7 @@
 //! swap limits, process privileges, the proxy's allow and deny behaviour for the workload, and that nothing but TCP
 //! through the proxy leaves the sandbox (no DNS, no other UDP, no ICMP, no IPv6).
 //!
-//! Needs the `sandbox-egress-proxyd:dev` image (built from the `trogon-sandbox-egress-proxy` crate; override with
+//! Needs the `trogon-sandbox-egress-proxy:dev` image (built from the `trogon-sandbox-egress-proxy` crate; override with
 //! `SANDBOX_EGRESS_PROXY_IMAGE`) and the cached `busybox:1.36.1` stub image.
 //!
 //! ```text
@@ -28,11 +28,11 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
 use trogon_sandbox_protocol::Provider as _;
-use trogon_sandbox_providers::{ContainerHardening, LocalDockerProvider};
+use trogon_sandbox_providers::ContainerHardening;
 use trogon_sandbox_volumes::VolumeRegion;
 
 const STUB_IMAGE: &str = "busybox:1.36.1";
-const DEFAULT_EGRESS_IMAGE: &str = "sandbox-egress-proxyd:dev";
+const DEFAULT_EGRESS_IMAGE: &str = "trogon-sandbox-egress-proxy:dev";
 const ALLOWED_PORT: u16 = 18081;
 const DENIED_PORT: u16 = 18082;
 /// UDP port the stub server records datagrams on, so a datagram that left the sandbox is visible on the stub.
@@ -72,11 +72,14 @@ struct StubServer {
 impl StubServer {
     /// Serves a fixed body on both test ports, so a refused connection can only come from the egress proxy, never
     /// from a closed port.
-    fn start(prefix: &str) -> TestResult<Self> {
+    async fn start(prefix: &str) -> TestResult<Self> {
         let name = format!("{prefix}-{}", fresh_id().to_ascii_lowercase());
+        let lifeline_label = trogon_nats::test_support::process_lifeline_label().await;
         docker(&[
             "run",
             "-d",
+            "--label",
+            &lifeline_label,
             "--name",
             &name,
             STUB_IMAGE,
@@ -181,7 +184,8 @@ fn lease_request_with_rules(stub_ip: &str, rules: Vec<DomainRule>) -> TestResult
 }
 
 async fn build_provider(server: &JetStreamTestServer) -> TestResult<Arc<DockerWorkerProvider>> {
-    let inner = LocalDockerProvider::with_default_engine(egress_image())?
+    let inner = docker_support::local_provider(egress_image())
+        .await?
         .with_hardening(ContainerHardening::secure())
         .with_owner(format!("egress-sidecar-test-{}", fresh_id()));
     Ok(Arc::new(DockerWorkerProvider::new(
@@ -249,7 +253,7 @@ fn proc_status_field(status: &str, key: &str) -> TestResult<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires a Docker daemon, the sandbox-egress-proxyd:dev image and the cached busybox:1.36.1 image; run with --ignored"]
+#[ignore = "requires a Docker daemon, the trogon-sandbox-egress-proxy:dev image and the cached busybox:1.36.1 image; run with --ignored"]
 async fn the_egress_sidecar_is_hardened_and_enforces_the_policy() -> TestResult {
     let image = egress_image();
     if !image_present(&image) {
@@ -257,9 +261,9 @@ async fn the_egress_sidecar_is_hardened_and_enforces_the_policy() -> TestResult 
     }
     let server = JetStreamTestServer::start().await;
     let provider = build_provider(&server).await?;
-    let stub = StubServer::start("egress-stub")?;
+    let stub = StubServer::start("egress-stub").await?;
     // A second host serving the same port, which the policy never mentions.
-    let unlisted = StubServer::start("egress-unlisted")?;
+    let unlisted = StubServer::start("egress-unlisted").await?;
 
     let lease_id = fresh_lease_id();
     provider.lease(&lease_request(&stub.ip)?, &lease_id).await?;
@@ -386,7 +390,7 @@ async fn assertions(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires a Docker daemon, internet access, the sandbox-egress-proxyd:dev image and the cached busybox:1.36.1 image; run with --ignored"]
+#[ignore = "requires a Docker daemon, internet access, the trogon-sandbox-egress-proxy:dev image and the cached busybox:1.36.1 image; run with --ignored"]
 async fn only_proxied_tcp_leaves_the_sandbox() -> TestResult {
     let image = egress_image();
     if !image_present(&image) {
@@ -394,7 +398,7 @@ async fn only_proxied_tcp_leaves_the_sandbox() -> TestResult {
     }
     let server = JetStreamTestServer::start().await;
     let provider = build_provider(&server).await?;
-    let stub = StubServer::start("egress-udp-stub")?;
+    let stub = StubServer::start("egress-udp-stub").await?;
 
     let rules = vec![
         DomainRule {

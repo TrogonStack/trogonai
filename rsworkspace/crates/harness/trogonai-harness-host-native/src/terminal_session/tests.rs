@@ -807,8 +807,13 @@ fn descendant_output_after_root_exit_reaches_the_session() {
     let launch = TerminalLaunch::bare(
         trogonai_harness_host::Command::new("/bin/sh")
             .arg("-c")
+            // The root leads the terminal's session, so its exit hangs up the
+            // foreground process group this subshell shares, as a terminal
+            // emulator's would. The root ignores hangups before it forks, so
+            // the subshell inherits that and, like a `nohup` program, keeps
+            // writing after the root is gone.
             .arg(
-                "( attempts=0; while [ ! -f \"$1\" ]; do \
+                "trap '' HUP; ( attempts=0; while [ ! -f \"$1\" ]; do \
                  attempts=$((attempts + 1)); \
                  if [ \"$attempts\" -ge 500 ]; then \
                  printf DESCENDANT_RELEASE_EXPIRED; exit 72; fi; \
@@ -914,6 +919,66 @@ fn descendant_output_after_root_exit_reaches_the_session() {
     assert!(
         matches!(observed.last(), Some(TerminalEvent::Ended(_))),
         "Ended must follow the descendant sentinel: {observed:?}"
+    );
+}
+
+#[test]
+fn root_exit_hangs_up_an_untrapped_background_descendant() {
+    const SURVIVED: &[u8] = b"DESCENDANT_SURVIVED_HANGUP";
+    let launch = TerminalLaunch::bare(
+        trogonai_harness_host::Command::new("/bin/sh")
+            .arg("-c")
+            // The descendant waits for a line from the terminal. The root
+            // leads the session, so the kernel hangs the descendant up before
+            // the root's exit can be waited for. The line sent after that
+            // wait can only be answered by a descendant that survived.
+            .arg("exec 3<&0; ( read -r _ <&3; printf DESCENDANT_SURVIVED_HANGUP ) & echo started")
+            .with_only(std::collections::BTreeMap::new()),
+        TerminalSize::new(24, 80),
+    );
+    let mut handle =
+        ClosingTerminal(block_on(NativeTerminalSessions::new().open(launch)).expect("the terminal command starts"));
+    let mut events = handle.0.events().expect("the terminal has one event stream");
+    let root = block_on(async {
+        loop {
+            match events.next().await {
+                Some(Ok(TerminalEvent::Lifecycle(TerminalLifecycle::CommandStarted(pid)))) => break pid,
+                Some(Ok(_)) => {}
+                other => panic!("the command did not start: {other:?}"),
+            }
+        }
+    });
+    let root = rustix::process::Pid::from_raw(root.get()).expect("a positive command PID");
+    loop {
+        match rustix::process::waitid(
+            rustix::process::WaitId::Pid(root),
+            rustix::process::WaitIdOptions::EXITED | rustix::process::WaitIdOptions::NOWAIT,
+        ) {
+            // The supervisor already reaped it, so it has exited too.
+            Ok(_) | Err(Errno::CHILD) => break,
+            Err(Errno::INTR) => {}
+            Err(error) => panic!("the owned command's exit cannot be observed: {error}"),
+        }
+    }
+    // A session whose descendant was hung up may have ended and refuse this.
+    let _ = block_on(handle.0.write(b"\n"));
+    // Ends only once nothing holds the terminal, so the descendant is gone.
+    let observed = drain(events);
+    let output: Vec<u8> = observed
+        .iter()
+        .filter_map(|event| match event {
+            Ok(TerminalEvent::Output(bytes)) => Some(bytes.as_slice()),
+            _ => None,
+        })
+        .flatten()
+        .copied()
+        .collect();
+    let printed = |needle: &[u8]| output.windows(needle.len()).any(|window| window == needle);
+    assert!(printed(b"started"), "the root forked the descendant: {observed:?}");
+    assert!(!printed(SURVIVED), "the descendant outlived the root: {observed:?}");
+    assert!(
+        matches!(observed.last(), Some(Ok(TerminalEvent::Ended(ExitStatus::Code(0))))),
+        "the root exits successfully: {observed:?}"
     );
 }
 

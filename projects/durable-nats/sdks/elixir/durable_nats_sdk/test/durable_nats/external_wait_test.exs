@@ -173,11 +173,37 @@ defmodule DurableNats.ExternalWaitTest do
     }
   end
 
+  defp timer_promise(id, state, value) do
+    %{
+      id: id,
+      state: state,
+      param: %{},
+      value: Codec.encode(value),
+      tags: %{"workflow:timer" => "true"},
+      timeoutAt: @max_i64,
+      createdAt: 0
+    }
+  end
+
   defp approval_workflow(ctx, [approval_id]) do
     case Context.external(ctx, approval_id) do
       {:ok, decision} -> decision
       {:error, error} -> raise error
     end
+  end
+
+  defp approval_then_sleep(ctx, [approval_id]) do
+    case Context.external(ctx, approval_id) do
+      {:ok, _decision} -> :ok
+      {:error, error} -> raise error
+    end
+
+    case Context.sleep(ctx, 5_000) do
+      {:ok, nil} -> :ok
+      {:error, error} -> raise error
+    end
+
+    %{"approved" => true}
   end
 
   defp run_worker(engine, functions, root_id) do
@@ -383,6 +409,30 @@ defmodule DurableNats.ExternalWaitTest do
              call.kind == :external and call.child_id == approval_id
            end)
 
+    assert Engine.writes(engine) == []
+  end
+
+  test "replay labels an external wait external and a real timer sleep" do
+    approval_id = "order-49/approval"
+    timer_id = "order-49/0"
+    value = %{"approved" => true}
+
+    {:ok, engine} =
+      Engine.start([
+        root("order-49", approval_id, "resolved", Codec.encode(value)),
+        external_promise(approval_id, "resolved", value),
+        timer_promise(timer_id, "resolved", nil)
+      ])
+
+    functions = %{"approval_workflow" => &approval_then_sleep/2}
+
+    assert {:ok, report} =
+             Replay.replay(Engine.client(engine), functions, "order-49")
+
+    assert Enum.map(report.calls, & &1.kind) == [:external, :sleep]
+    assert Enum.map(report.calls, & &1.seq) == [0, 0]
+    assert Enum.map(report.calls, & &1.child_id) == [approval_id, timer_id]
+    assert report.outcome == {:completed, value, true}
     assert Engine.writes(engine) == []
   end
 

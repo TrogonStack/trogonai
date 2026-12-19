@@ -2,7 +2,8 @@ use super::super::issuer::is_dated_model;
 use super::ProviderProtocol;
 
 /// Wire format selected by the model owner and pinned before Session admission.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum PersonalProtocol {
     Responses,
     Messages,
@@ -20,6 +21,15 @@ impl PersonalProtocol {
         match self {
             Self::Responses => is_dated_model(model) && model.len() <= 512,
             Self::Messages => crate::provider_connection::messages::valid_model(model),
+        }
+    }
+
+    /// The standalone gateway pins an operator-selected catalog slug. Managed
+    /// Sessions continue to require a dated Responses model in valid_model.
+    pub fn valid_native_model(self, model: &str) -> bool {
+        match self {
+            Self::Responses => !model.is_empty() && model.len() <= 256 && model.bytes().all(|b| b.is_ascii_graphic()),
+            Self::Messages => self.valid_model(model),
         }
     }
 

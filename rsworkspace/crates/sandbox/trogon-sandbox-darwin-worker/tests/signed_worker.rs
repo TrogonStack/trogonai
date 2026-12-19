@@ -451,7 +451,7 @@ async fn signed_worker() -> Result<()> {
     };
     let heartbeat = subjects::worker_heartbeat(provider, &worker);
     let mut heartbeats = client.subscribe(heartbeat).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let mut worker_command = tokio::process::Command::new(&worker_program);
     public_stack::nats_role_fixture::worker_connection(&mut worker_command, server.address())?;
     worker_command
@@ -695,7 +695,7 @@ async fn restart_cleanup_scope(
     let mut heartbeats = client
         .subscribe(subjects::worker_heartbeat(ProviderKind::DarwinVm, worker))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     let mut command = tokio::process::Command::new(program);
     public_stack::nats_role_fixture::worker_connection(&mut command, nats_address)?;
     apply_test_max_leases(&mut command, max_leases);

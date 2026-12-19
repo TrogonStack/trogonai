@@ -163,6 +163,10 @@ impl Control {
         self.providers.len() > 1
     }
 
+    pub(super) fn authorization_origin(&self, profile: &Profile) -> Result<String, Error> {
+        Ok(self.provider(profile)?.endpoint.origin().ascii_serialization())
+    }
+
     fn provider(&self, profile: &Profile) -> Result<&Provider, Error> {
         self.providers
             .iter()

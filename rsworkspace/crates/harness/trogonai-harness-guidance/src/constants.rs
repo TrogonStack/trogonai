@@ -33,3 +33,11 @@ pub(crate) const MISE_TASK_DIRS: [&str; 5] = [
 ];
 
 pub(crate) const NEGATIONS: [&str; 7] = ["never", "not", "don't", "dont", "avoid", "no", "without"];
+
+/// How many other skills one duplicate lists by path. A name shared by `n`
+/// skills would otherwise cost `n * (n - 1)` paths in the facts and in the
+/// report.
+pub(crate) const MAX_LISTED_DUPLICATES: usize = 8;
+
+/// How much of an opened file one read asks for.
+pub(crate) const READ_CHUNK_BYTES: usize = 64 * 1024;

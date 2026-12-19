@@ -44,7 +44,7 @@ use crate::{
 };
 
 mod constants;
-use constants::{MAX_LINK_HOPS, MEMORY_DEVICE, MUTATION_LOCK};
+use constants::{MAX_LINK_HOPS, MEMORY_DEVICE, MUTATION_LOCK, PARENT_NAME};
 
 /// A timer that moves a [`FixedClock`] instead of waiting.
 ///
@@ -251,6 +251,39 @@ struct StoredLink {
     target: PathBuf,
 }
 
+/// Why a walk through the map did not reach a name.
+#[derive(Debug, Clone, Copy)]
+enum WalkError {
+    /// The link chain never ended.
+    Endless,
+    /// The walk had to step up out of a directory that is not there.
+    Missing,
+    /// The walk had to step up out of a file.
+    NotADirectory,
+}
+
+impl WalkError {
+    /// The error for the name the caller asked about, with a chain that never
+    /// ends reading as nothing being there.
+    fn at(self, path: &Path) -> FsError {
+        match self {
+            Self::Endless | Self::Missing => FsError::NotFound(path.to_path_buf()),
+            Self::NotADirectory => FsError::WrongKind(path.to_path_buf()),
+        }
+    }
+
+    /// As [`WalkError::at`], with a chain that never ends reported as `endless`.
+    fn or_endless(self, path: &Path, endless: &str) -> FsError {
+        match self {
+            Self::Endless => FsError::Other {
+                path: path.to_path_buf(),
+                message: endless.to_owned(),
+            },
+            Self::Missing | Self::NotADirectory => self.at(path),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct ChildIndex(BTreeMap<PathBuf, BTreeMap<OsString, NonZeroUsize>>);
 
@@ -451,6 +484,11 @@ impl Contents {
                 && (!self.files.is_empty() || !self.links.is_empty() || !self.created.is_empty()))
     }
 
+    /// The file standing where `path` needs a directory, or at `path` itself.
+    fn file_along<'a>(&self, path: &'a Path) -> Option<&'a Path> {
+        path.ancestors().find(|part| self.files.contains_key(*part))
+    }
+
     fn directory_inode(&mut self, path: &Path) -> u64 {
         if let Some(inode) = self.directories.get(path) {
             return *inode;
@@ -462,15 +500,41 @@ impl Contents {
 
     /// Where a name lands once every link along it has been followed.
     ///
-    /// `None` means the chain never ended. A name that simply is not there
-    /// resolves fine; whether anything is at the far end is a separate question,
-    /// and the callers that care ask it afterwards.
-    fn resolve(&self, path: &Path) -> Option<PathBuf> {
+    /// `..` is applied to the directory the walk has reached, which after a
+    /// link is the directory the link led to, as a real host applies it. Folding
+    /// it lexically first would let `/w/link/../x` name a different file here
+    /// than on disk. For the same reason a `..` has to step up out of a
+    /// directory that is there: after a name that is missing, or is a file, the
+    /// walk fails as a real host's does.
+    ///
+    /// A missing name with no `..` after it resolves fine; whether anything is
+    /// at the far end is a separate question, and the callers that care ask it
+    /// afterwards.
+    fn resolve(&self, path: &Path) -> Result<PathBuf, WalkError> {
+        self.walk(path, |_| Err(WalkError::Missing))
+    }
+
+    /// [`Contents::resolve`], asking `missing` what to make of a `..` that steps
+    /// up out of a directory that is not there.
+    fn walk(&self, path: &Path, mut missing: impl FnMut(&Path) -> Result<(), WalkError>) -> Result<PathBuf, WalkError> {
         let mut hops = 0_usize;
         let mut walked = PathBuf::from("/");
-        let mut pending = stack_of(&trogonai_harness_types::path::normalize(path));
+        let mut pending = stack_of(path);
 
         while let Some(name) = pending.pop() {
+            if name == PARENT_NAME {
+                // The root is there even in a map holding nothing.
+                if walked.parent().is_some() {
+                    if self.file_along(&walked).is_some() {
+                        return Err(WalkError::NotADirectory);
+                    }
+                    if !self.is_directory(&walked) {
+                        missing(&walked)?;
+                    }
+                }
+                walked.pop();
+                continue;
+            }
             let candidate = walked.join(&name);
             let Some(stored) = self.links.get(&candidate) else {
                 walked = candidate;
@@ -479,20 +543,50 @@ impl Contents {
 
             hops += 1;
             if hops > MAX_LINK_HOPS {
-                return None;
+                return Err(WalkError::Endless);
             }
-            let base = if stored.target.is_absolute() {
-                PathBuf::from("/")
-            } else {
-                walked
-            };
-            pending.extend(stack_of(&trogonai_harness_types::path::normalize(
-                &base.join(&stored.target),
-            )));
-            walked = PathBuf::from("/");
+            if stored.target.is_absolute() {
+                walked = PathBuf::from("/");
+            }
+            pending.extend(stack_of(&stored.target));
         }
 
-        Some(walked)
+        Ok(walked)
+    }
+
+    /// Where a name's directory lands once every link along it is followed,
+    /// joined with the name itself, unfollowed: the entry `lstat` and
+    /// `readlink` describe on a real host.
+    ///
+    /// A relative name is left as it is spelled, since resolving starts from
+    /// the root.
+    fn resolve_parent(&self, path: &Path) -> Result<PathBuf, WalkError> {
+        if !path.is_absolute() {
+            return Ok(path.to_path_buf());
+        }
+        match (path.components().next_back(), path.parent()) {
+            (Some(Component::Normal(name)), Some(parent)) => Ok(self.resolve(parent)?.join(name)),
+            _ => self.resolve(path),
+        }
+    }
+
+    /// The directory a listing of `path` reads, links followed as a real
+    /// host follows them, or why there is none.
+    fn listed_directory(&self, path: &Path) -> Result<PathBuf, FsError> {
+        self.permitted(path)?;
+        let landing = if path.is_absolute() {
+            self.resolve(path).map_err(|error| error.at(path))?
+        } else {
+            path.to_path_buf()
+        };
+        self.permitted(&landing)?;
+        if self.files.contains_key(&landing) || self.links.contains_key(&landing) {
+            return Err(FsError::WrongKind(path.to_path_buf()));
+        }
+        if !self.is_directory(&landing) {
+            return Err(FsError::NotFound(path.to_path_buf()));
+        }
+        Ok(landing)
     }
 
     /// Moves every name under `from` to sit under `to` instead.
@@ -720,9 +814,7 @@ impl FileSystem for MemoryFileSystem {
     async fn read(&self, path: &Path) -> Result<Vec<u8>, FsError> {
         let contents = crate::lock(&self.contents);
         contents.permitted(path)?;
-        let landing = contents
-            .resolve(path)
-            .ok_or_else(|| FsError::NotFound(path.to_path_buf()))?;
+        let landing = contents.resolve(path).map_err(|error| error.at(path))?;
         contents.permitted(&landing)?;
         contents
             .files
@@ -734,9 +826,7 @@ impl FileSystem for MemoryFileSystem {
     async fn read_prefix_bounded(&self, path: &Path, limit: crate::FileReadLimit) -> Result<Vec<u8>, FsError> {
         let contents = crate::lock(&self.contents);
         contents.permitted(path)?;
-        let landing = contents
-            .resolve(path)
-            .ok_or_else(|| FsError::NotFound(path.to_path_buf()))?;
+        let landing = contents.resolve(path).map_err(|error| error.at(path))?;
         contents.permitted(&landing)?;
         contents
             .files
@@ -753,9 +843,7 @@ impl FileSystem for MemoryFileSystem {
     ) -> Result<Vec<u8>, FsError> {
         let contents = crate::lock(&self.contents);
         contents.permitted(path)?;
-        let landing = contents
-            .resolve(path)
-            .ok_or_else(|| FsError::NotFound(path.to_path_buf()))?;
+        let landing = contents.resolve(path).map_err(|error| error.at(path))?;
         contents.permitted(&landing)?;
         let stored = contents.files.get(&landing).ok_or_else(|| {
             if contents.is_directory(&landing) {
@@ -769,10 +857,19 @@ impl FileSystem for MemoryFileSystem {
         Ok(stored.bytes[start..end].to_vec())
     }
 
+    /// Writes where the name lands, links and `..` followed as a real host
+    /// follows them: a write through a link changes the file it names, and one
+    /// through a dangling link creates that file.
     async fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), FsError> {
         let mut contents = crate::lock(&self.contents);
         contents.permitted(path)?;
-        contents.insert(path.to_path_buf(), bytes.to_vec());
+        let landing = if path.is_absolute() {
+            contents.resolve(path).map_err(|error| error.at(path))?
+        } else {
+            path.to_path_buf()
+        };
+        contents.permitted(&landing)?;
+        contents.insert(landing, bytes.to_vec());
         Ok(())
     }
 
@@ -820,15 +917,20 @@ impl FileSystem for MemoryFileSystem {
 
     async fn create_dir_all(&self, path: &Path) -> Result<(), FsError> {
         let mut contents = crate::lock(&self.contents);
-        let landing = contents.resolve(path).ok_or_else(|| FsError::Other {
-            path: path.to_path_buf(),
-            message: "the link chain never ended".to_owned(),
-        })?;
-        if let Some(occupied) = landing
-            .ancestors()
-            .find(|ancestor| contents.files.contains_key(*ancestor))
-        {
+        // A real host creates a missing directory even when the name goes on to
+        // step back out of it.
+        let mut stepped_out_of = Vec::new();
+        let landing = contents
+            .walk(path, |directory| {
+                stepped_out_of.push(directory.to_path_buf());
+                Ok(())
+            })
+            .map_err(|error| error.or_endless(path, "the link chain never ended"))?;
+        if let Some(occupied) = contents.file_along(&landing) {
             return Err(FsError::WrongKind(occupied.to_path_buf()));
+        }
+        for directory in stepped_out_of {
+            contents.add_directory(directory);
         }
         contents.add_directory(landing);
         Ok(())
@@ -836,9 +938,7 @@ impl FileSystem for MemoryFileSystem {
 
     async fn metadata(&self, path: &Path) -> Result<Metadata, FsError> {
         let contents = crate::lock(&self.contents);
-        let path = &contents
-            .resolve(path)
-            .ok_or_else(|| FsError::NotFound(path.to_path_buf()))?;
+        let path = &contents.resolve(path).map_err(|error| error.at(path))?;
         if let Some(stored) = contents.files.get(path) {
             return Ok(Metadata {
                 is_dir: false,
@@ -867,9 +967,7 @@ impl FileSystem for MemoryFileSystem {
     /// on.
     async fn canonicalize(&self, path: &Path) -> Result<PathBuf, FsError> {
         let contents = crate::lock(&self.contents);
-        let resolved = contents
-            .resolve(path)
-            .ok_or_else(|| FsError::NotFound(path.to_path_buf()))?;
+        let resolved = contents.resolve(path).map_err(|error| error.at(path))?;
         if contents.files.contains_key(&resolved) || contents.is_directory(&resolved) {
             return Ok(resolved);
         }
@@ -877,20 +975,31 @@ impl FileSystem for MemoryFileSystem {
     }
 
     /// What a seeded link says, or `None` for anything that is not one.
+    ///
+    /// Links in the directories above the name are followed, as a real host
+    /// follows them; only the last name is asked about as it stands.
     async fn read_link(&self, path: &Path) -> Result<Option<PathBuf>, FsError> {
-        Ok(crate::lock(&self.contents)
-            .links
-            .get(path)
-            .map(|stored| stored.target.clone()))
+        let contents = crate::lock(&self.contents);
+        let Ok(entry) = contents.resolve_parent(path) else {
+            return Ok(None);
+        };
+        Ok(contents.links.get(&entry).map(|stored| stored.target.clone()))
     }
 
     /// A stored file keeps its number for as long as it is stored.
     ///
     /// Renaming a file does not make it a different file, an implied directory
     /// answers to the same number every time it is asked, and a link answers as
-    /// the link rather than as whatever it names.
+    /// the link rather than as whatever it names. Links in the directories
+    /// above the name are followed, as a real host follows them.
     async fn entry_identity(&self, path: &Path) -> Result<FileIdentity, FsError> {
-        crate::lock(&self.contents).identity(path)
+        let mut contents = crate::lock(&self.contents);
+        let entry = contents
+            .resolve_parent(path)
+            .map_err(|error| error.or_endless(path, "the link chain never ended"))?;
+        contents
+            .identity(&entry)
+            .map_err(|_| FsError::NotFound(path.to_path_buf()))
     }
 
     /// Every name one level down, links and empty directories included.
@@ -899,21 +1008,17 @@ impl FileSystem for MemoryFileSystem {
     /// directory, and those are the two answers a caller most needs a double to
     /// be able to give: one decides whether there is anything to follow, the
     /// other distinguishes a directory holding nothing from a path holding
-    /// nothing.
+    /// nothing. A link to a directory, or a name under one, lists what the
+    /// link leads to, spelled under the name asked for, as a real host lists
+    /// it.
     async fn read_dir(&self, path: &Path) -> Result<Vec<PathBuf>, FsError> {
         let contents = crate::lock(&self.contents);
-        contents.permitted(path)?;
-        if contents.files.contains_key(path) || contents.links.contains_key(path) {
-            return Err(FsError::WrongKind(path.to_path_buf()));
-        }
-        if !contents.is_directory(path) {
-            return Err(FsError::NotFound(path.to_path_buf()));
-        }
+        let landing = contents.listed_directory(path)?;
         let mut children: Vec<PathBuf> = contents
             .names()
-            .filter(|candidate| candidate.as_path() != path)
+            .filter(|candidate| candidate.as_path() != landing)
             .filter_map(|candidate| {
-                let rest = candidate.strip_prefix(path).ok()?;
+                let rest = candidate.strip_prefix(&landing).ok()?;
                 let first = rest.components().next()?;
                 Some(path.join(first))
             })
@@ -925,17 +1030,17 @@ impl FileSystem for MemoryFileSystem {
 
     async fn read_dir_bounded(&self, path: &Path, limit: DirectoryEntryLimit) -> Result<DirectoryBatch, FsError> {
         let contents = crate::lock(&self.contents);
-        contents.permitted(path)?;
         if path.as_os_str().is_empty() {
+            contents.permitted(path)?;
             return Err(FsError::NotFound(path.to_path_buf()));
         }
-        if contents.files.contains_key(path) || contents.links.contains_key(path) {
-            return Err(FsError::WrongKind(path.to_path_buf()));
-        }
-        if !contents.is_directory(path) {
-            return Err(FsError::NotFound(path.to_path_buf()));
-        }
-        let mut children = contents.children.0.get(path).into_iter().flat_map(|names| names.keys());
+        let landing = contents.listed_directory(path)?;
+        let mut children = contents
+            .children
+            .0
+            .get(&landing)
+            .into_iter()
+            .flat_map(|names| names.keys());
         let retained = children
             .by_ref()
             .take(limit.get())
@@ -959,14 +1064,18 @@ impl FileSystem for MemoryFileSystem {
         let mut contents = crate::lock(&self.contents);
         contents.permitted(from)?;
         contents.permitted(to)?;
+        let source = contents.resolve(from).map_err(|error| error.at(from))?;
+        let destination = contents.resolve(to).map_err(|error| error.at(to))?;
+        contents.permitted(&source)?;
+        contents.permitted(&destination)?;
         let permissions = contents
             .files
-            .get(from)
+            .get(&source)
             .map(|stored| stored.permissions)
             .ok_or_else(|| FsError::NotFound(from.to_path_buf()))?;
         let stored = contents
             .files
-            .get_mut(to)
+            .get_mut(&destination)
             .ok_or_else(|| FsError::NotFound(to.to_path_buf()))?;
         stored.permissions = permissions;
         Ok(())
@@ -977,24 +1086,39 @@ impl FileSystem for MemoryFileSystem {
     /// A directory moves with everything under it, keeping each entry's number,
     /// because that is the move a staged copy is committed with: the whole tree
     /// arrives under its new name at once or not at all.
+    ///
+    /// Links in the directories above either name are followed, as a real host
+    /// follows them; a link named last is moved as the link, not as what it
+    /// names.
     async fn rename(&self, from: &Path, to: &Path) -> Result<(), FsError> {
         let mut contents = crate::lock(&self.contents);
-        if let Some(stored) = contents.take_file(from) {
-            contents.put_file(to.to_path_buf(), stored);
+        let source = contents.resolve_parent(from).map_err(|error| error.at(from))?;
+        let destination = contents.resolve_parent(to).map_err(|error| error.at(to))?;
+        if let Some(stored) = contents.take_file(&source) {
+            contents.put_file(destination, stored);
             return Ok(());
         }
-        if !contents.is_directory(from) {
+        if let Some(stored) = contents.take_link(&source) {
+            contents.put_link(destination, stored);
+            return Ok(());
+        }
+        if !contents.is_directory(&source) {
             return Err(FsError::NotFound(from.to_path_buf()));
         }
-        contents.rekey(from, to);
+        contents.rekey(&source, &destination);
         Ok(())
     }
 
+    /// Removes the named file or link, with the links above it followed.
+    ///
+    /// A link named last is unlinked and what it leads to is left alone.
     async fn remove(&self, path: &Path) -> Result<(), FsError> {
-        crate::lock(&self.contents)
-            .take_file(path)
-            .map(|_| ())
-            .ok_or_else(|| FsError::NotFound(path.to_path_buf()))
+        let mut contents = crate::lock(&self.contents);
+        let entry = contents.resolve_parent(path).map_err(|error| error.at(path))?;
+        if contents.take_link(&entry).is_some() || contents.take_file(&entry).is_some() {
+            return Ok(());
+        }
+        Err(FsError::NotFound(path.to_path_buf()))
     }
 
     /// Forgets a directory nothing is stored beneath.
@@ -1003,31 +1127,39 @@ impl FileSystem for MemoryFileSystem {
     /// created outright, and only the second kind can ever be empty. Refusing a
     /// directory that still holds a name is what makes this double able to say
     /// what a real host says when a caller aims a delete at a tree.
+    ///
+    /// Links in the directories above the name are followed, as a real host
+    /// follows them; the last name is the one removed, never what it links to.
     async fn remove_dir(&self, path: &Path) -> Result<(), FsError> {
         let mut contents = crate::lock(&self.contents);
-        if contents.files.contains_key(path) || contents.links.contains_key(path) {
+        let entry = contents.resolve_parent(path).map_err(|error| error.at(path))?;
+        if contents.files.contains_key(&entry) || contents.links.contains_key(&entry) {
             return Err(FsError::WrongKind(path.to_path_buf()));
         }
-        if !contents.is_directory(path) {
+        if !contents.is_directory(&entry) {
             return Err(FsError::NotFound(path.to_path_buf()));
         }
         let occupied = contents
             .names()
-            .any(|candidate| candidate.as_path() != path && candidate.starts_with(path));
+            .any(|candidate| candidate.as_path() != entry && candidate.starts_with(&entry));
         if occupied {
             return Err(FsError::NotEmpty(path.to_path_buf()));
         }
-        contents.remove_directory(path);
+        contents.remove_directory(&entry);
         Ok(())
     }
 }
 
 /// A path's components, innermost last, ready to be popped in order.
+///
+/// A step up is kept, spelled [`PARENT_NAME`], because where it lands depends on
+/// what the walk has reached by then.
 fn stack_of(path: &Path) -> Vec<OsString> {
     let mut names: Vec<OsString> = path
         .components()
         .filter_map(|component| match component {
             Component::Normal(name) => Some(name.to_os_string()),
+            Component::ParentDir => Some(OsString::from(PARENT_NAME)),
             _ => None,
         })
         .collect();
@@ -1257,18 +1389,16 @@ impl Directory for MemoryDirectory {
             .file_name()
             .ok_or_else(|| FsError::WrongKind(requested.clone()))?;
         let parent = requested.parent().unwrap_or(Path::new("/"));
-        let resolved_parent = contents.resolve(parent).ok_or_else(|| FsError::Other {
-            path: requested.clone(),
-            message: "symbolic link loop".to_owned(),
-        })?;
+        let resolved_parent = contents
+            .resolve(parent)
+            .map_err(|error| error.or_endless(&requested, "symbolic link loop"))?;
         let final_name = resolved_parent.join(file_name);
         if final_symlink == FinalSymlinkPolicy::NoFollow && contents.links.contains_key(&final_name) {
             return Err(FsError::WrongKind(requested));
         }
-        let landing = contents.resolve(&final_name).ok_or_else(|| FsError::Other {
-            path: requested.clone(),
-            message: "symbolic link loop".to_owned(),
-        })?;
+        let landing = contents
+            .resolve(&final_name)
+            .map_err(|error| error.or_endless(&requested, "symbolic link loop"))?;
         contents.permitted(&landing)?;
         if contents.is_directory(&landing) || contents.links.contains_key(&landing) {
             return Err(FsError::WrongKind(requested));

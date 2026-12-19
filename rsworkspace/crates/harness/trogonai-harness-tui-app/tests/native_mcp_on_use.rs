@@ -2,6 +2,9 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use std::process::Command;
 
 #[path = "../../trogonai-harness-cli/tests/support/pty_harness.rs"]
@@ -29,6 +32,10 @@ fn oauth_fixture(home: &std::path::Path) -> FixtureServer {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn opening_the_mcp_menu_adopts_external_profile_changes() {
     const TEST: &str = "opening_the_mcp_menu_adopts_external_profile_changes";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -57,7 +64,7 @@ fn no_login_add_saves_without_contacting_the_endpoint() {
     let endpoint = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     endpoint.set_nonblocking(true).unwrap();
     let url = format!("http://{}/mcp", endpoint.local_addr().unwrap());
-    let output = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"))
+    let output = Command::new(tui_binary::path())
         .args(["mcp", "add", "--no-login", "--transport", "http", "outside", &url])
         .env_clear()
         .env("HOME", profile.home())
@@ -79,7 +86,7 @@ fn headless_add(endpoint: &str) -> (String, Vec<serde_json::Value>) {
     let profile = terminal_acceptance::Profile::new("mcp-add-headless", None, false);
     let fixture = oauth_fixture(profile.home());
     let url = format!("{}{endpoint}", fixture.base);
-    let output = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"))
+    let output = Command::new(tui_binary::path())
         .args(["mcp", "add", "--global", "outside", &url])
         .env_clear()
         .env("HOME", profile.home())
@@ -128,6 +135,10 @@ fn auth_free_http_add_probes_without_requesting_sign_in() {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn an_idle_prompt_adopts_external_servers_before_provider_submission() {
     const TEST: &str = "an_idle_prompt_adopts_external_servers_before_provider_submission";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -156,6 +167,10 @@ fn an_idle_prompt_adopts_external_servers_before_provider_submission() {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_failed_external_workspace_read_retains_the_loaded_roster() {
     const TEST: &str = "a_failed_external_workspace_read_retains_the_loaded_roster";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -209,6 +224,10 @@ fn a_failed_external_workspace_read_retains_the_loaded_roster() {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn busy_and_queued_prompts_keep_the_roster_until_the_next_idle_prompt() {
     const TEST: &str = "busy_and_queued_prompts_keep_the_roster_until_the_next_idle_prompt";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -301,6 +320,10 @@ fn busy_and_queued_prompts_keep_the_roster_until_the_next_idle_prompt() {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn an_external_required_server_failure_refuses_the_next_provider_request() {
     const TEST: &str = "an_external_required_server_failure_refuses_the_next_provider_request";
     if pty_harness::acceptance_child_or_skip(TEST) {

@@ -247,9 +247,17 @@ pub struct SessionMenuProjection<'a> {
     pub now_ms: i64,
     /// Why the last resume attempt failed, when one did.
     pub selection_failure: Option<ResumeFailure>,
+    /// Whether the selected session is being opened.
+    pub resuming: bool,
 }
 
 impl<'a> SessionMenuProjection<'a> {
+    /// Whether a row beside the selection says how the last choice went.
+    #[must_use]
+    pub const fn has_selection_feedback(self) -> bool {
+        self.resuming || self.selection_failure.is_some()
+    }
+
     /// Number of sessions matching the query.
     #[must_use]
     pub fn filtered_item_count(self) -> usize {
@@ -499,6 +507,8 @@ pub enum CompactCommandMenuProjection<'a> {
     Mcp(McpMenuRows<'a>),
     /// A read-only panel such as `/status`.
     Panel(InfoPanelRows<'a>),
+    /// The `/resume` session picker.
+    Session(SessionMenuProjection<'a>),
 }
 
 /// Builds a settings-menu projection from runtime menu state.
@@ -937,6 +947,9 @@ pub fn active_compact_command_menu<'a>(ctx: &'a RenderContext<'a>) -> Option<Com
     }
     if ctx.model_menu.active {
         return Some(CompactCommandMenuProjection::Model(ctx.model_menu));
+    }
+    if ctx.session_menu.active {
+        return Some(CompactCommandMenuProjection::Session(ctx.session_menu));
     }
     None
 }

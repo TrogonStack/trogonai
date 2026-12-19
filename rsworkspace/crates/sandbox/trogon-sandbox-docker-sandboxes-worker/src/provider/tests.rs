@@ -13,7 +13,7 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use crate::api::{ApiError, CloudApi};
 use crate::spec::prepare_create;
-use crate::{DockerSandboxesProvider, ProviderError};
+use crate::{DockerSandboxesProvider, ProviderError, capability_profile};
 
 const SANDBOX_ID: &str = "sandbox-fixture";
 const RESOURCE: &str = "sandboxes/sandbox-fixture";
@@ -180,20 +180,23 @@ fn identity(dispatch: &ProviderDispatchPayload) -> anyhow::Result<LeaseAttemptId
 #[test]
 fn compute_and_restrictions_are_decided_before_admission() -> anyhow::Result<()> {
     let validated: LeaseRequest = serde_json::from_value(request())?;
-    let create = prepare_create(&validated)?;
+    let create = prepare_create(&validated, &capability_profile(1))?;
     assert_eq!((create.cpus, create.memory_mib), (2, 4096));
     assert_eq!(create.ttl_seconds, Some(60));
 
     let mut denied = request();
     denied["spec"]["network_policy"] = json!("deny_all");
     let denied: LeaseRequest = serde_json::from_value(denied)?;
-    assert!(matches!(prepare_create(&denied), Err(ProviderError::Unsupported(_))));
+    assert!(matches!(
+        prepare_create(&denied, &capability_profile(1)),
+        Err(ProviderError::Unsupported(_))
+    ));
 
     let mut denied = request();
     denied["required_capabilities"] = json!({"needs_cpu_time_limit": true});
     let denied: LeaseRequest = serde_json::from_value(denied)?;
     assert!(matches!(
-        prepare_create(&denied),
+        prepare_create(&denied, &capability_profile(1)),
         Err(ProviderError::CpuBudgetUnsupported { cpu_seconds: 10 })
     ));
     Ok(())
@@ -274,7 +277,7 @@ async fn restart_recovers_a_remote_create_that_had_no_receipt() -> anyhow::Resul
     {
         let provider = fake.provider(dir.path())?;
         let owner = super::sandbox_identity(&identity, tenant)?;
-        let create = prepare_create(&dispatch.request)?;
+        let create = prepare_create(&dispatch.request, &provider.profile())?;
         let result = provider
             .ledger
             .dispatch::<_, _, ProviderError>(&identity, tenant, || async {
@@ -312,7 +315,7 @@ async fn retries_only_startup_attempts_and_keeps_an_id_after_a_lost_delete_respo
     {
         let provider = fake.provider(dir.path())?;
         let owner = super::sandbox_identity(&identity, tenant)?;
-        let create = prepare_create(&dispatch.request)?;
+        let create = prepare_create(&dispatch.request, &provider.profile())?;
         let result = provider
             .ledger
             .dispatch_with_deferred_start::<_, _, ProviderError>(&identity, tenant, || async {

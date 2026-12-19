@@ -17,10 +17,10 @@ use futures::StreamExt;
 use serde_json::{json, Value as Json};
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
     GenericImage, ImageExt,
 };
 use tokio::sync::{oneshot, watch};
+use trogon_nats::test_support::StartTied;
 
 fn fixture() -> Json {
     let path =
@@ -145,7 +145,7 @@ async fn live_transports_match_pinned_vectors() -> anyhow::Result<()> {
         .with_exposed_port(4222.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
-        .start()
+        .start_tied()
         .await?;
     let host_port = container.get_host_port_ipv4(4222).await?;
     let nats_url = format!("nats://127.0.0.1:{host_port}");

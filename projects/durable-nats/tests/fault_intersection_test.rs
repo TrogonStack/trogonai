@@ -771,8 +771,8 @@ async fn live_broker_redelivery_and_retry_preserve_single_settlement_and_notific
     use durable_nats::store::load_state_direct;
     use futures::StreamExt;
     use testcontainers::core::{IntoContainerPort, WaitFor};
-    use testcontainers::runners::AsyncRunner;
     use testcontainers::{GenericImage, ImageExt};
+    use trogon_nats::test_support::StartTied;
 
     const PARENT_SUBJECT: &str = "workers.live.parent";
 
@@ -780,7 +780,7 @@ async fn live_broker_redelivery_and_retry_preserve_single_settlement_and_notific
         .with_exposed_port(4222.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
-        .start()
+        .start_tied()
         .await?;
     let port = container.get_host_port_ipv4(4222).await?;
     let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;

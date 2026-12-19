@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 use testcontainers_modules::testcontainers::{
     ContainerAsync, GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
 };
 use trogon_credential_domain::{AuditCorrelationId, CredentialOwnerId, CredentialStatus};
 use trogon_key_management::{
@@ -20,6 +19,7 @@ use trogon_key_management::{
     TenantId, UnwrapDek, WrapDek,
 };
 use trogon_key_management_openbao::OpenBaoTransit;
+use trogon_nats::test_support::StartTied;
 use trogon_secret_store::{
     OpenBaoAppRole, OpenBaoChildTokens, OpenBaoMount, OpenBaoPolicyName, OpenBaoTokenRole, OpenBaoTokenSetMaterial,
     OpenBaoTransport, SecretDestroyReason, SecretStoreCorrelatedStageDestroy, SecretStoreCreateTokenSet,
@@ -168,7 +168,7 @@ impl OpenBaoProvisioning {
                 format!("-dev-root-token-id={}", root_token.as_str()),
                 "-dev-listen-address=0.0.0.0:8200".to_owned(),
             ])
-            .start()
+            .start_tied()
             .await?;
         let port = container.get_host_port_ipv4(OPENBAO_PORT).await?;
         let address = Url::parse(&format!("http://127.0.0.1:{port}"))?;

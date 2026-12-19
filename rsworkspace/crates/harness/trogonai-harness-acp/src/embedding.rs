@@ -1323,7 +1323,7 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
         let context = Rc::new(RefCell::new(
             crate::prompt::context::AcpContext::new(handles.clone(), captured)
                 .with_active_tools(&tools)
-                .with_turn_id(turn_id),
+                .with_turn(trogonai_harness_types::SourcedTurn::process(turn_id)),
         ));
         handles.subagent_provider.bind_turn(&context, &host);
         let provider = handles.subagent_provider.clone();

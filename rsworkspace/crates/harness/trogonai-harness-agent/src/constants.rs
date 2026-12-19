@@ -5,6 +5,7 @@ use crate::tool_contracts::{SecondaryPublicationReport, SecondarySinkOutcome};
 use std::time::Duration;
 use trogonai_harness_gateway::HttpStatus;
 use trogonai_harness_types::ModelRecoveryCause;
+use trogonai_harness_types::TurnSource;
 use trogonai_harness_types::lifecycle_id::TurnId;
 
 /// The trace scope the turn's own reasoning is written under.
@@ -847,7 +848,23 @@ pub const SUBAGENT_TOOL_NAME: &str = "subagent";
 pub(crate) const NOT_OK_MARKER: &str = "\"ok\":false";
 
 /// The turn number every delegated child's single turn runs as.
+///
+/// It is fixed, not journaled: every turn of every child of a session runs as turn 1, and a
+/// child's tool calls carry its parent's session id (the child's tool context is cut from the
+/// parent's). So an MCP idempotency key also names the child and the queued work its turn runs
+/// ([`trogonai_harness_tooling::mcp_registry::ChildTurn`]), which tells one child turn from
+/// another and from a parent turn with the same number.
 pub const CHILD_TURN_ID: TurnId = TurnId::new(1);
+
+/// Where [`CHILD_TURN_ID`] comes from, for the MCP keys of a child's calls.
+///
+/// [`TurnSource::Process`], so a child's call rerun after a restart gets a new key rather than
+/// keeping its old one. A restart marks a child's running work interrupted rather than running
+/// it again, and the child's recovery checkpoint is picked up by whatever work the child runs
+/// next, under another work id. So the work id in the key does not survive into the rerun, and
+/// [`TurnSource::Durable`] would only drop the run from the key without keeping the rerun's key.
+/// Keeping it needs the checkpoint to say which work it was taken under (#3260).
+pub const CHILD_TURN_SOURCE: TurnSource = TurnSource::Process;
 
 /// What a child says became of a committed file change it was asked to publish.
 ///

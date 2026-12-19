@@ -21,6 +21,12 @@ kubeconform = "0.8.0"
 "cargo:protoc-gen-tonic" = "0.5.0"
 "cargo:cargo-component" = "0.21.1"
 "cargo:cargo-deny" = "0.19.8"
+# Rust test runner. nextest.toml needs wrapper scripts with `relative-to` (0.9.99+); keep this in step with
+# its `nextest-version`. mise exec/run put this copy ahead of any other cargo-nextest on PATH.
+"aqua:nextest-rs/nextest/cargo-nextest" = "0.9.152"
+# Coverage for `mise run rust:coverage` (the `cargo cov` alias). It reads the llvm-tools component of the
+# nightly that task runs on; see the component step in that task.
+"aqua:taiki-e/cargo-llvm-cov" = "0.9.4"
 "github:bytecodealliance/wasm-tools" = "1.261.0"
 # Composes harness components, such as the core with its shipped definition.
 "github:bytecodealliance/wac" = { version = "0.12.0", bin = "wac" }
@@ -28,7 +34,7 @@ kubeconform = "0.8.0"
 # target-prefixed clang goes on PATH so host builds keep the system clang; the
 # Bazel mise hub takes the executable name from `filter_bins` too.
 "github:WebAssembly/wasi-sdk" = { version = "30", version_prefix = "wasi-sdk-", filter_bins = "wasm32-wasip2-clang" }
-node = "26.3.0"
+node = "26.15.1"
 # Installs shared agent skills from skills-lock.json; see the skills tasks.
 "npm:skills" = "1.10.1"
 pnpm = "11.5.1"

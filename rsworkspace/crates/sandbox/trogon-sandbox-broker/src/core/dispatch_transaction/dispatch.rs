@@ -15,24 +15,31 @@ impl BrokerCore {
             operation,
             reservation: worker_pick,
             journaled,
+            held_quota,
         } = admission;
         let key = request.idempotency_key.clone();
         let epoch = epoch_for_assignment(None, &target.worker_id, &target.attempt_id);
         // The record and the worker's authority guard both hold the lease to this epoch, so the dispatch always
         // carries it.
         target.epoch = Some(epoch);
+        // A held receipt is the attempt's own: the attempt records its terms,
+        // so the reservation below replays it and every later release frees it.
+        let (created_at, cpu_seconds_consumed, wall_seconds_consumed) = match &held_quota {
+            Some(held) => (held.created_at, held.cpu_seconds, held.wall_seconds),
+            None => (SystemTime::now(), request.spec.cpu_seconds().get(), request.ttl_seconds),
+        };
         let record = LeaseRecord {
             entity_id: entity_id.clone(),
             lease_id: lease_id.clone(),
             tenant: request.tenant.clone(),
             provider,
             status: LeaseStatus::Pending,
-            created_at: SystemTime::now(),
+            created_at,
             deadline,
             spec: request.spec.clone(),
             sandbox_id: String::new(),
-            cpu_seconds_consumed: request.spec.cpu_seconds().get(),
-            wall_seconds_consumed: request.ttl_seconds,
+            cpu_seconds_consumed,
+            wall_seconds_consumed,
             correlation_id: Some(correlation_id.clone()),
             tags: request.tags.clone(),
             name: request.name.clone(),
@@ -74,10 +81,7 @@ impl BrokerCore {
                 let _ = self.snapshot_pins.unpin(&lease_id).await;
                 let _ = self.resolved_digests.clear(&lease_id).await;
                 return match self.idempotency.get_attempt(&record.tenant, &key).await {
-                    Ok(Some(existing)) => match self.check_existing_guest(&request, &existing).await {
-                        Ok(()) => self.reuse_attempt_response(&request, existing).await,
-                        Err(denied) => denied,
-                    },
+                    Ok(Some(existing)) => self.reuse_attempt_response(&request, existing).await,
                     _ => LeaseResponse::Denied(LeaseError::Backend {
                         message: "request attempt changed while reserving it; retry".into(),
                     }),
@@ -90,7 +94,7 @@ impl BrokerCore {
             }
         }
         if let Err(error) = self.active_leases.put(&record).await {
-            let cleanup = self.discard_unstarted(&record).await;
+            let cleanup = self.discard_unstarted(&record, held_quota.is_some()).await;
             return LeaseResponse::Denied(LeaseError::Backend {
                 message: format!("pending lease persist failed: {error}; preparation cleanup: {cleanup:?}"),
             });
@@ -104,7 +108,7 @@ impl BrokerCore {
             }
         };
         if let Err(error) = self.quota.reserve_attempt(&reservation, &self.quota_limits()).await {
-            return match self.discard_unstarted(&record).await {
+            return match self.discard_unstarted(&record, held_quota.is_some()).await {
                 Ok(()) => LeaseResponse::Denied(error),
                 Err(cleanup) => LeaseResponse::Denied(LeaseError::Backend {
                     message: format!(
@@ -158,7 +162,7 @@ impl BrokerCore {
         let payload = match preparation {
             Ok(payload) => payload,
             Err(error) => {
-                let cleanup = self.discard_unstarted(&record).await;
+                let cleanup = self.discard_unstarted(&record, held_quota.is_some()).await;
                 return LeaseResponse::Denied(LeaseError::Backend {
                     message: match cleanup {
                         Ok(()) => format!("dispatch preparation failed: {error}"),

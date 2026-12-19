@@ -530,6 +530,12 @@ impl DispatchFence {
         Ok(())
     }
 
+    /// The worker the lease was last dispatched to here, `None` when this worker has no record of the lease or its
+    /// dispatch named no worker.
+    pub(crate) fn dispatched_worker(&self, lease: &LeaseId) -> Option<&str> {
+        self.entries.get(lease.as_str())?.worker.as_deref()
+    }
+
     /// A per-lease verb. Nothing is recorded: a broadcast verb reaches workers that never held the lease.
     pub(crate) fn check_verb(
         &self,

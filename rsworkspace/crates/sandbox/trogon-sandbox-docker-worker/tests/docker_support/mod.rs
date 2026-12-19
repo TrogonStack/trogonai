@@ -22,6 +22,8 @@ use trogon_sandbox_volumes::VolumeRegion;
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 pub const ALPINE_IMAGE: &str = "alpine:3.20";
+/// The tag `devops/docker/images/trogon-sandbox-egress-proxy/Dockerfile` documents building.
+pub const EGRESS_PROXY_IMAGE: &str = "trogon-sandbox-egress-proxy:dev";
 
 /// Whether live checkpoint tests can run here. Podman's Docker-compatible API has no container checkpoint
 /// endpoint, so this reports the skip and returns `false`. An engine that serves the endpoint returns `true`
@@ -49,6 +51,19 @@ pub async fn engine_has_checkpoint_endpoint() -> TestResult<bool> {
         return Ok(false);
     }
     Ok(true)
+}
+
+/// A Docker engine whose containers go with this test process however it ends: each is labelled with the process
+/// lifeline, so if this process is killed the next test process removes them (`trogon_nats::test_support`). They
+/// keep their own PID namespaces, which restore targets and warm-pool recycling need.
+pub async fn engine() -> TestResult<BollardEngine> {
+    let lifeline = trogon_nats::test_support::process_lifeline().await;
+    Ok(BollardEngine::connect()?.with_test_lifeline(lifeline.to_owned(), false))
+}
+
+/// A provider on [`engine`].
+pub async fn local_provider(egress_proxy_image: String) -> TestResult<LocalDockerProvider> {
+    Ok(LocalDockerProvider::new(Arc::new(engine().await?), egress_proxy_image))
 }
 
 /// A fresh identifier in the ULID shape.
@@ -203,7 +218,8 @@ async fn start_nats() -> JetStreamTestServer {
 pub async fn build_provider(worker: &str) -> TestResult<Rig> {
     let server = start_nats().await;
     let nats_url = server.address().to_string();
-    let inner = LocalDockerProvider::with_default_engine("sandbox-egress-proxyd:dev".to_string())?
+    let inner = local_provider(EGRESS_PROXY_IMAGE.to_string())
+        .await?
         .with_owner(format!("command-test-{}", fresh_id()));
     // The worker binary probes CPU limit support once at startup, before it serves a lease; do the same here so the
     // probe does not run inside the first lease and shift the timing the tests sample against.
@@ -233,7 +249,7 @@ pub async fn wait_completed(
     provider: &DockerWorkerProvider,
     lease_id: &LeaseId,
     execution_id: &trogon_sandbox_contract::ExecutionId,
-    seconds: u64,
+    limit: std::time::Duration,
 ) -> TestResult<trogon_sandbox_contract::CommandOutput> {
     let wait = async {
         loop {
@@ -244,5 +260,82 @@ pub async fn wait_completed(
             }
         }
     };
-    Ok(tokio::time::timeout(std::time::Duration::from_secs(seconds), wait).await??)
+    Ok(tokio::time::timeout(limit, wait).await??)
+}
+
+/// Polls `probe` every 100 ms until it reports `Ok(value)`, and fails once `limit` passes. A probe that has not seen
+/// the state yet returns `Err(observation)`; the failure names the `step` and the last observation, so a run says what
+/// it was waiting for and what it saw instead of a bare `deadline has elapsed`. A probe that errors fails at once.
+pub async fn wait_until<T, Fut>(step: &str, limit: std::time::Duration, mut probe: impl FnMut() -> Fut) -> TestResult<T>
+where
+    Fut: std::future::Future<Output = TestResult<Result<T, String>>>,
+{
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        let observation = match probe().await? {
+            Ok(value) => return Ok(value),
+            Err(observation) => observation,
+        };
+        if tokio::time::Instant::now() >= deadline {
+            return Err(format!("{step} did not happen within {limit:?}; last saw: {observation}").into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+/// How long one exec, or a state that needs a few of them, may take on a loaded engine before a test fails: on a
+/// loaded rootless Podman engine creating an exec took up to 12 s and its first output arrived up to 44 s after
+/// creation (#3123). A wait that passes returns as soon as its state appears.
+pub const LOADED_EXEC_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Counts the processes in the lease's container whose command line matches the `grep` pattern `cmdline_pattern`.
+/// Each call is one exec, so its timeout is [`LOADED_EXEC_LIMIT`]: a shorter one failed the count, not the test.
+pub async fn count_processes(
+    provider: &DockerWorkerProvider,
+    lease_id: &LeaseId,
+    cmdline_pattern: &str,
+) -> TestResult<usize> {
+    let output = provider
+        .run_command_for_lease(
+            lease_id,
+            vec![
+                "sh".to_string(),
+                "-c".to_string(),
+                "for c in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < $c 2>/dev/null; echo; done | grep -c \"$0\"; true"
+                    .to_string(),
+                cmdline_pattern.to_string(),
+            ],
+            None,
+            &trogon_sandbox_contract::CommandEnv::default(),
+            u32::try_from(LOADED_EXEC_LIMIT.as_secs())?,
+            None,
+            trogon_sandbox_contract::StreamedOutput::Disabled,
+            usize::MAX,
+        )
+        .await?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text.trim().parse()?)
+}
+
+/// Waits until exactly `expected` processes in the lease's container match `cmdline_pattern`. Sampling stops after
+/// [`LOADED_EXEC_LIMIT`], the same limit each sample's exec has, so the wait can end no sooner than one slow sample.
+pub async fn wait_for_process_count(
+    provider: &DockerWorkerProvider,
+    lease_id: &LeaseId,
+    cmdline_pattern: &str,
+    expected: usize,
+) -> TestResult {
+    wait_until(
+        &format!("{expected} process(es) matching {cmdline_pattern:?} in the container"),
+        LOADED_EXEC_LIMIT,
+        || async {
+            let seen = count_processes(provider, lease_id, cmdline_pattern).await?;
+            Ok(if seen == expected {
+                Ok(())
+            } else {
+                Err(format!("{seen} process(es)"))
+            })
+        },
+    )
+    .await
 }

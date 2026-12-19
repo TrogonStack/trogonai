@@ -10512,3 +10512,150 @@ fn tool_progress_on_a_colour_terminal_stderr_keeps_its_styling() {
 
     assert!(stderr.contains("● Reading\x1b[0m"), "stderr: {stderr:?}");
 }
+
+#[test]
+fn a_turn_the_tracer_numbers_is_the_process_s_alone() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let first = super::turn_of_ask(None, None, &tracer).expect("a turn");
+    let second = super::turn_of_ask(None, None, &tracer).expect("a turn");
+
+    assert_eq!(first.source(), trogonai_harness_types::TurnSource::Process);
+    assert_eq!(second.source(), trogonai_harness_types::TurnSource::Process);
+    assert_ne!(first.id(), second.id(), "the counter moves within a run");
+}
+
+#[test]
+fn a_recovery_checkpoint_s_turn_is_durable_and_keeps_its_number() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let turn = super::turn_of_ask(None, Some(trogonai_harness_types::TurnId::new(7)), &tracer).expect("a turn");
+
+    assert_eq!(
+        (turn.id(), turn.source()),
+        (
+            trogonai_harness_types::TurnId::new(7),
+            trogonai_harness_types::TurnSource::Durable
+        )
+    );
+    assert_eq!(
+        tracer.next_turn().get(),
+        1,
+        "a recovery turn does not spend a number from the counter"
+    );
+}
+
+#[test]
+fn an_admitted_worker_turn_is_durable_and_wins_over_a_matching_checkpoint() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let turn = super::turn_of_ask(
+        Some(trogonai_harness_types::TurnId::new(3)),
+        Some(trogonai_harness_types::TurnId::new(3)),
+        &tracer,
+    )
+    .expect("a turn");
+    let alone = super::turn_of_ask(Some(trogonai_harness_types::TurnId::new(3)), None, &tracer).expect("a turn");
+
+    assert_eq!(
+        (turn.id(), turn.source()),
+        (
+            trogonai_harness_types::TurnId::new(3),
+            trogonai_harness_types::TurnSource::Durable
+        )
+    );
+    assert_eq!(
+        (alone.id(), alone.source()),
+        (
+            trogonai_harness_types::TurnId::new(3),
+            trogonai_harness_types::TurnSource::Durable
+        )
+    );
+}
+
+#[test]
+fn a_checkpoint_that_names_another_turn_than_the_admitted_one_is_refused() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let refused = super::turn_of_ask(
+        Some(trogonai_harness_types::TurnId::new(3)),
+        Some(trogonai_harness_types::TurnId::new(4)),
+        &tracer,
+    );
+
+    assert!(refused.is_err());
+}
+
+/// What a fresh profile has made and synced by the time its first prompt reaches the provider.
+#[derive(Debug, PartialEq, Eq)]
+struct StartupFootprint {
+    dir_syncs: u32,
+    session_entries: Vec<String>,
+}
+
+/// Runs `trogonai ask hello` against an empty in-memory profile and reads the profile at the point
+/// the turn is handed to the model, which is the first moment a provider request could be sent.
+fn startup_footprint_of_a_fresh_profile() -> StartupFootprint {
+    let home = trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
+        trogonai_harness_host::Mode::PRIVATE_DIR,
+    );
+    let seen: Rc<RefCell<Option<StartupFootprint>>> = Rc::new(RefCell::new(None));
+    let recorder = Rc::clone(&seen);
+    let watched = Arc::clone(&home);
+    let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
+        Rc::new(move |_ctx, _sink, _lifecycle, _runtime_config, _prompt| {
+            let sessions = watched
+                .dir(trogonai_harness_types::Profile::DIR_NAME)
+                .and_then(|profile| profile.dir(trogonai_harness_types::Profile::SESSIONS_DIR))
+                .expect("the profile's sessions directory");
+            let session = sessions
+                .names()
+                .into_iter()
+                .filter_map(|name| sessions.dir(&name))
+                .find(|dir| dir.names().iter().any(|name| name == "session.json"))
+                .expect("the session the turn belongs to");
+            *recorder.borrow_mut() = Some(StartupFootprint {
+                dir_syncs: watched.faults().dir_syncs(),
+                session_entries: session.names(),
+            });
+            Box::pin(std::future::ready(Ok(())))
+                as Pin<Box<dyn std::future::Future<Output = Result<(), ProcessQueuedPromptError>>>>
+        });
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+    deps.load_startup_state =
+        Rc::new(|model, steps, _run| Ok(crate::ask::test_fixtures::test_present_key_saved_startup(model, steps)));
+    deps.home_dir = Some(home);
+    deps.initialize_session_stores = Rc::new(|ctx| Box::pin(ctx.initialize_session_stores()));
+    let (write_stdout, _stdout) = capturing_write();
+    let (write_stderr, _stderr) = capturing_write();
+    deps.write_stdout = write_stdout;
+    deps.write_stderr = write_stderr;
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+
+    run_with_deps(&["hello".to_owned()], config_deps.config(&resolver), deps).expect("the run finishes");
+
+    seen.borrow_mut().take().expect("the turn was handed to the model")
+}
+
+#[test]
+fn a_fresh_profile_makes_no_side_state_before_the_first_provider_request() {
+    let footprint = startup_footprint_of_a_fresh_profile();
+
+    assert_eq!(
+        footprint.session_entries,
+        [
+            "component-publication-instance.json",
+            "events.jsonl",
+            "permissions.json",
+            "recovery.json",
+            "session.json",
+            "session.lock",
+        ],
+        "no artifacts/ or subagent/ before something writes there"
+    );
+    assert_eq!(
+        footprint.dir_syncs, 9,
+        "one sync per directory entry the start has to make durable, none for directories nothing has written to yet"
+    );
+}

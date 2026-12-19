@@ -14,7 +14,9 @@ use durable_nats_sdk::worker::Registry;
 use serde::Serialize;
 
 use crate::host::{Guest, JOURNAL_TAG};
-use crate::{Batch, BatchEntry, Capture, HttpPolicy, Limits, ModuleCache, ModuleHash, MODULE_TAG};
+use crate::{
+    Batch, BatchEntry, Capture, HttpPolicy, Limits, ModuleCache, ModuleHash, Runtime, MODULE_TAG,
+};
 
 const DEBUG_BYTES: usize = 4096;
 
@@ -37,6 +39,7 @@ pub enum Outcome {
     },
     ResultMismatch,
     DigestMismatch,
+    LimitsExceeded,
     InsufficientHistory,
     Corrupt,
     DebuggerError,
@@ -51,10 +54,23 @@ impl Outcome {
     }
 }
 
+/// Local engine diagnostics only. Never copy rejection text from the capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineFailure {
+    FuelExhausted,
+    MemoryLimit,
+    Instantiation,
+    Trap,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Attempt {
     pub digest: String,
     pub outcome: Outcome,
+    pub runtime: Option<Runtime>,
+    pub fuel_used: Option<u64>,
+    pub engine_failure: Option<EngineFailure>,
     pub debug: String,
     pub local_reads: usize,
     pub unused_values: usize,
@@ -65,6 +81,8 @@ pub struct Attempt {
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub recorded_digest: String,
+    pub recorded_runtime: Option<Runtime>,
+    pub engine_changed: Option<bool>,
     pub original: Attempt,
     pub patch: Option<Attempt>,
 }
@@ -72,12 +90,28 @@ pub struct Report {
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "Recorded module {}", self.recorded_digest)?;
+        match &self.recorded_runtime {
+            Some(runtime) => writeln!(f, "At start {runtime}")?,
+            None => writeln!(f, "Runtime unknown at start, using local defaults")?,
+        }
+        if self.engine_changed == Some(true) {
+            writeln!(f, "Wasmtime version changed since start")?;
+        }
         for (label, attempt) in [
             ("Original", Some(&self.original)),
             ("Patch", self.patch.as_ref()),
         ] {
             if let Some(attempt) = attempt {
                 writeln!(f, "{label} {}  {:?}", attempt.digest, attempt.outcome)?;
+                if let Some(runtime) = &attempt.runtime {
+                    writeln!(f, "Replay {runtime}")?;
+                }
+                if let Some(fuel) = attempt.fuel_used {
+                    writeln!(f, "Fuel used {fuel}")?;
+                }
+                if let Some(failure) = attempt.engine_failure {
+                    writeln!(f, "Replay engine failure {failure:?}")?;
+                }
                 if attempt.unused_values > 0 {
                     writeln!(f, "Unused clock or random values {}", attempt.unused_values)?;
                 }
@@ -115,10 +149,16 @@ pub(crate) struct Playback {
     versions: BTreeSet<String>,
     used_versions: Mutex<BTreeSet<String>>,
     debug: Mutex<String>,
+    fuel_used: Mutex<Option<u64>>,
+    engine_failure: Mutex<Option<EngineFailure>>,
     stop: Mutex<Option<Outcome>>,
 }
 
 impl Playback {
+    pub(crate) fn engine_failure(&self, failure: EngineFailure) {
+        *self.engine_failure.lock().unwrap() = Some(failure);
+    }
+
     fn stop(&self, outcome: Outcome) -> ClientError {
         self.stop.lock().unwrap().get_or_insert(outcome);
         ClientError::ReplayStopped
@@ -233,6 +273,11 @@ impl Capture {
         };
         Report {
             recorded_digest,
+            recorded_runtime: self.runtime.clone(),
+            engine_changed: self
+                .runtime
+                .as_ref()
+                .map(|r| r.wasmtime != wasmtime_environ::VERSION),
             original,
             patch,
         }
@@ -242,6 +287,9 @@ impl Capture {
         let mut attempt = Attempt {
             digest: ModuleHash::of(bytes).to_string(),
             outcome: Outcome::DebuggerError,
+            runtime: None,
+            fuel_used: None,
+            engine_failure: None,
             debug: String::new(),
             local_reads: 0,
             unused_values: 0,
@@ -252,12 +300,33 @@ impl Capture {
             attempt.outcome = Outcome::DigestMismatch;
             return attempt;
         }
+        let (limits, request_cap) = match &self.runtime {
+            Some(recorded) => {
+                let Some(settings) = recorded.replay_limits() else {
+                    attempt.outcome = Outcome::LimitsExceeded;
+                    return attempt;
+                };
+                settings
+            }
+            None => (Limits::default(), HttpPolicy::default().request_limit()),
+        };
         let Ok(cache) = ModuleCache::new() else {
             return attempt;
         };
-        let Ok((_, module)) = cache.load(bytes) else {
+        let Ok((_, module)) = cache.load_guest(bytes) else {
             return attempt;
         };
+        let runtime = Runtime::current(&module, limits, request_cap);
+        if !patched
+            && self
+                .runtime
+                .as_ref()
+                .is_some_and(|r| r.host != runtime.host)
+        {
+            attempt.outcome = Outcome::Corrupt;
+            return attempt;
+        }
+        attempt.runtime = Some(runtime);
         let Ok(tail) = self.tail() else {
             attempt.outcome = Outcome::Corrupt;
             return attempt;
@@ -289,6 +358,8 @@ impl Capture {
                 .filter_map(|p| p.tags.get("workflow:version").cloned())
                 .collect(),
             debug: Mutex::default(),
+            fuel_used: Mutex::default(),
+            engine_failure: Mutex::default(),
             stop: Mutex::default(),
         });
         let (transport, counters) = self.transport();
@@ -303,14 +374,17 @@ impl Capture {
                 let guest = Guest {
                     cache: &cache,
                     module: &module,
-                    limits: Limits::default(),
-                    request_cap: HttpPolicy::default().request_limit(),
+                    limits,
+                    request_cap,
                     transport,
                     marked,
                     playback: Some(playback.clone()),
                 };
                 match guest.execute(ctx, args).await {
-                    Ok(execution) => codec::encode(&execution.output),
+                    Ok(execution) => {
+                        *playback.fuel_used.lock().unwrap() = Some(execution.fuel_used.get());
+                        codec::encode(&execution.output)
+                    }
                     Err(ClientError::Nondeterminism {
                         child_id,
                         expected,
@@ -321,6 +395,8 @@ impl Capture {
             }
         });
         let report = replay(transport, &registry, &self.root.id).await;
+        attempt.engine_failure = *playback.engine_failure.lock().unwrap();
+        attempt.fuel_used = *playback.fuel_used.lock().unwrap();
         attempt.debug = std::mem::take(&mut *playback.debug.lock().unwrap());
         attempt.local_reads = counters.reads();
         attempt.unused_values = total.saturating_sub(playback.consumed.load(Ordering::Relaxed));

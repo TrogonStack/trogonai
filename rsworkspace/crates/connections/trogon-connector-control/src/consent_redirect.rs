@@ -31,7 +31,7 @@ use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
 
 use crate::admin::AdminStore;
-use crate::authorization_attempts::ConsentRedirect;
+use crate::authorization_attempts::{CallbackExchangeRoutes, ConsentRedirect};
 
 use self::constants::{
     MAX_AUTHORIZATION_URL_LEN, MAX_DISCOVERY_METADATA_LEN, MAX_ENVIRONMENT_LEN, MAX_FIXED_PARAMETER_VALUE_LEN,
@@ -269,16 +269,14 @@ pub trait ConsentStateSigner {
 
 /// Production [`ConsentRedirect`] backed by pinned release/app authorities.
 pub struct PinnedConsentRedirect<A, M, S> {
-    authority: A,
-    metadata: M,
+    routes: PinnedConsentRoutes<A, M>,
     signer: S,
 }
 
 impl<A, M, S> PinnedConsentRedirect<A, M, S> {
     pub fn new(authority: A, metadata: M, signer: S) -> Self {
         Self {
-            authority,
-            metadata,
+            routes: PinnedConsentRoutes::new(authority, metadata),
             signer,
         }
     }
@@ -297,25 +295,15 @@ where
         attempt: &state_v1::AuthorizationAttempt,
         capsule: &exchange_v1::TransactionCapsule,
     ) -> Result<control_v1::BrowserAuthorizationRedirect, Self::Error> {
-        let app_ref = attempt
-            .target
-            .as_option()
-            .and_then(|target| target.provider_app.as_option())
-            .ok_or(ConsentRedirectError::InconsistentAttempt("app ref"))?;
-        let metadata = self
-            .metadata
-            .authorization_metadata(app_ref)
-            .await
-            .map_err(|error| ConsentRedirectError::AuthorizationMetadata(error.to_string()))?;
-        let environment = Environment::parse(metadata)?;
-        let resolved = self.resolve(attempt, capsule, &environment).await?;
+        verify_capsule(attempt, capsule)?;
+        let resolved = self.routes.resolve(attempt).await?;
         let state = self
             .signer
             .sign_state(resolved.state_claims.clone())
             .await
             .map_err(|_| ConsentRedirectError::StateSigning)?;
         let state = validate_signed_state(state)?;
-        let authorization_url = build_authorization_url(&resolved, &state)?;
+        let authorization_url = build_authorization_url(&resolved, &state, &capsule.code_challenge)?;
         Ok(control_v1::BrowserAuthorizationRedirect {
             authorization_url,
             expires_at: attempt.expires_at.clone(),
@@ -355,22 +343,70 @@ struct ResolvedRedirect {
     scope: Option<String>,
     resource: Option<String>,
     fixed_parameters: Vec<(String, String)>,
-    code_challenge: String,
+    exchange_origin: attempts_v1::ExchangeOrigin,
     state_claims: ConsentStateClaims,
 }
 
-impl<A, M, S> PinnedConsentRedirect<A, M, S>
+/// Revalidates the same release, app and environment for consent and callback.
+/// A returned client ID can confirm a registration but cannot replace it.
+#[derive(Clone)]
+pub struct PinnedConsentRoutes<A, M> {
+    authority: A,
+    metadata: M,
+}
+
+impl<A, M> PinnedConsentRoutes<A, M> {
+    pub fn new(authority: A, metadata: M) -> Self {
+        Self { authority, metadata }
+    }
+}
+
+impl<A, M> CallbackExchangeRoutes for PinnedConsentRoutes<A, M>
 where
     A: ConsentRedirectAuthority + Sync,
     M: AuthorizationMetadataSource + Sync,
-    S: ConsentStateSigner + Sync,
+{
+    type Error = ConsentRedirectError;
+
+    async fn exchange_origin(
+        &self,
+        attempt: &state_v1::AuthorizationAttempt,
+        response_client_id: Option<&str>,
+    ) -> Result<Option<attempts_v1::ExchangeOrigin>, Self::Error> {
+        let resolved = match self.resolve(attempt).await {
+            Ok(resolved) => resolved,
+            Err(error @ (ConsentRedirectError::Authority(_) | ConsentRedirectError::AuthorizationMetadata(_))) => {
+                return Err(error);
+            }
+            Err(_) => return Ok(None),
+        };
+        if response_client_id.is_some_and(|id| id != resolved.client_id) {
+            return Ok(None);
+        }
+        Ok(Some(resolved.exchange_origin))
+    }
+}
+
+impl<A, M> PinnedConsentRoutes<A, M>
+where
+    A: ConsentRedirectAuthority + Sync,
+    M: AuthorizationMetadataSource + Sync,
 {
     async fn resolve(
         &self,
         attempt: &state_v1::AuthorizationAttempt,
-        capsule: &exchange_v1::TransactionCapsule,
-        environment: &Environment,
     ) -> Result<ResolvedRedirect, ConsentRedirectError> {
+        let app_ref = attempt
+            .target
+            .as_option()
+            .and_then(|target| target.provider_app.as_option())
+            .ok_or(ConsentRedirectError::InconsistentAttempt("app ref"))?;
+        let metadata = self
+            .metadata
+            .authorization_metadata(app_ref)
+            .await
+            .map_err(|error| ConsentRedirectError::AuthorizationMetadata(error.to_string()))?;
+        let environment = Environment::parse(metadata)?;
         if attempt.phase.as_known() != Some(attempts_v1::AuthorizationAttemptPhase::AwaitingConsent) {
             return Err(ConsentRedirectError::AttemptNotAvailable);
         }
@@ -411,7 +447,6 @@ where
             .filter(|expiry| expiry.seconds > 0 && (0..1_000_000_000).contains(&expiry.nanos))
             .cloned()
             .ok_or(ConsentRedirectError::InconsistentAttempt("expiry"))?;
-        verify_capsule(attempt, capsule)?;
 
         let release_ref = target
             .connector_release
@@ -444,7 +479,7 @@ where
             .ok_or(ConsentRedirectError::InconsistentAttempt("app ref"))?;
         let app = self.load_app(app_ref).await?;
         verify_app(&app, app_ref, &release, parent, request)?;
-        let client = resolve_client(&app, oauth, environment)?;
+        let client = resolve_client(&app, oauth, &environment)?;
         verify_client_discovery(&app, &client, request, oauth)?;
 
         let redirect_uri = request
@@ -461,7 +496,7 @@ where
             return Err(ConsentRedirectError::UntrustedRedirect);
         }
 
-        let endpoint = resolve_endpoint(definition, oauth, request, &app)?;
+        let (endpoint, exchange_origin) = resolve_endpoints(definition, oauth, request, &app)?;
         let scope = resolve_scope(request, oauth, &client)?;
         let resource = resolve_resource(request, definition)?;
         let fixed_parameters = resolve_fixed_parameters(oauth)?;
@@ -494,7 +529,7 @@ where
             scope,
             resource,
             fixed_parameters,
-            code_challenge: capsule.code_challenge.clone(),
+            exchange_origin,
             state_claims,
         })
     }
@@ -837,12 +872,12 @@ fn verify_app_discovery(
     verify_metadata_digest(snapshot)
 }
 
-fn resolve_endpoint(
+fn resolve_endpoints(
     definition: &catalog_v1::ConnectorDefinition,
     oauth: &catalog_v1::OAuthProfile,
     request: &attempts_v1::AuthorizationRequest,
     app: &ProviderApp,
-) -> Result<String, ConsentRedirectError> {
+) -> Result<(String, attempts_v1::ExchangeOrigin), ConsentRedirectError> {
     match oauth.endpoints.as_ref() {
         Some(catalog_v1::o_auth_profile::Endpoints::Declared(endpoints)) => {
             if request.discovery.is_set() {
@@ -860,11 +895,11 @@ fn resolve_endpoint(
             if endpoints.exchange_url.is_empty() {
                 return Err(ConsentRedirectError::UnsupportedProfile("exchange endpoint"));
             }
-            validate_endpoint(&endpoints.exchange_url, &definition.egress_hosts)?;
+            let origin = validate_endpoint(&endpoints.exchange_url, &definition.egress_hosts)?;
             if let Some(revocation) = endpoints.revocation_url.as_deref().filter(|url| !url.is_empty()) {
                 validate_endpoint(revocation, &definition.egress_hosts)?;
             }
-            Ok(endpoint.to_owned())
+            Ok((endpoint.to_owned(), origin))
         }
         Some(catalog_v1::o_auth_profile::Endpoints::Discovered(_)) => {
             let pin = request
@@ -892,7 +927,8 @@ fn resolve_endpoint(
             verify_metadata_digest(snapshot)?;
             let metadata = parse_authorization_metadata(&snapshot.metadata, request)?;
             validate_endpoint(&metadata.authorization_endpoint, &discovery.endpoint_origins)?;
-            Ok(metadata.authorization_endpoint)
+            let origin = validate_endpoint(&metadata.token_endpoint, &discovery.endpoint_origins)?;
+            Ok((metadata.authorization_endpoint, origin))
         }
         None => Err(ConsentRedirectError::UnsupportedProfile("endpoints")),
     }
@@ -916,12 +952,14 @@ fn verify_metadata_digest(snapshot: &types::DiscoverySnapshot) -> Result<(), Con
 
 struct AuthorizationServerMetadata {
     authorization_endpoint: String,
+    token_endpoint: String,
 }
 
 #[derive(serde::Deserialize)]
 struct AuthorizationServerMetadataDocument {
     issuer: String,
     authorization_endpoint: String,
+    token_endpoint: String,
     #[serde(default)]
     code_challenge_methods_supported: Vec<String>,
     #[serde(default)]
@@ -953,6 +991,7 @@ fn parse_authorization_metadata(
     }
     Ok(AuthorizationServerMetadata {
         authorization_endpoint: document.authorization_endpoint,
+        token_endpoint: document.token_endpoint,
     })
 }
 
@@ -1114,7 +1153,11 @@ fn validate_signed_state(state: String) -> Result<String, ConsentRedirectError> 
     Ok(state)
 }
 
-fn build_authorization_url(resolved: &ResolvedRedirect, state: &str) -> Result<String, ConsentRedirectError> {
+fn build_authorization_url(
+    resolved: &ResolvedRedirect,
+    state: &str,
+    code_challenge: &str,
+) -> Result<String, ConsentRedirectError> {
     let mut url = String::with_capacity(resolved.endpoint.len() + 256);
     url.push_str(&resolved.endpoint);
     url.push('?');
@@ -1129,7 +1172,7 @@ fn build_authorization_url(resolved: &ResolvedRedirect, state: &str) -> Result<S
         push_parameter(&mut url, &mut first, "resource", resource);
     }
     push_parameter(&mut url, &mut first, "state", state);
-    push_parameter(&mut url, &mut first, "code_challenge", &resolved.code_challenge);
+    push_parameter(&mut url, &mut first, "code_challenge", code_challenge);
     push_parameter(&mut url, &mut first, "code_challenge_method", S256);
     for (key, value) in &resolved.fixed_parameters {
         push_parameter(&mut url, &mut first, key, value);
@@ -1262,7 +1305,10 @@ fn parse_authority(authority: &str, default_port: u16) -> Option<(&str, u16)> {
     Some((host, port))
 }
 
-fn validate_endpoint(endpoint: &str, allowed_hosts: &[EgressHost]) -> Result<(), ConsentRedirectError> {
+fn validate_endpoint(
+    endpoint: &str,
+    allowed_hosts: &[EgressHost],
+) -> Result<attempts_v1::ExchangeOrigin, ConsentRedirectError> {
     let parsed = parse_url(endpoint, false)
         .filter(|url| url.scheme == "https")
         .ok_or(ConsentRedirectError::UntrustedEndpoint)?;
@@ -1274,5 +1320,8 @@ fn validate_endpoint(endpoint: &str, allowed_hosts: &[EgressHost]) -> Result<(),
     }) {
         return Err(ConsentRedirectError::UntrustedEndpoint);
     }
-    Ok(())
+    Ok(attempts_v1::ExchangeOrigin {
+        host: parsed.host.to_ascii_lowercase(),
+        port: u32::from(parsed.port),
+    })
 }

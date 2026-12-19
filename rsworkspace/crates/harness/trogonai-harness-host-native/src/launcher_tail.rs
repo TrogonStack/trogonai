@@ -15,6 +15,7 @@ use trogonai_harness_host::process_lineage::ProcessId;
 use trogonai_harness_host::terminal_session::TerminalSize;
 
 use crate::foreground_child::NativeForegroundChild;
+use crate::pty::{LeadSessionError, lead_session_with_terminal};
 
 /// Why [`run_launcher_tail`] could not hand a real command this process's
 /// own terminal.
@@ -42,8 +43,10 @@ pub fn run_launcher_tail(
     dimensions: TerminalSize,
     command: Command,
 ) -> Result<Box<dyn ForegroundChild>, LauncherTailError> {
-    rustix::process::setsid().map_err(|_| LauncherTailError::SessionCreationFailed)?;
-    rustix::process::ioctl_tiocsctty(std::io::stdout()).map_err(|_| LauncherTailError::ControllingTerminalFailed)?;
+    lead_session_with_terminal(std::io::stdout()).map_err(|error| match error {
+        LeadSessionError::Session(_) => LauncherTailError::SessionCreationFailed,
+        LeadSessionError::ControllingTerminal(_) => LauncherTailError::ControllingTerminalFailed,
+    })?;
     crate::pty::resize_fd(std::io::stdout(), dimensions).map_err(|_| LauncherTailError::ResizeFailed)?;
 
     let mut os =

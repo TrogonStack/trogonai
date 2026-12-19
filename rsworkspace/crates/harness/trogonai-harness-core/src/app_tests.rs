@@ -92,6 +92,7 @@ struct Providers {
     attention: Mutex<Vec<(TurnId, AttentionKind)>>,
     discarded_snapshots: Mutex<Vec<String>>,
     runtime_events: Mutex<Vec<String>>,
+    refuse_selected_resume: std::sync::atomic::AtomicBool,
     shutdown_handoff: Mutex<Option<ResumeHandoff>>,
     installed_mcp: Mutex<Option<McpRuntimeToken>>,
     elapsed: Mutex<Duration>,
@@ -862,8 +863,11 @@ impl AppRuntimeComposition for Providers {
             .expect("reconciliation is recorded");
     }
 
-    async fn resume_selected_session(&self) -> Result<bool, String> {
+    async fn resume_selected_session(&self) -> Result<bool, SessionResumeError> {
         self.push_runtime_event("resume-selected")?;
+        if self.refuse_selected_resume.load(Ordering::Acquire) {
+            return Err(SessionResumeError::Failed("the session log is newer".to_owned()));
+        }
         Ok(true)
     }
 
@@ -3711,6 +3715,46 @@ fn application_runtime_forwarders_preserve_arguments_and_state() {
             "shutdown:true",
         ]
     );
+}
+
+#[test]
+fn a_refused_selected_session_resume_reaches_the_caller_as_a_typed_error() {
+    let input = ScriptedTerminalInput::new(b"");
+    let output = CapturingTerminalOutput::new();
+    let title = Title::default();
+    let window = FixedTerminalWindow::new(WindowSize::new(24, 80).expect("a valid terminal size"));
+    let tracer = Tracer::disabled();
+    let provider = Providers::default();
+    let context = ContextRegistry::new(Arc::new(SilentContext));
+    let app = App::init(
+        &AlwaysRawTerminalMode,
+        &input,
+        &output,
+        &window,
+        &title,
+        &tracer,
+        providers(&provider, &context),
+        "1.2.3",
+    )
+    .expect("the application initializes");
+    provider.refuse_selected_resume.store(true, Ordering::Release);
+
+    let refused = futures_executor::block_on(app.resume_selected_session()).expect_err("the resume is refused");
+
+    assert!(
+        matches!(&refused, AppError::Resume(SessionResumeError::Failed(message)) if message == "the session log is newer"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn only_no_saved_sessions_is_an_ordinary_resume_outcome() {
+    let nothing = SessionResumeError::from(trogonai_harness_session::resume::WritableResumeError::NoSavedSessions);
+    assert!(nothing.is_nothing_saved(), "{nothing:?}");
+    assert!(!nothing.to_string().is_empty());
+    let refused = SessionResumeError::from("lock held elsewhere".to_owned());
+    assert!(!refused.is_nothing_saved());
+    assert_eq!(refused.to_string(), "lock held elsewhere");
 }
 
 #[test]

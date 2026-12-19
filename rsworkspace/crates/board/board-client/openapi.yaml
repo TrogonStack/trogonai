@@ -118,6 +118,23 @@ paths:
           description: A current Board credential is required.
         '404':
           description: The issue or attachment is unavailable to the caller.
+  /v1/boards:
+    get:
+      tags:
+        - trogonai.board.v1.BoardService
+      summary: ListBoards
+      description: |-
+        List the boards you can read, each with its ID and name, so you can find the boardId every other tool
+         takes. A board is listed when you can read it or any of its channels. Takes no input. A credential
+         narrowed to one board cannot list: use GetBoard with that board's ID instead.
+      operationId: trogonai.board.v1.BoardService.ListBoards
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/trogonai.board.v1.ListBoardsResponse'
   /v1/boards/{boardId}:
     get:
       tags:
@@ -6710,6 +6727,17 @@ components:
           title: projects
       title: BoardProjects
       additionalProperties: false
+    trogonai.board.v1.BoardSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+        name:
+          type: string
+          title: name
+      title: BoardSummary
+      additionalProperties: false
     trogonai.board.v1.BoardWorkflow:
       type: object
       properties:
@@ -11225,6 +11253,20 @@ components:
           type: string
           title: board_id
       title: ListBoardProjectsRequest
+      additionalProperties: false
+    trogonai.board.v1.ListBoardsRequest:
+      type: object
+      title: ListBoardsRequest
+      additionalProperties: false
+    trogonai.board.v1.ListBoardsResponse:
+      type: object
+      properties:
+        boards:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.BoardSummary'
+          title: boards
+      title: ListBoardsResponse
       additionalProperties: false
     trogonai.board.v1.ListGatewayBindingsRequest:
       type: object

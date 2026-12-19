@@ -3,10 +3,26 @@
 use super::{QueryResult, decode, verify_bindings};
 use crate::{Error, constants::MAX_BYTES};
 use sqlx::{Connection, PgConnection, Row, postgres::types::Oid};
+use std::process::Command;
+use std::time::Duration;
+use testcontainers_modules::testcontainers::bollard::errors::Error as DockerError;
 use testcontainers_modules::{
     postgres::Postgres,
-    testcontainers::{ImageExt, runners::AsyncRunner},
+    testcontainers::{
+        ContainerAsync, ImageExt, bollard::query_parameters::RemoveContainerOptionsBuilder,
+        core::client::docker_client_instance,
+    },
 };
+use trogon_nats::test_support::StartTied;
+use trogon_std::env::{ReadEnv as _, SystemEnv};
+
+const ABORTING_CHILD: &str = "MCP_POSTGRES_ABORTING_CHILD";
+const ABORTING_CHILD_ID: &str = "aborting-child-container=";
+
+/// A PostgreSQL server that goes with the test process however it ends, an abort or SIGKILL included.
+async fn start_postgres() -> ContainerAsync<Postgres> {
+    Postgres::default().with_tag("18.3-alpine").start_tied().await.unwrap()
+}
 
 #[test]
 fn final_result_budget_includes_column_labels_and_json_escaping() {
@@ -29,7 +45,7 @@ fn final_result_budget_includes_column_labels_and_json_escaping() {
 
 #[tokio::test]
 async fn cursor_metadata_and_decoder_reject_incompatible_server_shapes() {
-    let container = Postgres::default().with_tag("18.3-alpine").start().await.unwrap();
+    let container = start_postgres().await;
     let host = container.get_host().await.unwrap();
     let port = container.get_host_port_ipv4(5432).await.unwrap();
     let mut db = PgConnection::connect(&format!("postgres://postgres:postgres@{host}:{port}/postgres"))
@@ -52,4 +68,52 @@ async fn cursor_metadata_and_decoder_reject_incompatible_server_shapes() {
         verify_bindings(row.columns(), 1, &[Oid(123)]),
         Err(Error::UnsupportedObject)
     ));
+}
+
+#[test]
+fn container_goes_when_its_test_process_aborts() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "postgres::tests::aborting_child", "--nocapture"])
+        .env(ABORTING_CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let id = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix(ABORTING_CHILD_ID))
+        .unwrap_or_else(|| panic!("the child never started its server: {stderr}"))
+        .to_owned();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let docker = docker_client_instance().await.unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            match docker.inspect_container(&id, None).await {
+                // Only Docker's 404 says the container is gone; any other error says nothing about it.
+                Err(DockerError::DockerResponseServerError { status_code: 404, .. }) => break,
+                Err(error) => panic!("inspecting the container {id} failed: {error}"),
+                Ok(_) if tokio::time::Instant::now() >= deadline => {
+                    let _ = docker
+                        .remove_container(
+                            &id,
+                            Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
+                        )
+                        .await;
+                    panic!("the container {id} outlived its aborted test process");
+                }
+                Ok(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+            }
+        }
+    });
+}
+
+/// Starts a server and aborts, so neither its drop nor the signal watchdog runs.
+#[tokio::test]
+async fn aborting_child() {
+    if SystemEnv.var_os(ABORTING_CHILD).is_none() {
+        return;
+    }
+    let container = start_postgres().await;
+    eprintln!("{ABORTING_CHILD_ID}{}", container.id());
+    std::process::abort();
 }

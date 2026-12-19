@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright");
+const {signIn} = require("./session.cjs");
 
 async function verify() {
   const endpoint = process.env.BOARD_ENDPOINT;
@@ -37,8 +38,8 @@ async function verify() {
   async function open(token) {
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
+    await signIn(page, token);
     await page.goto(destination);
-    await page.getByLabel("Access token").fill(token);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
     await state(page, "Ready");
     await idle(page);

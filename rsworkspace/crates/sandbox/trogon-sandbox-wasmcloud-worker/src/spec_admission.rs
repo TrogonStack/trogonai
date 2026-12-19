@@ -5,7 +5,9 @@ use crate::{AdmittedSpec, GuestRegistryPolicy, SpecAdmissionError};
 /// Refuses every spec field the wasmCloud worker cannot honour, instead of silently ignoring it.
 ///
 /// Accepted: a registry image, an empty workspace, env, `cpu_seconds`, `memory_mib`, and an unset or
-/// deny-all network policy. Everything else that asks for a capability is refused.
+/// deny-all network policy. Everything else that asks for a capability is refused. The machine size
+/// and `privileged` are refused earlier, against [`PROFILE`](crate::PROFILE), by the provider's
+/// shared protocol checks.
 pub struct SpecAdmission;
 
 impl SpecAdmission {
@@ -59,20 +61,11 @@ impl SpecAdmission {
         if !spec.platform().is_default() {
             return Err(SpecAdmissionError::Platform);
         }
-        if spec.vcpu_millis().is_some() {
-            return Err(SpecAdmissionError::VcpuMillis);
-        }
-        if spec.disk_mib().is_some() {
-            return Err(SpecAdmissionError::DiskMib);
-        }
         if spec.working_dir().is_some() {
             return Err(SpecAdmissionError::WorkingDir);
         }
         if spec.user().is_some() {
             return Err(SpecAdmissionError::User);
-        }
-        if spec.privileged().is_granted() {
-            return Err(SpecAdmissionError::Privileged);
         }
         if spec.fs_policy().is_some() {
             return Err(SpecAdmissionError::FsPolicy);

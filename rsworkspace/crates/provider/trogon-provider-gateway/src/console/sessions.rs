@@ -201,6 +201,15 @@ impl Sessions {
         Some(cookie)
     }
 
+    // Bind a pending provider consent to this exact session, including
+    // when two browsers have authenticated as the same principal.
+    pub(super) fn binding(&self, headers: &HeaderMap) -> Option<[u8; 32]> {
+        let Browser::Known(id) = Browser::parse(headers)? else {
+            return None;
+        };
+        self.authenticate(headers).map(|_| id.0)
+    }
+
     pub(super) fn authenticate(&self, headers: &HeaderMap) -> Option<SubjectPrincipal> {
         let Browser::Known(id) = Browser::parse(headers)? else {
             return None;

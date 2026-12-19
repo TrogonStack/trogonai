@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use futures_executor::block_on;
@@ -21,11 +22,14 @@ use crate::root::SessionsRoot;
 
 use super::*;
 
-struct NoEntropy;
+/// A source that hands out a different identifier every time it is asked, as
+/// a real one does: a start retried after a crash must not reuse the staging
+/// name the crashed one left behind.
+struct Counting(AtomicU8);
 
-impl Entropy for NoEntropy {
+impl Entropy for Counting {
     fn fill(&self, bytes: &mut [u8]) {
-        bytes.fill(7);
+        bytes.fill(self.0.fetch_add(1, Ordering::Relaxed));
     }
 }
 
@@ -42,7 +46,7 @@ impl MigrationSettings for Settings {
 struct Harness {
     clock: Arc<dyn Clock>,
     timer: Arc<dyn Timer>,
-    entropy: NoEntropy,
+    entropy: Counting,
     cancel: CancelToken,
     tracer: Arc<Tracer>,
 }
@@ -54,7 +58,7 @@ impl Harness {
         Self {
             clock: Arc::new(clock),
             timer: Arc::new(timer),
-            entropy: NoEntropy,
+            entropy: Counting(AtomicU8::new(1)),
             cancel: CancelToken::new(),
             tracer: Arc::new(Tracer::disabled()),
         }
@@ -326,4 +330,101 @@ fn a_discarded_empty_session_hands_latest_back_to_the_one_before() {
     assert_eq!(disposition, crate::pristine::PristineDiscardDisposition::Discarded);
 
     assert_eq!(latest(&store, &harness).state().id.as_str(), "s1");
+}
+
+struct StopAt(crate::log::Boundary);
+
+impl crate::log::CrashPoints for StopAt {
+    fn at(&self, point: crate::log::Boundary) -> Result<(), crate::log::InterruptedError> {
+        if point == self.0 {
+            return Err(crate::log::InterruptedError(point));
+        }
+        Ok(())
+    }
+}
+
+/// The first step of a start: the latest pointer for this project is marked
+/// pending on the new session. The lifecycle handed back is what a run that
+/// dies here drops without publishing.
+fn prepared(
+    store: &SessionStore,
+    harness: &Harness,
+    state: &DurableSessionState,
+) -> crate::latest_publish::LatestPointerLifecycle {
+    let mut lifecycle = latest_cache_lifecycle(store, initial_index_effect(state), harness.wait())
+        .expect("a store with somewhere to keep pointers");
+    block_on(lifecycle.prepare_with_cancel(
+        &CommitPreparation {
+            session_id: state.id.clone(),
+            previous_workspace_root: state.workspace_root.clone(),
+            next_workspace_root: state.workspace_root.clone(),
+            commit_lock_deadline: Options::default().commit_lock_deadline,
+        },
+        &harness.cancel,
+    ))
+    .expect("the pointer marked pending");
+    lifecycle
+}
+
+#[test]
+fn a_start_killed_once_the_pointer_is_pending_leaves_latest_on_the_session_before() {
+    let home = home();
+    let store = store_over(&home, OpenMode::Writable);
+    let harness = Harness::new();
+    drop(started(&store, &harness, said("s1", 100)).session);
+
+    drop(prepared(&store, &harness, &said("s2", 200)));
+
+    assert_eq!(latest(&store, &harness).state().id.as_str(), "s1");
+    drop(started(&store, &harness, said("s2", 300)).session);
+    assert_eq!(pointed_at(&store).as_deref(), Some("s2"));
+    assert_eq!(latest(&store, &harness).state().id.as_str(), "s2");
+}
+
+#[test]
+fn a_start_killed_before_its_session_is_published_leaves_latest_on_the_session_before() {
+    let home = home();
+    let store = store_over(&home, OpenMode::Writable);
+    let harness = Harness::new();
+    drop(started(&store, &harness, said("s1", 100)).session);
+
+    let stopped = block_on(start_writable_session_observing_latest(
+        &store,
+        said("s2", 200),
+        &Options {
+            crash_points: Arc::new(StopAt(crate::log::Boundary::BeforeStagedSessionPublish)),
+            ..Options::default()
+        },
+        harness.wait(),
+        &harness.host(),
+    ));
+
+    assert!(stopped.is_err(), "the start was stopped before its publish");
+    assert_eq!(latest(&store, &harness).state().id.as_str(), "s1");
+    drop(started(&store, &harness, said("s2", 300)).session);
+    assert_eq!(pointed_at(&store).as_deref(), Some("s2"));
+    assert_eq!(latest(&store, &harness).state().id.as_str(), "s2");
+}
+
+#[test]
+fn a_start_killed_after_its_session_landed_but_before_the_pointer_was_ready_is_still_found_as_latest() {
+    let home = home();
+    let store = store_over(&home, OpenMode::Writable);
+    let harness = Harness::new();
+    drop(started(&store, &harness, said("s1", 100)).session);
+
+    let pending = prepared(&store, &harness, &said("s2", 200));
+    drop(
+        block_on(
+            store
+                .root()
+                .start_conversation_session(said("s2", 200), &Options::default(), &harness.host()),
+        )
+        .expect("the session itself lands"),
+    );
+    drop(pending);
+
+    let resumed = latest(&store, &harness);
+    assert_eq!(resumed.state().id.as_str(), "s2");
+    assert_eq!(resumed.state().history.len(), 1, "the session as it was written");
 }

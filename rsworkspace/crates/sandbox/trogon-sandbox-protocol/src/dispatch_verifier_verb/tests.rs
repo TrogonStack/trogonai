@@ -48,3 +48,5 @@ fn a_captured_scope_for_another_worker_than_its_subject_names_is_refused() -> Te
     );
     Ok(())
 }
+
+mod broadcast_refusals_tests;

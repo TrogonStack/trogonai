@@ -36,7 +36,7 @@ pub enum PromptError {
 
 /// One `session/prompt` as the handler receives it: the request itself and
 /// what `startPrompt` read off the active session the moment the turn began.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct PromptRequest {
     /// The request's id, answered when the turn ends.
     pub id: Option<RequestId>,
@@ -46,6 +46,9 @@ pub struct PromptRequest {
     pub mode: ModeId,
     /// The session's permission mode when the turn began.
     pub permission_mode: PermissionMode,
+    /// [`Self::params`] as `startPrompt` read them, with the images already
+    /// snapshotted, so the turn neither decodes nor captures them again.
+    pub input: crate::prompt::input::ParsedPromptInput,
 }
 
 /// What a turn reaches of the connection: the `*ServerState` `handlePrompt`

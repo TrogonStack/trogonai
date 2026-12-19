@@ -107,6 +107,27 @@ where
     C: EpochClock + 'static,
     R: CapsuleServiceRegistry + 'static,
 {
+    #[cfg(feature = "connector-authority")]
+    pub(crate) fn exchange_stage(
+        &self,
+    ) -> Option<impl crate::stage_custody::material_adapter::StageMetadata + use<A, M, I, K, X, C, R>>
+    where
+        A: Clone,
+        M: Clone,
+        R: Clone,
+    {
+        let NativeStageHistory::Opened(store) = &self.stage_history else {
+            return None;
+        };
+        let callers = RegisteredCallerPolicy::new(self.ports.caller_policy.clone());
+        let authority = RegisteredStageAuthority::new(self.ports.stage_authority.clone(), callers);
+        Some(StageCustodyService::new(
+            store.as_ref().clone(),
+            authority,
+            self.ports.stage_material.clone(),
+        ))
+    }
+
     /// Opens protected custody storage, binds both routes, and serves until
     /// `shutdown` or until either route stops.
     ///

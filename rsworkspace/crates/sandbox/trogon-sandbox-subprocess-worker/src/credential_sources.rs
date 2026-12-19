@@ -31,6 +31,11 @@ pub trait CredentialSources: Send + Sync {
     }
 
     fn broker_nats_url(&self) -> Option<&str>;
+
+    /// The credentials file the broker connection authenticates with, when it uses one.
+    fn broker_nats_creds_file(&self) -> Option<&std::path::Path> {
+        None
+    }
 }
 
 pub struct NatsCredentialSources {
@@ -85,6 +90,10 @@ impl CredentialSources for NatsCredentialSources {
 
     fn broker_nats_url(&self) -> Option<&str> {
         Some(&self.nats_url)
+    }
+
+    fn broker_nats_creds_file(&self) -> Option<&std::path::Path> {
+        self.nats_creds_file.as_deref()
     }
 }
 

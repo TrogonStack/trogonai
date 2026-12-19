@@ -9,7 +9,16 @@ import rego.v1
 
 # Registered OpenTelemetry root namespaces. Custom telemetry must not claim them.
 # Standard metrics retain their upstream namespace.
-standard_metrics := {"http.server.request.duration"}
+standard_metrics := {
+	"http.server.request.duration",
+	"gen_ai.client.inference.duration",
+	"gen_ai.client.inference.time_to_first_chunk",
+	"gen_ai.client.inference.time_per_output_chunk",
+	"gen_ai.client.inference.usage.input_tokens",
+	"gen_ai.client.inference.usage.output_tokens",
+	"gen_ai.client.inference.usage.cache_read.input_tokens",
+	"gen_ai.client.inference.usage.reasoning.output_tokens",
+}
 
 otel_reserved_roots := {
 	"http", "rpc", "messaging", "dns", "db", "system", "process", "container",

@@ -1918,3 +1918,104 @@ fn a_compaction_that_stopped_partway_cannot_be_picked_up() {
 struct NoWatcher;
 
 impl CrashPoints for NoWatcher {}
+
+/// Counts the host's directory syncs as a start passes its staging points.
+struct StagingSyncs {
+    home: Arc<MemoryPrivateDir>,
+    before_lock: Mutex<Option<u32>>,
+    before_publish: Mutex<Option<u32>>,
+}
+
+impl StagingSyncs {
+    fn on(home: &Arc<MemoryPrivateDir>) -> Arc<Self> {
+        Arc::new(Self {
+            home: Arc::clone(home),
+            before_lock: Mutex::new(None),
+            before_publish: Mutex::new(None),
+        })
+    }
+
+    /// Directory syncs made from the staging directory's creation to its publish.
+    fn while_staging(&self) -> u32 {
+        let lock = self
+            .before_lock
+            .lock()
+            .expect("nothing panics holding this")
+            .expect("staged");
+        let publish = self
+            .before_publish
+            .lock()
+            .expect("nothing panics holding this")
+            .expect("published");
+        publish - lock
+    }
+}
+
+impl CrashPoints for StagingSyncs {
+    fn at(&self, point: Boundary) -> Result<(), InterruptedError> {
+        let slot = match point {
+            Boundary::BeforeStagedSessionLock => &self.before_lock,
+            Boundary::BeforeStagedSessionPublish => &self.before_publish,
+            _ => return Ok(()),
+        };
+        *slot.lock().expect("nothing panics holding this") = Some(self.home.faults().dir_syncs());
+        Ok(())
+    }
+}
+
+#[test]
+fn a_staged_session_syncs_its_directory_once_before_publishing_it() {
+    for conversation in [false, true] {
+        let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+        let root = root(&home, OpenMode::Writable);
+        let harness = Harness::new();
+        let syncs = StagingSyncs::on(&home);
+        let options = options(Arc::clone(&syncs) as Arc<dyn CrashPoints>);
+
+        if conversation {
+            start_conversation(&root, &harness, &options).expect("a conversation session");
+        } else {
+            start(&root, &harness, &options).expect("a native session");
+        }
+
+        assert_eq!(
+            syncs.while_staging(),
+            1,
+            "nothing reads a staging directory before it is published, so the names written into \
+             it need one sync just before the rename rather than one each (conversation: {conversation})"
+        );
+    }
+}
+
+#[test]
+fn a_staged_session_whose_one_sync_fails_is_never_published() {
+    let measuring_home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    let syncs = StagingSyncs::on(&measuring_home);
+    start(
+        &root(&measuring_home, OpenMode::Writable),
+        &Harness::new(),
+        &options(Arc::clone(&syncs) as Arc<dyn CrashPoints>),
+    )
+    .expect("a session, to learn which directory sync is the staging one");
+    let staging_sync = syncs
+        .before_publish
+        .lock()
+        .expect("nothing panics holding this")
+        .expect("published");
+
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    home.faults().fail_dir_sync_at(staging_sync);
+    let root = root(&home, OpenMode::Writable);
+
+    let started = start(&root, &Harness::new(), &options(Arc::new(NoWatcher)));
+
+    assert_eq!(started.err(), Some(SessionStartError::Failed));
+    let sessions = Arc::clone(root.require_writable().expect("a writable root").handle());
+    assert!(
+        !names(sessions.as_ref())
+            .iter()
+            .any(|name| name == "s1" || name.starts_with("creating+")),
+        "a session whose names could not be made durable is neither published nor left staged: {:?}",
+        names(sessions.as_ref())
+    );
+}

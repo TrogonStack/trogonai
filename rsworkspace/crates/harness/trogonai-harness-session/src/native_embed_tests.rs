@@ -390,37 +390,66 @@ fn component_replacement_survives_post_rename_directory_faults() {
     }
 }
 
+struct Snapshots;
+impl crate::recover_copy::RecoveredSnapshots for Snapshots {
+    fn copy(
+        &self,
+        images: &std::path::Path,
+        image: &trogonai_harness_types::ImageAttachment,
+    ) -> Result<trogonai_harness_types::ImageAttachment, trogonai_harness_images::SnapshotUnavailableError> {
+        let mut copied = image.clone();
+        copied.snapshot_path = Some(
+            images
+                .join(crate::SnapshotLeaf::of(image).unwrap().as_str())
+                .to_string_lossy()
+                .into_owned(),
+        );
+        Ok(copied)
+    }
+}
+struct Replay;
+#[async_trait::async_trait]
+impl crate::recover_copy::RecoveredReplay for Replay {
+    async fn reads_through(
+        &self,
+        _: &mut crate::child_store::SessionChildCapability,
+        _: &trogonai_harness_types::CommandOutputReplayDescriptor,
+    ) -> bool {
+        false
+    }
+}
+
+struct Counting(std::sync::atomic::AtomicU8);
+impl Entropy for Counting {
+    fn fill(&self, bytes: &mut [u8]) {
+        bytes.fill(self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    }
+}
+
+/// Leaves the end of a session's event log half-written, as a run that died mid-append does.
+fn tear_events_tail(home: &Arc<MemoryPrivateDir>, id: &SessionId) {
+    let dir = home
+        .dir(Profile::DIR_NAME)
+        .unwrap()
+        .dir(Profile::SESSIONS_DIR)
+        .unwrap()
+        .dir(id.as_str())
+        .unwrap();
+    let mut file = block_on(trogonai_harness_host::PrivateDirHandle::open_existing_child_file(
+        dir.as_ref(),
+        &trogonai_harness_host::LeafName::new(crate::log_markers::EVENTS_FILE).unwrap(),
+    ))
+    .unwrap()
+    .unwrap();
+    let offset = block_on(file.stat()).unwrap().size;
+    block_on(file.write_at(offset, b"{\"schema_version\":")).unwrap();
+    home.faults().fail_file_sync_at(1);
+    assert!(block_on(file.sync()).is_err());
+    home.faults().fail_file_sync_at(u32::MAX);
+}
+
 #[test]
 fn recovery_copy_classifies_torn_current_journal_before_publication_scan() {
-    struct Snapshots;
-    impl crate::recover_copy::RecoveredSnapshots for Snapshots {
-        fn copy(
-            &self,
-            images: &std::path::Path,
-            image: &trogonai_harness_types::ImageAttachment,
-        ) -> Result<trogonai_harness_types::ImageAttachment, trogonai_harness_images::SnapshotUnavailableError>
-        {
-            let mut copied = image.clone();
-            copied.snapshot_path = Some(
-                images
-                    .join(crate::SnapshotLeaf::of(image).unwrap().as_str())
-                    .to_string_lossy()
-                    .into_owned(),
-            );
-            Ok(copied)
-        }
-    }
-    struct Replay;
-    #[async_trait::async_trait]
-    impl crate::recover_copy::RecoveredReplay for Replay {
-        async fn reads_through(
-            &self,
-            _: &mut crate::child_store::SessionChildCapability,
-            _: &trogonai_harness_types::CommandOutputReplayDescriptor,
-        ) -> bool {
-            false
-        }
-    }
     for image_bearing in [false, true] {
         let (adapter, home) = adapter_with_home();
         let mut first = state("torn-recovery", 200, &[("safe prefix", "answer")]);
@@ -454,35 +483,11 @@ fn recovery_copy_classifies_torn_current_journal_before_publication_scan() {
             &[],
         );
         block_on(adapter.commit_component(envelope.as_bytes(), None)).unwrap();
-        let dir = home
-            .dir(Profile::DIR_NAME)
-            .unwrap()
-            .dir(Profile::SESSIONS_DIR)
-            .unwrap()
-            .dir(first.id.as_str())
-            .unwrap();
-        let mut file = block_on(trogonai_harness_host::PrivateDirHandle::open_existing_child_file(
-            dir.as_ref(),
-            &trogonai_harness_host::LeafName::new(crate::log_markers::EVENTS_FILE).unwrap(),
-        ))
-        .unwrap()
-        .unwrap();
-        let offset = block_on(file.stat()).unwrap().size;
-        block_on(file.write_at(offset, b"{\"schema_version\":")).unwrap();
-        home.faults().fail_file_sync_at(1);
-        assert!(block_on(file.sync()).is_err());
-        home.faults().fail_file_sync_at(u32::MAX);
-        drop(file);
+        tear_events_tail(&home, &first.id);
         let support = crate::recover_copy::RecoverySupport {
             snapshots: &Snapshots,
             replay: &Replay,
         };
-        struct Counting(std::sync::atomic::AtomicU8);
-        impl Entropy for Counting {
-            fn fill(&self, bytes: &mut [u8]) {
-                bytes.fill(self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-            }
-        }
         let entropy = Counting(std::sync::atomic::AtomicU8::new(1));
         let mut host = adapter.host();
         host.entropy = &entropy;
@@ -511,6 +516,344 @@ fn recovery_copy_classifies_torn_current_journal_before_publication_scan() {
         assert_eq!(restored.history.len(), 1);
         assert_eq!(restored.history.turns()[0].user().unwrap().text, "safe prefix");
     }
+}
+
+/// Stops a run at one named point.
+struct StopsAt(crate::log::Boundary);
+
+impl crate::log::CrashPoints for StopsAt {
+    fn at(&self, point: crate::log::Boundary) -> Result<(), crate::log::InterruptedError> {
+        if point == self.0 {
+            return Err(crate::log::InterruptedError(point));
+        }
+        Ok(())
+    }
+}
+
+/// What a session directory holds, name by name, so a run that must not touch it can be shown not to have.
+fn contents_of(home: &Arc<MemoryPrivateDir>, id: &SessionId) -> Vec<(String, Option<Vec<u8>>)> {
+    let dir = home
+        .dir(Profile::DIR_NAME)
+        .unwrap()
+        .dir(Profile::SESSIONS_DIR)
+        .unwrap()
+        .dir(id.as_str())
+        .unwrap();
+    dir.names()
+        .into_iter()
+        .map(|name| {
+            let bytes = dir.read(&name);
+            (name, bytes)
+        })
+        .collect()
+}
+
+#[test]
+fn a_recovery_stopped_before_publishing_its_latest_pointer_leaves_a_whole_session_the_next_run_points_at() {
+    let (adapter, home) = adapter_with_home();
+    let first = state("torn-recovery", 200, &[("safe prefix", "answer")]);
+    let envelope = crate::session_envelope::encode_session_envelope(
+        std::str::from_utf8(&encoded(&first)).unwrap(),
+        &std::collections::BTreeMap::new(),
+        &[],
+    );
+    block_on(adapter.commit_component(envelope.as_bytes(), None)).unwrap();
+    tear_events_tail(&home, &first.id);
+    let project = WorkspaceRoot::new("/projects/trogonai").unwrap();
+    let support = crate::recover_copy::RecoverySupport {
+        snapshots: &Snapshots,
+        replay: &Replay,
+    };
+    let entropy = Counting(std::sync::atomic::AtomicU8::new(1));
+    let mut host = adapter.host();
+    host.entropy = &entropy;
+    let source_before = contents_of(&home, &first.id);
+
+    let stopping = Options {
+        crash_points: Arc::new(StopsAt(crate::log::Boundary::BeforeRecoveryLatestPublication)),
+        ..Options::default()
+    };
+    let stopped = block_on(
+        adapter
+            .store
+            .recover_session_copy(&first.id, &stopping, &support, &adapter.wait(), &host),
+    );
+
+    assert!(
+        matches!(stopped, Err(crate::recover_copy::SessionRecoveryError::Indeterminate)),
+        "a run stopped there cannot say what it left: {stopped:?}"
+    );
+    assert_eq!(
+        contents_of(&home, &first.id),
+        source_before,
+        "the session being recovered is left as it was found"
+    );
+    let left = block_on(adapter.list()).unwrap();
+    assert_eq!(
+        left.len(),
+        1,
+        "the recovered session was published before the stop: {left:?}"
+    );
+    let orphan = left[0].id.clone();
+    assert_ne!(orphan, first.id);
+    let restored = block_on(adapter.load_encoded(&orphan)).unwrap().unwrap();
+    let restored = decode_state(std::str::from_utf8(&restored.value).unwrap(), DecodeLimits::default()).unwrap();
+    assert_eq!(
+        restored.history.len(),
+        1,
+        "it is a whole session, not a half-written one"
+    );
+    assert_eq!(restored.history.turns()[0].user().unwrap().text, "safe prefix");
+    assert_eq!(
+        block_on(adapter.store.latest_pointer(&project)).unwrap(),
+        None,
+        "the stop came before the pointer was written"
+    );
+    assert_eq!(
+        block_on(adapter.store.pending_latest_session_id(&project)).unwrap(),
+        None
+    );
+
+    let next =
+        block_on(
+            adapter
+                .store
+                .recover_session_copy(&first.id, &Options::default(), &support, &adapter.wait(), &host),
+        )
+        .expect("the next run recovers the session again");
+    assert_eq!(next.status, crate::store_types::SessionRecoveryStatus::Recovered);
+    assert_eq!(
+        next.recovered_session_id, orphan,
+        "the next run takes up the copy the stopped run left"
+    );
+    assert_eq!(block_on(adapter.list()).unwrap().len(), 1);
+    assert_eq!(
+        block_on(adapter.store.latest_pointer(&project))
+            .unwrap()
+            .map(|pointer| pointer.session_id),
+        Some(next.recovered_session_id.clone()),
+        "the next run publishes the pointer"
+    );
+    let resumed = block_on(adapter.store.resume_target_for_write(
+        &crate::store_types::ResumeTarget::Last,
+        &ResumeOptions::default(),
+        &NoImageRepair,
+        &adapter.wait(),
+        &host,
+    ))
+    .expect("the project's last session opens");
+    assert_eq!(resumed.state().id, next.recovered_session_id);
+}
+
+/// A session torn after its safe prefix, and what recovering it needs.
+fn torn_source(adapter: &NativeEmbedSessionStore, home: &Arc<MemoryPrivateDir>, id: &str) -> DurableSessionState {
+    let first = state(id, 200, &[("safe prefix", "answer")]);
+    let envelope = crate::session_envelope::encode_session_envelope(
+        std::str::from_utf8(&encoded(&first)).unwrap(),
+        &std::collections::BTreeMap::new(),
+        &[],
+    );
+    block_on(adapter.commit_component(envelope.as_bytes(), None)).unwrap();
+    tear_events_tail(home, &first.id);
+    first
+}
+
+fn stopping_before_latest() -> Options {
+    Options {
+        crash_points: Arc::new(StopsAt(crate::log::Boundary::BeforeRecoveryLatestPublication)),
+        ..Options::default()
+    }
+}
+
+#[test]
+fn two_stopped_recoveries_and_one_that_finishes_leave_one_recovered_session() {
+    let (adapter, home) = adapter_with_home();
+    let first = torn_source(&adapter, &home, "torn-twice");
+    let project = WorkspaceRoot::new("/projects/trogonai").unwrap();
+    let support = crate::recover_copy::RecoverySupport {
+        snapshots: &Snapshots,
+        replay: &Replay,
+    };
+    let entropy = Counting(std::sync::atomic::AtomicU8::new(1));
+    let mut host = adapter.host();
+    host.entropy = &entropy;
+    let source_before = contents_of(&home, &first.id);
+
+    for run in 0..2 {
+        let stopped = block_on(adapter.store.recover_session_copy(
+            &first.id,
+            &stopping_before_latest(),
+            &support,
+            &adapter.wait(),
+            &host,
+        ));
+        assert!(
+            matches!(stopped, Err(crate::recover_copy::SessionRecoveryError::Indeterminate)),
+            "run {run}: {stopped:?}"
+        );
+        let left = block_on(adapter.list()).unwrap();
+        assert_eq!(left.len(), 1, "run {run} left one copy, not one more: {left:?}");
+    }
+    let copy = block_on(adapter.list()).unwrap()[0].id.clone();
+
+    let finished =
+        block_on(
+            adapter
+                .store
+                .recover_session_copy(&first.id, &Options::default(), &support, &adapter.wait(), &host),
+        )
+        .expect("the third run finishes");
+
+    assert_eq!(finished.status, crate::store_types::SessionRecoveryStatus::Recovered);
+    assert_eq!(finished.recovered_session_id, copy);
+    let left = block_on(adapter.list()).unwrap();
+    assert_eq!(left.len(), 1, "one recovered session, not three: {left:?}");
+    let restored = block_on(adapter.load_encoded(&copy)).unwrap().unwrap();
+    let restored = decode_state(std::str::from_utf8(&restored.value).unwrap(), DecodeLimits::default()).unwrap();
+    assert_eq!(
+        restored.history.len(),
+        1,
+        "the copy holds the safe prefix and nothing else"
+    );
+    assert_eq!(restored.history.turns()[0].user().unwrap().text, "safe prefix");
+    assert_eq!(
+        block_on(adapter.store.latest_pointer(&project))
+            .unwrap()
+            .map(|pointer| pointer.session_id),
+        Some(copy)
+    );
+    assert_eq!(contents_of(&home, &first.id), source_before);
+}
+
+#[test]
+fn a_recovered_copy_written_to_after_a_stopped_run_is_kept_and_the_next_run_names_another() {
+    let (adapter, home) = adapter_with_home();
+    let first = torn_source(&adapter, &home, "torn-then-continued");
+    let project = WorkspaceRoot::new("/projects/trogonai").unwrap();
+    let support = crate::recover_copy::RecoverySupport {
+        snapshots: &Snapshots,
+        replay: &Replay,
+    };
+    let entropy = Counting(std::sync::atomic::AtomicU8::new(1));
+    let mut host = adapter.host();
+    host.entropy = &entropy;
+    let stopped = block_on(adapter.store.recover_session_copy(
+        &first.id,
+        &stopping_before_latest(),
+        &support,
+        &adapter.wait(),
+        &host,
+    ));
+    assert!(matches!(
+        stopped,
+        Err(crate::recover_copy::SessionRecoveryError::Indeterminate)
+    ));
+    let copy = block_on(adapter.list()).unwrap()[0].id.clone();
+    let loaded = block_on(adapter.load_encoded(&copy)).unwrap().unwrap();
+    let mut continued = decode_state(std::str::from_utf8(&loaded.value).unwrap(), DecodeLimits::default()).unwrap();
+    continued.history = DurableHistory::new(
+        continued
+            .history
+            .turns()
+            .iter()
+            .cloned()
+            .chain([HistoryTurn::from(AssistantHistoryTurn::new(
+                UserTurn::new("written after the stop"),
+                "kept",
+            ))])
+            .collect(),
+    );
+    block_on(adapter.commit_encoded(&encoded(&continued), Some(&loaded.revision))).unwrap();
+    let written = contents_of(&home, &copy);
+
+    let finished =
+        block_on(
+            adapter
+                .store
+                .recover_session_copy(&first.id, &Options::default(), &support, &adapter.wait(), &host),
+        )
+        .expect("the next run recovers the session again");
+
+    assert_eq!(finished.status, crate::store_types::SessionRecoveryStatus::Recovered);
+    assert_ne!(
+        finished.recovered_session_id, copy,
+        "a copy somebody wrote to is theirs, not this recovery's"
+    );
+    assert_eq!(contents_of(&home, &copy), written, "the written copy is left as it was");
+    assert_eq!(block_on(adapter.list()).unwrap().len(), 2);
+    assert_eq!(
+        block_on(adapter.store.latest_pointer(&project))
+            .unwrap()
+            .map(|pointer| pointer.session_id),
+        Some(copy),
+        "the latest pointer stays on the session somebody wrote to"
+    );
+}
+
+#[test]
+fn the_last_session_after_a_recovery_stopped_before_its_latest_pointer_is_the_recovered_copy() {
+    let (adapter, home) = adapter_with_home();
+    // Named to sort after any minted id, so a tie on `updated_at` would go the source's way.
+    let first = state("zz-torn-source", 200, &[("safe prefix", "answer")]);
+    let envelope = crate::session_envelope::encode_session_envelope(
+        std::str::from_utf8(&encoded(&first)).unwrap(),
+        &std::collections::BTreeMap::new(),
+        &[],
+    );
+    block_on(adapter.commit_component(envelope.as_bytes(), None)).unwrap();
+    tear_events_tail(&home, &first.id);
+    let project = WorkspaceRoot::new("/projects/trogonai").unwrap();
+    let support = crate::recover_copy::RecoverySupport {
+        snapshots: &Snapshots,
+        replay: &Replay,
+    };
+    let entropy = Counting(std::sync::atomic::AtomicU8::new(1));
+    let mut host = adapter.host();
+    host.entropy = &entropy;
+    let source_before = contents_of(&home, &first.id);
+    let stopping = Options {
+        crash_points: Arc::new(StopsAt(crate::log::Boundary::BeforeRecoveryLatestPublication)),
+        ..Options::default()
+    };
+    let stopped = block_on(
+        adapter
+            .store
+            .recover_session_copy(&first.id, &stopping, &support, &adapter.wait(), &host),
+    );
+    assert!(matches!(
+        stopped,
+        Err(crate::recover_copy::SessionRecoveryError::Indeterminate)
+    ));
+    let left = block_on(adapter.list()).unwrap();
+    assert_eq!(left.len(), 1, "{left:?}");
+    let copy = left[0].id.clone();
+    assert!(
+        copy.as_str() < first.id.as_str(),
+        "the source must sort later for this to test the tie"
+    );
+    assert_eq!(block_on(adapter.store.latest_pointer(&project)).unwrap(), None);
+
+    let resumed = block_on(adapter.store.resume_target_for_write(
+        &crate::store_types::ResumeTarget::Last,
+        &ResumeOptions::default(),
+        &NoImageRepair,
+        &adapter.wait(),
+        &host,
+    ))
+    .expect("the project's last session opens");
+
+    assert_eq!(
+        resumed.state().id,
+        copy,
+        "the copy was written after the session it was read from, so it is the later one"
+    );
+    assert_eq!(resumed.state().history.turns()[0].user().unwrap().text, "safe prefix");
+    drop(resumed);
+    assert_eq!(
+        contents_of(&home, &first.id),
+        source_before,
+        "the damaged session is still left as it was found"
+    );
 }
 
 #[test]

@@ -21,9 +21,83 @@ The runtime is one more worker kind that speaks the workflow protocol, next to t
 - Every host import is implemented on top of the SDK `Context`, so sequencing, journal loading, identity checks, suspension, and release-on-divergence are the code paths the language SDKs already exercise. The worker adds only the sandbox and the import table.
 - Lease handling, heartbeats, retries, and the in-flight markers for functions registered as not idempotent come from the existing worker loop. The prototype registers the guest as one function in a `Registry` and lets `process_task` drive it.
 
-## Host import surface
+## Component interface
 
-The guest sees one import namespace, `durable`. Anything outside it, including WASI clocks, random, filesystem, sockets, and environment, is absent, so a module that imports it cannot be instantiated. The check happens at link time, before the guest runs and before anything is written to the journal.
+Use [`wit/worker.wit`](../runtimes/wasm-worker/wit/worker.wit) for new guests.
+The `worker` world imports `durable:nats/workflow@1.0.0` and exports
+`run(input: s64) -> s64`. The [Rust guest](../runtimes/wasm-worker/examples/wit-guest/src/lib.rs)
+and [Wasmtime host](../runtimes/wasm-worker/src/host/component.rs) generate
+bindings from the same file. The host generates the `replay-patch` world,
+which includes `worker`, and links its extra `diagnostics` interface only
+during [offline patch replay](how-to/replay-a-wasm-run.md).
+
+Pass the finished component bytes to `WasmWorker::new`. The worker and debugger
+detect the binary format and use the same digest, fuel, memory limits and
+journal rules. Keep the original bytes for each pinned run. Converting a core
+module to a component changes its digest. Neither linker supplies WASI.
+
+Components pass strings and byte lists directly. `try-call`, `rpc`,
+`await-child` and `external` return typed results. `detached` returns the
+handle string. Pass JSON array text to `rpc` and `detached`. The component
+linker checks the imported types before running the guest.
+
+### Recover an interrupted HTTP request
+
+Call `next-provider-key()` immediately before `http`. The key uses the SDK's
+origin, root run and next child ID. Reading it leaves the sequence unchanged.
+A timer, another child or a batch flush can advance that position. Keep the
+original key in a guest variable and send it in the provider's request body
+or URL. The host does not add a header.
+
+- A response carries a status and body, including for HTTP errors.
+- A `denied` error means policy blocked dispatch. A transport failure can
+  leave the provider outcome unknown.
+- A `response-too-large` error means the provider received the request but
+  its reply exceeded the body cap. The inventory guest looks up the original
+  key before reporting whether the reservation exists.
+- An interrupted attempt carries the child ID. The host will not resend that
+  request. The guest can reconcile with a new read-only call using the saved key.
+
+The inventory example sends `<key>:<quantity>` and expects a matching receipt.
+It retries a failed read once on transport failure. It returns the quantity
+on confirmation, `-2` for invalid input or a denied dispatch and `-1` for an
+unconfirmed reservation, including an expired reference. A missing receipt
+does not authorize another write. A real provider must support lookup by the
+reference and define how long it retains it.
+
+### Build and test the Rust component
+
+From `projects/durable-nats`, use the repository Rust toolchain with the
+`wasm32-unknown-unknown` target, `wasm-tools`, `protoc` and Docker.
+
+```sh
+cargo build --locked --bin durable-nats
+cd runtimes/wasm-worker
+(
+  cd examples/wit-guest
+  cargo build --release --target wasm32-unknown-unknown
+  wasm-tools component new target/wasm32-unknown-unknown/release/wit_guest.wasm -o target/wit-guest.wasm
+  wasm-tools component wit target/wit-guest.wasm
+)
+cargo test --test component_test --test component_http_test --test process_recovery_test \
+  -- --include-ignored --test-threads=1
+```
+
+The [component HTTP tests](../runtimes/wasm-worker/tests/component_http_test.rs)
+cover interruption by dropping the first task after dispatch and explicitly
+releasing its lease. The [process recovery test](../runtimes/wasm-worker/tests/process_recovery_test.rs)
+kills a worker after the simulated provider accepts the reservation. A
+replacement process must recover through lease expiry, look up the original
+key and finish without a second POST. The test checks that a matching
+receipt returns the quantity and an expired receipt returns `-1`. It
+replays both outcomes offline. Both tests use the built component, a real
+broker and the engine.
+
+## Core module compatibility
+
+Existing core modules import functions from `durable` and export `run`.
+Their pointer and length arguments and outcome buffer retain the original
+calling convention. The table describes that interface.
 
 | Import | Meaning | Journal entry |
 |---|---|---|
@@ -48,16 +122,16 @@ Every host call goes through the matching `Context` method, so it inherits the r
 
 - **Identity.** Coarse host calls claim `<run>/0`, `<run>/1`, and so on. Fine-grained calls take no sequence number; they live in the batch of the coarse child that follows them. A guest that calls `random` where the batch holds a `now` fails with the SDK nondeterminism error naming `<child>#journal/<index>` and both identities, and the worker releases the task instead of settling it.
 - **Arguments.** For `call`, the guest passes arguments as values the host encodes. `call` goes through the SDK step path, so the child carries the `workflow:args` digest of the encoded arguments and a guest that calls the same function with different arguments at the same position diverges instead of replaying the stored result.
-- **Interrupted.** A child function registered as not idempotent goes through the existing in-flight rules; the `http` function is registered that way, so a child left open by a dead attempt is reported as interrupted and the request is not sent again. `call` lets the SDK error end the attempt. `try_call` and `http` turn a stored rejection or transport failure into a return value the guest can branch on; suspension, nondeterminism, interruption, and transient errors still end the attempt.
+- **Interrupted.** In a core module, a child function registered as not idempotent goes through the existing in-flight rules; the `http` function is registered that way, so a child left open by a dead attempt is reported as interrupted and the request is not sent again. `call` lets the SDK error end the attempt. `try_call` and `http` turn a stored rejection or transport failure into a return value the guest can branch on; suspension, nondeterminism, interruption, and transient errors still end the attempt.
 - **Versioning.** `version` maps to `ctx.version`, the existing marker promise `<run>/version/<change_id>` with the same three-case rule: a fresh run records the latest version the guest passes, a run whose journal already went past that point under old code gets `0`, and a recorded marker replays. Code identity is a second, coarser axis: the module hash, below.
 - **Suspension.** When `sleep` or a remote `call` suspends the task, the host returns a trap to unwind the guest, hands the SDK suspension error back to the worker unchanged, and the worker treats it as a suspension. The guest never observes it. On resume the module is instantiated again and replays to the frontier.
 - **Errors from the host.** The original SDK error is kept beside the trap and returned in place of it, so nondeterminism, transient, and suspension errors keep their distinct handling in the worker.
 
 ### Child runs, detached starts, and external promises
 
-`rpc`, `detached`, `await_child`, and `external` take pointer and length pairs for UTF-8 strings (function name or promise id, and for `rpc` and `detached` the arguments as JSON array text). An empty argument string means no arguments. Arguments that are not a JSON array, or larger than the HTTP `request_cap`, end the attempt as `Terminal` before any child is written. Names and ids are value types in the host (`FunctionName`, `PromiseId`, `JsonArgs`).
+In core modules, `rpc`, `detached`, `await_child`, and `external` take pointer and length pairs for UTF-8 strings (function name or promise id, and for `rpc` and `detached` the arguments as JSON array text). An empty argument string means no arguments. Arguments that are not a JSON array, or larger than the HTTP `request_cap`, end the attempt as `Terminal` before any child is written. Names and ids are value types in the host (`FunctionName`, `PromiseId`, `JsonArgs`).
 
-Results are data. Each import returns `0` on success and `-1` on rejection, with the result JSON or the rejection text in the outcome buffer. A rejection stored by a codec is decoded to its JSON text, so a remote client rejecting with a string or an object reaches the guest as JSON, never as a trap. Suspension, nondeterminism, interruption, transient, and terminal errors still end the attempt, as for `try_call`.
+Each of these core imports returns `0` on success and `-1` on rejection, with the result JSON or the rejection text in the outcome buffer. A rejection stored by a codec is decoded to its JSON text, so a remote client rejecting with a string or an object reaches the guest as JSON, never as a trap. Suspension, nondeterminism, interruption, transient, and terminal errors still end the attempt, as for `try_call`.
 
 - **`rpc`.** Goes through the SDK step path with the function name as identity and the digest of the encoded arguments, so a changed function or changed arguments at the same position diverges on replay, and a stored outcome is returned without running the function again. A function registered in the worker runs inline and gets no target, so nothing else runs it a second time. An unregistered one is delivered to a worker in the same group and the run suspends until that worker settles the child. The replay kind recorded for it is Rpc.
 - **`detached`.** Goes through `Context::detached_with`, which creates the child with the identity, digest, and batch headers and returns without awaiting. The handle is the child id. A replay returns the same handle and creates nothing; a changed function or arguments diverge. The child is addressed to the task's own worker group, so a worker in the group runs it, including one that registers the function the guest worker does not.
@@ -133,33 +207,56 @@ The host registers the reserved function `wasm-worker:http` on the guest's behal
 
 **Caps.** `response_cap` (default 256 KiB) is enforced while streaming: a declared `Content-Length` over the cap is refused before reading, and an undeclared body is cut off at the cap. `request_cap` (default 256 KiB) bounds the request body. Both stay well under the 1 MiB `max_payload`, because the request is stored in the child's param and the response in its value, each larger after base64.
 
-**Denials are results, except an oversize request.** A denied host, a non-public address, an unsupported scheme, and an oversize response are stored as `Denied` outcomes. The guest sees `-1` and `outcome_read` gives the reason, so it can branch like it does for a transport failure, and the stored outcome replays without consulting the policy again: tightening or loosening the policy never changes what an existing run observes. An oversize request body is different. It cannot be journaled, because the request itself would overflow the stored state, so it ends the attempt as `Terminal` before any child is written, like the other resource limits. It is a function of the policy in force, so changing `request_cap` mid-run can change that outcome.
+**Denials are results, except an oversize request.** A denied host, a non-public address, an unsupported scheme, and an oversize response are stored as `Denied` outcomes. A core guest sees `-1` and `outcome_read` gives the reason, so it can branch like it does for a transport failure, and the stored outcome replays without consulting the policy again: tightening or loosening the policy never changes what an existing run observes. An oversize request body is different. It cannot be journaled, because the request itself would overflow the stored state, so it ends the attempt as `Terminal` before any child is written, like the other resource limits. It is a function of the policy in force, so changing `request_cap` mid-run can change that outcome.
 
 ### Resource limits
 
 - **Fuel.** The engine consumes fuel and each attempt starts with the same budget (default 1e9), counted from the top of the guest. An attempt that replays and one that runs live execute the same instructions up to the frontier, so exhaustion happens at the same point either way. Fuel is deterministic for a fixed Wasmtime version and module; a Wasmtime upgrade can change the cost of an instruction and therefore the exhaustion point of an existing run.
-- **Memory.** A resource limiter caps linear memory (default 64 MiB). A grow past the cap, or an initial memory above it, ends the attempt.
+- **Memory.** A resource limiter caps each linear memory (default 64 MiB). A grow past the cap, or an initial memory above it, ends the attempt.
 - **Outcome: reject, not release.** Fuel exhaustion, a memory-cap breach, a guest trap, and an instantiation failure are errors that the SDK reports as `Terminal`. The worker rejects the root once, without consuming retries. Releasing would run the same guest against the same journal and fail at the same place forever, because the outcome is a function of the module, the journal, and the limits. The children already journaled stay in place for inspection.
 - **Compiled-module cache.** Modules compile once per hash in a shared cache whose engine carries the determinism settings.
 
 ## Module identity
 
-Each run is pinned to the SHA-256 of the compiled module bytes, stored as the tag `workflow:module` on the root promise at start. Tags are part of the existing protocol, so the pin needs no server change.
+`WasmWorker::start` pins the exact input bytes, including whitespace for WAT,
+by storing their SHA-256 in the root tag `workflow:module`. The
+`workflow:wasm-runtime` tag records the resolved Wasmtime release, host
+interface (`durable@1` for core or `durable:nats/workflow@1.0.0` for WIT)
+and guest execution limits at creation. The existing protocol carries both
+tags. The digest gates live execution. The runtime tag provides
+[offline comparison evidence](how-to/replay-a-wasm-run.md#compare-runtimes)
+and does not constrain replacement workers.
 
 - Before instantiating, the worker reads the root and compares its tag with the hash of the module it holds. A mismatch is refused with a transient error: the task is released without consuming a retry, so a worker that holds the right module can pick it up, and the journal is untouched. A failure to read the root for the check is also transient, so a resumed run is released for retry and never reported as a divergence. This is proven by the prototype.
-- A root without the tag is accepted, so runs started by other means still work. Whether that should instead be refused is an open question.
+- A root without the tag is accepted, so runs started by other means still work. Keep legacy roots on their original deployment until they finish. The local digest router admits only pinned roots.
 - Only the [offline debugger](how-to/replay-a-wasm-run.md) accepts a patch. The live worker has no pin override. The debugger checks the original hash, replays the original, and compares the patch only after a matching result, reproduced failure or pending wait.
-- Worker deployment needs a module store keyed by hash so that old runs can be served by the module they started with while new runs use a new one. A hash on the root also gives versioning a place to hang the policy: finish old runs on the old module, or migrate through `version` markers when the new module is replay-compatible.
+- The operator supplies the module store and selects the bytes for each worker. A version marker preserves a recorded branch choice within a guest. It cannot authorize a different digest for a pinned run.
+
+### Roll out and roll back a guest
+
+Keep the exact guest bytes for each release in a store keyed by SHA-256.
+Retain the compatible host and its configuration alongside each guest.
+Verify the digest after retrieval, before starting the worker. Keep both
+releases available while either has runs that can resume.
+
+When rolling back, direct new starts to the prior release. Runs started
+during the rollout still need the newer guest. If a worker releases a task
+because its digest differs, read `workflow:module` on the root and restore
+capacity for that digest. Repeated delivery to the wrong worker cannot
+make progress. Leave the original pin and journal intact.
+
+Before retiring an artifact, check for pending runs that reference it,
+including suspended runs. Keep a copy for as long as retained histories
+need offline replay. Use the [release rehearsal](release-gate.md#verify-opt-in-wasm-support)
+to check recovery in both directions.
 
 ## Host choice
 
-Recommendation: embed Wasmtime directly in the worker, using core modules first and the component model when the import surface needs richer types.
+The worker embeds Wasmtime 47 with asynchronous host functions.
 
 - The worker needs per-attempt control of the store, async host functions that borrow the SDK `Context`, and the ability to unwind a guest with a trap when the task suspends. An embedded engine provides these directly. A component host such as wasmCloud owns invocation, scheduling, and its own NATS wiring, which overlaps with the worker loop here (lease, heartbeat, acquire) and would make the host-call layer a plugin inside a scheduler that was not designed around replay.
-- Wasmtime is the engine under component hosts, so the host-call layer is reusable. Moving from core modules to components means describing the `durable` imports as a WIT world and switching to the component linker. The reject-by-default property becomes a property of the world, and guests in languages with component toolchains get typed bindings.
+- Both guest formats use the same SDK context. Component bindings handle argument conversion and the core linker adapts the original ABI.
 - Determinism knobs (NaN canonicalization, no relaxed SIMD, no threads) are engine configuration, which is simplest to guarantee when the worker builds the engine itself.
-
-The runtime uses Wasmtime 47 with async host functions. Guests are written as WAT so no Wasm target is needed to build or test.
 
 ## What the tests prove
 
@@ -176,7 +273,7 @@ Unless noted, these run against the in-process local network.
 - `try_call` returns the value, returns the stored rejection message identically on replay, and does not hide a remote suspension.
 - Fuel exhaustion, a memory-cap breach (grow loop and initial memory), and a guest trap are `Terminal`; the root is rejected after one task run with its earlier child kept; fuel used is equal live and on replay.
 - The module cache compiles identical bytes once and different bytes separately.
-- A module importing outside `durable` fails to instantiate before any write. The module hash is recorded on the root, and a different module is refused before anything is written.
+- A core module importing outside `durable` fails to instantiate before any write. The module hash is recorded on the root, and a different module is refused before anything is written.
 
 Against a real server, over both NATS and Connect-RPC, `live_wasm_test` proves that a batch is stored on the call child, that a sleep suspends and resumes from the stored batch, that a replay with a different guest diverges on the stored batch, and that completion carries the tail on the root value.
 
@@ -185,12 +282,13 @@ Child runs (`child_runs_test`, in-process): for `rpc`, a first run that journals
 Against a real server, over both NATS and Connect-RPC, `live_child_runs_test` proves two workers in one group, where the guest worker does not register the called functions: a guest `rpc` delivered to the second worker, an `rpc` to a locally registered function that runs inline without a target, an `rpc` with several arguments, a detached start run by the second worker, a detached start of a locally registered function delivered and run, a detached handle awaited with no manual settle, and an external promise that a `PromiseClient` resolves and another that it rejects.
 
 The live tests use Docker by default and require a built server (`cargo build`
-in `durable-execution`, or `DURABLE_NATS_BIN` pointing at a binary). They are
+in `projects/durable-nats`, or `DURABLE_NATS_BIN` pointing at a binary). They are
 skipped by default. From `runtimes/wasm-worker`:
 
 ```sh
 cargo test --test live_wasm_test -- --include-ignored
 cargo test --test live_child_runs_test -- --ignored --test-threads=1
+cargo test --test guest_rollback_test -- --ignored --test-threads=1
 cargo test --test batch_limits_test -- --ignored --nocapture --test-threads=1
 ```
 
@@ -206,15 +304,52 @@ The limits run starts a server per probe and takes about eleven minutes.
 
 The SDK tests cover the header-bearing `step_with`, `sleep_with`, and `flush`, their replay and divergence, the transient error on a header mismatch, and `Terminal` rejecting without a retry.
 
-The live tests export real NATS and Connect-RPC runs and replay the captures after the server fixture is dropped. Concurrent attempts creating the same batch-bearing child remain covered only at the SDK header check.
+`live_wasm_test` and `live_child_runs_test` export real NATS and Connect-RPC runs and replay the captures after the server fixture is dropped.
 
-## Open questions
+The [guest rollback test](../runtimes/wasm-worker/tests/guest_rollback_test.rs)
+suspends two WIT components on the same external promise over each transport.
+It delivers each resumed task to the wrong guest first. The task returns to
+pending with a new version, no charged retry and an unchanged journal. Each
+pinned guest then returns its own result. Offline replay matches the original
+bytes and rejects the other digest. The test selects workers through the SDK,
+so deployment routing still needs a separate rehearsal.
 
-- Should a root without `workflow:module` be refused, and should the pin apply to child runs a guest starts?
-- Large HTTP bodies: responses over the cap are refused today. Should they instead go to an external store with the promise holding a reference?
-- Guest-visible resource errors: a guest cannot catch fuel or memory exhaustion today. Is a soft limit that lets the guest finish worth the nondeterminism risk?
-- Fuel calibration across Wasmtime upgrades: record the engine version beside the module hash so a changed instruction cost is visible before it changes an outcome.
-- Module size and instantiation cost per resume: the compiled module is cached, but instantiate-and-replay time for long journals is not measured.
-- External promises are created with the longest timeout. Should a guest be able to give a deadline, or cancel a wait?
-- Children are addressed only to the task's own worker group. Targeting another group (`group/fn`) is not supported. Should the guest name a group, and how does the host validate it?
-- A worker that does not register a function ignores its task, so a task for a function no worker in the group registers is never run and never fails. Should the server or the SDK surface it?
+The [concurrent batch test](../runtimes/wasm-worker/tests/batch_race_test.rs)
+holds two creates for the same child until each guest has sampled its own
+clock and random values. The losing attempt sees the pending child first
+and stops before the effect. A fresh worker reuses the retained batch and
+result. This test controls SDK delivery in process. Broker redelivery and
+lease races require separate evidence.
+
+## Release policy for this prototype
+
+Use these constraints when qualifying the local deployment. They preserve the
+existing guest ABI. See the [rehearsal and measurements](wasm-release-evidence.md)
+for the tested limits.
+
+- Start new Wasm roots with a pin. Isolate older unpinned roots on their
+  original worker and retain its bytes. If the bytes cannot be identified,
+  stop routing that run and reconcile its effects before migration.
+- A function child can run different code from its caller. It keeps its
+  function, arguments and group, without inheriting the caller's module
+  digest. To run another independently pinned guest, start a separate pinned
+  root. Never repoint a pending run on the strength of a version marker.
+- Keep fuel and memory limits hard. Preserve recorded effects on rejection.
+  Qualify each runtime against retained histories at the same limits before
+  changing engines. A single passing boundary gives no universal fuel margin.
+- Keep HTTP responses bounded. After an oversized write response, look up
+  the provider receipt before any retry. Do not copy a large body to external
+  storage implicitly. HTTP arguments use sorted JSON keys. Replay also checks
+  the earlier method, URL and body order against the same request.
+  Before writing sorted HTTP records, retain a rollback worker and debugger
+  that read both orders. An older build that only reads declaration order
+  can reject a sorted record even with the correct guest. Route affected
+  runs to a compatible worker and keep the journal intact.
+- External waits use the existing promise deadline. Guests have no operation
+  to cancel a wait or choose its deadline. The first settlement wins, even
+  when a late reply arrives after worker replacement. Ending the root does
+  not undo a provider operation.
+- Keep remote children in the caller's group. Inspect the function, subject,
+  version and dispatch count in the observed `version_unavailable` reason
+  for a parked task. Check the deployment registry and live capacity before
+  diagnosing a missing handler. A pending task alone proves neither.

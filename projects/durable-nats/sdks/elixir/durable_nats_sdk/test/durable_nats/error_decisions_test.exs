@@ -426,10 +426,16 @@ defmodule DurableNats.ErrorDecisionsTest do
     for entry <- fixture["entries"], transport <- transports_for(entry) do
       expected = @expectations |> Map.fetch!(entry["id"]) |> Map.fetch!(transport)
 
-      {observed, raw_status, raw_code} =
+      {observed, raw_status, raw_code, raw_reason} =
         case observe(entry, transport) do
-          {observed, raw_status, raw_code} -> {observed, raw_status, raw_code}
-          observed -> {observed, nil, nil}
+          {observed, raw_status, raw_code, raw_reason} ->
+            {observed, raw_status, raw_code, raw_reason}
+
+          {observed, raw_status, raw_code} ->
+            {observed, raw_status, raw_code, nil}
+
+          observed ->
+            {observed, nil, nil, nil}
         end
 
       assert observed == expected,
@@ -444,9 +450,9 @@ defmodule DurableNats.ErrorDecisionsTest do
                "#{entry["id"]} #{transport}: raw data.code #{inspect(raw_code)}"
       end
 
-      decision = decision_for(observed, raw_code)
+      decision = decision_for(observed, raw_code, raw_reason)
 
-      assert decision_matches_fixture(entry, observed, raw_code),
+      assert decision_matches_fixture(entry, observed, raw_code, raw_reason),
              "#{entry["id"]} #{transport}: SDK outcome #{inspect(observed)} maps to " <>
                "#{decision}, table says #{entry["safe_action"]}"
     end
@@ -460,6 +466,60 @@ defmodule DurableNats.ErrorDecisionsTest do
         |> Map.get(:worker, :not_applicable)
 
       assert_worker(entry, worker_expectation)
+    end
+  end
+
+  test "version mismatch reason selects correct_request on both transports", %{
+    fixture: fixture
+  } do
+    entry = entry!(fixture, "lease_conflict_task_acquire_version_mismatch")
+    assert entry["safe_action"] == "correct_request"
+
+    for transport <- transports_for(entry) do
+      {observed, _raw_status, _raw_code, raw_reason} = observe(entry, transport)
+
+      assert observed == {:error_tuple, 409}
+      assert raw_reason == "version_mismatch"
+      assert decision_for(observed, nil, raw_reason) == :correct_request
+    end
+  end
+
+  test "unknown task reasons and ambiguous ownership conflicts keep reconcile", %{
+    fixture: fixture
+  } do
+    base = entry!(fixture, "lease_conflict_task_acquire_version_mismatch")
+
+    unknown_reason =
+      base
+      |> update_in(["nats"], &Map.delete(&1, "data_reason"))
+      |> update_in(["http"], &Map.delete(&1, "message_prefix"))
+
+    for transport <- transports_for(unknown_reason) do
+      {observed, _raw_status, _raw_code, raw_reason} = observe(unknown_reason, transport)
+
+      assert observed == {:error_tuple, 409}
+      assert raw_reason == nil
+      assert decision_for(observed, nil, raw_reason) == :reconcile
+    end
+
+    for id <- ["lease_conflict_fulfill", "lease_conflict_suspend"] do
+      entry = entry!(fixture, id)
+      assert entry["safe_action"] == "reconcile"
+
+      for transport <- transports_for(entry) do
+        {observed, _raw_status, _raw_code, raw_reason} = observe(entry, transport)
+
+        assert raw_reason == nil
+        assert decision_for(observed, nil, raw_reason) == :reconcile
+      end
+    end
+
+    ambiguous = entry!(fixture, "unknown_future_error")
+    assert ambiguous["ambiguous"] == true
+
+    for transport <- transports_for(ambiguous) do
+      {observed, _raw_status, _raw_code, raw_reason} = observe(ambiguous, transport)
+      assert decision_for(observed, nil, raw_reason) == :reconcile
     end
   end
 
@@ -857,6 +917,9 @@ defmodule DurableNats.ErrorDecisionsTest do
   defp decision_for({:decode_error, _exception}), do: :park
   defp decision_for({:local_timeout, _transport}), do: :reconcile
 
+  defp decision_for({:error_tuple, 409}, _code, "version_mismatch"), do: :correct_request
+  defp decision_for(observed, code, _reason), do: decision_for(observed, code)
+
   defp decision_for(_observed, "expired"), do: :correct_request
   defp decision_for(_observed, "generation_closed"), do: :correct_request
   defp decision_for(_observed, "inbox_full"), do: :retry_same_identity
@@ -864,20 +927,8 @@ defmodule DurableNats.ErrorDecisionsTest do
   defp decision_for(_observed, "workflow_finished"), do: :reconcile
   defp decision_for(observed, _code), do: decision_for(observed)
 
-  defp decision_matches_fixture(
-         %{"id" => "lease_conflict_task_acquire_version_mismatch"},
-         observed,
-         _code
-       ) do
-    # The fixture's correct_request depends on data.reason, which this SDK's
-    # status-only error surface cannot observe. Keep the conservative 409
-    # mapping: reconcile, so the worker does not run the task or authorize an
-    # irreversible effect.
-    observed == {:error_tuple, 409} and decision_for(observed) == :reconcile
-  end
-
-  defp decision_matches_fixture(entry, observed, code) do
-    Atom.to_string(decision_for(observed, code)) == entry["safe_action"]
+  defp decision_matches_fixture(entry, observed, code, reason) do
+    Atom.to_string(decision_for(observed, code, reason)) == entry["safe_action"]
   end
 
   defp transports_for(entry) do
@@ -903,23 +954,13 @@ defmodule DurableNats.ErrorDecisionsTest do
   defp observe(%{"id" => "signal_" <> _} = entry, transport) do
     result = signal_result(entry, transport)
 
-    {raw_status, raw_code} =
-      case result do
-        {:error, {status, _kind, data}} ->
-          code = if is_map(data), do: data["code"], else: nil
-          {status, code}
-
-        _ ->
-          {nil, nil}
-      end
-
     normalize =
       case transport do
         :nats -> normalize_nats(result)
         :http -> normalize_http(result)
       end
 
-    {normalize, raw_status, raw_code}
+    with_raw_fields(result, normalize)
   end
 
   defp observe(%{"id" => "cancel_" <> _} = entry, :http) do
@@ -946,7 +987,7 @@ defmodule DurableNats.ErrorDecisionsTest do
           {:ok_reply, response.status}
         end
 
-      {observed, entry["nats"]["status"], raw_code}
+      {observed, entry["nats"]["status"], raw_code, nil}
     after
       TestHTTPServer.stop(server)
     end
@@ -994,9 +1035,8 @@ defmodule DurableNats.ErrorDecisionsTest do
         {kind, data} = request_for(entry)
         entry_client = http_client(closed_port(), 5_000)
 
-        entry_client
-        |> Client.raw_request(kind, data)
-        |> normalize_http()
+        result = Client.raw_request(entry_client, kind, data)
+        with_raw_reason(result, normalize_http(result))
 
       :timeout ->
         server =
@@ -1009,9 +1049,8 @@ defmodule DurableNats.ErrorDecisionsTest do
           {kind, data} = request_for(entry)
           entry_client = http_client(server.port, 100)
 
-          entry_client
-          |> Client.raw_request(kind, data)
-          |> normalize_http()
+          result = Client.raw_request(entry_client, kind, data)
+          with_raw_reason(result, normalize_http(result))
         after
           TestHTTPServer.stop(server)
         end
@@ -1020,9 +1059,8 @@ defmodule DurableNats.ErrorDecisionsTest do
         server = TestHTTPServer.start(fn _request -> {status, body} end)
 
         try do
-          entry
-          |> call_http(server.port)
-          |> normalize_http()
+          result = call_http(entry, server.port)
+          with_raw_reason(result, normalize_http(result))
         after
           TestHTTPServer.stop(server)
         end
@@ -1037,10 +1075,8 @@ defmodule DurableNats.ErrorDecisionsTest do
         try do
           {kind, data} = request_for(entry)
 
-          nats
-          |> nats_client(100)
-          |> NatsTransport.request(kind, data, 100)
-          |> normalize_nats()
+          result = nats |> nats_client(100) |> NatsTransport.request(kind, data, 100)
+          with_raw_reason(result, normalize_nats(result))
         after
           GenServer.stop(nats)
         end
@@ -1051,10 +1087,8 @@ defmodule DurableNats.ErrorDecisionsTest do
         try do
           {kind, data} = request_for(entry)
 
-          nats
-          |> nats_client(100)
-          |> NatsTransport.request(kind, data, 100)
-          |> normalize_nats()
+          result = nats |> nats_client(100) |> NatsTransport.request(kind, data, 100)
+          with_raw_reason(result, normalize_nats(result))
         after
           GenServer.stop(nats)
         end
@@ -1063,14 +1097,37 @@ defmodule DurableNats.ErrorDecisionsTest do
         {:ok, nats} = FakeNats.start_link({:body, body})
 
         try do
-          entry
-          |> call_nats(nats)
-          |> normalize_nats()
+          result = call_nats(entry, nats)
+          with_raw_reason(result, normalize_nats(result))
         after
           GenServer.stop(nats)
         end
     end
   end
+
+  defp with_raw_fields(result, observed) do
+    {raw_status, raw_code, raw_reason} = raw_error_fields(result)
+    {observed, raw_status, raw_code, raw_reason}
+  end
+
+  defp raw_error_fields({:error, {status, _kind, data}}) when is_integer(status) do
+    code = if is_map(data), do: data["code"], else: nil
+    reason = if is_map(data), do: data["reason"], else: nil
+    {status, code, reason}
+  end
+
+  defp raw_error_fields(_result), do: {nil, nil, nil}
+
+  defp with_raw_reason(result, observed) do
+    {observed, nil, nil, raw_error_reason(result)}
+  end
+
+  defp raw_error_reason({:error, {status, _kind, data}})
+       when is_integer(status) and is_map(data) do
+    data["reason"]
+  end
+
+  defp raw_error_reason(_result), do: nil
 
   defp call_http(%{"id" => "corrupt_payload_value_decode"}, port) do
     client = http_client(port, 5_000)
@@ -1167,7 +1224,7 @@ defmodule DurableNats.ErrorDecisionsTest do
                 code -> "#{entry["operation"]} failed: #{code}: fixture #{entry["id"]}"
               end
             else
-              "fixture #{entry["id"]}"
+              (spec["message_prefix"] || "") <> "fixture #{entry["id"]}"
             end
 
           %{"code" => spec["code"], "message" => message}
@@ -1198,6 +1255,20 @@ defmodule DurableNats.ErrorDecisionsTest do
       case spec["data_shape"] do
         "string" ->
           "fixture #{entry["id"]}"
+
+        "connect_error" ->
+          data = %{"message" => "fixture #{entry["id"]}"}
+          code = signal_data_code(entry)
+          reason = spec["data_reason"]
+          data = if code, do: Map.put(data, "code", code), else: data
+
+          if reason do
+            data
+            |> Map.put("reason", reason)
+            |> Map.put_new("code", reason)
+          else
+            data
+          end
 
         "object" ->
           cond do

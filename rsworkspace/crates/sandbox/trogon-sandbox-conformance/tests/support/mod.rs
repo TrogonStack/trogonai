@@ -171,7 +171,7 @@ struct State {
 pub async fn spawn(client: Client, config: Config) -> Fallible<FakeWorker> {
     let subject = format!("sandbox.provider.{}.>", provider_token(config.kind));
     let mut subscription = client.subscribe(subject).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let state = Arc::new(State {
         config,
         client,

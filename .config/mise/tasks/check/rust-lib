@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Run the Python tests of the Rust mise tasks (rust:fix-proof and the include! rustfmt check)"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+
+python3 -m unittest discover -s .config/mise/lib/rust -p 'test_*.py'

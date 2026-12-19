@@ -9,9 +9,9 @@ use durable_nats::recovery::origins_with_sendable_outbox;
 use durable_nats::store::{load_state_direct, save_state_bounded, OriginState, PayloadLimit};
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
     GenericImage, ImageExt,
 };
+use trogon_nats::test_support::StartTied;
 
 struct Heads(HashMap<String, BlobEntry>);
 
@@ -70,7 +70,7 @@ async fn legal_long_origins_persist_load_and_remain_discoverable_without_disconn
         .with_exposed_port(4222.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
-        .start()
+        .start_tied()
         .await?;
     let port = container.get_host_port_ipv4(4222).await?;
     let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;

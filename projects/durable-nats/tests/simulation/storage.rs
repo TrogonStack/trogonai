@@ -55,6 +55,8 @@ impl Storage {
         }
         let mut value = serde_json::to_value(value).unwrap();
         normalize(&mut value);
+        // Sorted explicitly: test builds get serde_json's preserve_order through trogon-nats.
+        value.sort_all_objects();
         let digest = Sha256::digest(serde_json::to_vec(&value).unwrap());
         self.decisions
             .lock()

@@ -14,10 +14,13 @@ pub struct DockerWorkerProvider {
     pub(crate) terminals: Arc<crate::terminal::DockerTerminals>,
     pub inner: LocalDockerProvider,
     pub default_image: String,
-    pub(super) live_checkpoint: CapabilitySupport,
+    /// Whether the live checkpoint probe has passed. The probe runs after the worker starts serving.
+    pub(super) live_checkpoint: AtomicBool,
     pub(super) checkpoint_images: crate::checkpoint::images::ImageLoads,
     pub(super) checkpoint_keys: Arc<crate::checkpoint::encryption::CheckpointKeys>,
     pub(super) browser_support: Option<crate::browser::BrowserSupport>,
+    /// What this worker advertises, with the machine sizes it found at startup. A lease is refused against it.
+    pub(super) profile: trogon_sandbox_contract::ProviderCapabilityProfile,
     pub js: jetstream::Context,
     pub nats_url: String,
     /// Credentials file the lease-time registry login authenticates to NATS with, if any.
@@ -40,6 +43,8 @@ pub struct DockerWorkerProvider {
     /// worker asked for is not reported as a crash.
     pub(super) tearing_down: Arc<Mutex<HashSet<String>>>,
     pub(super) native_custody: Arc<Mutex<native_birth::Registry>>,
+    /// Removal waits in flight, so each one allows for the removals ahead of it.
+    pub(super) removals: removal_queue::RemovalQueue,
     pub(super) fuse_manager: Arc<FuseMountManager>,
     pub(super) fuse_handles: Arc<Mutex<HashMap<String, Vec<FuseMountHandle>>>>,
     pub(crate) warm_grab_count: Arc<AtomicU32>,
@@ -109,13 +114,15 @@ impl DockerWorkerProvider {
             command_custody: command_custody::Custody::new(js.clone()),
             controlled_executions: Mutex::new(HashMap::new()),
             native_custody: Arc::new(Mutex::new(HashMap::new())),
+            removals: removal_queue::RemovalQueue::default(),
             authority_gates: std::sync::Mutex::new(HashMap::new()),
             authority_paused: Mutex::new(HashSet::new()),
             terminals: Arc::new(crate::terminal::DockerTerminals::from_env(&trogon_std::env::SystemEnv)?),
             inner,
             default_image,
             browser_support: None,
-            live_checkpoint: CapabilitySupport::Unsupported,
+            profile: crate::profile::PROFILE.clone(),
+            live_checkpoint: AtomicBool::new(false),
             checkpoint_images: Default::default(),
             checkpoint_keys: Default::default(),
             js,
@@ -194,6 +201,17 @@ impl DockerWorkerProvider {
     pub fn with_browser_support(mut self, support: Option<crate::browser::BrowserSupport>) -> Self {
         self.browser_support = support;
         self
+    }
+
+    /// Advertises `resources` and refuses any lease sized outside them.
+    pub fn with_resources(mut self, resources: trogon_sandbox_contract::ResourceCapability) -> Self {
+        self.profile = crate::profile::profile_with_resources(resources);
+        self
+    }
+
+    /// The machine sizes this worker advertises.
+    pub fn resources(&self) -> trogon_sandbox_contract::ResourceCapability {
+        self.profile.resources
     }
 
     pub fn with_command_runtime(mut self, runtime: command_runtime::CommandRuntime) -> Self {

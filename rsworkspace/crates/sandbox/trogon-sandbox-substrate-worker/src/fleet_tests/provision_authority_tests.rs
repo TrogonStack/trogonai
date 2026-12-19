@@ -129,7 +129,7 @@ async fn authority_inflight_provision_is_not_reclaimed_from_a_pregrant_broker_re
     let mut heartbeats = client
         .subscribe(subjects::worker_heartbeat(ProviderKind::Substrate, &owner))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let broker_owned = Arc::new(AtomicBool::new(false));
     let pregrant_checks = Arc::new(AtomicUsize::new(0));
     let owned_checks = Arc::new(AtomicUsize::new(0));

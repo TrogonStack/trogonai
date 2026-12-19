@@ -78,15 +78,19 @@ fn prompt_request(handles: &PromptHandles<OfflineTransport>) -> PromptRequest {
 }
 
 fn prompt_request_with_text(handles: &PromptHandles<OfflineTransport>, prompt_text: &str) -> PromptRequest {
-    PromptRequest {
-        id: Some(RequestId::Integer(7)),
-        params: Some(json!({
-            "sessionId": handles.session.session_id.as_str(),
-            "prompt": [{"type":"text", "text":prompt_text}]
-        })),
-        mode: handles.session.settings().mode.clone(),
-        permission_mode: trogonai_harness_contracts::PermissionMode::Auto,
-    }
+    crate::prompt::test_support::read_input(
+        handles,
+        PromptRequest {
+            input: Default::default(),
+            id: Some(RequestId::Integer(7)),
+            params: Some(json!({
+                "sessionId": handles.session.session_id.as_str(),
+                "prompt": [{"type":"text", "text":prompt_text}]
+            })),
+            mode: handles.session.settings().mode.clone(),
+            permission_mode: trogonai_harness_contracts::PermissionMode::Auto,
+        },
+    )
 }
 
 fn setup(

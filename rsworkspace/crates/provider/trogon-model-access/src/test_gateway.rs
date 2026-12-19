@@ -21,9 +21,13 @@ use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, policy_subject}
 mod constants;
 use constants::{MESSAGES_MODEL, RESPONSES_MODEL};
 
-pub fn test_histories(tenant: &TenantAccount, seed: [u8; 32]) -> (Connection, ConnectionGrant) {
+pub fn test_histories(
+    tenant: &TenantAccount,
+    seed: [u8; 32],
+    protocol: PersonalProtocol,
+) -> (Connection, ConnectionGrant) {
     let key = trogon_connector_relay::RelayConfirmationKey::from_seed(seed).unwrap();
-    histories(tenant, key.key_id())
+    histories(tenant, key.key_id(), protocol)
 }
 
 pub fn account(tenant: &TenantAccount, project: &str, protocol: PersonalProtocol) -> (Connection, PersonalRoute) {
@@ -128,6 +132,7 @@ pub fn account(tenant: &TenantAccount, project: &str, protocol: PersonalProtocol
 
 pub fn selection() -> GatewaySelection {
     GatewaySelection {
+        protocol: PersonalProtocol::Messages,
         tenant_node: "tenant".into(),
         spiffe_id: "spiffe://example.test/gateway/one".into(),
         project: "project".into(),
@@ -142,9 +147,8 @@ pub fn selection() -> GatewaySelection {
     }
 }
 
-pub fn histories(tenant: &TenantAccount, key_id: &str) -> (Connection, ConnectionGrant) {
+pub fn histories(tenant: &TenantAccount, key_id: &str, protocol: PersonalProtocol) -> (Connection, ConnectionGrant) {
     let chosen = selection();
-    let protocol = PersonalProtocol::Messages;
     let (connection, mut route) = account(tenant, &chosen.project, protocol);
     route.binding.transport_profile = types::HttpTransportProfile::ModelSseHttpsV1.into();
     let mut grant = ConnectionGrant {
@@ -164,7 +168,11 @@ pub fn histories(tenant: &TenantAccount, key_id: &str) -> (Connection, Connectio
         .get_or_insert_default()
         .http_requests
         .get_or_insert_default();
-    for path in ["/v1/messages", "/v1/messages/count_tokens"] {
+    let paths: &[&str] = match protocol {
+        PersonalProtocol::Responses => &["/v1/responses"],
+        PersonalProtocol::Messages => &["/v1/messages", "/v1/messages/count_tokens"],
+    };
+    for &path in paths {
         restrictions.rules.push(types::HttpRequestRule {
             host: route.binding.upstream.clone(),
             methods: vec![types::HttpMethod::Post.into()],

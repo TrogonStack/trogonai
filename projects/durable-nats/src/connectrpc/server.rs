@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use connectrpc::{ConnectError, ErrorCode, RequestContext, Response, Router, ServiceRequest};
+use connectrpc::{
+    ConnectError, ErrorCode, ErrorDetail, RequestContext, Response, Router, ServiceRequest,
+};
 
 use crate::store::Cache;
 
@@ -39,7 +41,7 @@ use super::proto::durable_nats::v1::{
     ScheduleService, ScheduleServiceCreateRequest, ScheduleServiceCreateResponse,
     ScheduleServiceDeleteRequest, ScheduleServiceDeleteResponse, ScheduleServiceExt,
     ScheduleServiceGetRequest, ScheduleServiceGetResponse, ScheduleServiceSearchRequest,
-    ScheduleServiceSearchResponse, SignalDelivery, SignalReceipt, SignalService,
+    ScheduleServiceSearchResponse, SignalDelivery, SignalErrorDetail, SignalReceipt, SignalService,
     SignalServiceBindRequest, SignalServiceBindResponse, SignalServiceCloseRequest,
     SignalServiceCloseResponse, SignalServiceExt, SignalServiceReceiptRequest,
     SignalServiceReceiptResponse, SignalServiceReceiveRequest, SignalServiceReceiveResponse,
@@ -134,6 +136,65 @@ fn status_to_rpc_error(status: i32, msg: &str) -> ConnectError {
         _ => ErrorCode::Internal,
     };
     ConnectError::new(code, msg.to_owned())
+}
+
+const SIGNAL_ERROR_DETAIL_TYPE: &str = "durable_nats.v1.SignalErrorDetail";
+
+/// Maps a signal refusal to a Connect error. The message keeps the historical
+/// `"{operation} failed: {code}: {message}"` form for older SDKs, while the
+/// typed detail carries the same structured fields as the NATS reply.
+fn signal_to_rpc_error(resp: &[u8], operation: &str) -> ConnectError {
+    let status = extract_status(resp);
+    let mut error = status_to_rpc_error(
+        status,
+        &extract_error_message(resp, &format!("{operation} failed")),
+    );
+    if let Some(detail) = signal_error_detail(resp) {
+        error = error.with_detail(detail);
+    }
+    error
+}
+
+fn signal_error_detail(resp: &[u8]) -> Option<ErrorDetail> {
+    let response: serde_json::Value = serde_json::from_slice(resp).ok()?;
+    let data = response.get("data")?.as_object()?;
+    let code = data.get("code")?.as_str()?;
+    if code.is_empty() {
+        return None;
+    }
+
+    let mut detail = SignalErrorDetail {
+        code: code.to_owned(),
+        message: data
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        ..Default::default()
+    };
+    if let Some(receipt) = data
+        .get("receipt")
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok())
+    {
+        detail.receipt = buffa::MessageField::some(signal_receipt_to_proto(&receipt));
+    }
+    if let Some(retryable) = data.get("retryable").and_then(serde_json::Value::as_bool) {
+        detail.retryable = Some(retryable);
+    }
+    if let Some(active_generation) = data
+        .get("activeGeneration")
+        .and_then(serde_json::Value::as_u64)
+    {
+        detail.active_generation = Some(active_generation);
+    }
+    if let Some(task_id) = data.get("taskId").and_then(serde_json::Value::as_str) {
+        detail.task_id = task_id.to_owned();
+    }
+
+    let mut error_detail = ErrorDetail::from_message(SIGNAL_ERROR_DETAIL_TYPE, &detail);
+    error_detail.debug = Some(serde_json::Value::Object(data.clone()));
+    Some(error_detail)
 }
 
 // ---- Service impls ----
@@ -1147,10 +1208,7 @@ impl SignalService for SignalServiceImpl {
         let resp = cas_dispatch(&self.state, &req.origin, &raw).await?;
         let status = extract_status(&resp);
         if status != 200 {
-            return Err(status_to_rpc_error(
-                status,
-                &extract_error_message(&resp, "signal.send failed"),
-            ));
+            return Err(signal_to_rpc_error(&resp, "signal.send"));
         }
         Response::ok(SignalServiceSendResponse {
             receipt: buffa::MessageField::from(signal_receipt_from(&resp)),
@@ -1192,10 +1250,7 @@ impl SignalService for SignalServiceImpl {
         let resp = cas_dispatch(&self.state, &req.origin, &raw).await?;
         let status = extract_status(&resp);
         if status != 200 {
-            return Err(status_to_rpc_error(
-                status,
-                &extract_error_message(&resp, "signal.receive failed"),
-            ));
+            return Err(signal_to_rpc_error(&resp, "signal.receive"));
         }
         Response::ok(SignalServiceReceiveResponse {
             message: buffa::MessageField::from(signal_delivery_from(&resp)),
@@ -1230,10 +1285,7 @@ impl SignalService for SignalServiceImpl {
         let resp = cas_dispatch(&self.state, &req.origin, &raw).await?;
         let status = extract_status(&resp);
         if status != 200 {
-            return Err(status_to_rpc_error(
-                status,
-                &extract_error_message(&resp, "signal.receipt failed"),
-            ));
+            return Err(signal_to_rpc_error(&resp, "signal.receipt"));
         }
         Response::ok(SignalServiceReceiptResponse {
             receipt: buffa::MessageField::from(signal_receipt_from(&resp)),
@@ -1264,10 +1316,7 @@ impl SignalService for SignalServiceImpl {
         let resp = cas_dispatch(&self.state, &req.origin, &raw).await?;
         let status = extract_status(&resp);
         if status != 200 {
-            return Err(status_to_rpc_error(
-                status,
-                &extract_error_message(&resp, "signal.bind failed"),
-            ));
+            return Err(signal_to_rpc_error(&resp, "signal.bind"));
         }
         Response::ok(SignalServiceBindResponse {
             inbox: extract_data(&resp, "inbox").unwrap_or_default(),
@@ -1295,10 +1344,7 @@ impl SignalService for SignalServiceImpl {
         let resp = cas_dispatch(&self.state, &req.origin, &raw).await?;
         let status = extract_status(&resp);
         if status != 200 {
-            return Err(status_to_rpc_error(
-                status,
-                &extract_error_message(&resp, "signal.close failed"),
-            ));
+            return Err(signal_to_rpc_error(&resp, "signal.close"));
         }
         Response::ok(SignalServiceCloseResponse {
             inbox: extract_data(&resp, "inbox").unwrap_or_default(),
@@ -1965,4 +2011,181 @@ pub async fn serve_connectrpc_with_debug_flag_and_limit(
         .await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::SignalReceipt as WireSignalReceipt;
+    use base64::Engine as _;
+    use buffa::Message as _;
+    use serde_json::json;
+
+    fn receipt() -> serde_json::Value {
+        json!({
+            "inbox": "inbox",
+            "signal": "approval",
+            "messageId": "m-1",
+            "sequence": 7,
+            "state": "accepted",
+            "payloadHash": "hash",
+            "timeoutAt": 1700,
+            "acceptedAt": 123,
+            "deliveryCount": 0,
+            "generation": 2,
+        })
+    }
+
+    fn decode_detail(error: &ConnectError) -> SignalErrorDetail {
+        assert_eq!(error.details.len(), 1, "{:?}", error.details);
+        let detail = &error.details[0];
+        assert_eq!(detail.type_url, SIGNAL_ERROR_DETAIL_TYPE);
+        assert!(detail.debug.is_some(), "structured JSON must be present");
+        let value = detail.value.as_deref().expect("protobuf detail value");
+        let bytes = base64::engine::general_purpose::STANDARD_NO_PAD
+            .decode(value)
+            .or_else(|_| base64::engine::general_purpose::STANDARD.decode(value))
+            .expect("base64 detail");
+        SignalErrorDetail::decode_from_slice(&bytes).expect("typed signal detail")
+    }
+
+    #[test]
+    fn signal_connect_error_carries_nats_code_receipt_and_message() {
+        let data = json!({
+            "code": "conflict",
+            "message": "different payload",
+            "receipt": receipt(),
+        });
+        let response = crate::protocol::response("signal.send", "corr", 409, data.clone());
+
+        let error = signal_to_rpc_error(&response, "signal.send");
+
+        assert_eq!(error.code, ErrorCode::AlreadyExists);
+        assert_eq!(
+            error.message.as_deref(),
+            Some("signal.send failed: conflict: different payload")
+        );
+        let decoded = decode_detail(&error);
+        assert_eq!(decoded.code, "conflict");
+        assert_eq!(decoded.message, "different payload");
+        let decoded_receipt = decoded.receipt.into_option().expect("receipt");
+        assert_eq!(decoded_receipt.sequence, 7);
+        assert_eq!(decoded_receipt.message_id, "m-1");
+        assert_eq!(
+            error.details[0].debug.as_ref().unwrap(),
+            &data,
+            "debug mirrors the NATS data object"
+        );
+
+        let wire: serde_json::Value =
+            serde_json::from_slice(&error.to_json()).expect("Connect error JSON");
+        assert_eq!(
+            wire["details"][0]["type"], SIGNAL_ERROR_DETAIL_TYPE,
+            "{wire}"
+        );
+        assert_eq!(wire["details"][0]["debug"]["code"], "conflict");
+        assert!(wire["details"][0]["value"].is_string(), "{wire}");
+    }
+
+    #[test]
+    fn signal_connect_error_carries_retryable_and_active_generation() {
+        let full = crate::protocol::response(
+            "signal.send",
+            "corr",
+            429,
+            json!({
+                "code": "inbox_full",
+                "message": "full",
+                "retryable": true,
+                "activeGeneration": 3,
+            }),
+        );
+        let error = signal_to_rpc_error(&full, "signal.send");
+        assert_eq!(error.code, ErrorCode::ResourceExhausted);
+        let decoded = decode_detail(&error);
+        assert_eq!(decoded.code, "inbox_full");
+        assert_eq!(decoded.retryable, Some(true));
+        assert_eq!(decoded.active_generation, Some(3));
+
+        let closed = crate::protocol::response(
+            "signal.bind",
+            "corr",
+            409,
+            json!({
+                "code": "generation_closed",
+                "message": "closed",
+                "activeGeneration": 4,
+                "taskId": "task-a",
+            }),
+        );
+        let decoded = decode_detail(&signal_to_rpc_error(&closed, "signal.bind"));
+        assert_eq!(decoded.code, "generation_closed");
+        assert_eq!(decoded.retryable, None);
+        assert_eq!(decoded.active_generation, Some(4));
+        assert_eq!(decoded.task_id, "task-a");
+    }
+
+    #[test]
+    fn status_only_signal_errors_keep_their_existing_shape() {
+        let response = crate::protocol::response("signal.receipt", "corr", 404, json!("not found"));
+        let error = signal_to_rpc_error(&response, "signal.receipt");
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert_eq!(
+            error.message.as_deref(),
+            Some("signal.receipt failed: not found")
+        );
+        assert!(error.details.is_empty());
+    }
+
+    #[test]
+    fn signal_detail_mapping_does_not_change_generic_status_mapping() {
+        assert_eq!(
+            status_to_rpc_error(410, "expired").code,
+            ErrorCode::FailedPrecondition
+        );
+        assert_eq!(
+            status_to_rpc_error(404, "missing").code,
+            ErrorCode::NotFound
+        );
+        assert_eq!(
+            status_to_rpc_error(429, "full").code,
+            ErrorCode::ResourceExhausted
+        );
+    }
+
+    #[test]
+    fn signal_detail_receipt_matches_the_nats_wire_shape() {
+        let wire_receipt = WireSignalReceipt {
+            inbox: "inbox".to_owned(),
+            signal: "approval".to_owned(),
+            message_id: "m-1".to_owned(),
+            sequence: 1,
+            state: "accepted".to_owned(),
+            payload_hash: "hash".to_owned(),
+            timeout_at: Some(1700),
+            accepted_at: 123,
+            delivered_at: None,
+            delivery_count: 0,
+            generation: 2,
+        };
+        let response = crate::protocol::response(
+            "signal.send",
+            "corr",
+            409,
+            json!({
+                "code": "conflict",
+                "message": "different payload",
+                "receipt": wire_receipt,
+            }),
+        );
+        let error = signal_to_rpc_error(&response, "signal.send");
+        let decoded = decode_detail(&error);
+        let receipt = decoded.receipt.into_option().expect("receipt");
+        assert_eq!(receipt.inbox, "inbox");
+        assert_eq!(receipt.timeout_at, Some(1700));
+        assert_eq!(receipt.delivered_at, None);
+        assert_eq!(receipt.accepted_at, 123);
+        assert_eq!(receipt.delivery_count, 0);
+        assert_eq!(receipt.generation, 2);
+    }
 }

@@ -150,6 +150,7 @@ pub(crate) fn init_test_acp_state(
     AcpContext::new(
         handles,
         CapturedTurnPolicy::captured_from(&PromptRequest {
+            input: Default::default(),
             id: None,
             params: None,
             mode: trogonai_harness_types::ModeId::new("inspect").expect("valid mode id"),
@@ -160,3 +161,22 @@ pub(crate) fn init_test_acp_state(
 
 #[cfg(test)]
 mod tests;
+
+/// Reads `request`'s params into its input the way `startPrompt` does, for a
+/// test that hands the request to a handler directly.
+pub(crate) fn read_input<Transport>(
+    handles: &crate::prompt_seam::PromptHandles<Transport>,
+    mut request: PromptRequest,
+) -> PromptRequest {
+    let version = handles.connection.borrow().protocol_version;
+    request.input = futures_executor::block_on(async {
+        let mut input = crate::prompt::image_capture::read_prompt_input(handles, version, request.params.as_ref())
+            .await
+            .expect("the prompt is read");
+        crate::prompt::image_capture::capture_prompt_images(handles, &mut input)
+            .await
+            .expect("the prompt's images are captured");
+        input
+    });
+    request
+}

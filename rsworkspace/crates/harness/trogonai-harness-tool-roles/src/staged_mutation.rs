@@ -570,6 +570,28 @@ impl StagedChange {
         authority: &CapabilityAuthority,
         approver: MutationApprover,
     ) -> Result<StagedCommit, StagedMutationError> {
+        self.ensure_unchanged().await?;
+        let approval = Arc::new(self.component_approval(approver)?);
+        let context = HostToolCallContext {
+            cancel: self.invocation.cancel_token(),
+            deadline: self.invocation.remaining_deadline(authority)?,
+            max_result_bytes: self.max_result_bytes,
+        };
+        Ok(StagedCommit {
+            approval,
+            context,
+            invocation: Arc::clone(&self.invocation),
+        })
+    }
+
+    /// Whether the workspace still holds what the change was previewed
+    /// against.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StagedMutationError::Stale`] when the target, its preimage,
+    /// or the contents the change would now get differ from the preview.
+    async fn ensure_unchanged(&self) -> Result<(), StagedMutationError> {
         self.validate().await?;
         let targets = trogonai_harness_permissions::authorize_prepared(self.proof.clone());
         // Prepared again against the workspace as it now stands. The same input
@@ -590,17 +612,7 @@ impl StagedChange {
         if current.preimage() != self.change.preimage() || current.after_content() != self.change.after_content() {
             return Err(StagedMutationError::Stale);
         }
-        let approval = Arc::new(self.component_approval(approver)?);
-        let context = HostToolCallContext {
-            cancel: self.invocation.cancel_token(),
-            deadline: self.invocation.remaining_deadline(authority)?,
-            max_result_bytes: self.max_result_bytes,
-        };
-        Ok(StagedCommit {
-            approval,
-            context,
-            invocation: Arc::clone(&self.invocation),
-        })
+        Ok(())
     }
 
     fn revalidate(&self, admission: &(impl MutationAdmission + ?Sized)) -> Result<(), StagedMutationError> {
@@ -964,10 +976,68 @@ fn not_applied(error: StagedMutationError) -> ToolError {
     }
 }
 
+/// A component failed before it had a write accepted for staging, so it wrote
+/// nothing. Keeps its own error text; a denial or cancellation is already a
+/// definite answer and passes through.
+fn component_not_applied(error: ToolError) -> ToolError {
+    match error {
+        ToolError::Failed(message) => ToolError::Failed(format!("file mutation not applied: {message}")),
+        error => error,
+    }
+}
+
+/// A component that created the approved directory chain before failing wrote
+/// no file, but the directories it made are still there: say so, so a retry or
+/// a person looking at the tree is not surprised by them.
+///
+/// Every outcome that carries text for the model says it, a failure and a
+/// denial alike. A cancellation has no text to add to: the one who cancelled
+/// knows, and the model is only told that the call was cancelled.
+fn left_directory(failure: ToolError, approval: &ComponentMutationApproval) -> ToolError {
+    let Some(directory) = approval.created_directory().filter(|_| approval.directory_created()) else {
+        return failure;
+    };
+    let note = |message: String| format!("{message}; the directory {directory} was created and still exists");
+    match failure {
+        ToolError::Failed(message) => ToolError::Failed(note(message)),
+        ToolError::Denied(message) => ToolError::Denied(note(message)),
+        failure => failure,
+    }
+}
+
 fn indeterminate(error: impl std::fmt::Display) -> ToolError {
     ToolError::Failed(format!(
         "file mutation outcome is indeterminate: {error}; inspect target before a new call"
     ))
+}
+
+impl StagedFileMutation {
+    /// Whether the file changed after the commit started, which is why a
+    /// component that never staged a write failed.
+    ///
+    /// It is the file changing when the component's staging was refused over
+    /// it, or when the preview no longer holds now (an edit whose `old_string`
+    /// was removed fails in the component before it stages anything).
+    async fn changed_since_preview(&self, started: &StagedCommit) -> bool {
+        if started.approval().refused_changed() {
+            return true;
+        }
+        // The approval lets the component make the missing directory chain, so
+        // once it has, the walk no longer matches the preview by that alone.
+        // That is not a change by anyone else, and calling it one would hide
+        // the component's own denial or failure behind "the file changed".
+        if started.approval().directory_created() {
+            return false;
+        }
+        // Taken out for the walk, as `commit` does, so no borrow is held
+        // across it. The change is consumed, so nothing else reads it here.
+        let Some(staged) = self.staged.borrow_mut().take() else {
+            return false;
+        };
+        let changed = matches!(staged.ensure_unchanged().await, Err(StagedMutationError::Stale));
+        *self.staged.borrow_mut() = Some(staged);
+        changed
+    }
 }
 
 #[async_trait(?Send)]
@@ -1033,6 +1103,20 @@ impl RetainedFileMutation for StagedFileMutation {
         let outcome = match futures_util::future::select(run, cancelled).await {
             futures_util::future::Either::Left((outcome, _)) => outcome,
             futures_util::future::Either::Right(((), _)) => return Err(ToolError::Cancelled),
+        };
+        // A component reaches the file only through a write accepted for
+        // staging, so one that failed without any wrote nothing: a definite
+        // failure, not an indeterminate outcome.
+        let outcome = match outcome {
+            Err(error) if !started.approval().write_staged() => {
+                let failure = if self.changed_since_preview(&started).await {
+                    not_applied(StagedMutationError::Stale)
+                } else {
+                    component_not_applied(crate::tool_adapter::tool_error(error))
+                };
+                return Err(left_directory(failure, &started.approval()));
+            }
+            outcome => outcome,
         };
         started.still_live(&self.authority).map_err(indeterminate)?;
         match outcome {

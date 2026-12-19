@@ -3,7 +3,20 @@ load("//.config/bazel:rust.bzl", "workspace_crate")
 
 cargo_build_script(
     name = "trogonai-harness-tui-app_bs",
-    srcs = ["build.rs"],
+    # The build script reads the file-tool components from this directory, as the
+    # CLI's does, so the tests that launch trogonai-tui run instead of being
+    # ignored as "tool components not built".
+    build_script_env = {
+        "TROGONAI_HARNESS_COMPONENTS_DIR": "$(execpath //rsworkspace/crates/harness:release_tool_components)",
+    },
+    crate_root = "build.rs",
+    data = ["//rsworkspace/crates/harness:release_tool_components"],
+    srcs = [
+        "build.rs",
+        "build/constants.rs",
+        # The list of component names `build/constants.rs` includes.
+        "//rsworkspace/crates/harness/trogonai-harness-cli:tool_components/constants.rs",
+    ],
     edition = "2024",
 )
 
@@ -29,6 +42,9 @@ workspace_crate(
         "fork_session_pty": {"tags": ["manual"]},
         "fresh_session_scrollback_pty": {"tags": ["manual"]},
         "full_transcript_pty": {"tags": ["manual"]},
+        # Reads the test sources, to find a test that names the binary without
+        # the guard in `tests/support/tui_binary.rs`.
+        "launch_entry_point": {"data": ["tests/*.rs"]},
         "model_catalog_freshness_pty": {"tags": ["manual"]},
         "native_approval_recovery": {"tags": ["manual"]},
         "native_crash_recovery": {"tags": ["manual"]},

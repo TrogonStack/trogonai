@@ -117,3 +117,39 @@ fn status_must_be_for_this_resource_and_have_a_generation_when_active() {
 }
 
 pub(in crate::console::oauth) mod loopback_tests;
+
+pub(in crate::console) async fn pin_verified_link(
+    js: &jetstream::Context,
+    tenant: &TenantAccount,
+    person: &SubjectPrincipal,
+    slot: &str,
+) -> String {
+    let store = js
+        .create_key_value(jetstream::kv::Config {
+            bucket: constants::PERSONAL_LINKS_BUCKET.into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let context = ConsentContext {
+        tenant: tenant.to_string(),
+        principal: person.principal_id().as_str().to_owned(),
+    };
+    let request = Uuid::new_v4().to_string();
+    let profiles = crate::console::oauth::tests::test_profiles();
+    let link = Links::open(
+        store,
+        &context,
+        &parent(),
+        &release(),
+        profiles.select(Some(slot)).unwrap(),
+    )
+    .await
+    .unwrap();
+    link.pin(&request).await.unwrap();
+    links::resource(&context, &parent(), request.as_bytes())
+        .unwrap()
+        .connection_id
+        .value
+        .clone()
+}

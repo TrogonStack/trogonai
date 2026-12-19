@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
 
 use bollard::models::{PortBinding, PortMap};
+use bytes::Bytes;
+use futures::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixListener;
 
-use super::{BollardEngine, container_cpus, host_cpus, non_empty};
+use super::{BollardEngine, TestLifeline, collect_stream, container_cpus, host_cpus, non_empty};
 use crate::{ContainerHardening, ContainerRunSpec, DockerEngine, DockerError};
 
 fn spec() -> ContainerRunSpec {
@@ -253,6 +256,19 @@ async fn killing_a_container_that_is_gone_or_not_running_succeeds() -> Result<()
     Ok(())
 }
 
+/// Podman's `kill` waits for a SIGKILLed container to stop by looking it up again; a container that removed itself
+/// in between fails that lookup with a 500.
+#[tokio::test]
+async fn killing_a_container_that_removed_itself_during_the_kill_succeeds() -> Result<(), Box<dyn std::error::Error>> {
+    answered_with(
+        "500 Internal Server Error",
+        r#"no container with name or ID "c1" found: no such container"#,
+        |engine| async move { engine.kill("c1").await },
+    )
+    .await??;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_kill_the_daemon_could_not_run_fails() -> Result<(), Box<dyn std::error::Error>> {
     let killed = kill_answered_with("500 Internal Server Error").await?;
@@ -264,4 +280,79 @@ async fn a_kill_the_daemon_could_not_run_fails() -> Result<(), Box<dyn std::erro
         })
     ));
     Ok(())
+}
+
+#[test]
+fn a_tied_container_joins_the_pid_namespace_of_its_lifeline() {
+    let mut config = BollardEngine::container_config(&spec(), true);
+    assert_eq!(
+        config.host_config.as_ref().and_then(|host| host.pid_mode.as_deref()),
+        None
+    );
+    lifeline(true).tie(&mut config, true);
+    let host = config.host_config.clone().unwrap_or_default();
+    assert_eq!(host.pid_mode.as_deref(), Some("container:lifeline-1"));
+    assert_eq!(host.auto_remove, Some(true));
+    assert_lifeline_label(&config);
+}
+
+/// A restore target, or any container of a worker whose warm pool is on, keeps its own PID namespace and carries
+/// only the label, so the next test process removes it once the lifeline ends.
+#[test]
+fn a_container_that_cannot_share_the_namespace_carries_only_the_lifeline_label() {
+    for (engine_shares, container_shares) in [(true, false), (false, true)] {
+        let mut config = BollardEngine::container_config(&spec(), true);
+        lifeline(engine_shares).tie(&mut config, container_shares);
+        assert_eq!(
+            config.host_config.as_ref().and_then(|host| host.pid_mode.as_deref()),
+            None
+        );
+        assert_lifeline_label(&config);
+    }
+}
+
+fn lifeline(share_pid_namespace: bool) -> TestLifeline {
+    TestLifeline {
+        container: "lifeline-1".to_owned(),
+        share_pid_namespace,
+    }
+}
+
+#[test]
+fn the_lifeline_label_is_the_one_the_test_lifeline_reclaims() {
+    assert_eq!(crate::TEST_LIFELINE_LABEL, trogon_nats::test_support::LIFELINE_LABEL);
+}
+
+fn assert_lifeline_label(config: &bollard::models::ContainerCreateBody) {
+    assert_eq!(
+        config
+            .labels
+            .as_ref()
+            .and_then(|labels| labels.get(crate::TEST_LIFELINE_LABEL))
+            .map(String::as_str),
+        Some("lifeline-1")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stream_that_stalls_mid_body_fails_naming_the_call() {
+    let first = futures::stream::iter([Ok(Bytes::from_static(b"head"))]);
+    let stalled = first.chain(futures::stream::pending());
+    let idle = Duration::from_secs(120);
+
+    let result = collect_stream(stalled, "export_container stream", idle).await;
+
+    assert!(
+        matches!(result, Err(DockerError::StreamStalled { operation: "export_container stream", idle: waited }) if waited == idle),
+        "{result:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stream_collects_every_chunk_until_it_ends() {
+    let chunks = futures::stream::iter([Ok(Bytes::from_static(b"a")), Ok(Bytes::from_static(b"b"))]);
+
+    let result = collect_stream(chunks, "export_container stream", Duration::from_secs(1)).await;
+
+    assert_eq!(result.ok(), Some(b"ab".to_vec()));
 }

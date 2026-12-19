@@ -37,6 +37,7 @@ impl ErrorKind for LeaseError {
             Self::CheckpointRunningFailed { .. } => "checkpoint_running_failed",
             Self::LeaseNotFound { .. } => "lease_not_found",
             Self::LeaseNotRunning { .. } => "lease_not_running",
+            Self::IdempotencyKeyLeaseEnded { .. } => "idempotency_key_lease_ended",
             Self::InvalidTags { .. } => "invalid_tags",
             Self::WouldExceedMaxLifetime { .. } => "would_exceed_max_lifetime",
             Self::ProviderLaunchFailed { .. } => "provider_launch_failed",

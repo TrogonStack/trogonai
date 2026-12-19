@@ -414,7 +414,7 @@ fn targeted_heartbeat(heartbeat: &WorkerHeartbeat) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires actual Docker, cached Node22, nats-server and a static SANDBOX_DOCKER_COMMAND_SUPERVISOR; run with --ignored"]
+#[ignore = "requires actual Docker, cached Node22 and a static SANDBOX_DOCKER_COMMAND_SUPERVISOR; run with --ignored"]
 async fn actual_assigned_runtime_readiness_binds_native_scope_and_preserves_elevated_ordinary_work()
 -> anyhow::Result<()> {
     let supervisor = Supervisor::configured()?;
@@ -426,7 +426,7 @@ async fn actual_assigned_runtime_readiness_binds_native_scope_and_preserves_elev
         .client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::LocalDocker))
         .await?;
-    nats.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
     let mut worker = targeted_process_support::worker_with_supervisor(
         &nats,
         &directory.path().join("worker"),

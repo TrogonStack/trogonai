@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::num::NonZeroU32;
-use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -19,6 +18,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
+use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_conformance::{ConformanceGrant, NativeCleanupAuthority};
 use trogon_sandbox_contract::{
     BootMode, CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, LeaseRequest,
@@ -210,40 +210,14 @@ pub fn inherit_runtime(command: &mut Command) {
     }
 }
 
-/// Starts an owned JetStream `nats-server` on a random loopback port and connects to it.
-pub async fn nats(children: &mut Vec<Process>, directory: &Path) -> anyhow::Result<(Client, String)> {
-    let mut command = Command::new(
-        trogon_std::env::ReadEnv::var_os(&trogon_std::env::SystemEnv, "SANDBOX_TEST_NATS_SERVER")
-            .unwrap_or_else(|| "nats-server".into()),
-    );
-    inherit_runtime(&mut command);
-    command
-        .args(["-a", "127.0.0.1", "-p", "-1", "-js", "-sd"])
-        .arg(directory)
-        .arg("--ports_file_dir")
-        .arg(directory);
-    let child = Process::start("nats", &mut command)?;
-    let ports = directory.join(format!("nats-server_{}.ports", child.pid));
-    children.push(child);
-    tokio::time::timeout(WAIT, async {
-        loop {
-            ensure!(
-                children.last_mut().context("owned NATS child missing")?.alive()?,
-                "owned NATS exited before readiness"
-            );
-            if let Ok(bytes) = std::fs::read(&ports)
-                && let Ok(value) = serde_json::from_slice::<Value>(&bytes)
-                && let Some(url) = value["nats"][0].as_str()
-                && let Ok(client) = async_nats::connect(url).await
-            {
-                async_nats::jetstream::new(client.clone()).query_account().await?;
-                return anyhow::Ok((client, url.to_owned()));
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .context("owned NATS readiness timed out")?
+/// Starts a JetStream NATS server through the shared test support and connects to it. The server belongs to the
+/// returned handle, so dropping it, or the testcontainers watchdog after a killed run, removes the container.
+pub async fn nats() -> anyhow::Result<(JetStreamTestServer, Client, String)> {
+    let server = JetStreamTestServer::start().await;
+    let url = format!("nats://{}", server.address());
+    let client = async_nats::connect(url.as_str()).await?;
+    async_nats::jetstream::new(client.clone()).query_account().await?;
+    Ok((server, client, url))
 }
 
 pub fn signer() -> anyhow::Result<Arc<DispatchSigner>> {
@@ -258,7 +232,7 @@ pub async fn heartbeat(client: &Client, worker: &mut Process) -> anyhow::Result<
     let mut subscription = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::LocalDocker))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     let message = tokio::time::timeout(WAIT, subscription.next())
         .await?
         .context("actual Docker heartbeat missing")?;

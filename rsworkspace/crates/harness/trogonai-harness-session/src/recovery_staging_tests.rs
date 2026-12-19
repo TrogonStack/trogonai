@@ -118,12 +118,14 @@ fn staging(store: &SessionStore) -> RecoveryStaging {
     block_on(RecoveryStaging::open(store)).expect("a writable sessions directory")
 }
 
+/// What is in a sessions root, leaving out the lock its starts take.
 fn names(root: &SessionsRoot) -> Vec<String> {
     let sessions = root.sessions().expect("an open directory");
     let mut names: Vec<String> = block_on(sessions.handle().children())
         .expect("a readable directory")
         .into_iter()
         .map(|name| name.as_str().to_owned())
+        .filter(|name| name != STAGED_SESSION_LOCK)
         .collect();
     names.sort();
     names
@@ -148,6 +150,21 @@ fn a_recovery_is_assembled_beside_the_sessions_rather_than_among_them() {
 
     drop(session);
     block_on(staging.close(&harness.tracer));
+}
+
+#[test]
+fn a_staging_directory_whose_sessions_have_all_moved_on_is_taken_away() {
+    let harness = Harness::new();
+    let store = store_over(&home());
+    let staging = staging(&store);
+    let session = block_on(staging.start_session(state("recovered1"), &Options::default(), &harness.host()))
+        .expect("a session in the staging directory");
+    block_on(staging.promote(&store, session.active_id())).expect("a staged session that is there to move");
+    drop(session);
+
+    block_on(staging.close(&harness.tracer));
+
+    assert_eq!(names(store.root()), vec!["recovered1".to_owned()]);
 }
 
 #[test]

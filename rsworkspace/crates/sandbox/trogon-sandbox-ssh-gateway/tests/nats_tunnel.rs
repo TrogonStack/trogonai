@@ -182,7 +182,7 @@ async fn frames_flow_both_ways() -> TestResult {
     );
 
     let mut from_worker = backend.subscribe_frames(&session).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     client
         .publish("sandbox.ssh.stream.s1.from_worker", Bytes::from_static(b"garbage"))
         .await?;
@@ -199,7 +199,7 @@ async fn a_dropped_receiver_ends_the_subscription_task() -> TestResult {
     let backend = NatsSshTunnelBackend::new(client.clone());
     let session: SshSessionId = "s2".parse()?;
     let receiver = backend.subscribe_frames(&session).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     drop(receiver);
     tokio::time::sleep(Duration::from_millis(100)).await;
     Ok(())
@@ -211,7 +211,7 @@ async fn a_full_buffer_and_a_dropped_receiver_end_the_task() -> TestResult {
     let backend = NatsSshTunnelBackend::new(client.clone());
     let session: SshSessionId = "s3".parse()?;
     let receiver = backend.subscribe_frames(&session).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let body = json(&frame("s3", b"x")?)?;
     for _ in 0..400 {
         client
