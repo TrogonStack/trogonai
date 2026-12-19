@@ -149,6 +149,12 @@ impl CallPlace {
 pub trait ScriptReplayJournal {
     /// What an earlier run under `call` recorded, while the call has no result.
     async fn recorded(&self, call: &ToolCallId) -> Option<ScriptRecord>;
+    /// When the run under `call` started, once `call` was answered as
+    /// interrupted. A new call that repeats it reads the same time.
+    async fn interrupted(&self, call: &ToolCallId) -> Option<ScriptStart> {
+        let _ = call;
+        None
+    }
     /// Records that a program started under a call, reading a time.
     async fn started(&self, start: ScriptStart);
     /// Records one answer a program was given, in the order it was given.
@@ -287,6 +293,10 @@ fn unix_millis(time: std::time::SystemTime) -> u64 {
         .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
 }
 
+fn from_unix_millis(millis: u64) -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + Duration::from_millis(millis)
+}
+
 /// `mcp_run_script` bound to the turn that runs it.
 ///
 /// The registered tool cannot run a program because a [`ToolContext`] carries
@@ -337,9 +347,10 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
 
     /// The same tool, running a program that asks for `operation`.
     ///
-    /// A script repeated after an interruption then draws the interrupted run's random values
-    /// and gives its MCP calls the interrupted run's keys, for as long as it asks for the same
-    /// calls. `None` is a call that is its own operation.
+    /// A script repeated after an interruption then draws the interrupted run's random values,
+    /// reads its start time where the journal kept it, and gives its MCP calls the interrupted
+    /// run's keys, for as long as it asks for the same calls. `None` is a call that is its own
+    /// operation.
     #[must_use]
     pub fn for_operation(mut self, operation: Option<CallOperation>) -> Self {
         self.operation = operation.map(|operation| operation.call);
@@ -395,22 +406,25 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             Some(recorder) => recorder.recorded(&context.call_id).await,
             None => None,
         };
-        // A rerun reads the time the first run read. A first run reads the
-        // host's time now and records it before the program can read it.
-        let started_at = match &recorded {
-            Some(record) => std::time::UNIX_EPOCH + Duration::from_millis(record.start.started_at_ms),
-            None => {
-                let now = context.host.clock().now();
-                if let Some(recorder) = recorder {
-                    recorder
-                        .started(ScriptStart {
-                            call: context.call_id.clone(),
-                            started_at_ms: unix_millis(now),
-                        })
-                        .await;
-                }
-                now
+        // A rerun reads the time the first run read, under the same call or a
+        // new one. A first run reads the host's time now. Either is recorded
+        // before the program can read it.
+        let started_at = match (&recorded, recorder) {
+            (Some(record), _) => from_unix_millis(record.start.started_at_ms),
+            (None, Some(recorder)) => {
+                let started_at = recorder.interrupted(self.operation(context)).await.map_or_else(
+                    || context.host.clock().now(),
+                    |start| from_unix_millis(start.started_at_ms),
+                );
+                recorder
+                    .started(ScriptStart {
+                        call: context.call_id.clone(),
+                        started_at_ms: unix_millis(started_at),
+                    })
+                    .await;
+                started_at
             }
+            (None, None) => context.host.clock().now(),
         };
         // The seed comes from the operation's call id, which a rerun keeps, so it
         // needs no record of its own.

@@ -751,6 +751,11 @@ impl trogonai_harness_agent::script_run::ScriptReplayJournal for SessionJournal 
         owner.as_ref()?.state().open_turn()?.script(call).cloned()
     }
 
+    async fn interrupted(&self, call: &ToolCallId) -> Option<trogonai_harness_agent::portable_journal::ScriptStart> {
+        let owner = self.owner.lock().await;
+        owner.as_ref()?.state().open_turn()?.interrupted_script(call).cloned()
+    }
+
     async fn started(&self, start: trogonai_harness_agent::portable_journal::ScriptStart) {
         self.append_best_effort(JournalEvent::ScriptStarted(start)).await;
     }

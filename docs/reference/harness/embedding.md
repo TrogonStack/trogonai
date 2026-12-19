@@ -194,17 +194,16 @@ such inputs, so a WebAssembly host chooses them itself.
 
 A model resumed after the process died reruns the script as a new call. If the
 provider gives that call an id the turn has already used, the harness renames
-it, so the two are never confused. In a session with a journal,
-the first call with the same script counts as that rerun: it draws the
-interrupted run's `Math.random` values, and each MCP call it makes carries the
-idempotency key the interrupted run's call carried. A key names every call the
-program asked for up to its own, by tool and arguments, so the keys match only
-while the rerun asks for the same calls in the same order. From the first call
-that differs, every key is new, and a server never sees one key for two
-different actions. Three kinds of retry get new keys, and the server may apply
-them twice: a rerun whose script text changed, a direct call that repeats one
-the script made, and a call whose arguments hold the time, because the rerun
-reads a new start time.
+it, so the two are never confused. In a session with a journal, the first call
+with the same script counts as that rerun: it reads the interrupted run's start
+time, however much later it runs, draws that run's `Math.random` values, and
+each MCP call it makes carries the idempotency key the interrupted run's call
+carried. A key names every call the program asked for up to its own, by tool
+and arguments, so the keys match only while the rerun asks for the same calls
+in the same order. From the first call that differs, every key is new, and a
+server never sees one key for two different actions. Two kinds of retry get new
+keys, and the server may apply them twice: a rerun whose script text changed,
+and a direct call that repeats one the script made.
 
 A program may print with `console.log`, `console.info`, `console.debug`,
 `console.warn` and `console.error`. The sandbox component sends each line to
