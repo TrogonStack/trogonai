@@ -15,7 +15,7 @@ CodeQL, title validation, DCO and the FOSSA license scan keep their own checks.
 
 | Workflow | Check | Why it is not a Bazel target |
 | --- | --- | --- |
-| `CI Dylint` | Repository Rust policy lints and their tests | The lint library links `rustc_private` crates from a pinned nightly with `rustc-dev`, which the Bazel Rust toolchain lacks. |
+| `CI Dylint` | Repository Rust policy lints, and that their crate builds from its lockfile | The lint library links `rustc_private` crates from a pinned nightly with `rustc-dev`, which the Bazel Rust toolchain lacks. |
 | `CI Cargo` | Rust tests tagged `manual` or skipped in a `BUILD.bazel` | They shell out to Cargo, load components built by `cargo component`, or read files outside their Bazel package. |
 | `CI Buf Breaking` | `buf breaking` against the base branch | It compares against another revision of the repository. |
 | `CI pnpm Lockfiles` | `pnpm install --frozen-lockfile` for `docs` and `tsworkspace` | Bazel reads the lockfiles; it does not check them against each `package.json`. |
@@ -158,8 +158,8 @@ WIT feature build) are tagged `manual` and run in the `CI Cargo` workflow.
 The dylint library in `rsworkspace/dylints/trogonai_dylint` has no Bazel
 target. It is a separate Cargo workspace with its own lockfile that links
 `rustc_private` crates from a pinned nightly toolchain with `rustc-dev`, which
-the Bazel Rust toolchain does not provide; the `CI Dylint` workflow builds and
-tests it.
+the Bazel Rust toolchain does not provide; the `CI Dylint` workflow checks that
+it builds from that lockfile.
 
 ## Inspect dependencies
 
