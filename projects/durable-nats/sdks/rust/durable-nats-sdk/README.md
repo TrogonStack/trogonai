@@ -55,6 +55,170 @@ For a full worker that drives the execution automatically, call `client.start().
 - [x] Instance-scoped engine discovery and opt-in worker capability admission
 - [x] `#[function]` proc-macro for typed argument decoding (see `durable-nats-macros`)
 
+## Durable objects
+
+An object stores state under the client origin, definition name and key.
+This example uses an in-memory client. For durable storage, bind the same
+definition to a client connected to an engine with `object.state.v1`.
+
+```rust
+use durable_nats_sdk::{Client, ObjectContext, ObjectDefinition};
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+struct Account {
+    balance: i64,
+}
+
+fn deposit(ctx: ObjectContext<'_, Account>, amount: i64) -> durable_nats_sdk::Result<i64> {
+    ctx.state.balance += amount;
+    Ok(ctx.state.balance)
+}
+
+#[tokio::main]
+async fn main() -> durable_nats_sdk::Result<()> {
+    let client = Client::local();
+    let account = ObjectDefinition::new("account", Account { balance: 0 })?;
+    let alice = client.object(&account, "alice")?;
+    assert_eq!(alice.call("deposit", 10, Some("payment-1"), deposit).await?, 10);
+    assert_eq!(alice.call("deposit", 5, Some("payment-2"), deposit).await?, 15);
+    assert_eq!(alice.call("deposit", 10, Some("payment-1"), deposit).await?, 10);
+    assert_eq!(alice.view(|ctx| ctx.state.balance).await?, 15);
+    Ok(())
+}
+```
+
+A view reads a fresh snapshot without writing. An optimistic handler may run up to eight
+times if another client commits first. Keep it synchronous and free of external
+effects. An error discards the attempted state. The SDK reports
+`ClientError::ObjectContention` after repeated conflicts and leaves ambiguous
+transport failures to the caller.
+
+Use a stable method name and command ID to recover the original return value
+after a lost reply. A conflicting method or input returns
+`ClientError::ObjectCommandConflict`. Use `call_no_input` for an omitted
+argument. Passing `()` to `call` instead gives the command an explicit JSON
+null argument. Pass `None` as the command ID to skip receipt storage.
+
+Object state and retained results use unpadded base64url JSON on both NATS
+and Connect. Use types that round-trip through JSON. Protected clients cannot
+bind objects. See the [object contract](../../../docs/durable-objects.md)
+for receipt retention, storage limits and deployment requirements.
+
+### Run an exclusive turn
+
+Exclusive calls require an engine with `object.turn.fifo.v1`. Check
+`client.engine_info().await?.supports(OBJECT_TURN_FIFO_CAPABILITY)` before
+using them. The SDK never falls back to unordered acquisition. This example
+uses the account and `deposit` function above.
+
+```rust
+let balance = alice.call_exclusive(
+    "deposit", 2_i64, Some("payment-3"),
+    async |ctx, amount| deposit(ctx, amount),
+).await?;
+assert_eq!(balance, 17);
+```
+
+Use `call_exclusive_no_input` to omit an argument. Both methods accept
+async functions and closures. For each origin, object name and key, the
+engine admits calls in the order it accepts them into the queue. Other
+keys proceed independently. The SDK reads state and checks command receipts
+only after acquiring a lease. It invokes a new handler at most once per call.
+
+Views see the last committed state. A competing optimistic write returns
+`ClientError::ObjectTurnBusy` while a lease, live waiter or accepted
+actor call reserves the key. Each live call has a fresh queue entry, even
+when retrying the same command ID.
+The SDK polls every 50 ms while waiting and tries to withdraw a cancelled or
+timed-out call. Abandoned entries expire after five seconds without a refresh.
+If the SDK loses its place it returns `ClientError::ObjectTurnLost`. A new
+invocation joins the back of the queue.
+
+The default acquisition timeout is 60 seconds. A timeout returns
+`ClientError::ObjectTurnTimeout`. The SDK renews a 30-second lease while
+reading state and running the handler. Set your own
+limits with `handle.with_turn_options(ObjectTurnOptions { lease, wait_timeout })?`
+using `std::time::Duration`. The lease must be 1,000 to 300,000 whole milliseconds.
+The SDK schedules renewal after one third of the remaining lease time. Keep the Tokio
+executor responsive so renewal can run.
+
+The server checks the lease and releases it atomically with a successful
+write. Losing the lease also returns `ClientError::ObjectTurnLost`.
+Handler errors, dropped calls and panics trigger a best-effort release.
+Expiry permits another caller to proceed after a crash. A paused process
+can resume after losing ownership, so give external operations their own
+idempotency keys. Reuse the original command ID and input to recover a
+committed result after an ambiguous transport failure.
+
+### Submit a call that survives the caller
+
+Use `object.invoke.v1` for work a replacement worker should finish. The
+engine accepts a method, input and invocation ID even when every worker is
+offline. A worker pulls the first eligible call for a registered method.
+Live turns and accepted calls share per-key FIFO order. An accepted call
+keeps its place across retries, including while no compatible worker is
+available.
+
+```rust
+use durable_nats_sdk::{ActorStatus, Client, ObjectDefinition, OBJECT_INVOKE_CAPABILITY};
+
+#[tokio::main]
+async fn main() -> durable_nats_sdk::Result<()> {
+    let client = Client::local();
+    assert!(client.engine_info().await?.supports(OBJECT_INVOKE_CAPABILITY));
+    let actor = client.actor("counter", "alice")?;
+    let pending = actor.submit("add", "payment-1", 5_i64).await?;
+    assert_eq!(pending.status, ActorStatus::Queued);
+
+    let counter = ObjectDefinition::new("counter", 0_i64)?;
+    let mut worker = client.actor_worker(&counter)?;
+    worker.register("add", |ctx, amount: i64| Box::pin(async move {
+        if ctx.invocation().progress.is_none() {
+            ctx.state += amount;
+            ctx.checkpoint("added").await?;
+        }
+        Ok(ctx.state)
+    }))?;
+    worker.run_once().await?;
+
+    let done = actor.get("payment-1").await?;
+    assert_eq!(done.status, ActorStatus::Succeeded);
+    assert_eq!(done.result, Some(serde_json::json!(5)));
+    Ok(())
+}
+```
+
+The example shares one in-memory client. For recovery across processes, use
+NATS or Connect clients pointing at the same engine and origin. Keep the
+name, key and invocation ID to call `get` or `cancel` later. If a reply is
+lost, query the invocation or submit it again with the same method, encoded
+input and retry limit. A mismatch returns `ClientError::ActorInvocationConflict`.
+The SDK sorts input object keys and uses unpadded base64url UTF-8 JSON.
+Preserve numeric spelling across SDKs. For example, `1` and `1.0` can encode
+differently. Protected clients cannot bind actors or workers.
+
+`run_once` returns the invocation after one attempt or `None` when idle.
+Use `worker.run().await?` to poll continuously. Drop that future to stop.
+Run multiple workers for concurrent keys. Workers renew their 30-second
+lease while handling calls. Configure it with `worker.with_lease(duration)?`
+using 1,000 to 300,000 whole milliseconds. If ownership is lost, the engine
+rejects the old worker's writes.
+
+Each attempt starts at handler entry. `ctx.invocation()` exposes the ID,
+attempt and last progress. A checkpoint publishes the draft state and
+progress together while retaining the turn. Views see the committed state.
+Completion stores the final state and result together. Use a separate
+idempotency key per external effect, since a crash can occur between the
+effect and its checkpoint.
+
+An error or expired lease retries the same invocation up to three total
+attempts. Set a limit from 1 to 100 with
+`actor.submit_with_max_attempts(method, id, input, limit)`. Return
+`Err(ClientError::ActorTerminal)` to fail immediately. `actor.cancel(id)`
+can cancel queued or running work. Failure and cancellation free the key
+and keep previously committed checkpoints.
+
 ## Engine discovery and worker admission
 
 `client.engine_info().await?` returns the capability contract of the engine

@@ -522,6 +522,8 @@ pub enum TurnLoopStartError {
 /// rather than two parallel lists, and the whole recovery position is one [`TurnRecoveryPlan`].
 #[derive(Debug)]
 pub struct TurnLoopState {
+    /// Provider-only view. Checkpoints keep the original execution and tool results.
+    pub(crate) compacted: crate::history_recovery::CompactedHistory,
     /// The file changes this turn has already been refused.
     pub file_mutation_denials: TurnFileMutationDenials,
     /// What the previous batch of calls was corrected for.
@@ -694,6 +696,7 @@ impl TurnLoopState {
                 }
             },
             latest_recovery_diagnostic: None,
+            compacted: Default::default(),
             request_token_calibration: None,
             request_byte_limit: None,
             run_time_told: None,
@@ -1215,9 +1218,9 @@ impl TurnLoopState {
         let request = GatewayRequestMessages::build(
             input.stable_prefix,
             overlay.messages(),
-            input.durable_history,
-            input.current_user_message.clone(),
-            input.within_turn_suffix,
+            self.compacted.history(input.durable_history),
+            self.compacted.task(input.current_user_message).clone(),
+            &self.compacted.suffix(input.within_turn_suffix),
         );
         self.last_gateway_message_count = request.messages().len();
         trace_step_begin(

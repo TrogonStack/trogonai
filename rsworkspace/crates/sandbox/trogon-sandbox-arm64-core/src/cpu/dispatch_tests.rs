@@ -170,9 +170,241 @@ fn fallback_neighbors_and_fixed_random_opcodes_match_canonical() -> Result<(), F
 }
 
 #[test]
+fn fallback_primary_classes_match_canonical_complete_state_and_faults() -> Result<(), Fault> {
+    let mut count = 0;
+    for (sample, op) in [
+        0x1000_0020,
+        0x9000_0020,
+        0x1280_0020,
+        0x5280_0020,
+        0x1400_0004,
+        0x9400_0004,
+        0x5400_0000,
+        0x3400_0000,
+        0xd61f_0000,
+        0xd63f_0000,
+        0xd65f_0000,
+        0xd69f_03e0,
+        0xd503_201f,
+        0xd503_3fdf,
+        0xd538_0000,
+        0xd53b_e020,
+        0xf940_0000,
+        0xf900_0000,
+        0xb940_0000,
+        0x3940_0000,
+        0x1800_0000,
+        0xa940_0000,
+        0x9b40_7c00,
+        0x1a80_0000,
+        0x1ac0_0800,
+        0x5ac0_0000,
+        0x1e20_0800,
+        0x1e22_4000,
+        0x1e22_c021,
+        0x1e62_4022,
+        0x1e62_c000,
+        0x0e20_1c00,
+        0x4e20_1c00,
+        0x4e28_4800,
+        0x4e28_5800,
+        0x4e28_6800,
+        0x4e28_7800,
+        0x0e28_4800,
+        0x0f20_8461,
+        0x4f20_8461,
+        0x4ef4_e280,
+        0x0e22_e020,
+        0x4e22_e020,
+        0x0ee2_e020,
+        0x4ee2_e020,
+        0x5f78_5508,
+        0x0000_0000,
+        0x0400_0000,
+        0xffff_ffff,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        compare(machine(op, sample as u32)?)?;
+        count += 1;
+    }
+    let mut bits = 0x6a09_e667_u32;
+    for sample in 0..512 {
+        bits ^= bits << 13;
+        bits ^= bits >> 17;
+        bits ^= bits << 5;
+        compare(machine(bits, sample)?)?;
+        count += 1;
+    }
+    for class_base in [
+        0x1000_0000_u32,
+        0x1400_0000,
+        0xf940_0000,
+        0x9b00_0000,
+        0x1e20_0800,
+        0x0e20_1c00,
+        0x0000_0000,
+    ] {
+        for bit in 0..25 {
+            compare(machine(class_base ^ (1 << bit), bit)?)?;
+            count += 1;
+        }
+    }
+    assert_eq!(count, 736);
+    Ok(())
+}
+
+#[test]
+fn control_transfers_and_system_neighbors_match_canonical() -> Result<(), Fault> {
+    let mut count = 0;
+    for (sample, op) in [
+        0x1400_0004,
+        0x9400_0004,
+        0x17ff_fffc,
+        0x5400_0000,
+        0x5400_0001,
+        0x3400_0020,
+        0x3500_0020,
+        0xb400_0020,
+        0x3600_0020,
+        0x3700_0020,
+        0xd61f_0000,
+        0xd63f_0000,
+        0xd65f_0000,
+        0xd503_201f,
+        0xd538_0000,
+        0xd53b_e020,
+        0xd69f_03e0,
+        0xd400_0001,
+        0x5400_0010,
+        0xd440_0000,
+        0xd61f_0020,
+        0x1400_0000 ^ (1 << 26),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        compare(machine(op, sample as u32)?)?;
+        count += 1;
+    }
+    assert_eq!(count, 22);
+    Ok(())
+}
+
+#[test]
+fn unsigned_offset_transfers_match_canonical() -> Result<(), Fault> {
+    let mut count = 0;
+    for (sample, op) in [
+        0xf940_0000,
+        0xf900_0000,
+        0xb940_0000,
+        0xb900_0000,
+        0x3940_0000,
+        0x3900_0000,
+        0x7940_0000,
+        0x3dc0_0000,
+        0x3d80_0000,
+        0xf840_0000,
+        0xf85f_83e0,
+        0xf940_03e0,
+        0xb980_0000,
+        0x3980_0000,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut actual = machine(op, sample as u32)?;
+        actual.cpu.regs[0] = actual.cpu.sp;
+        compare(actual)?;
+        count += 1;
+    }
+    assert_eq!(count, 14);
+    Ok(())
+}
+
+#[test]
+fn pair_transfers_match_canonical() -> Result<(), Fault> {
+    let mut count = 0;
+    for (sample, op) in [
+        0xa940_0000,
+        0xa900_0000,
+        0x2940_0000,
+        0x2900_0000,
+        0xa8c0_0000,
+        0xa980_0000,
+        0x69c0_0000,
+        0x2d40_0000,
+        0xad40_0000,
+        0xa940_07e0,
+        0xf940_0000,
+        0xf840_0000,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut actual = machine(op, sample as u32)?;
+        actual.cpu.regs[0] = actual.cpu.sp;
+        compare(actual)?;
+        count += 1;
+    }
+    assert_eq!(count, 12);
+    Ok(())
+}
+
+#[test]
+fn sha_fallback_keeps_parent_implemented_behavior() -> Result<(), Fault> {
+    let mut actual = machine(0x5e00_0000, 0)?;
+    let result = actual.execute();
+    assert!(
+        !matches!(result, Err(Fault::Instruction { .. })),
+        "SHA remains an implemented fallback form: {result:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn unsupported_fallback_encodings_keep_instruction_faults() -> Result<(), Fault> {
+    for op in [
+        0x0000_0000,
+        0x0400_0000,
+        0x0800_0000,
+        0x1e22_4000,
+        0x1e62_c000,
+        0xffff_ffff,
+        0xd440_0000,
+        0x5e00_7000,
+    ] {
+        let mut actual = machine(op, 3)?;
+        let before = actual.snapshot();
+        let result = actual.execute();
+        assert!(
+            matches!(result, Err(Fault::Instruction { op: failed, .. }) if failed == op),
+            "{op:08x} {:?}",
+            result
+        );
+        assert_eq!(actual.snapshot(), before, "{op:08x}");
+        compare(machine(op, 3)?)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn routing_preserves_fetch_debug_step_and_retirement_order() -> Result<(), Fault> {
-    let op = 0x9100_0421;
+    routing_order(0x9100_0421, 4)?;
+    routing_order(0xd503_201f, 4)?;
+    routing_order(0x5280_0000, 4)?;
+    routing_order(0xf940_0000, 4)?;
+    routing_order(0x1400_0000, 0)?;
+    routing_order(0x5400_0000, 4)?;
+    Ok(())
+}
+
+fn routing_order(op: u32, pc_delta: u64) -> Result<(), Fault> {
     let mut step = machine(op, 0)?;
+    if op & 0x3b00_0000 == 0x3900_0000 || op & 0x3b00_0000 == 0x1800_0000 {
+        step.cpu.regs[0] = step.cpu.sp;
+    }
     step.cpu.debug.monitor = 1 | (1 << 13);
     step.cpu.daif = 0;
     let before = step.snapshot();
@@ -180,6 +412,9 @@ fn routing_preserves_fetch_debug_step_and_retirement_order() -> Result<(), Fault
     assert_eq!(step.snapshot(), before);
     compare(step)?;
     let mut stepped = machine(op, 0)?;
+    if op == 0xf940_0000 {
+        stepped.cpu.regs[0] = stepped.cpu.sp;
+    }
     stepped.cpu.debug.monitor = 1 | (1 << 13);
     stepped.cpu.daif = 0;
     stepped.cpu.single_step = true;
@@ -194,14 +429,20 @@ fn routing_preserves_fetch_debug_step_and_retirement_order() -> Result<(), Fault
             stepped.cpu.single_step,
             stepped.cpu.event
         ),
-        (pc + 4, 1, false, true)
+        (pc.wrapping_add(pc_delta), 1, false, true)
     );
     let mut stepped = machine(op, 0)?;
+    if op == 0xf940_0000 {
+        stepped.cpu.regs[0] = stepped.cpu.sp;
+    }
     stepped.cpu.debug.monitor = 1 | (1 << 13);
     stepped.cpu.daif = 0;
     stepped.cpu.single_step = true;
     compare(stepped)?;
     let mut debug = machine(op, 0)?;
+    if op == 0xf940_0000 {
+        debug.cpu.regs[0] = debug.cpu.sp;
+    }
     debug.cpu.daif = 0;
     debug.cpu.debug.monitor = (1 << 15) | (1 << 13);
     debug.cpu.debug.breakpoints[0].value = debug.cpu.pc;
@@ -217,6 +458,9 @@ fn routing_preserves_fetch_debug_step_and_retirement_order() -> Result<(), Fault
     assert_eq!(debug.snapshot(), before);
     compare(debug)?;
     let mut denied = machine(op, 0)?;
+    if op == 0xf940_0000 {
+        denied.cpu.regs[0] = denied.cpu.sp;
+    }
     let root = denied.base + 4096;
     let middle = denied.base + 8192;
     let leaf = denied.base + 12288;

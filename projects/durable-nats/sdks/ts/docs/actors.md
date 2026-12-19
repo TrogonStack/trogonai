@@ -1,5 +1,12 @@
 # Actors
 
+This example rebuilds a conversation by replaying a workflow. To persist
+state under a key independently of a workflow, use [durable objects](../../../docs/durable-objects.md).
+For handlers that wait for the previous turn on the same key, see the
+[exclusive turn example](samples/exclusive-turn.ts). To accept a call before
+a worker starts and recover using explicit checkpoints, see
+[durable actor submissions](api.md#durable-actor-submissions-and-workers).
+
 The actor style people write today looks like this:
 
 ```ts
@@ -32,7 +39,7 @@ for each message n:
 That is the whole idea. The rest of this page is why each line works.
 
 Runnable source: [docs/samples/agent-actor.ts](samples/agent-actor.ts)
-(`node --experimental-transform-types docs/samples/agent-actor.ts`, no NATS server needed).
+(`node docs/samples/agent-actor.ts`, no NATS server needed).
 
 ## The mailbox is a promise
 

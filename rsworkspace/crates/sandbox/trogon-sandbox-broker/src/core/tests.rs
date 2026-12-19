@@ -856,6 +856,8 @@ mod worker_replies_and_delete;
 mod worker_requirements;
 mod worker_spread_tests;
 
+mod provider_fit_order_tests;
+
 mod terminal_receipts_tests;
 
 mod guest_modes_tests;

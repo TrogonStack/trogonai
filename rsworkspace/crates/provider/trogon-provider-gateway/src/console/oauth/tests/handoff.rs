@@ -3,6 +3,7 @@ use async_nats::jetstream::kv;
 use buffa::Message as _;
 use futures_util::StreamExt as _;
 use nkeys::XKey;
+use std::io::Write as _;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use trogon_connector_control::authorization_attempts::{
@@ -164,7 +165,6 @@ pub(in crate::console) async fn reload_with_gateway(
     bearer: &str,
     origin: &str,
 ) -> Personal {
-    use std::io::Write;
     let dir = tempfile::tempdir().unwrap();
     let sender = XKey::new();
     let mut seed = tempfile::NamedTempFile::new_in(dir.path()).unwrap();

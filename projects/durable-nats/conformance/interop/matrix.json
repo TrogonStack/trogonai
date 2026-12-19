@@ -3,6 +3,41 @@
   "description": "Interoperability qualification matrix. observed.json records the last real-engine run.",
   "protocol": "2026-04-01",
   "planes": {
+    "durableObjects": {
+      "capability": "object.state.v1",
+      "exclusiveTurns": {
+        "capability": "object.turn.v1",
+        "fifo": {
+          "capability": "object.turn.fifo.v1",
+          "coverage": "All four SDKs queued on one key over alternating transports, then reversed",
+          "expectedBalances": [1, 2, 3, 4]
+        },
+        "coverage": "Same ordered SDK and transport pairs as durableObjects",
+        "scenarios": ["wait-before-handler", "renew-while-running", "commit-and-release", "recover-earlier-receipt"]
+      },
+      "identity": ["origin", "name", "key"],
+      "nativeCodec": "JSON then base64url without padding for state and retained results",
+      "fingerprints": "../object_fingerprints.json",
+      "writers": ["rust", "python", "typescript", "elixir"],
+      "readers": ["rust", "python", "typescript", "elixir"],
+      "transportPairs": [
+        {"writer": "nats", "reader": "connect"},
+        {"writer": "connect", "reader": "nats"}
+      ],
+      "coverage": "Every writer, reader and transport pair with fresh processes, without codec adapters",
+      "scenarios": ["read-after-write", "retry-after-later-write", "command-conflict", "update-and-retry"]
+    },
+    "durableActors": {
+      "capability": "object.invoke.v1",
+      "identity": ["origin", "name", "key", "invocationId"],
+      "rotation": ["rust", "python", "typescript", "elixir"],
+      "roles": ["caller", "worker", "replacement", "observer"],
+      "transportPairs": [["nats", "connect"], ["connect", "nats"]],
+      "scenarios": ["offline-submit", "deduplicate", "checkpoint", "kill-worker", "resume-before-next", "retain-results"],
+      "expectedAttempts": [2, 1],
+      "interruptAfterStep": 3,
+      "expectedResults": [4, 7]
+    },
     "clientWorkerInvocation": {
       "transport": {
         "request": "Connect-RPC HTTP for high-level clients; NATS for the low-level NatsNetwork row",

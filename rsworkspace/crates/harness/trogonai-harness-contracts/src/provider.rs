@@ -116,9 +116,146 @@ pub struct StructuredResponseFormat {
     pub schema: serde_json::Value,
 }
 
+/// How protocols without a separate error field present a failed operation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ToolErrorPresentation {
+    /// Mark failures for tools whose text alone does not distinguish success.
+    #[default]
+    Prefixed,
+    /// The tool supplies its own complete diagnostic.
+    Verbatim,
+}
+
+/// Where the configured Responses endpoint receives system instructions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ResponsesInstructions {
+    /// Open the cached conversation with developer content.
+    #[default]
+    Developer,
+    /// Send the API's separate instructions field.
+    TopLevel,
+}
+
+/// Which Responses message representation to send.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ResponsesMessages {
+    /// Use the ordinary input and completed assistant items.
+    #[default]
+    Standard,
+    /// Tag input messages and leave completion status implicit.
+    Explicit,
+}
+
+/// Whether to repeat the model's known output ceiling on the wire.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ResponsesOutputLimit {
+    /// Send every requested ceiling.
+    #[default]
+    Explicit,
+    /// Leave the catalog default implicit, preserving other limits.
+    OmitModelDefault,
+    /// Let the provider fit a catalog-default reply to the remaining context
+    /// window. Explicit request limits and standalone summary limits still apply.
+    ProviderWindow,
+}
+
+/// How to spell an opaque 128-bit session cache partition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponsesCacheFormat {
+    /// Thirty-two hexadecimal digits.
+    Compact,
+    /// Hexadecimal groups of eight, four, four, four and twelve digits.
+    Hyphenated,
+}
+
+/// Independent wire choices for configured OpenAI Responses providers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ResponsesPresentation {
+    /// Placement of system instructions.
+    pub instructions: ResponsesInstructions,
+    /// Message representation for conversation history.
+    pub messages: ResponsesMessages,
+    /// Let the endpoint decide how to interpret omitted strictness.
+    pub omit_tool_strict: bool,
+    /// Leave automatic tool selection implicit.
+    pub implicit_auto_choice: bool,
+    /// Request effort without a reasoning summary.
+    pub omit_reasoning_summary: bool,
+    /// Whether to repeat the model's known output ceiling.
+    pub output_limit: ResponsesOutputLimit,
+    /// Opt in to a session-scoped prompt cache key.
+    pub session_cache: Option<ResponsesCacheFormat>,
+    /// Parallelism preference when the provider supplies none.
+    pub parallel_tool_calls: Option<bool>,
+    /// Include the empty tool list on a tool-free request.
+    pub include_empty_tools: bool,
+    /// Retain provider item identities for same-route replay.
+    pub replay_item_ids: bool,
+    /// Present a runtime-authored step status as a developer message.
+    pub developer_status: bool,
+}
+
+/// A 128-bit opaque cache partition, as compact or hyphenated hex.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ResponsesCacheKey(String);
+
+impl ResponsesCacheKey {
+    /// Accept only the two supported representations of a cache partition.
+    #[must_use]
+    pub fn new(raw: &str) -> Option<Self> {
+        let hyphenated = raw.len() == 36;
+        if (raw.len() == 32 || hyphenated)
+            && raw.bytes().enumerate().all(|(index, byte)| {
+                if hyphenated && matches!(index, 8 | 13 | 18 | 23) {
+                    byte == b'-'
+                } else {
+                    byte.is_ascii_hexdigit()
+                }
+            })
+        {
+            Some(Self(raw.to_owned()))
+        } else {
+            None
+        }
+    }
+
+    /// The validated representation of this cache partition.
+    #[must_use]
+    pub fn format(&self) -> ResponsesCacheFormat {
+        if self.0.len() == 32 {
+            ResponsesCacheFormat::Compact
+        } else {
+            ResponsesCacheFormat::Hyphenated
+        }
+    }
+
+    /// The key to send on an opted-in request.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ResponsesCacheKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ResponsesCacheKey([redacted])")
+    }
+}
+
 /// The controls one request carries.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProviderOptions {
+    /// Wire choices used only on the configured Responses route.
+    pub responses: ResponsesPresentation,
+    /// Optional cache partition, used only with an explicit opt-in.
+    pub prompt_cache_key: Option<ResponsesCacheKey>,
+    /// Provenance of standalone runtime status messages for the Responses route.
+    pub statuses: trogonai_harness_types::context_projection::ProjectedStatuses,
+    /// Detached historical function calls imported by a transcript hook.
+    /// Only Responses may send these without a result for provider validation.
+    pub imported_calls: Vec<trogonai_harness_types::ToolCallId>,
+    /// Text projection only. The journal retains the actual tool status.
+    pub tool_errors: ToolErrorPresentation,
     /// The effort level to ask for, when there is one worth asking for.
     ///
     /// A name or nothing says the same thing once.

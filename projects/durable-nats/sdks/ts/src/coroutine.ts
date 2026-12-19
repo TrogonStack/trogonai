@@ -603,10 +603,14 @@ export async function runCoroutine(
       return getOrCreatePromise(effect.id, effect.createReq, opts, cache, replayStep);
     }
     const existing = await getExistingPromise(effect.id, effect.createReq, opts, cache);
+    const replayKind: ReplayCallKind =
+      kind === "sleep" && effect.createReq.tags?.[EXTERNAL_WAIT_TAG] === "true"
+        ? "external"
+        : kind;
     opts.replay.record({
       seq: effect.seq ?? null,
       childId: effect.id,
-      kind,
+      kind: replayKind,
       fnName: "fnName" in effect ? effect.fnName : undefined,
       stored: existing ? await storedOutcome(existing, opts) : { state: "absent" },
     });

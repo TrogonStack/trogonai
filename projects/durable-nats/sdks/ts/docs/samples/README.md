@@ -14,6 +14,8 @@ docs can't silently drift into code that no longer compiles.
 | `mocking-dependencies.ts` | `docs/testing.md` § Mocking dependencies |
 | `trace-collector.ts` | `docs/testing.md` § Trace assertions with `RecordingCollector` |
 | `agent-actor.ts` | `docs/actors.md` §§ The mailbox is a promise → Streaming is a side channel |
+| [exclusive-turn.ts](exclusive-turn.ts) | [Exclusive actor turns](../../../../docs/durable-objects.md#exclusive-actor-turns) with simultaneous calls and a committed view |
+| [durable-object.ts](durable-object.ts) | [Durable objects](../../../../docs/durable-objects.md) with a local client or a live engine |
 | `typed-workflow.ts` | Typed definitions shared by worker registration, client start, and child calls |
 | `agent-actor-generations.ts` | `docs/actors.md` §§ Generations replace the infinite loop, Sending |
 | `agent-actor-mailbox.ts` | `docs/actors.md` § Slot claiming with concurrent senders (imported by `agent-actor-generations.ts`) |
@@ -21,7 +23,7 @@ docs can't silently drift into code that no longer compiles.
 | `booking-workflow.ts` | `docs/workflows.md` § Undoing completed steps |
 | `booking-compensation.ts` | `docs/compensation.md` |
 
-Use Node.js 22 LTS, version 22.7 or newer, for these native TypeScript commands. From the SDK directory, build the package and
+Use Node.js 26.15.1 or newer for these native TypeScript commands. From the SDK directory, build the package and
 type-check the examples:
 
 ```sh
@@ -34,24 +36,24 @@ the built `dist` files. Run the local samples with Node's native TypeScript
 support (no NATS server needed):
 
 ```sh
-node --experimental-transform-types docs/samples/generator-workflow.ts
-node --experimental-transform-types docs/samples/retry-attempt.ts
-node --experimental-transform-types docs/samples/retry-reconcile.ts
-node --experimental-transform-types docs/samples/onboarding-workflow.ts
-node --experimental-transform-types docs/samples/order-workflow.ts
-node --experimental-transform-types docs/samples/mocking-dependencies.ts
-node --experimental-transform-types docs/samples/trace-collector.ts
-node --experimental-transform-types docs/samples/agent-actor.ts
-node --experimental-transform-types docs/samples/agent-actor-generations.ts
-node --experimental-transform-types docs/samples/determinism-values.ts
-node --experimental-transform-types docs/samples/booking-workflow.ts
-node --experimental-transform-types docs/samples/booking-compensation.ts
+node docs/samples/generator-workflow.ts
+node docs/samples/retry-attempt.ts
+node docs/samples/retry-reconcile.ts
+node docs/samples/onboarding-workflow.ts
+node docs/samples/order-workflow.ts
+node docs/samples/mocking-dependencies.ts
+node docs/samples/trace-collector.ts
+node docs/samples/agent-actor.ts
+node docs/samples/agent-actor-generations.ts
+node docs/samples/determinism-values.ts
+node docs/samples/booking-workflow.ts
+node docs/samples/booking-compensation.ts
 ```
 
 `worker-processOrder.ts` needs a live NATS server (it uses `Worker.connect`,
 not `Client.local`), so it only executes when run with `DURABLE_NATS_E2E=1`:
 
 ```sh
-DURABLE_NATS_E2E=1 node --experimental-transform-types docs/samples/worker-processOrder.ts
-DURABLE_NATS_E2E=1 node --experimental-transform-types docs/samples/typed-workflow.ts
+DURABLE_NATS_E2E=1 node docs/samples/worker-processOrder.ts
+DURABLE_NATS_E2E=1 node docs/samples/typed-workflow.ts
 ```

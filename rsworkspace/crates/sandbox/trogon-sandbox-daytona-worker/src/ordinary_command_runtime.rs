@@ -80,7 +80,7 @@ impl OrdinaryCommandRuntime {
         let root = format!("/tmp/.trogon-ordinary-{execution}-{nonce}");
         let installed = InstalledRuntime {
             helper: format!("{root}/supervisor"),
-            bridge: format!("{root}/bridge.cjs"),
+            bridge: format!("{root}/bridge.mjs"),
             root,
             digest: self.digest.clone(),
             nonce,

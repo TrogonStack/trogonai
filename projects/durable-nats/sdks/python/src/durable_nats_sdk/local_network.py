@@ -24,6 +24,7 @@ import asyncio
 import copy
 import json
 import logging
+import re
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -47,12 +48,17 @@ from durable_nats_sdk.errors import (
     ServerError,
     payload_too_large_from_state_reply,
 )
+from durable_nats_sdk.local_actors import LiveWaiter, LocalActors
 from durable_nats_sdk.network import Network, versioned_worker_subject
 from durable_nats_sdk.wire import (
     ENGINE_INFO_CAPABILITY,
     ENGINE_INFO_SCOPE,
     FUNCTION_VERSION_TAG,
     MAX_WORKER_DECLARATION_PAIRS,
+    OBJECT_INVOKE_CAPABILITY,
+    OBJECT_STATE_CAPABILITY,
+    OBJECT_TURN_CAPABILITY,
+    OBJECT_TURN_FIFO_CAPABILITY,
     RETRY_ACCOUNTING_CAPABILITY,
     TASK_VERSION_ADMISSION_CAPABILITY,
     TASK_VERSION_ROUTING_CAPABILITY,
@@ -60,6 +66,7 @@ from durable_nats_sdk.wire import (
     ResponseEnvelope,
     ResponseHead,
     TaskRetryDecision,
+    Value,
     WorkerDeclaration,
     validate_function_version,
 )
@@ -74,12 +81,22 @@ _WORKER_DECLARATION_ADAPTER = TypeAdapter(WorkerDeclaration)
 # bytes of KV write overhead. The default broker budget is 1,048,576 bytes.
 DEFAULT_PAYLOAD_LIMIT = 1_048_320
 DEFAULT_MAX_PENDING_TIMERS = 1024
+_WAITER_TTL_MS = 5000
 
 
 class LocalCapability(StrEnum):
     """Operation names the in-process backend can report as supported or missing."""
 
     ENGINE_INFO = "engine.info"
+    OBJECT_INVOCATIONS = OBJECT_INVOKE_CAPABILITY
+    OBJECT_INVOKE = "object.invoke"
+    OBJECT_STATE = OBJECT_STATE_CAPABILITY
+    OBJECT_GET = "object.get"
+    OBJECT_COMMIT = "object.commit"
+    OBJECT_TURNS = OBJECT_TURN_CAPABILITY
+    OBJECT_TURN_FIFO = OBJECT_TURN_FIFO_CAPABILITY
+    OBJECT_TURN = "object.turn"
+    OBJECT_TURN_COMMIT = "object.turn.commit"
     COMPENSATION = "run.compensation.v1"
     COMPENSATION_BEGIN = "compensation.begin"
     COMPENSATION_ACTION_REPORT = "compensation.action_report"
@@ -132,6 +149,15 @@ class LocalCapability(StrEnum):
 LOCAL_SUPPORTED_CAPABILITIES = frozenset(
     {
         LocalCapability.ENGINE_INFO,
+        LocalCapability.OBJECT_INVOKE,
+        LocalCapability.OBJECT_INVOCATIONS,
+        LocalCapability.OBJECT_STATE,
+        LocalCapability.OBJECT_GET,
+        LocalCapability.OBJECT_COMMIT,
+        LocalCapability.OBJECT_TURNS,
+        LocalCapability.OBJECT_TURN_FIFO,
+        LocalCapability.OBJECT_TURN,
+        LocalCapability.OBJECT_TURN_COMMIT,
         LocalCapability.COMPENSATION,
         LocalCapability.COMPENSATION_BEGIN,
         LocalCapability.COMPENSATION_ACTION_REPORT,
@@ -170,6 +196,7 @@ LOCAL_UNSUPPORTED_CAPABILITIES = (
 _READ_ONLY_KINDS = frozenset(
     {
         "engine.info",
+        "object.get",
         "compensation.get",
         "promise.get",
         "promise.search",
@@ -383,6 +410,12 @@ class LocalNetwork(Network):
         self._promises: dict[str, dict[str, Any]] = {}
         self._tasks: dict[str, dict[str, Any]] = {}
         self._schedules: dict[str, dict[str, Any]] = {}
+        self._objects: dict[str, dict[str, dict[str, Any]]] = {}
+        self._object_turns: dict[tuple[str, str], dict[str, Any]] = {}
+        # Dict insertion order is FIFO. Refreshing an expiry preserves position.
+        self._object_waiters: dict[tuple[str, str], dict[str, LiveWaiter]] = {}
+        self._actors = LocalActors()
+        self._last_turn_token = 0
         self._compensations: dict[str, dict[str, Any]] = {}
         # subject -> list[_LocalSub]
         self._subs: dict[str, list[_LocalSub]] = {}
@@ -536,6 +569,10 @@ class LocalNetwork(Network):
             self._listeners.clear()
             self._callbacks.clear()
             self._compensations.clear()
+            self._objects.clear()
+            self._object_turns.clear()
+            self._object_waiters.clear()
+            self._actors = LocalActors()
             timer_tasks = list(self._timer_tasks.values())
             self._timer_tasks.clear()
             retry_timer_tasks = list(self._retry_timers.values())
@@ -596,6 +633,11 @@ class LocalNetwork(Network):
             copy.deepcopy(self._promises),
             copy.deepcopy(self._tasks),
             copy.deepcopy(self._schedules),
+            copy.deepcopy(self._objects),
+            self._object_turns.copy(),
+            copy.deepcopy(self._object_waiters),
+            copy.deepcopy(self._actors),
+            self._last_turn_token,
             copy.deepcopy(self._listeners),
             copy.deepcopy(self._callbacks),
             copy.deepcopy(self._compensations),
@@ -607,6 +649,11 @@ class LocalNetwork(Network):
             promises,
             tasks,
             schedules,
+            objects,
+            object_turns,
+            object_waiters,
+            actors,
+            last_turn_token,
             listeners,
             callbacks,
             compensations,
@@ -615,6 +662,11 @@ class LocalNetwork(Network):
         self._promises = promises
         self._tasks = tasks
         self._schedules = schedules
+        self._objects = objects
+        self._object_turns = object_turns
+        self._object_waiters = object_waiters
+        self._actors = actors
+        self._last_turn_token = last_turn_token
         self._listeners = listeners
         self._callbacks = callbacks
         self._compensations = compensations
@@ -630,6 +682,20 @@ class LocalNetwork(Network):
             "compensations": self._compensations,
             "lastSettlementSeq": self._last_settlement_seq,
         }
+        if self._objects:
+            state["objects"] = self._objects
+        if self._actors.records:
+            state["actorInboxes"] = {
+                "records": list(self._actors.records.items()),
+                "pending": list(self._actors.pending.items()),
+                "messages": self._actors.messages,
+            }
+        if self._last_turn_token or self._object_waiters:
+            state["objectTurns"] = {
+                "lastToken": self._last_turn_token,
+                "leases": list(self._object_turns.items()),
+                "waiters": list(self._object_waiters.items()),
+            }
         encoded = json.dumps(
             state, separators=(",", ":"), sort_keys=True, default=str
         ).encode("utf-8")
@@ -1036,11 +1102,243 @@ class LocalNetwork(Network):
     # Request handlers (called with self._lock held)
     # ------------------------------------------------------------------
 
+    def _object_record(self, data: dict[str, Any]) -> dict[str, Any]:
+        for field in ("name", "key", "commandId"):
+            value = data.get(field)
+            if field == "commandId" and value is None:
+                continue
+            if not isinstance(value, str) or not value or "\0" in value:
+                raise ValueError("invalid object identity")
+        return self._objects.get(data["name"], {}).get(data["key"], {})
+
+    async def _handle_object_get(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
+        try:
+            current = self._object_record(data)
+        except ValueError as exc:
+            return _error("object.get", corr_id, 400, str(exc))
+        snapshot = {"version": current.get("version", 0)}
+        if current:
+            snapshot["state"] = copy.deepcopy(current["state"])
+            receipt = current["receipts"].get(data.get("commandId"))
+            if receipt:
+                snapshot["receipt"] = copy.deepcopy(receipt)
+        return _make_response("object.get", corr_id, 200, snapshot)
+
+    def _expire_object_turns(self, now: int) -> None:
+        self._object_turns = {
+            k: v for k, v in self._object_turns.items() if v["expiresAt"] > now
+        }
+        for address, queue in list(self._object_waiters.items()):
+            for waiter, entry in list(queue.items()):
+                if entry.expires_at <= now:
+                    del queue[waiter]
+            if not queue:
+                del self._object_waiters[address]
+
+    async def _handle_object_invoke(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
+        now = self._clock.now_ms()
+        self._expire_object_turns(now)
+        self._actors.dispatch_messages(now)
+        status, payload = self._actors.handle(
+            data, now, self._objects, self._object_turns, self._object_waiters
+        )
+        self._actors.dispatch_messages(now)
+        return _make_response("object.invoke", corr_id, status, payload)
+
+    async def _handle_object_turn(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
+        kind = "object.turn"
+        try:
+            self._object_record(data)
+        except ValueError as exc:
+            return _error(kind, corr_id, 400, str(exc))
+        action = data.get("action")
+        token = data.get("turnToken")
+        waiter = data.get("waiterId")
+        lease = data.get("leaseMs")
+        if (
+            action not in ("acquire", "enqueue", "poll", "withdraw", "renew", "release")
+            or (action in ("renew", "release")) != (token is not None)
+            or (action in ("enqueue", "poll", "withdraw")) != (waiter is not None)
+            or (action in ("release", "withdraw")) != (lease is None)
+            or (
+                token is not None
+                and (not isinstance(token, str) or not token or "\0" in token)
+            )
+            or (
+                waiter is not None
+                and (
+                    not isinstance(waiter, str)
+                    or not 1 <= len(waiter) <= 128
+                    or "\0" in waiter
+                )
+            )
+            or (
+                lease is not None
+                and (type(lease) is not int or not 1000 <= lease <= 300_000)
+            )
+        ):
+            return _error(kind, corr_id, 400, "invalid object turn")
+        now = self._clock.now_ms()
+        self._expire_object_turns(now)
+        address = (data["name"], data["key"])
+        turn = self._object_turns.get(address)
+        queue = self._object_waiters.get(address, {})
+        if action == "withdraw":
+            removed = queue.pop(waiter, None) is not None
+            if not queue:
+                self._object_waiters.pop(address, None)
+            return _make_response(kind, corr_id, 200, {"granted": removed})
+        if action in ("renew", "release"):
+            if turn is None or turn["token"] != token:
+                return _make_response(kind, corr_id, 200, {"granted": False})
+            if action == "release":
+                del self._object_turns[address]
+                return _make_response(kind, corr_id, 200, {"granted": True})
+            waiter = turn["waiterId"]
+        elif waiter is not None and turn is not None and turn["waiterId"] == waiter:
+            token = turn["token"]
+        else:
+            if action == "poll" and waiter not in queue:
+                return _make_response(kind, corr_id, 200, {"granted": False})
+            head = self._actors.head(address, now)
+            entry = queue.get(waiter)
+            after = (
+                entry.after_sequence if entry else len(self._actors.records.get(address, {}))
+            )
+            if (
+                turn is not None
+                or (queue and next(iter(queue)) != waiter)
+                or (head is not None and head["sequence"] <= after)
+            ):
+                if action == "acquire":
+                    return _make_response(kind, corr_id, 200, {"granted": False})
+                if entry is None or entry.expires_at <= now + _WAITER_TTL_MS // 2:
+                    queue[waiter] = LiveWaiter(now + _WAITER_TTL_MS, after)
+                    self._object_waiters[address] = queue
+                position = list(queue).index(waiter) + 1
+                return _make_response(
+                    kind, corr_id, 200, {"granted": False, "position": position}
+                )
+            if queue:
+                del queue[waiter]
+                if not queue:
+                    del self._object_waiters[address]
+            self._last_turn_token += 1
+            token = str(self._last_turn_token)
+
+        self._object_turns[address] = {
+            "token": token,
+            "expiresAt": now + lease,
+            "waiterId": waiter,
+        }
+        return _make_response(kind, corr_id, 200, {"granted": True, "turnToken": token})
+
+    async def _handle_object_turn_commit(
+        self, corr_id: str, data: dict[str, Any]
+    ) -> ResponseEnvelope:
+        return await self._handle_object_commit(
+            corr_id, data, kind="object.turn.commit"
+        )
+
+    async def _handle_object_commit(
+        self, corr_id: str, data: dict[str, Any], *, kind: str = "object.commit"
+    ) -> ResponseEnvelope:
+        try:
+            current = self._object_record(data)
+            state = Value.model_validate(data.get("state"), strict=True)
+            result = (
+                Value.model_validate(data["result"], strict=True)
+                if data.get("result") is not None
+                else None
+            )
+        except ValueError:
+            return _error(kind, corr_id, 400, "invalid object commit")
+        expected = data.get("expectedVersion")
+        token = data.get("turnToken")
+        command_id = data.get("commandId")
+        fingerprint = data.get("fingerprint")
+        if (
+            type(expected) is not int
+            or not 0 <= expected <= 2**53 - 1
+            or (
+                kind == "object.turn.commit"
+                and (not isinstance(token, str) or not token or "\0" in token)
+            )
+            or (kind == "object.commit" and token is not None)
+            or (command_id is None and (fingerprint is not None or result is not None))
+            or (
+                command_id is not None
+                and (
+                    not isinstance(fingerprint, str)
+                    or not re.fullmatch("[0-9a-f]{64}", fingerprint)
+                )
+            )
+        ):
+            return _error(kind, corr_id, 400, "invalid object commit")
+        version = current.get("version", 0)
+        receipts = current.get("receipts", {})
+        if command_id in receipts:
+            prior = receipts[command_id]
+            if prior["fingerprint"] != fingerprint:
+                return _make_response(kind, corr_id, 409, {"code": "command_conflict"})
+            return _make_response(
+                kind,
+                corr_id,
+                200,
+                {
+                    "committed": True,
+                    "duplicate": True,
+                    "version": prior["version"],
+                    "receipt": copy.deepcopy(prior),
+                },
+            )
+        address = (data["name"], data["key"])
+        now = self._clock.now_ms()
+        self._expire_object_turns(now)
+        turn = self._object_turns.get(address)
+        if kind == "object.turn.commit" and (turn is None or turn["token"] != token):
+            return _make_response(kind, corr_id, 409, {"code": "turn_lost"})
+        if kind == "object.commit" and (
+            turn is not None
+            or address in self._object_waiters
+            or self._actors.head(address, now) is not None
+        ):
+            return _make_response(kind, corr_id, 409, {"code": "turn_busy"})
+        reply = {"committed": False, "duplicate": False, "version": version}
+        if version != expected:
+            return _make_response(kind, corr_id, 200, reply)
+        if version == 2**53 - 1:
+            return _make_response(kind, corr_id, 409, {"code": "version_exhausted"})
+        reply.update(committed=True, version=version + 1)
+        if command_id is not None:
+            receipt = {"version": version + 1, "fingerprint": fingerprint}
+            if result is not None:
+                receipt["result"] = result.model_dump_wire()
+            receipts[command_id] = receipt
+            reply["receipt"] = copy.deepcopy(receipt)
+        self._object_turns.pop(address, None)
+        self._objects.setdefault(data["name"], {})[data["key"]] = {
+            "version": version + 1,
+            "state": state.model_dump_wire(),
+            "receipts": receipts,
+        }
+        return _make_response(kind, corr_id, 200, reply)
+
     async def _handle_engine_info(
         self, corr_id: str, data: dict[str, Any]
     ) -> ResponseEnvelope:
         capabilities = [
             ENGINE_INFO_CAPABILITY,
+            OBJECT_INVOKE_CAPABILITY,
+            OBJECT_STATE_CAPABILITY,
+            OBJECT_TURN_CAPABILITY,
+            OBJECT_TURN_FIFO_CAPABILITY,
             COMPENSATION_CAPABILITY,
             LocalCapability.PROMISE_SETTLEMENT_SEQUENCE.value,
             LocalCapability.TASK_ATTEMPT.value,
@@ -3223,6 +3521,11 @@ class LocalNetwork(Network):
 
     _dispatch: dict[str, Any] = {
         "engine.info": _handle_engine_info,
+        "object.invoke": _handle_object_invoke,
+        "object.get": _handle_object_get,
+        "object.commit": _handle_object_commit,
+        "object.turn": _handle_object_turn,
+        "object.turn.commit": _handle_object_turn_commit,
         "compensation.begin": _handle_compensation_begin,
         "compensation.action_report": _handle_compensation_report_action,
         "compensation.intervention_open": _handle_compensation_open_intervention,

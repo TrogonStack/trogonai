@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{CapabilitySupport, EnvDigest};
+use crate::{CapabilitySupport, EnvDigest, ImageKind};
 
 /// Where a worker can place a sandbox and whether it accepts vendor options.
 ///
@@ -24,4 +24,23 @@ pub struct PlacementCapability {
     /// The single configured template this worker accepts, in the provider's own naming.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template: Option<String>,
+    /// The kinds of registry image this worker boots. Empty means not stated, so the broker
+    /// treats the worker as able to boot any kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub image_kinds: Vec<ImageKind>,
+}
+
+impl PlacementCapability {
+    /// The placement of a worker that boots only Wasm components, with nothing else stated.
+    pub fn wasm_component_only() -> Self {
+        Self {
+            image_kinds: vec![ImageKind::WasmComponent],
+            ..Self::default()
+        }
+    }
+
+    /// Whether this worker can boot a registry image of `kind`. A worker that states no kinds may.
+    pub fn boots_image_kind(&self, kind: ImageKind) -> bool {
+        self.image_kinds.is_empty() || self.image_kinds.contains(&kind)
+    }
 }

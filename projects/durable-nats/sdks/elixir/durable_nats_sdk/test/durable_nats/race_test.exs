@@ -18,7 +18,7 @@ defmodule DurableNats.RaceTest do
   @capability "promise.settlement_sequence.v1"
 
   setup do
-    {:ok, local} = Local.start_link(now_ms: 1_000)
+    {:ok, local} = Local.start(now_ms: 1_000)
     on_exit(fn -> Local.stop(local) end)
     %{local: local, client: Local.client(local)}
   end

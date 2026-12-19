@@ -33,3 +33,8 @@ pub(super) const EMBEDDED: Option<&Embedded> = None;
 
 /// The carried components, compiled once per process.
 pub(super) static COMPILED: OnceLock<Result<Arc<CompiledToolRoles>, String>> = OnceLock::new();
+
+/// The one list of the file-tool components, which the build scripts of other
+/// crates read too.
+#[cfg(test)]
+pub(super) mod shared;

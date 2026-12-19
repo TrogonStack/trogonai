@@ -1,6 +1,7 @@
 //! The built file-tool artifacts the test components load.
 
-/// Each file tool and the component that serves it.
+/// Each file tool and the component that serves it. `tests` fails when the
+/// components named here differ from the shared list.
 pub(crate) const ARTIFACTS: [(&str, &str); 10] = [
     ("read_file", "trogonai-workspace-read-tool.wasm"),
     ("list_files", "trogonai-list-files-tool.wasm"),
@@ -25,3 +26,7 @@ pub const FILE_TOOLS: [&str; ARTIFACTS.len()] = {
     }
     names
 };
+
+/// The one list of the file-tool components, which the build scripts read too.
+#[cfg(test)]
+pub(super) mod shared;

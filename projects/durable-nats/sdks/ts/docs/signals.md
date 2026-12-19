@@ -206,16 +206,18 @@ Signal refusals preserve the engine status on both transports. Use
 
 | `data.code` | Status | Meaning |
 | --- | --- | --- |
-| `conflict` | 409 | Same identity, different payload; `data.receipt` is the original receipt |
+| `conflict` | 409 | Same identity, different payload; `data.receipt` is the original receipt on both transports |
 | `workflow_finished` | 409 | New message id for a terminal logical run |
 | `generation_closed` | 409 | Explicit generation is not active; `data.activeGeneration` is returned |
 | `expired` | 410 | New message id arrived after `timeoutAt` |
 | `inbox_full` | 429 | Inbox or per-signal capacity is full; `data.retryable` is true |
 
-NATS replies carry `data.code` directly. Connect error messages carry the
-engine code, and the SDK maps them back to the same statuses so a
-`correct_request` decision for `expired` or `generation_closed` is identical
-on both transports. A missing receipt read returns 404.
+NATS replies carry `data.code` directly. Connect engines attach a typed
+`durable_nats.v1.SignalErrorDetail` containing the same code, message,
+receipt, retryable flag, and active generation. The SDK prefers that detail
+and falls back to the legacy formatted message for older Connect engines, so
+a `correct_request` decision for `expired` or `generation_closed` is
+identical on both transports. A missing receipt read returns 404.
 
 The `errorDecisions` conformance test drives every signal row on both
 transports. `signalErrorCode` is exported for application error handling.

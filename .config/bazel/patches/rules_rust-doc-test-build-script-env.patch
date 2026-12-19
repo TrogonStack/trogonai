@@ -1,0 +1,30 @@
+--- a/rust/private/rustdoc/rustdoc_test_writer.rs	2026-12-19 01:31:36
++++ b/rust/private/rustdoc/rustdoc_test_writer.rs	2026-12-19 01:31:36
+@@ -178,6 +178,18 @@
+         // --legacy_external_runfiles, this rule should be able to correctly
+         // sanitize the action args to run in a runfiles without this link.
+         "if [[ ! -e 'external' ]]; then ln -s ../ external ; fi".to_owned(),
++        "".to_owned(),
++    ];
++
++    // A build script's `rustc-env` values reach rustdoc through an env file that
++    // is read as is, so their `${pwd}/bazel-out/<config>/bin/...` paths have to
++    // resolve here too. Runfiles hold generated files without that root.
++    content.extend(strip_substrings.iter().map(|root| {
++        let root = root.trim_end_matches('/');
++        format!("[[ -e '{root}' ]] || {{ mkdir -p \"$(dirname '{root}')\" && ln -s \"$PWD\" '{root}'; }}")
++    }));
++
++    content.extend([
+         "".to_owned(),
+         // Preserve the test invocation's paths before clearing the action env.
+         // Arrays keep values with spaces and shell characters intact.
+@@ -187,7 +199,7 @@
+         "done".to_owned(),
+         "if [[ -n \"${TEST_TMPDIR:-}\" ]]; then test_environment+=(\"TMPDIR=$TEST_TMPDIR\" \"TMP=$TEST_TMPDIR\" \"TEMP=$TEST_TMPDIR\"); fi".to_owned(),
+         "exec env - \\".to_owned(),
+-    ];
++    ]);
+ 
+     content.extend(env.iter().map(|(key, val)| format!("{key}='{val}' \\")));
+     content.push("\"${test_environment[@]}\" \\".to_owned());

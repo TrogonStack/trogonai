@@ -51,6 +51,10 @@
 //! `trogonai_missing_tool_components`, and each of those
 //! tests is `#[cfg_attr(trogonai_missing_tool_components, ignore = "..")]`, so
 //! it lands in the ignored column rather than failing or passing unrun.
+//!
+//! Bazel also sets `TROGONAI_EXACT_TOOL_COMPONENTS`, and then a file in that
+//! directory that is not one of those components or the `run_check` one fails
+//! the build.
 
 #![expect(
     clippy::expect_used,
@@ -64,7 +68,8 @@ mod constants;
 
 use constants::{
     CHECK_TOOL_COMPONENT, EMBED_APPROVER_VARIABLE, EMBED_CHECKER_VARIABLE, EMBED_PRECOMPILED_TOOLS_VARIABLE,
-    EMBED_TOOLS_VARIABLE, EMBED_VARIABLE, OTLP_EXPORTER_VARIABLE, TOOL_COMPONENTS,
+    EMBED_TOOLS_VARIABLE, EMBED_VARIABLE, OTLP_EXPORTER_VARIABLE, TOOL_COMPONENTS, missing_tool_components,
+    missing_tool_components_message,
 };
 
 #[cfg_attr(
@@ -190,11 +195,12 @@ fn main() -> io::Result<()> {
     )?;
     let test_components =
         std::env::var_os("TROGONAI_HARNESS_COMPONENTS_DIR").map_or(workspace_components, std::path::PathBuf::from);
-    let mut test_components_built = true;
     for name in TOOL_COMPONENTS {
-        let path = test_components.join(name);
-        writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
-        test_components_built &= path.is_file();
+        writeln!(
+            directives,
+            "cargo:rerun-if-changed={}",
+            test_components.join(name).display()
+        )?;
     }
     // A run that must not skip those tests sets this, and then a missing
     // component fails the build instead.
@@ -202,13 +208,24 @@ fn main() -> io::Result<()> {
         directives,
         "cargo:rerun-if-env-changed=TROGONAI_REQUIRE_TOOL_COMPONENTS"
     )?;
-    if !test_components_built {
+    let missing = missing_tool_components(&test_components);
+    if !missing.is_empty() {
         assert!(
             std::env::var_os("TROGONAI_REQUIRE_TOOL_COMPONENTS").is_none(),
-            "TROGONAI_REQUIRE_TOOL_COMPONENTS is set but {} lacks a file-tool component; run mise run harness:file-tool-components",
-            test_components.display()
+            "{}",
+            missing_tool_components_message(&test_components, &missing)
         );
         writeln!(directives, "cargo:rustc-cfg=trogonai_missing_tool_components")?;
+    }
+    // Only Bazel sets this: its directory is built from labels copied out of
+    // the list, while cargo's `target/components` holds every component.
+    writeln!(directives, "cargo:rerun-if-env-changed=TROGONAI_EXACT_TOOL_COMPONENTS")?;
+    if std::env::var_os("TROGONAI_EXACT_TOOL_COMPONENTS").is_some() {
+        let unlisted = unlisted_components(&test_components)?;
+        assert!(
+            unlisted.is_empty(),
+            "`release_tool_components` in crates/harness/BUILD.bazel holds {unlisted:?}, which tool_components/constants.rs does not list"
+        );
     }
 
     writeln!(
@@ -220,6 +237,23 @@ fn main() -> io::Result<()> {
         writeln!(directives, "cargo:rustc-cfg=trogonai_skip_release_pty_tests")?;
     }
     Ok(())
+}
+
+/// The files in `directory` that are neither a tool component nor the
+/// `run_check` one, which a release carries beside them.
+fn unlisted_components(directory: &std::path::Path) -> io::Result<Vec<std::ffi::OsString>> {
+    let mut unlisted = Vec::new();
+    for entry in std::fs::read_dir(directory)? {
+        let name = entry?.file_name();
+        if !TOOL_COMPONENTS
+            .iter()
+            .chain([&CHECK_TOOL_COMPONENT])
+            .any(|listed| name == *listed)
+        {
+            unlisted.push(name);
+        }
+    }
+    Ok(unlisted)
 }
 
 /// Embeds the host-native component `variable` names, as

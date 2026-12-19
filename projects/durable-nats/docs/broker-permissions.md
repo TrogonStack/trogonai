@@ -100,6 +100,16 @@ A worker that registers an application-chosen listener address needs the same
 additional subscribe access as a client. The engine needs publish access to
 that address.
 
+## Durable objects
+
+The existing origin request subject carries `object.get`, `object.commit`,
+`object.turn`, `object.turn.commit` and `object.invoke`. A caller with access
+to this subject can read and replace object state, acquire turns and submit,
+inspect, claim or cancel [actor invocations](durable-actors.md) within the origin.
+Turn tokens protect against stale writers. They grant no access control. The same operations share the HTTP listener.
+Keep both behind the trusted application boundary. SDK views and handler
+names do not restrict a caller with direct transport access.
+
 ## Compensation operations
 
 Compensation adds no broker subject. Its NATS operations use
