@@ -106,6 +106,24 @@ fn complete_configuration_parses_with_a_default_lifetime() {
     }
 }
 
+#[test]
+fn complete_configuration_projects_to_the_shared_dashboard_authentication_contract() {
+    let config = SignInConfig::from_env(&env(&[
+        (PUBLIC_URL, "https://board.example.com"),
+        (CLIENT_ID, CLIENT),
+        (CLIENT_SECRET_FILE, "/run/secrets/board-oidc"),
+    ]))
+    .unwrap()
+    .unwrap();
+    let authentication = config.dashboard_authentication(ISSUER).unwrap();
+    let json = serde_json::to_value(authentication).unwrap();
+    assert_eq!(json["kind"], "DashboardAuthentication");
+    assert_eq!(json["spec"]["publicOrigin"], "https://board.example.com");
+    assert_eq!(json["spec"]["methods"][0]["kind"], "oidc");
+    assert_eq!(json["spec"]["methods"][0]["spec"]["clientId"], CLIENT);
+    assert_eq!(json["spec"]["methods"][0]["spec"]["scopes"], json!(["openid"]));
+}
+
 const SIGN_IN_VARS: [(&str, &str); 3] = [
     (PUBLIC_URL, "https://board.example.com"),
     (CLIENT_ID, CLIENT),

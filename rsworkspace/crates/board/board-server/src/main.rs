@@ -116,6 +116,11 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
     let browser_access = BrowserAccess::from_env(&env)?;
     let audience = required(&env, "BOARD_OIDC_AUDIENCE")?;
     let issuer = required(&env, "BOARD_OIDC_ISSUER")?;
+    if let BrowserAccess::SignIn(config) = &browser_access {
+        config
+            .dashboard_authentication(&issuer)
+            .context("shared dashboard authentication contract")?;
+    }
     let store = store.with_tenant_id(required(&env, "BOARD_TENANT")?);
     let authority = TenantAuthority::discover(
         &issuer,

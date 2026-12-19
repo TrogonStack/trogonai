@@ -162,6 +162,7 @@ pub(crate) async fn run(
     let tenant = TenantAccount::parse(tenant).map_err(|_| ConsoleError::Configuration)?;
     let nats = NatsConfig::from_env(&SystemEnv);
     validate_nats_security(&nats).map_err(|_| ConsoleError::Connection)?;
+    oidc::Oidc::authentication_contract(issuer, client_id, origin).map_err(|_| ConsoleError::Configuration)?;
     let oidc = Oidc::discover(issuer, client_id, origin, &tenant)
         .await
         .map_err(|_| ConsoleError::Discovery)?;

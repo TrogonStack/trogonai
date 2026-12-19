@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Shared, typed authentication configuration for TrogonAI browser product surfaces.
 //!
 //! The resource envelope intentionally uses a stable `kind` plus a typed `spec`.
@@ -58,7 +60,7 @@ pub struct OidcSpec {
     pub issuer: String,
     #[serde(rename = "clientId")]
     pub client_id: String,
-    #[serde(rename = "clientSecretRef")]
+    #[serde(default, rename = "clientSecretRef", skip_serializing_if = "Option::is_none")]
     pub client_secret_ref: Option<SecretRef>,
     #[serde(default = "default_callback_path", rename = "callbackPath")]
     pub callback_path: String,
@@ -181,12 +183,8 @@ impl DashboardAuthentication {
     pub fn direct_oidc(
         name: impl Into<String>,
         method_id: impl Into<String>,
-        issuer: impl Into<String>,
-        client_id: impl Into<String>,
-        client_secret_ref: Option<SecretRef>,
-        callback_path: impl Into<String>,
+        oidc: OidcSpec,
         public_origin: impl Into<String>,
-        scopes: Vec<String>,
         session: GatewaySessionSpec,
     ) -> Result<Self, ValidationError> {
         let resource = Self {
@@ -201,13 +199,7 @@ impl DashboardAuthentication {
                 methods: vec![AuthenticationMethod {
                     id: method_id.into(),
                     label: None,
-                    mechanism: AuthenticationMechanism::Oidc(OidcSpec {
-                        issuer: issuer.into(),
-                        client_id: client_id.into(),
-                        client_secret_ref,
-                        callback_path: callback_path.into(),
-                        scopes,
-                    }),
+                    mechanism: AuthenticationMechanism::Oidc(oidc),
                 }],
             },
         };
@@ -288,14 +280,14 @@ impl DashboardAuthentication {
             }
         }
 
-        match (&self.spec.session.mode, oidc_count, proxy_count) {
-            (SessionMode::Gateway(_), 0, _) => return Err(ValidationError::TrustedProxyRequiresExternalSession),
-            (SessionMode::External(_), _, 0) => return Err(ValidationError::OidcRequiresGatewaySession),
-            (SessionMode::Gateway(_), _, count) if count > 0 => {
-                return Err(ValidationError::TrustedProxyRequiresExternalSession);
-            }
-            (SessionMode::External(_), _, count) if count > 1 => return Err(ValidationError::MultipleTrustedProxies),
-            _ => {}
+        if oidc_count > 0 && !matches!(self.spec.session.mode, SessionMode::Gateway(_)) {
+            return Err(ValidationError::OidcRequiresGatewaySession);
+        }
+        if proxy_count > 0 && !matches!(self.spec.session.mode, SessionMode::External(_)) {
+            return Err(ValidationError::TrustedProxyRequiresExternalSession);
+        }
+        if proxy_count > 1 {
+            return Err(ValidationError::MultipleTrustedProxies);
         }
 
         if let SessionMode::Gateway(session) = &self.spec.session.mode {
@@ -465,12 +457,14 @@ mod tests {
         DashboardAuthentication::direct_oidc(
             "console",
             "default",
-            "https://identity.example",
-            "console",
-            None,
-            DEFAULT_CALLBACK_PATH,
+            OidcSpec {
+                issuer: "https://identity.example".to_owned(),
+                client_id: "console".to_owned(),
+                client_secret_ref: None,
+                callback_path: DEFAULT_CALLBACK_PATH.to_owned(),
+                scopes: vec!["openid".to_owned()],
+            },
             "https://console.example",
-            vec!["openid".to_owned()],
             GatewaySessionSpec {
                 max_age_seconds: 3_600,
                 idle_timeout_seconds: 900,
@@ -480,16 +474,18 @@ mod tests {
         DashboardAuthentication::direct_oidc(
             "board",
             "default",
-            "https://identity.example",
-            "board",
-            Some(SecretRef {
-                kind: "Secret".to_owned(),
-                name: "board-oidc".to_owned(),
-                key: "client-secret".to_owned(),
-            }),
-            DEFAULT_CALLBACK_PATH,
+            OidcSpec {
+                issuer: "https://identity.example".to_owned(),
+                client_id: "board".to_owned(),
+                client_secret_ref: Some(SecretRef {
+                    kind: "Secret".to_owned(),
+                    name: "board-oidc".to_owned(),
+                    key: "client-secret".to_owned(),
+                }),
+                callback_path: DEFAULT_CALLBACK_PATH.to_owned(),
+                scopes: vec!["openid".to_owned()],
+            },
             "https://console.example",
-            vec!["openid".to_owned()],
             GatewaySessionSpec {
                 max_age_seconds: 3_600,
                 idle_timeout_seconds: 900,
@@ -592,5 +588,8 @@ mod tests {
             auth.validate(),
             Err(ValidationError::TrustedProxyRequiresExternalSession)
         );
+
+        auth.spec.session.mode = SessionMode::External(ExternalSessionSpec {});
+        assert_eq!(auth.validate(), Err(ValidationError::OidcRequiresGatewaySession));
     }
 }

@@ -1731,6 +1731,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "trogon-dashboard-auth",
  "trogon-decider-nats",
  "trogon-nats",
  "trogon-semconv",
@@ -12449,6 +12450,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-dashboard-auth"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
 name = "trogon-decider"
 version = "0.1.0"
 dependencies = [
@@ -13240,6 +13251,7 @@ dependencies = [
  "trogon-connector-control",
  "trogon-connector-relay",
  "trogon-credential-domain",
+ "trogon-dashboard-auth",
  "trogon-decider",
  "trogon-decider-nats",
  "trogon-decider-runtime",
