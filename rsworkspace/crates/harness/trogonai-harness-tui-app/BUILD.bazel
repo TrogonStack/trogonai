@@ -42,6 +42,9 @@ workspace_crate(
         "fork_session_pty": {"tags": ["manual"]},
         "fresh_session_scrollback_pty": {"tags": ["manual"]},
         "full_transcript_pty": {"tags": ["manual"]},
+        # Reads the test sources, to find a test that names the binary without
+        # the guard in `tests/support/tui_binary.rs`.
+        "launch_entry_point": {"data": ["tests/*.rs"]},
         "model_catalog_freshness_pty": {"tags": ["manual"]},
         "native_approval_recovery": {"tags": ["manual"]},
         "native_crash_recovery": {"tags": ["manual"]},
