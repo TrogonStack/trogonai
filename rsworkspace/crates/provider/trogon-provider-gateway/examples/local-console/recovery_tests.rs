@@ -347,3 +347,39 @@ async fn recovery_honors_the_issuers_earliest_refresh_even_after_a_confirmed_401
     f.issuer.check(1, 1);
     Box::pin(f.stop()).await;
 }
+
+#[test]
+#[ignore = "requires Docker, OpenBao and Node"]
+fn a_disconnect_answers_before_its_containers_are_removed_and_shutdown_removes_them() {
+    const BLOCKING_THREADS: usize = 4;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .max_blocking_threads(BLOCKING_THREADS)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut f = Box::pin(Fixture::enroll()).await;
+        let bus = f.connection()._bus.as_ref().unwrap().address().to_owned();
+        // With every blocking thread taken, no removal can run until `hold` is dropped.
+        let (hold, held): (Vec<_>, Vec<_>) = (0..BLOCKING_THREADS).map(|_| std::sync::mpsc::channel::<()>()).unzip();
+        for held in held {
+            tokio::task::spawn_blocking(move || held.recv());
+        }
+        let form = Form::parse(f.account.as_bytes()).unwrap();
+        let reply = tokio::time::timeout(
+            Duration::from_secs(60),
+            Box::pin(f.slot.operate("disconnect", &form, true)),
+        )
+        .await
+        .expect("the disconnect waits for the removals")
+        .unwrap();
+        assert_eq!(reply.status(), Code::NO_CONTENT);
+        assert_eq!(f.host.removals.len(), 2);
+        // `tokio::net` would look the name up on a blocking thread, and they are all taken.
+        std::net::TcpStream::connect(&bus).unwrap();
+        drop(hold);
+        Box::pin(f.stop()).await;
+        assert!(std::net::TcpStream::connect(&bus).is_err());
+    });
+}
