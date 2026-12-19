@@ -57,7 +57,6 @@ use trogonai_harness_types::time::UnixMillis;
 use trogonai_harness_types::{SessionId, WorkId};
 use trogonai_harness_workspace::worktree::{IsolationUnavailableError, WorktreePlan};
 
-use crate::subagent_adapter::CHILD_TURN_ID;
 use crate::subagent_adapter::steering::ChildSteering;
 use crate::subagent_execution::owner::ResumeAccess;
 use crate::subagent_execution::tool_host_runtime::running::RunningChildPermit;
@@ -641,7 +640,7 @@ pub async fn run_with_resource(
         .with_live_authority(services.authority_resolver);
 
     let worker = Rc::clone(turn.worker_runtime());
-    worker.borrow_mut().begin_direct_processing(CHILD_TURN_ID);
+    worker.borrow_mut().begin_direct_processing(turn.turn_id());
     let _processing_guard = ProcessingGuard {
         worker: Rc::clone(&worker),
         tracer: Arc::clone(&tracer),

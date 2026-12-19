@@ -1,6 +1,7 @@
 //! Unit tests for the `ask::subagent_child` module.
 
 use std::cell::Cell;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -15,9 +16,12 @@ use trogonai_harness_host::memory::{MemoryFileSystem, OfflineTransport, Scripted
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_session::NativeWritableSession;
+use trogonai_harness_session::durable_state::{
+    ProviderAttempts, RecoveryCheckpoint, RecoveryCheckpointDisposition, RecoveryToolState,
+};
 use trogonai_harness_subagent::authority::{HostAuthority, HostResolveError, HostResolver};
 use trogonai_harness_subagent::{AdmissionInput, OperationId};
-use trogonai_harness_types::{ModelId, SessionId, UnixMillis, WorkId};
+use trogonai_harness_types::{ModelId, SessionId, TurnId, UnixMillis, WorkId};
 
 use super::*;
 use crate::ask::run::{self, AskContext, ProcessQueuedPromptFn};
@@ -343,11 +347,78 @@ fn a_child_mcp_call_rejects_reload_to_no_runtime_while_the_runtime_is_leased() {
     run_large_catalog_child(ChildMcpScenario::RemoveRuntime);
 }
 
+/// The checkpoint child turn `turn` leaves when the process dies before its MCP call has settled.
+fn checkpoint_before_the_call(turn: TurnId) -> RecoveryCheckpoint {
+    RecoveryCheckpoint {
+        disposition: RecoveryCheckpointDisposition::Continuable,
+        turn_id: NonZeroU64::new(turn.get()).expect("a child turn's number is never zero"),
+        user: trogonai_harness_types::execution::UserTurn::new("call the admitted MCP tool"),
+        assistant_source: trogonai_harness_session::durable::DurableBytes::new(""),
+        execution: trogonai_harness_types::execution::ExecutionMemory::default(),
+        cause: trogonai_harness_types::ModelRecoveryCause::NetworkInterrupted,
+        action: trogonai_harness_types::ModelRecoveryAction::RetryingRequest,
+        tool_state: RecoveryToolState::None,
+        authority: trogonai_harness_session::TurnAuthority::new(
+            trogonai_harness_types::ProviderId::Gateway,
+            ModelId::new("model").expect("a model name"),
+        ),
+        requested_fast_mode: false,
+        fast_mode: false,
+        attempts: ProviderAttempts::restored(NonZeroUsize::new(3).expect("three"), 1, true)
+            .expect("a budget that adds up"),
+    }
+}
+
+/// The restart queues the rest of the turn as new work, so the key the server tells a repeat by
+/// must come from the checkpoint and not from the work.
+#[test]
+fn a_child_mcp_call_rerun_from_its_checkpoint_reaches_the_server_under_the_same_key() {
+    let first = run_child_mcp_turn(ChildMcpScenario::Select, "work-1", None).expect("a sent call");
+
+    let resumed = run_child_mcp_turn(
+        ChildMcpScenario::Select,
+        "work-2",
+        Some(checkpoint_before_the_call(first.turn)),
+    )
+    .expect("a sent call");
+    assert_eq!(resumed, first);
+
+    let other_turn = TurnId::new(first.turn.get() + 1);
+    let other = run_child_mcp_turn(
+        ChildMcpScenario::Select,
+        "work-2",
+        Some(checkpoint_before_the_call(other_turn)),
+    )
+    .expect("a sent call");
+    assert_eq!(other.turn, other_turn);
+    assert_ne!(
+        other.key, first.key,
+        "another turn's call with the same id is another call"
+    );
+}
+
+/// The MCP call a child turn sent, as its server could tell it from others.
+#[derive(Debug, PartialEq, Eq)]
+struct SentMcpCall {
+    turn: TurnId,
+    key: String,
+}
+
+fn run_large_catalog_child(mutation: ChildMcpScenario) {
+    run_child_mcp_turn(mutation, "r-work", None);
+}
+
+/// Runs one child turn for the queued work `work`, resuming `checkpoint` when there is one, and
+/// returns the MCP call it sent, if `mutation` let it send one.
 #[expect(
     clippy::arc_with_non_send_sync,
     reason = "Registry requires Arc for single-threaded MCP tools"
 )]
-fn run_large_catalog_child(mutation: ChildMcpScenario) {
+fn run_child_mcp_turn(
+    mutation: ChildMcpScenario,
+    work: &str,
+    checkpoint: Option<RecoveryCheckpoint>,
+) -> Option<SentMcpCall> {
     struct ChangingAuthority<'a> {
         base: crate::ask::bridge::AskSubagentAuthority<'a>,
         mcp: Arc<std::sync::Mutex<Option<trogonai_harness_mcp::server_runtime::runtime::McpTransportRuntime>>>,
@@ -562,13 +633,18 @@ fn run_large_catalog_child(mutation: ChildMcpScenario) {
             options: &trogonai_harness_session::log::Options::default(),
             host: &host,
         };
+        if let Some(checkpoint) = checkpoint {
+            let mut interrupted =
+                TurnContext::new(&mut opened, 8, write, Arc::new(Tracer::disabled())).expect("the interrupted turn");
+            futures_executor::block_on(interrupted.set_recovery_checkpoint(checkpoint)).expect("a kept checkpoint");
+        }
         let mut turn = TurnContext::new(&mut opened, 8, write, Arc::new(Tracer::disabled()))
             .expect("turn")
             .with_live_authority(&resolver)
             .for_child(SessionId::new(CHILD).expect("child"))
-            .running_work(WorkId::new("r-work").expect("work"));
+            .running_work(WorkId::new(work).expect("work"));
         let message = QueuedMessage::new(
-            OperationId::new("r-work").expect("work"),
+            OperationId::new(work).expect("work"),
             SessionId::new(ROOT).expect("root"),
             "call the admitted MCP tool",
             UnixMillis::new(1),
@@ -609,7 +685,7 @@ fn run_large_catalog_child(mutation: ChildMcpScenario) {
                 format!("{:?}", turn.session_runtime().snapshot_history())
                     .contains("Unsupported tool: mcp_docs_tool_256")
             );
-            return;
+            return None;
         }
         if mutation == ChildMcpScenario::RefreshCatalog {
             assert_eq!(calls.len(), 1);
@@ -618,7 +694,7 @@ fn run_large_catalog_child(mutation: ChildMcpScenario) {
                 format!("{:?}", turn.session_runtime().snapshot_history())
                     .contains("Unsupported tool: mcp_docs_tool_256")
             );
-            return;
+            return None;
         }
         assert_eq!(
             calls.len(),
@@ -663,7 +739,14 @@ fn run_large_catalog_child(mutation: ChildMcpScenario) {
                 );
             }
         }
-    });
+        committed_calls.first().map(|call| SentMcpCall {
+            turn: turn.turn_id(),
+            key: call["params"]["_meta"]["live.trogon/idempotencyKey"]
+                .as_str()
+                .expect("an idempotency key")
+                .to_owned(),
+        })
+    })
 }
 
 /// Before this row's fix, `ToolWorld::journal` at [`AskChild::run`]

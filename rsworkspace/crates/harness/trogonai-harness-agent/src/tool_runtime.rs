@@ -142,11 +142,11 @@ pub struct ChildCalls<'a> {
     /// The same ordinal is on the child's [`trogonai_harness_contracts::Scope`], so a call in a
     /// `/trace` report and the child's hook firings in the trace log name the same `N`.
     pub ordinal: NonZeroU64,
-    /// The child turn the calls run in, when the turn names its child and its work.
+    /// The child's own session, when the turn names its child.
     ///
     /// It goes into a dynamic MCP call's idempotency key: see
-    /// [`trogonai_harness_tooling::mcp_registry::ChildTurn`].
-    pub turn: Option<&'a trogonai_harness_tooling::mcp_registry::ChildTurn>,
+    /// [`trogonai_harness_tooling::mcp_registry::DynamicMcpTool::in_child`].
+    pub session: Option<&'a trogonai_harness_types::SessionId>,
 }
 
 impl ToolMachine<'_> {
@@ -165,8 +165,8 @@ impl ToolMachine<'_> {
         }
     }
 
-    /// Scopes a dynamic MCP call's idempotency key to `turn`, the child turn the machine runs
-    /// for, if any, and this process when the turn number does not outlive it.
+    /// Scopes a dynamic MCP call's idempotency key to `turn`, the child the machine runs for,
+    /// if any, and this process when the turn number does not outlive it.
     ///
     /// Every place that dispatches a dynamic MCP call goes through here, so none can leave the
     /// child out and share keys with its parent or a sibling turn.
@@ -176,7 +176,7 @@ impl ToolMachine<'_> {
         turn: Option<trogonai_harness_types::TurnId>,
     ) -> trogonai_harness_tooling::mcp_registry::DynamicMcpTool {
         tool.in_turn(turn)
-            .in_child_turn(self.subagent.and_then(|child| child.turn).cloned())
+            .in_child(self.subagent.and_then(|child| child.session).cloned())
             .across_restarts(self.restart_nonce())
     }
 }

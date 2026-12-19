@@ -20,7 +20,7 @@ use trogonai_harness_mcp::runtime::{
     Access, CallMeta, DynamicToolCaller, RuntimeError, is_advertised_dynamic_tool_name,
 };
 use trogonai_harness_types::hash::ContentHasher;
-use trogonai_harness_types::{SessionId, ToolActivityKind, ToolName, TurnId, WorkId};
+use trogonai_harness_types::{SessionId, ToolActivityKind, ToolName, TurnId};
 
 mod constants;
 pub use constants::DYNAMIC_TOOL_DESCRIPTION;
@@ -111,33 +111,12 @@ impl RestartNonce {
     }
 }
 
-/// The subagent child turn a call runs in, for its idempotency key.
-///
-/// A child's tool context is cut from its parent's, so the context's session id names the
-/// parent, and every turn of every child is numbered the same. Without this, two child turns of
-/// one session whose models both name a call `call_0` would share a key, and so would a parent
-/// turn with the same number. It names the child's own session and the queued piece of work its
-/// turn runs, which is one per child turn and is kept in the child's record.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChildTurn {
-    child: SessionId,
-    work: WorkId,
-}
-
-impl ChildTurn {
-    /// The turn child `child` runs for the queued work `work`.
-    #[must_use]
-    pub const fn new(child: SessionId, work: WorkId) -> Self {
-        Self { child, work }
-    }
-}
-
 /// One dynamic MCP tool, standing in front of the runtime that runs it.
 pub struct DynamicMcpTool {
     spec: ToolSpec,
     caller: Arc<dyn DynamicToolCaller>,
     turn: Option<TurnId>,
-    child: Option<ChildTurn>,
+    child: Option<SessionId>,
     restart: Option<RestartNonce>,
 }
 
@@ -173,11 +152,14 @@ impl DynamicMcpTool {
         self
     }
 
-    /// The same tool, serving a call made in a subagent child's turn `child`, when it is one.
+    /// The same tool, serving a call made by the subagent child whose session is `child`, when
+    /// it is one.
     ///
-    /// The key then names the child and its work as well; see [`ChildTurn`].
+    /// A child's tool context is cut from its parent's, so the context's session id names the
+    /// parent. The key then names the child as well, or turns of two children, or of a child
+    /// and its parent, that have the same number would share keys.
     #[must_use]
-    pub fn in_child_turn(mut self, child: Option<ChildTurn>) -> Self {
+    pub fn in_child(mut self, child: Option<SessionId>) -> Self {
         self.child = child;
         self
     }
@@ -235,23 +217,21 @@ impl Tool for DynamicMcpTool {
 /// sessions whose models reuse a call id, and it does not tell a third-party
 /// server the session id. A session with no journal also puts the run in the
 /// key, because its turn numbers start over after a restart. A subagent child's call also
-/// names the child and the work its turn runs, because it carries its parent's session id and
-/// a turn number every child turn shares; see [`ChildTurn`].
+/// names the child, because it carries its parent's session id; see
+/// [`DynamicMcpTool::in_child`].
 fn idempotency_key(
     context: &ToolContext,
     turn: Option<TurnId>,
-    child: Option<&ChildTurn>,
+    child: Option<&SessionId>,
     restart: Option<RestartNonce>,
 ) -> String {
     let mut hasher = ContentHasher::new();
     hasher.update(b"trogonai.mcp.idempotency-key.v2\0");
     hasher.update(context.session_id.as_str().as_bytes());
     hasher.update(b"\0");
-    if let Some(ChildTurn { child, work }) = child {
+    if let Some(child) = child {
         hasher.update(b"child\0");
         hasher.update(child.as_str().as_bytes());
-        hasher.update(b"\0");
-        hasher.update(work.as_str().as_bytes());
         hasher.update(b"\0");
     }
     match turn {
