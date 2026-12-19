@@ -2,7 +2,30 @@
 
 Use the [Docker recipe](../../../../devops/docker/images/trogon-verification/Dockerfile) and the [Helm chart](../../../../devops/helm/charts/trogon-verification/README.md) for the Scheduler runtime. One image contains the Scheduler, the route verifier and the optional read-only dashboard. The approved Wasm Decider stays in JetStream evidence. The image contains no project credentials, signing keys, model, proof tools or approved component.
 
-## Check the image and chart offline from the target cluster
+## Build the local archives
+
+Use a trusted TrogonAI checkout with Git, Docker BuildKit, Helm, kubeconform, yq and shasum. Select a local Linux amd64 or arm64 Docker engine. The build needs access to its dependencies.
+
+```sh
+mise run --skip-tools verification:package
+```
+
+The task reads the runtime sources and chart from the same Git commit. Commit any changes you want to include first. It checks both dashboard settings, compares the packaged chart with the source manifests and runs the image with networking disabled. It prints the bundle directory only after the checks pass. There is no registry push or cluster installation.
+
+Set `BUNDLE` to the printed directory. Check the files before loading the archive on a host with the same architecture.
+
+```sh
+(
+  cd "$BUNDLE"
+  shasum -a 256 -c SHA256SUMS
+  cat BUILD
+  docker image load --input trogon-verification-linux-*.tar
+)
+```
+
+`BUILD` identifies the source commit, platform and local image. The checksums detect accidental changes. A registry digest and separate authorization are still required to serve a reviewed component. The archives carry no release approvals.
+
+## Check the image and chart separately
 
 From the repository root, use Docker BuildKit, Helm, kubeconform and yq. The build needs network access to dependencies. These checks do not install a release.
 
