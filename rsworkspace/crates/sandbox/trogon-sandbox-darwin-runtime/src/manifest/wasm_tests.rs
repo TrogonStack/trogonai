@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt as _;
 
 type TestResult = Result<()>;
 struct Fixture {
@@ -127,7 +128,6 @@ fn changed_verified_wasm_module_is_refused_before_dispatch() -> TestResult {
 
 impl Fixture {
     fn template(&self) -> Result<Value> {
-        use std::os::unix::fs::PermissionsExt as _;
         let path = self.directory.path().join("template");
         std::fs::write(&path, b"synthetic pre-identity template")?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
@@ -140,7 +140,6 @@ impl Fixture {
 
 #[test]
 fn ram_template_requires_private_verified_wasm_assets_and_clone_gate() -> TestResult {
-    use std::os::unix::fs::PermissionsExt as _;
     let fixture = Fixture::new()?;
     let value = fixture.template()?;
     let manifest = fixture.load(&value)?;

@@ -1,3 +1,4 @@
+use clap::Parser as _;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -65,7 +66,6 @@ fn eof_malformed_and_overlong_inputs_retire_the_host_within_a_bound() -> Result<
 
 #[test]
 fn template_preparation_excludes_lease_inputs_and_restore_requires_a_pin() {
-    use clap::Parser as _;
     let parse = |extra: &[&str]| {
         super::Args::try_parse_from(
             [

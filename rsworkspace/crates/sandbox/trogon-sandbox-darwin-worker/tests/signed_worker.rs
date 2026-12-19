@@ -320,10 +320,6 @@ fn apply_test_max_leases(command: &mut tokio::process::Command, capacity: Option
 
 const PUBLIC_PRELUDE_CPU_SECONDS: u32 = 60;
 const SNAPSHOT_PRELUDE_CPU_SECONDS: u32 = 120;
-const _: () = {
-    assert!(PUBLIC_PRELUDE_CPU_SECONDS == 60);
-    assert!(SNAPSHOT_PRELUDE_CPU_SECONDS == 120);
-};
 
 fn managed_prelude_cpu_seconds(sdk_probe: Option<&OsStr>) -> u32 {
     match sdk_probe.map(Path::new).and_then(Path::file_name) {

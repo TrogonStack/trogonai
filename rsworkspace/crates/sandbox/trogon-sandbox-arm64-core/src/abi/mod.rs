@@ -1,7 +1,8 @@
 use crate::air::AirError;
 mod metal;
-use crate::{Fault, Machine, network::Network, rom::Rom};
+use crate::{Fault, Machine, network::Network, ram_clone::CloneGate, rom::Rom};
 use std::{cell::RefCell, collections::BTreeMap};
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Default)]
 struct Instance {
@@ -25,7 +26,6 @@ impl Instance {
     // Drain boot output privately. The host repeats bounded batches until a
     // snapshot exists. No other ABI entry can step the machine between batches.
     fn prepare_template(&mut self) -> Result<(), Fault> {
-        use crate::ram_clone::CloneGate;
         self.checkpoint.clear();
         if self.network.is_some() || self.fault.is_some() {
             return Err(Fault::Snapshot);
@@ -307,7 +307,6 @@ pub extern "C" fn vm_restore_snapshot(p: u32, n: u32) -> i32 {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn vm_restore_clone(p: u32, n: u32, epoch_us: u64, sp: u32, sn: u32) -> i32 {
-    use zeroize::{Zeroize, Zeroizing};
     check(|s| {
         let mut seed = Zeroizing::new([0_u8; 32]);
         let input = s.buffers.get_mut(&sp).ok_or(Fault::Snapshot)?;

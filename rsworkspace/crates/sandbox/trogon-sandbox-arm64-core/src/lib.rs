@@ -7,10 +7,11 @@ mod access;
 pub mod air;
 mod board_clock;
 #[cfg(test)]
-#[path = "board_clock_tests.rs"]
 mod board_clock_tests;
 #[cfg(any(target_arch = "wasm32", test))]
 mod boot_tree;
+#[cfg(any(target_arch = "wasm32", test))]
+mod clone_checkpoint;
 mod comparator;
 mod constants;
 mod cpu;
