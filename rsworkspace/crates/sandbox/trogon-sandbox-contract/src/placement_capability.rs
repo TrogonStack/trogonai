@@ -47,6 +47,14 @@ impl PlacementCapability {
         }
     }
 
+    /// The placement of a worker that boots only what it already holds, with nothing else stated.
+    pub fn provider_image_only() -> Self {
+        Self {
+            image_kinds: vec![ImageKind::ProviderImage],
+            ..Self::default()
+        }
+    }
+
     /// Whether this worker can boot a registry image of `kind`. A worker that states no kinds may.
     pub fn boots_image_kind(&self, kind: ImageKind) -> bool {
         self.image_kinds.is_empty() || self.image_kinds.contains(&kind)

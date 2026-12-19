@@ -28,7 +28,7 @@ The profile is the source of truth. Each worker builds one for its provider and 
 | `LifecycleCapability` | `supports_warm_pool`, `max_warm_pool_size`, `supports_prewarm_per_tenant`, `supports_named_tags`, `supports_pause_resume`, `supports_native_auto_stop`, `max_lease_lifetime_seconds`, `dormancy` |
 | `PerformanceProfile` | `max_concurrent_sandboxes` |
 | `ResourceCapability` | `vcpu_millis`, `memory_mib`, `disk_mib`, `reports_usage_gauges` |
-| `PlacementCapability` | `regions`, `supports_native_passthrough`, `env_digest`, `image_kinds` |
+| `PlacementCapability` | `guest`, `guest_boot`, `regions`, `supports_native_passthrough`, `env_digest`, `template`, `image_kinds` |
 
 Inspect a provider's profile with the admin tool:
 
@@ -112,9 +112,32 @@ Provider-wide profile fallback is limited to genuinely unassigned legacy records
 
 - `regions` lists where the worker can create a sandbox. A lease that names a region (`CapabilityRequirements.region`) is only eligible on workers listing it, and one that names none ignores the field.
 - `supports_native_passthrough` says the worker validates and applies a `native` payload. A lease carrying `native` sets `needs_native_passthrough`, so it never reaches a worker that would silently drop the options.
-- `image_kinds` lists the kinds of registry image the worker boots: `container` (an OCI image) or `wasm_component`. The V8, Hyperlight and wasmCloud workers advertise `[wasm_component]`. The ACA, Daytona, Docker, Docker Sandboxes, E2B, Firecracker, Fly, Kubernetes, KubeVirt, Modal, Substrate and Vercel workers advertise `[container]`. An empty list, which every other worker and any older worker sends, means not stated, and the worker counts as able to boot either kind. A lease that sets `CapabilityRequirements.image_kind` is only eligible on workers that state no kinds or list that one.
+- `template` is the one configured template the worker accepts, in the provider's own naming. The Agent37, Celesto, Instabox, Proxmox and Space workers advertise it.
+- `guest` is the guest operating system, architecture and execution mode, with the same names an OCI image index uses (`linux`, `arm64`, `amd64`). A lease that sets `spec.platform.guest` is only placed on a worker advertising a matching guest, whether or not the registry is enforced. The broker never works out a platform from an image reference: only the manifest states it, and one reference can cover several. Only the Darwin worker advertises a guest today.
+- `image_kinds` lists the kinds of registry image the worker boots:
+  - `container`, an OCI image the worker pulls: the ACA, Daytona, Docker, Docker Sandboxes, E2B, Firecracker, Fly, Kubernetes, KubeVirt, Modal, Substrate and Vercel workers.
+  - `wasm_component`, a Wasm component the worker pulls: the V8, Hyperlight and wasmCloud workers.
+  - `provider_image`, something the worker already holds, named in the provider's own terms: a vendor or VM template (Agent37, Celesto, Instabox, Proxmox, Space), a digest-pinned boot image (Darwin) or an executable on the worker's host (Subprocess). Darwin's Wasm mode is how its guest runs, not a kind of image it boots.
 
-A registry image reference does not say which kind it is. When the broker does not enforce its worker registry, it reads an unstated kind on a registry image as `container` while it passes over listed providers whose live workers are known unfit, so an OCI image skips a Wasm-only provider listed first. If every listed provider would be passed over, the list stays as it was, so a Wasm reference that names no kind still reaches the first provider. An unstated kind on a Hyperlight module is read the same way, as `wasm_component`, so it skips a container-only provider listed first. It also skips a live wasmCloud worker, which takes only registry images; its profile does not say so, so the broker goes by the provider. A snapshot image gets no inferred kind and needs none: worker selection places it by artifact type, and each snapshot artifact type is made and restored only by workers that boot one image kind. An enforced registry does not guess: an unstated kind stays unstated there. The MCP server's `image` shorthand sets `image_kind` to `container` itself.
+  An empty list means not stated, and the worker counts as able to boot any kind. A lease that sets `CapabilityRequirements.image_kind` is only eligible on workers that state no kinds or list that one.
+
+A registry image reference does not say which kind it is. When a lease states no kind, the broker goes by the likely one:
+
+| Image | Likely kind |
+|---|---|
+| Registry image | `container` |
+| Registry image whose repository starts with `/`, which is a host path and not a valid OCI name | `provider_image` |
+| Hyperlight module | `wasm_component` |
+| Snapshot | none |
+
+A worker that advertises exactly the requested image as its `template` or its pinned boot image is a likely one whatever the table says. A live wasmCloud worker never is for anything but a registry image; its profile does not say so, so the broker goes by the provider. A snapshot needs no likely kind: worker selection places it by artifact type, and each snapshot artifact type is made and restored only by workers that boot one image kind.
+
+The likely kind is a guess, so it orders providers and never refuses a lease:
+
+- When the registry is not enforced, the broker passes over listed providers whose live workers are known unfit, the likely kind included. If every listed provider would be passed over, the list stays as it was.
+- When the registry is enforced, the broker tries providers with a likely worker first, in the listed order, and the others after them.
+
+So an OCI image skips a Wasm-only provider listed first, and a Wasm reference that names no kind still runs when only Wasm workers are live. A kind the lease states is never second-guessed.
 
 The tenant policy gate for passthrough (default deny) is a broker decision and is not part of the profile. See [Native passthrough and regions](../../how-to/sandbox/native-passthrough-and-regions.md).
 

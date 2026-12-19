@@ -9,7 +9,7 @@ use trogon_sandbox_modal_worker::{
     DEFAULT_MAX_VCPUS, ModalAppName, ModalConfig, ModalProvider, PythonBridgeModalClient, VolumeSettings,
 };
 use trogon_sandbox_proxmox_worker::{ProxmoxConfig, ProxmoxConfigParts, VmId};
-use trogon_sandbox_space_worker::MaxLeases;
+use trogon_sandbox_space_worker::{MaxLeases, SpaceTemplate};
 use trogon_sandbox_volumes::VolumeRegion;
 
 use crate::constants::{
@@ -18,7 +18,8 @@ use crate::constants::{
     FLY_WARM_POOL_SIZE, HYPERLIGHT_MAX_CONCURRENT_LEASES, HYPERLIGHT_MAX_WARM_SANDBOXES, INSTABOX_BOOT_TIMEOUT,
     INSTABOX_MAX_LEASES, INSTABOX_STATE_DIR, INSTABOX_TEMPLATE, MODAL_APP_NAME, MODAL_MAX_CONCURRENT_LEASES,
     MODAL_PYTHON, MODAL_VOLUME_CREDENTIAL_ID, MODAL_VOLUME_REGION, PROXMOX_BOOT_TIMEOUT, PROXMOX_IMAGE,
-    PROXMOX_MAX_LEASES, PROXMOX_STATE_DIR, PROXMOX_TEMPLATE, SPACE_MAX_LEASES, SUBPROCESS_PLATFORM_ROWS,
+    PROXMOX_MAX_LEASES, PROXMOX_STATE_DIR, PROXMOX_TEMPLATE, SPACE_MAX_LEASES, SPACE_TEMPLATE,
+    SUBPROCESS_PLATFORM_ROWS,
 };
 use crate::unopened_volume_stores::UnopenedVolumeStores;
 use crate::{Column, MatrixError};
@@ -70,7 +71,10 @@ pub fn columns() -> Result<Vec<Column>, MatrixError> {
         Column::new("proxmox", proxmox_profile()?),
         Column::new(
             "space",
-            trogon_sandbox_space_worker::capability_profile(MaxLeases::parse(SPACE_MAX_LEASES)?),
+            trogon_sandbox_space_worker::capability_profile(
+                &SpaceTemplate::parse(SPACE_TEMPLATE)?,
+                MaxLeases::parse(SPACE_MAX_LEASES)?,
+            ),
         ),
         Column::new(
             "firecracker",
