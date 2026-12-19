@@ -113,6 +113,12 @@ fn rex_fault_with(error: RexClientError, mut metadata: Vec<(&'static str, String
         | RexClientError::NotConnected
         | RexClientError::EventStreamEnded
         | RexClientError::EventSequence { .. } => rex_unavailable(metadata),
+        RexClientError::GenerationChanged => fault(
+            Code::FAILED_PRECONDITION,
+            "STATE_EPOCH_MISMATCH",
+            "The Rex connection changed before dispatch. Refresh the adapter state.",
+            metadata,
+        ),
         RexClientError::Timeout => fault(
             Code::DEADLINE_EXCEEDED,
             "REX_TIMEOUT",
@@ -184,26 +190,4 @@ fn rex_unavailable(metadata: Vec<(&'static str, String)>) -> ServiceFault {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn round2_specific_rex_error_codes_precede_generic_matches() {
-        for (name, code, reason) in [
-            ("method_not_found", Code::UNIMPLEMENTED, "REX_METHOD_UNSUPPORTED"),
-            ("session_not_found", Code::NOT_FOUND, "REX_NOT_FOUND"),
-        ] {
-            let fault = rex_fault(RexClientError::Rex {
-                code: name.to_owned(),
-                status: 404,
-            });
-            assert_eq!(fault.code().code(), code);
-            let info = fault.status().details[0]
-                .unpack_if::<ErrorInfo>(ErrorInfo::TYPE_URL)
-                .expect("decode")
-                .expect("ErrorInfo");
-            assert_eq!(info.reason, reason);
-            assert_eq!(info.metadata["rex_code"], name);
-        }
-    }
-}
+mod tests;

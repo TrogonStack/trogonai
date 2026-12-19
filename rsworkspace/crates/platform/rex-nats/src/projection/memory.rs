@@ -5,7 +5,7 @@
 //! describes exactly the stream position it reports.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -26,6 +26,7 @@ use super::{
 use crate::constants::{DEFAULT_SNAPSHOT_PAGE_BYTES, SNAPSHOT_CACHE_CAPACITY};
 use crate::event_sink::NormalizedEvent;
 use crate::events::{HeldState, key_part, minimal_block};
+use crate::rex_client::RexClient;
 use crate::subjects::SessionKey;
 
 #[derive(Clone, Debug)]
@@ -125,7 +126,20 @@ impl SessionState {
 }
 
 #[derive(Clone, Debug)]
+struct ConnectionBinding {
+    client: Weak<dyn RexClient>,
+    generation: u64,
+}
+
+impl ConnectionBinding {
+    fn is_current(&self) -> bool {
+        self.client.upgrade().and_then(|client| client.connection_generation()) == Some(self.generation)
+    }
+}
+
+#[derive(Clone, Debug)]
 struct ProjectionData {
+    connection: Option<ConnectionBinding>,
     state: ProjectionState,
     state_epoch: StateEpoch,
     host_revision: HostRevision,
@@ -141,6 +155,7 @@ struct ProjectionData {
 impl ProjectionData {
     fn new(state_epoch: StateEpoch, rex_instance_id: String) -> Self {
         Self {
+            connection: None,
             state: ProjectionState::Rebuilding,
             state_epoch,
             host_revision: HostRevision::ZERO,
@@ -151,6 +166,20 @@ impl ProjectionData {
             api_server_revision: None,
             adapter_instance: String::new(),
             sessions: BTreeMap::new(),
+        }
+    }
+
+    // A disconnect may precede the driver's notification. Consult Rex under
+    // the projection read lock so the epoch and generation cannot drift apart.
+    fn readiness(&self) -> ProjectionState {
+        if self
+            .connection
+            .as_ref()
+            .is_some_and(|connection| !connection.is_current())
+        {
+            ProjectionState::Resyncing
+        } else {
+            self.state
         }
     }
 
@@ -267,6 +296,37 @@ impl InMemoryProjection {
         data.api_server_revision = Some(api_server_revision);
     }
 
+    pub(crate) fn bind_connection(&self, client: Arc<dyn RexClient>, generation: u64) {
+        let mut data = self.write();
+        data.state = ProjectionState::Resyncing;
+        data.connection = Some(ConnectionBinding {
+            client: Arc::downgrade(&client),
+            generation,
+        });
+    }
+
+    pub(crate) fn complete_catch_up(&self, epoch: &StateEpoch) -> Result<(), ProjectionError> {
+        let mut data = self.write();
+        if &data.state_epoch != epoch || data.readiness() != ProjectionState::Rebuilding {
+            return Err(ProjectionError::StateEpochMismatch);
+        }
+        data.state = ProjectionState::Live;
+        let identity = data.identity();
+        drop(data);
+        self.notify_identity(identity);
+        Ok(())
+    }
+
+    fn notify_identity(&self, identity: Option<ProjectionIdentity>) {
+        self.identity.send_if_modified(|current| {
+            if *current == identity {
+                return false;
+            }
+            *current = identity;
+            true
+        });
+    }
+
     pub fn mark_resyncing(&self) {
         self.write().state = ProjectionState::Resyncing;
     }
@@ -281,6 +341,18 @@ impl InMemoryProjection {
 
     pub(crate) fn subscribe_identity(&self) -> watch::Receiver<Option<ProjectionIdentity>> {
         self.identity.subscribe()
+    }
+
+    pub(super) fn pending_views(&self) -> Vec<(String, u64)> {
+        self.read()
+            .sessions
+            .values()
+            .filter_map(|session| {
+                session
+                    .required_view_revision
+                    .map(|revision| (session.session_id.clone(), revision))
+            })
+            .collect()
     }
 
     pub(super) fn required_view_revision(&self, session_id: &str) -> Option<u64> {
@@ -336,7 +408,11 @@ impl InMemoryProjection {
                 if let Some(revision) = started.api_revision {
                     data.api_revision = revision;
                 }
-                data.state = ProjectionState::Live;
+                // The wired driver still needs to drain events received while
+                // the started acknowledgement was pending.
+                if data.connection.is_none() {
+                    data.state = ProjectionState::Live;
+                }
             }
             Some(event_envelope::Data::AdapterStopping(_)) => {
                 data.state = ProjectionState::Resyncing;
@@ -574,23 +650,17 @@ impl InMemoryProjection {
             None => {}
         }
         data.host_revision = HostRevision::new(stream_sequence);
-        if matches!(envelope.data, Some(event_envelope::Data::AdapterStarted(_))) {
+        if data.connection.is_none() && matches!(envelope.data, Some(event_envelope::Data::AdapterStarted(_))) {
             let identity = data.identity();
             drop(data);
-            self.identity.send_if_modified(|current| {
-                if *current == identity {
-                    return false;
-                }
-                *current = identity;
-                true
-            });
+            self.notify_identity(identity);
         }
         Ok(())
     }
 
     fn make_snapshot(&self, session: Option<SessionKey>) -> Result<SnapshotCacheEntry, ProjectionError> {
         let data = self.read();
-        if data.state != ProjectionState::Live {
+        if data.readiness() != ProjectionState::Live {
             return Err(ProjectionError::Unavailable);
         }
         let payload = match &session {
@@ -705,16 +775,22 @@ impl InMemoryProjection {
 impl Projection for InMemoryProjection {
     fn status(&self) -> ProjectionStatus {
         let data = self.read();
+        let state = data.readiness();
         ProjectionStatus {
+            connection_generation: data
+                .connection
+                .as_ref()
+                .filter(|_| state == ProjectionState::Live)
+                .map(|binding| binding.generation),
             identity: data.identity(),
             state_epoch: data.state_epoch.clone(),
             host_revision: data.host_revision,
-            state: data.state,
+            state,
         }
     }
 
     fn state(&self) -> ProjectionState {
-        self.read().state
+        self.read().readiness()
     }
 
     fn host_revision(&self) -> HostRevision {
@@ -732,7 +808,14 @@ impl Projection for InMemoryProjection {
             if data.state_epoch != page.state_epoch {
                 return Err(ProjectionError::StateEpochMismatch);
             }
-            if data.state != ProjectionState::Live {
+            if data.readiness() != ProjectionState::Live
+                || data.sessions.values().any(|session| {
+                    session.required_view_revision.is_some()
+                        && request.session.as_ref().is_none_or(|key| {
+                            key.as_str() == key_part(&session.session_id) || key.as_str() == session.session_id
+                        })
+                })
+            {
                 return Err(ProjectionError::Unavailable);
             }
             return Ok(page);
@@ -744,6 +827,10 @@ impl Projection for InMemoryProjection {
             });
         }
         let entry = self.make_snapshot(request.session)?;
+        let data = self.read();
+        if data.state_epoch != entry.state_epoch || data.readiness() != ProjectionState::Live {
+            return Err(ProjectionError::Unavailable);
+        }
         let mut cache = self.snapshot_cache();
         let snapshot_id = SnapshotId::new(uuid::Uuid::now_v7().to_string())?;
         let page = self.page(&snapshot_id, &entry, 0)?;

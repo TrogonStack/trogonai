@@ -12,7 +12,9 @@ use trogonai_proto::rex::v1::{Principal, ScreenInvalidated};
 use super::*;
 use crate::event_sink::{EventSinkError, NormalizedEvent, PublishReceipt};
 use crate::events::{EventContext, EventNormalizer, key_part};
-use crate::projection::{InMemoryProjection, ProjectionState, SnapshotRequest, StateEpoch};
+use crate::projection::{
+    InMemoryProjection, ProjectionError, ProjectionState, SnapshotRequest, StateEpoch, StateSource,
+};
 use crate::rex_client::{Reconnect, ReconnectSignal, RexEventStream, RexReply, RexRequest};
 use crate::signals::SignalError;
 use crate::subjects::{EventKind, SessionKey};
@@ -197,7 +199,7 @@ impl RexClient for FakeRex {
     fn connection_generation(&self) -> Option<u64> {
         let generation = self.generation.load(Ordering::SeqCst);
         self.observed_generation.store(generation, Ordering::SeqCst);
-        Some(generation)
+        (generation != 0).then_some(generation)
     }
 }
 
@@ -685,7 +687,11 @@ async fn review_session_resync_required_rebuilds_the_stale_view() {
         })
         .await;
     assert_eq!(sink.count("resync_required"), 1);
-    assert_eq!(sink.count("adapter.started"), 2, "no intervening stale epoch");
+    assert_eq!(
+        sink.count("adapter.started"),
+        1,
+        "a session repair must preserve the epoch"
+    );
     running
         .projection
         .snapshot(SnapshotRequest::first_page())
@@ -944,7 +950,6 @@ async fn review_rebuild_skips_a_terminal_that_vanished_during_the_read() {
 
 #[tokio::test]
 async fn round2_malformed_inventory_fails_the_entire_read() {
-    use crate::projection::StateSource;
     for (method, invalid) in [
         ("session.list", json!({})),
         ("session.list", json!({"sessions":[{}]})),
@@ -1107,5 +1112,155 @@ async fn round2_reconnect_interrupts_queued_catch_up() {
     assert_eq!(reset_reasons(&sink), ["adapter_start", "rex_reconnect"]);
     assert_eq!(sink.count("adapter.started"), 1);
     assert_eq!(running.projection.session_ids(), [SESSION_ID]);
+    running.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round3_disconnect_invalidates_live_status_and_cached_pages_before_notification() {
+    let rex = FakeRex::new();
+    let running = start(rex.clone(), Arc::new(FakeSink::default()));
+    running.wait_live().await;
+    let first = running
+        .projection
+        .snapshot(SnapshotRequest::first_page())
+        .await
+        .expect("live snapshot");
+    for generation in [0, 2] {
+        rex.generation.store(generation, Ordering::SeqCst);
+        let status = running.projection.status();
+        assert_eq!(status.state, ProjectionState::Resyncing);
+        assert_eq!(status.connection_generation, None);
+        for snapshot_id in [None, Some(first.snapshot_id.clone())] {
+            let request = SnapshotRequest {
+                snapshot_id,
+                ..SnapshotRequest::first_page()
+            };
+            assert_eq!(
+                running.projection.snapshot(request).await,
+                Err(ProjectionError::Unavailable)
+            );
+        }
+    }
+    rex.reconnect(2);
+    running.wait_live().await;
+    let status = running.projection.status();
+    assert_eq!(status.connection_generation, Some(2));
+    assert_ne!(status.state_epoch, first.state_epoch);
+    running.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round3_close_queued_during_started_ack_is_applied_before_live() {
+    let rex = FakeRex::new();
+    let sink = Arc::new(FakeSink::default());
+    sink.pause(EventKind::AdapterStarted);
+    let running = start(rex.clone(), sink.clone());
+    running
+        .wait_until("pending start", |_| sink.count("adapter.started") == 1)
+        .await;
+    sink.pause(EventKind::SessionDestroyed);
+    rex.send(1, session_destroyed(SESSION_ID));
+    running
+        .wait_until("queued close", |_| rex.received.load(Ordering::SeqCst) == 1)
+        .await;
+    sink.release_ack.notify_one();
+    running
+        .wait_until("unacknowledged close", |_| sink.count("destroyed") == 1)
+        .await;
+    assert_ne!(running.projection.state(), ProjectionState::Live);
+    assert_eq!(
+        running.projection.snapshot(SnapshotRequest::first_page()).await,
+        Err(ProjectionError::Unavailable)
+    );
+    sink.release_ack.notify_one();
+    running.wait_live().await;
+    assert!(running.projection.session_ids().is_empty());
+    running.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round3_baseline_floor_covers_events_queued_during_start_and_after_readiness() {
+    let rex = FakeRex::new();
+    rex.set_reply_seq(2);
+    let sink = Arc::new(FakeSink::default());
+    sink.pause(EventKind::AdapterStarted);
+    let running = start(rex.clone(), sink.clone());
+    running
+        .wait_until("pending start", |_| sink.count("adapter.started") == 1)
+        .await;
+    rex.send(1, session_created(OTHER_SESSION_ID));
+    running
+        .wait_until("queued creation", |_| rex.received.load(Ordering::SeqCst) == 1)
+        .await;
+    sink.release_ack.notify_one();
+    running.wait_live().await;
+    rex.send(2, session_destroyed(OTHER_SESSION_ID));
+    rex.send(3, session_destroyed(SESSION_ID));
+    running
+        .wait_until("post-baseline destroy", |p| p.session_ids().is_empty())
+        .await;
+    assert_eq!(sink.count("created"), 1, "only the baseline session was created");
+    assert_eq!(sink.count("destroyed"), 1, "only the post-baseline close was published");
+    running.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round3_session_recovery_keeps_unaffected_snapshots_available() {
+    let rex = FakeRex::new();
+    rex.set_sessions(&[SESSION_ID, OTHER_SESSION_ID]);
+    let sink = Arc::new(FakeSink::default());
+    let running = start(rex.clone(), sink.clone());
+    running.wait_live().await;
+    let epoch = running.projection.state_epoch();
+    let request = |id: &str| SnapshotRequest {
+        session: Some(SessionKey::new(key_part(id)).expect("session key")),
+        ..SnapshotRequest::first_page()
+    };
+    let stale_page = running
+        .projection
+        .snapshot(request(SESSION_ID))
+        .await
+        .expect("first page");
+    let fresh = Arc::new(AtomicBool::new(false));
+    let available = fresh.clone();
+    rex.set_handler(move |request| match request.method.as_str() {
+        "session.view" if available.load(Ordering::SeqCst) => Ok(view_payload(SESSION_ID, 2)),
+        "session.view" => Ok(json!({})),
+        _ => Err(RexClientError::Timeout),
+    });
+    rex.send(
+        1,
+        session_event(SESSION_ID, "session_view_changed", json!({"revision": 2})),
+    );
+    running
+        .wait_until("session resync", |_| sink.count("resync_required") == 1)
+        .await;
+    let cached = SnapshotRequest {
+        snapshot_id: Some(stale_page.snapshot_id),
+        ..request(SESSION_ID)
+    };
+    for snapshot in [SnapshotRequest::first_page(), request(SESSION_ID), cached] {
+        assert_eq!(
+            running.projection.snapshot(snapshot).await,
+            Err(ProjectionError::Unavailable)
+        );
+    }
+    let other = running
+        .projection
+        .snapshot(request(OTHER_SESSION_ID))
+        .await
+        .expect("unaffected snapshot");
+    assert_eq!(other.state_epoch, epoch);
+    fresh.store(true, Ordering::SeqCst);
+    running
+        .wait_until("replacement view", |p| p.session_revision(SESSION_ID) == Some(2))
+        .await;
+    let host = running
+        .projection
+        .snapshot(SnapshotRequest::first_page())
+        .await
+        .expect("host repaired");
+    assert_eq!(host.state_epoch, epoch);
+    assert_eq!(sink.count("adapter.started"), 1);
     running.stop().await.expect("stop");
 }

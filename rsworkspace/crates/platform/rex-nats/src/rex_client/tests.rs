@@ -853,3 +853,39 @@ async fn round2_call_distinguishes_missing_seq_from_zero() {
     ));
     server.finish().await;
 }
+
+#[tokio::test]
+async fn round3_stale_generation_cannot_submit_on_the_reconnected_socket() {
+    let (endpoint, server) = fake_listener(|listener| async move {
+        let (stream, _) = listener.accept().await.expect("first accept");
+        let mut first = accept_control(stream).await;
+        complete_handshake(&mut first, "token-1", false).await;
+        drop(first);
+
+        let (stream, _) = listener.accept().await.expect("second accept");
+        let mut second = accept_control(stream).await;
+        complete_handshake(&mut second, "token-2", true).await;
+        let next = read_json(&mut second).await;
+        assert_eq!(next["method"], "server.status");
+        send_json(
+            &mut second,
+            json!({"type": "response", "id": next["id"], "seq": 0, "payload": {}}),
+        )
+        .await;
+    });
+    let client = RexControlClient::new(endpoint);
+    let mut reconnects = client.reconnect_signal();
+    client.connect().await.expect("connect");
+    let current = timeout(Duration::from_secs(3), reconnects.next())
+        .await
+        .expect("reconnect deadline")
+        .expect("reconnect");
+    assert_eq!(current.generation, 2);
+    let stale = client.call_on_generation(1, request("session.create", json!({}))).await;
+    assert_eq!(stale, Err(RexClientError::GenerationChanged));
+    client
+        .call_on_generation(current.generation, request("server.status", json!({})))
+        .await
+        .expect("current request");
+    server.finish().await;
+}

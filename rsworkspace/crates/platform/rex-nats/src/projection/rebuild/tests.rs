@@ -491,3 +491,44 @@ async fn baseline_events_cover_program_status_records() {
         other => panic!("unexpected data: {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn round3_baseline_keeps_both_program_status_scopes_with_the_same_id() {
+    let sink = Arc::new(FakeSink::default());
+    let (pipeline, projection) = pipeline(sink.clone());
+    let mut session = session_state();
+    session.blocks[0].program_status = [false, true]
+        .into_iter()
+        .map(|root| {
+            let wire =
+                serde_json::from_value(serde_json::json!({"root": root, "id": "shared"})).expect("program status");
+            program_status_record("shared", wire, Default::default())
+        })
+        .collect();
+    pipeline
+        .rebuild(
+            RebuildReason::AdapterStart,
+            &FakeStateSource {
+                state: state(vec![session]),
+            },
+        )
+        .await
+        .expect("rebuild");
+    let events = sink.events();
+    let ids: Vec<_> = events
+        .iter()
+        .filter(|event| event.subject.event() == EventKind::ProgramStatusChanged)
+        .map(NormalizedEvent::event_id)
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1], "the broker must retain both status records");
+    let (snapshot, _) = host_snapshot(&projection).await;
+    let records = &snapshot.sessions[0].blocks[0].program_status;
+    assert_eq!(records.len(), 2);
+    assert!(
+        records
+            .iter()
+            .all(|record| record.record_id.as_deref() == Some("shared"))
+    );
+    assert_ne!(records[0].root, records[1].root);
+}

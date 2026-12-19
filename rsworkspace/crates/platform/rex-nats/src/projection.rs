@@ -86,6 +86,8 @@ pub struct ProjectionIdentity {
 /// The position, readiness and Rex identity of the projection at a single instant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectionStatus {
+    /// The control connection serving this live epoch, if bound to one.
+    pub connection_generation: Option<u64>,
     pub state_epoch: StateEpoch,
     pub host_revision: HostRevision,
     pub state: ProjectionState,

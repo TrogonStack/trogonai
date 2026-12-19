@@ -22,6 +22,9 @@ If the buffer fills, the adapter reads a fresh baseline before going live.
 When the Rex socket is unavailable at startup, the adapter retries with
 exponential backoff from 100 ms to 5 seconds. Shutdown interrupts the wait.
 Invalid endpoints and incompatible protocol revisions fail startup.
+After a Rex restart, the adapter replaces its NATS discovery registration
+when the server identity changes. A transient registration failure retries
+with the same backoff while the event driver keeps running.
 
 ## Subject contract
 
@@ -48,7 +51,7 @@ zero requests a permanent close.
 | `REX_HOST_ALIAS` | yes | Token-safe host alias used in subjects |
 | `REX_SOCKET` | yes | Path to the Rex Unix control socket |
 | `NATS_URL` | no | NATS server URL, default `localhost:4222` |
-| `NATS_CREDS`, `NATS_NKEY`, `NATS_USER`, `NATS_PASSWORD`, `NATS_TOKEN`, `NATS_JWT`, `NATS_SEED` | no | Shared NATS authentication settings |
+| `NATS_CREDS`, `NATS_NKEY`, `NATS_USER`, `NATS_PASSWORD`, `NATS_TOKEN`, `NATS_JWT`, `NATS_SEED` | yes, unless using a client certificate | Shared NATS authentication settings |
 | `NATS_CERT`, `NATS_KEY`, `NATS_CA` | no | Shared NATS TLS settings |
 | `NATS_TLS_DISABLED` | no | Environment-only plaintext switch |
 
@@ -58,8 +61,14 @@ keys are rejected.
 ## Security boundary
 
 The Rex Unix socket grants the OS account's full terminal power. NATS
-authentication and authorization are mandatory. Input text, keystrokes, and
-screen contents never enter the event stream, logs, or traces.
+authentication and authorization are mandatory. The adapter requires client
+credentials and checks that the broker advertises `auth_required` before
+registering endpoints. For mutual TLS, configure the broker to map client
+certificates to identities and require authentication. Configure every broker
+in the cluster to deny anonymous access and restrict each caller to its own
+request and reply subjects. The adapter cannot verify the broker's permission
+rules. Input text, keystrokes, and screen contents never enter the event
+stream, logs, or traces.
 
 ## Operator-provisioned event stream
 

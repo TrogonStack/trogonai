@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use trogon_identity_types::SubjectPrincipal;
 use trogon_service_config::{NatsArgs, RuntimeConfigArgs};
-use trogon_std::env::InMemoryEnv;
+use trogon_std::env::{InMemoryEnv, SystemEnv};
 
 use super::*;
 use crate::subjects::{AdapterMethod, BlockKey, SessionKey, SubjectTarget};
@@ -181,7 +181,7 @@ unknown_setting = true
 #[test]
 fn round2_rex_settings_read_only_the_injected_environment() {
     const CHECK: &str = "REX_NATS_CHECK_INJECTED_ENV";
-    if std::env::var_os(CHECK).is_none() {
+    if SystemEnv.var_os(CHECK).is_none() {
         let result = std::process::Command::new(std::env::current_exe().expect("test binary"))
             .args([
                 "--exact",

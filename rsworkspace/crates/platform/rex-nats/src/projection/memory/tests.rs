@@ -195,6 +195,7 @@ fn status_identity_is_absent_before_the_first_rebuild_and_tracks_the_new_epoch()
     assert_eq!(
         projection.status(),
         ProjectionStatus {
+            connection_generation: None,
             state_epoch: epoch,
             host_revision: HostRevision::new(3),
             state: ProjectionState::Live,

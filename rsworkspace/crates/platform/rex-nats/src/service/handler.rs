@@ -41,12 +41,14 @@ macro_rules! dispatch {
             $(
                 AdapterMethod::$method => {
                     let request: $request = $content_type.decode($bytes).map_err(|_| request_malformed())?;
-                    if $handler.method != AdapterMethod::GetHostStatus
-                        && let Some(context) = request.context.as_option()
-                    {
-                        $handler.validate_context(context, &$handler.projection.status())?;
+                    let invocation = Invocation {
+                        endpoint: $handler,
+                        status: $handler.projection.status(),
+                    };
+                    if let Some(context) = request.context.as_option() {
+                        invocation.validate_context(context)?;
                     }
-                    let response = $handler.$operation(request).await?;
+                    let response = invocation.$operation(request).await?;
                     $content_type.encode(&response).map_err(|_| {
                         fault::fault(
                             trogonai_proto::google::rpc::Code::INTERNAL,
@@ -107,11 +109,19 @@ impl EndpointHandler for RexHandler {
     }
 }
 
-impl RexHandler {
+/// Keep the epoch check and every Rex dispatch in one request bound to the
+/// same projection observation, even across asynchronous grant checks.
+struct Invocation<'a> {
+    endpoint: &'a RexHandler,
+    status: ProjectionStatus,
+}
+
+impl Invocation<'_> {
     async fn list_sessions(&self, request: ListSessionsRequest) -> Result<ListSessionsResponse, ServiceFault> {
         let (snapshot, freshness) = self
             .read_snapshot::<HostSnapshot>(None, request.context.as_option())
-            .await?;
+            .await
+            .map_err(projection_fault)?;
         let sessions = snapshot
             .sessions
             .iter()
@@ -156,28 +166,31 @@ impl RexHandler {
         })
     }
 
-    async fn get_host_status(&self, request: GetHostStatusRequest) -> Result<GetHostStatusResponse, ServiceFault> {
-        let status = self.projection.status();
-        if let Some(context) = request.context.as_option() {
-            self.validate_context(context, &status)?;
-        }
+    async fn get_host_status(&self, _request: GetHostStatusRequest) -> Result<GetHostStatusResponse, ServiceFault> {
+        let status = &self.status;
         let identity = status.identity.as_ref();
         Ok(GetHostStatusResponse {
-            host_id: Some(self.host_id(&status).to_owned()),
+            host_id: Some(self.host_id().to_owned()),
             rex_instance_id: Some(
                 identity
-                    .map_or(&self.config.rex_instance_id, |id| &id.rex_instance_id)
+                    .map_or(&self.endpoint.config.rex_instance_id, |id| &id.rex_instance_id)
                     .clone(),
             ),
-            rex_version: Some(identity.map_or(&self.config.rex_version, |id| &id.rex_version).clone()),
-            api_revision: Some(identity.map_or(self.config.api_revision, |id| id.api_revision)),
-            api_min_revision: Some(self.config.api_min_revision),
-            api_server_revision: Some(identity.map_or(self.config.api_server_revision, |id| id.api_server_revision)),
-            adapter_version: Some(self.config.adapter_version.clone()),
+            rex_version: Some(
+                identity
+                    .map_or(&self.endpoint.config.rex_version, |id| &id.rex_version)
+                    .clone(),
+            ),
+            api_revision: Some(identity.map_or(self.endpoint.config.api_revision, |id| id.api_revision)),
+            api_min_revision: Some(self.endpoint.config.api_min_revision),
+            api_server_revision: Some(
+                identity.map_or(self.endpoint.config.api_server_revision, |id| id.api_server_revision),
+            ),
+            adapter_version: Some(self.endpoint.config.adapter_version.clone()),
             state_epoch: Some(status.state_epoch.to_string()),
             projection_state: Some(projection_state(status.state).into()),
             host_revision: Some(status.host_revision.get()),
-            supported_methods: self.config.supported_methods.clone(),
+            supported_methods: self.endpoint.config.supported_methods.clone(),
             observed_at: MessageField::some(now()),
         })
     }
@@ -186,7 +199,7 @@ impl RexHandler {
         &self,
         request: GetStateSnapshotRequest,
     ) -> Result<GetStateSnapshotResponse, ServiceFault> {
-        let session = match &self.target {
+        let session = match &self.endpoint.target {
             SubjectTarget::Host => match request.session_id.as_deref().filter(|value| !value.is_empty()) {
                 Some(session_id) => {
                     let key = session_id
@@ -209,8 +222,11 @@ impl RexHandler {
             .filter(|value| !value.is_empty())
             .map(|value| SnapshotId::new(value).map_err(|_| request_malformed()))
             .transpose()?;
-        let page = self.snapshot(session, snapshot_id, request.part.unwrap_or(0)).await?;
-        check_epoch(request.context.as_option(), &page.state_epoch)?;
+        let page = self
+            .snapshot(session, snapshot_id, request.part.unwrap_or(0))
+            .await
+            .map_err(projection_fault)?;
+        check_epoch(request.context.as_option(), &page.state_epoch).map_err(projection_fault)?;
         Ok(GetStateSnapshotResponse {
             freshness: MessageField::some(snapshot_freshness(&page)),
             snapshot_id: Some(page.snapshot_id.to_string()),
@@ -229,7 +245,8 @@ impl RexHandler {
         self.require_session_target(request.session_id.as_deref(), expected)?;
         let (snapshot, freshness) = self
             .read_snapshot::<SessionSnapshot>(Some(expected.clone()), request.context.as_option())
-            .await?;
+            .await
+            .map_err(projection_fault)?;
         Ok(ListWindowsResponse {
             session_id: request.session_id,
             session_revision: snapshot.session_revision,
@@ -243,7 +260,8 @@ impl RexHandler {
         self.require_session_target(request.session_id.as_deref(), expected)?;
         let (snapshot, freshness) = self
             .read_snapshot::<SessionSnapshot>(Some(expected.clone()), request.context.as_option())
-            .await?;
+            .await
+            .map_err(projection_fault)?;
         Ok(ListBlocksResponse {
             blocks: mapping::block_summaries(&snapshot, &request)?,
             session_id: request.session_id,
@@ -476,29 +494,17 @@ impl RexHandler {
         let block_id = self.require_block_target(request.block_id.as_deref(), expected)?;
         self.authorize_session(request.session_id.as_deref(), request.context.as_option())
             .await?;
-        // Lower every key before sending any so one malformed key never leaves a partial delivery.
-        let events = request
-            .keys
-            .iter()
-            .map(|key| crate::rex_client::lower_block_event(session_id, block_id, key))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| request_malformed())?;
-        let mut accepted = 0u32;
-        for (index, event) in events.into_iter().enumerate() {
-            let method = RexMethod::new("block.event").map_err(|_| fault::host_internal(Vec::new()))?;
-            self.rex_client
-                .call(RexRequest { method, payload: event })
-                .await
-                .map_err(|source| {
-                    fault::rex_fault(crate::rex_client::RexClientError::KeyDelivery {
-                        index,
-                        source: Box::new(source),
-                    })
-                })?;
-            accepted = accepted.saturating_add(1);
-        }
+        let accepted = crate::rex_client::send_keys_on_generation(
+            self.endpoint.rex_client.as_ref(),
+            self.generation()?,
+            session_id,
+            block_id,
+            &request.keys,
+        )
+        .await
+        .map_err(fault::rex_fault)?;
         Ok(SendKeysResponse {
-            accepted_keys: Some(accepted),
+            accepted_keys: Some(u32::try_from(accepted).unwrap_or(u32::MAX)),
         })
     }
 
@@ -551,11 +557,11 @@ impl RexHandler {
         &self,
         session: Option<SessionKey>,
         context: Option<&RequestContext>,
-    ) -> Result<(M, ProjectionFreshness), ServiceFault> {
+    ) -> Result<(M, ProjectionFreshness), ProjectionError> {
         let first = self.snapshot(session.clone(), None, 0).await?;
         check_epoch(context, &first.state_epoch)?;
         if first.part != 0 || first.parts == 0 {
-            return Err(projection_fault(ProjectionError::Unavailable));
+            return Err(ProjectionError::Unavailable);
         }
         let freshness = snapshot_freshness(&first);
         let mut payload = first.payload;
@@ -574,13 +580,13 @@ impl RexHandler {
                     || next.rex_instance_id != first.rex_instance_id
                     || next.sha256 != first.sha256
                 {
-                    return Err(projection_fault(ProjectionError::Unavailable));
+                    return Err(ProjectionError::Unavailable);
                 }
                 joined.extend_from_slice(&next.payload);
             }
             payload = joined.into();
         }
-        let snapshot = M::decode(&mut payload).map_err(|_| projection_fault(ProjectionError::Unavailable))?;
+        let snapshot = M::decode(&mut payload).map_err(|_| ProjectionError::Unavailable)?;
         Ok((snapshot, freshness))
     }
 
@@ -589,15 +595,21 @@ impl RexHandler {
         session: Option<SessionKey>,
         snapshot_id: Option<SnapshotId>,
         part: u32,
-    ) -> Result<SnapshotPage, ServiceFault> {
-        self.projection
+    ) -> Result<SnapshotPage, ProjectionError> {
+        self.endpoint
+            .projection
             .snapshot(SnapshotRequest {
                 session,
                 snapshot_id,
                 part,
             })
             .await
-            .map_err(projection_fault)
+    }
+
+    fn generation(&self) -> Result<u64, ServiceFault> {
+        self.status
+            .connection_generation
+            .ok_or_else(|| projection_fault(ProjectionError::Unavailable))
     }
 
     async fn call_rex(&self, method: &'static str, arguments: impl Serialize) -> Result<Value, ServiceFault> {
@@ -610,29 +622,30 @@ impl RexHandler {
             )
         })?;
         let payload = params::to_json(arguments).map_err(fault::rex_fault)?;
-        self.rex_client
-            .call(RexRequest { method, payload })
+        self.endpoint
+            .rex_client
+            .call_on_generation(self.generation()?, RexRequest { method, payload })
             .await
             .map(|reply| reply.payload)
             .map_err(fault::rex_fault)
     }
 
     fn session_target(&self) -> Result<&SessionKey, ServiceFault> {
-        match &self.target {
+        match &self.endpoint.target {
             SubjectTarget::Session(session) => Ok(session),
             _ => Err(target_mismatch()),
         }
     }
 
     fn window_target(&self) -> Result<&crate::subjects::WindowKey, ServiceFault> {
-        match &self.target {
+        match &self.endpoint.target {
             SubjectTarget::Window(window) => Ok(window),
             _ => Err(target_mismatch()),
         }
     }
 
     fn block_target(&self) -> Result<&crate::subjects::BlockKey, ServiceFault> {
-        match &self.target {
+        match &self.endpoint.target {
             SubjectTarget::Block(block) => Ok(block),
             _ => Err(target_mismatch()),
         }
@@ -682,24 +695,24 @@ impl RexHandler {
         session_id: Option<&str>,
         context: Option<&RequestContext>,
     ) -> Result<(), ServiceFault> {
-        if self.authorization != AuthorizationState::NeedsSession {
+        if self.endpoint.authorization != AuthorizationState::NeedsSession {
             return Ok(());
         }
-        let session_id = session_id.ok_or_else(|| permission_denied(self.method))?;
+        let session_id = session_id.ok_or_else(|| permission_denied(self.endpoint.method))?;
         let session = session_id
             .strip_prefix("session:")
             .and_then(|key| SessionKey::new(key).ok())
-            .ok_or_else(|| permission_denied(self.method))?;
+            .ok_or_else(|| permission_denied(self.endpoint.method))?;
         let request = AuthorizationRequest {
-            principal: &self.principal,
-            method: self.method,
-            target: &self.target,
+            principal: &self.endpoint.principal,
+            method: self.endpoint.method,
+            target: &self.endpoint.target,
         };
-        if self.authorizer.decide_with_session(request, &session) == Decision::Allow {
+        if self.endpoint.authorizer.decide_with_session(request, &session) == Decision::Allow {
             self.verify_session_contains_target_block(session_id, &session, context)
                 .await
         } else {
-            Err(permission_denied(self.method))
+            Err(permission_denied(self.endpoint.method))
         }
     }
 
@@ -709,13 +722,16 @@ impl RexHandler {
         session: &SessionKey,
         context: Option<&RequestContext>,
     ) -> Result<(), ServiceFault> {
-        let SubjectTarget::Block(block) = &self.target else {
-            return Err(permission_denied(self.method));
+        let SubjectTarget::Block(block) = &self.endpoint.target else {
+            return Err(permission_denied(self.endpoint.method));
         };
         let (snapshot, _) = self
             .read_snapshot::<SessionSnapshot>(Some(session.clone()), context)
             .await
-            .map_err(|_| permission_denied(self.method))?;
+            .map_err(|error| match error {
+                ProjectionError::StateEpochMismatch => projection_fault(error),
+                _ => permission_denied(self.endpoint.method),
+            })?;
         let expected_block = format!("block:{block}");
         let block_is_in_session = snapshot.blocks.iter().any(|state| {
             state.block.as_option().and_then(|block| block.block_id.as_deref()) == Some(expected_block.as_str())
@@ -723,7 +739,7 @@ impl RexHandler {
         if snapshot.session_id.as_deref() == Some(session_id) && block_is_in_session {
             Ok(())
         } else {
-            Err(permission_denied(self.method))
+            Err(permission_denied(self.endpoint.method))
         }
     }
 
@@ -739,9 +755,9 @@ impl RexHandler {
         let mut operation = params::to_json(command).map_err(fault::rex_fault)?;
         operation.sort_all_objects();
         let canonical = serde_json::to_vec(&(
-            self.principal.kind().as_str(),
-            self.principal.id().as_str(),
-            self.method.as_str(),
+            self.endpoint.principal.kind().as_str(),
+            self.endpoint.principal.id().as_str(),
+            self.endpoint.method.as_str(),
             caller_key,
             operation,
         ))
@@ -749,17 +765,19 @@ impl RexHandler {
         Ok(Some(format!("rex-nats:{}", hex::encode(Sha256::digest(canonical)))))
     }
 
-    fn host_id<'a>(&'a self, status: &'a ProjectionStatus) -> &'a str {
-        status
+    fn host_id(&self) -> &str {
+        self.status
             .identity
             .as_ref()
-            .map_or(self.config.rex_host_id.as_str(), |identity| identity.host_id.as_str())
+            .map_or(self.endpoint.config.rex_host_id.as_str(), |identity| {
+                identity.host_id.as_str()
+            })
     }
 
-    fn validate_context(&self, context: &RequestContext, status: &ProjectionStatus) -> Result<(), ServiceFault> {
+    fn validate_context(&self, context: &RequestContext) -> Result<(), ServiceFault> {
         if let Some(host_id) = context.host_id.as_deref().filter(|value| !value.is_empty())
-            && host_id != self.host_id(status)
-            && host_id != self.config.host_alias.as_str()
+            && host_id != self.host_id()
+            && host_id != self.endpoint.config.host_alias.as_str()
         {
             return Err(fault::fault(
                 trogonai_proto::google::rpc::Code::NOT_FOUND,
@@ -768,17 +786,17 @@ impl RexHandler {
                 [],
             ));
         }
-        check_epoch(Some(context), &status.state_epoch)
+        check_epoch(Some(context), &self.status.state_epoch).map_err(projection_fault)
     }
 }
 
-fn check_epoch(context: Option<&RequestContext>, actual: &StateEpoch) -> Result<(), ServiceFault> {
+fn check_epoch(context: Option<&RequestContext>, actual: &StateEpoch) -> Result<(), ProjectionError> {
     if let Some(state_epoch) = context
         .and_then(|value| value.state_epoch.as_deref())
         .filter(|value| !value.is_empty())
         && state_epoch != actual.as_str()
     {
-        return Err(projection_fault(ProjectionError::StateEpochMismatch));
+        return Err(ProjectionError::StateEpochMismatch);
     }
     Ok(())
 }

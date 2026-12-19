@@ -329,6 +329,11 @@ impl RexClient for RexControlClient {
     }
 
     async fn call(&self, request: RexRequest) -> Result<RexReply, RexClientError> {
+        let generation = self.connection_generation().ok_or(RexClientError::NotConnected)?;
+        self.call_on_generation(generation, request).await
+    }
+
+    async fn call_on_generation(&self, generation: u64, request: RexRequest) -> Result<RexReply, RexClientError> {
         let id = format!(
             "rex-nats-{}",
             self.shared.next_request_id.fetch_add(1, Ordering::Relaxed)
@@ -336,6 +341,9 @@ impl RexClient for RexControlClient {
         let (command_tx, max_message_bytes) = {
             let state = lock(&self.shared.state);
             let active = state.as_ref().ok_or(RexClientError::NotConnected)?;
+            if active.generation != generation {
+                return Err(RexClientError::GenerationChanged);
+            }
             (active.command_tx.clone(), active.connection.max_message_bytes)
         };
         let text = serde_json::to_string(&WireRequest {
@@ -852,32 +860,4 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn dropping_the_last_client_interrupts_a_pending_control_write() {
-        let client = RexControlClient::new(RexEndpoint {
-            socket_path: "unused.sock".into(),
-            api_revision: 31,
-            api_min_revision: 31,
-        });
-        let shutdown = Arc::downgrade(&client.shutdown);
-        let (started, pending) = oneshot::channel();
-        let blocked = async {
-            started.send(()).expect("signal pending write");
-            std::future::pending::<Result<(), SocketError>>().await
-        };
-        let task =
-            tokio::spawn(
-                async move { write_control(blocked, Instant::now() + Duration::from_secs(30), &shutdown).await },
-            );
-        pending.await.expect("the write was polled");
-        drop(client);
-        let result = tokio::time::timeout(Duration::from_secs(2), task)
-            .await
-            .expect("write did not stop")
-            .expect("writer task");
-        assert_eq!(result, Err(CLIENT_DROPPED.to_owned()));
-    }
-}
+mod tests;

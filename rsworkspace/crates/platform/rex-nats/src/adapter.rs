@@ -3,10 +3,11 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use grpc_nats_micro::ServeError;
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
-use trogon_nats::ConnectError;
 use trogon_nats::jetstream::NatsJetStreamClient;
+use trogon_nats::{ConnectError, NatsAuth, NatsTls};
 use trogon_std::time::SystemClock;
 use trogonai_proto::rex::v1::Principal;
 
@@ -32,6 +33,60 @@ use driver::EventDriver;
 type RuntimeSink = JetStreamEventSink<NatsJetStreamClient>;
 type RuntimePipeline = EventPipeline<RuntimeSink, SystemClock>;
 
+struct Discovery<S> {
+    service: Option<S>,
+    started: bool,
+}
+
+impl<S> Discovery<S> {
+    fn new() -> Self {
+        Self {
+            service: None,
+            started: false,
+        }
+    }
+
+    async fn install<R, F, T>(
+        &mut self,
+        mut register: impl FnMut() -> R,
+        mut flush: impl FnMut() -> F,
+        mut retire: impl FnMut(Option<S>) -> T,
+    ) -> Result<(), AdapterError>
+    where
+        R: Future<Output = Result<S, AdapterError>>,
+        F: Future<Output = Result<(), AdapterError>>,
+        T: Future<Output = Result<(), AdapterError>>,
+    {
+        if self.started {
+            // Micro service metadata is immutable. Stop the old responder before replacing it.
+            retire(self.service.take()).await?;
+        }
+        let mut backoff = REBUILD_RETRY_INITIAL;
+        loop {
+            let attempt = timeout(NATS_CONNECT_TIMEOUT, async {
+                self.service = Some(register().await?);
+                flush().await
+            })
+            .await
+            .unwrap_or(Err(AdapterError::ServiceRegistrationTimeout));
+            match attempt {
+                Ok(()) => {
+                    self.started = true;
+                    return Ok(());
+                }
+                Err(error) if self.started && error.retry_registration() => {
+                    // A flush failure can leave an already registered service behind.
+                    retire(self.service.take()).await?;
+                    tracing::warn!(%error, retry_in_ms = backoff.as_millis() as u64, "retrying Rex discovery registration");
+                    sleep(backoff).await;
+                    backoff = (backoff * 2).min(REBUILD_RETRY_MAX);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
 pub struct Adapter {
     pub settings: Settings,
     pub rex_client: Arc<RexControlClient>,
@@ -50,7 +105,21 @@ impl Adapter {
     /// Connects the process-level dependencies and validates the
     /// operator-provisioned event stream before any NATS service starts.
     pub async fn connect(settings: Settings) -> Result<Self, AdapterError> {
-        let nats_client = trogon_nats::connect(&settings.nats, NATS_CONNECT_TIMEOUT).await?;
+        if matches!(settings.nats.auth, NatsAuth::None)
+            && !matches!(
+                settings.nats.tls,
+                Ok(NatsTls::Enabled {
+                    client_cert: Some(_),
+                    ..
+                })
+            )
+        {
+            return Err(AdapterError::AuthenticationRequired);
+        }
+        let nats_client = trogon_nats::connect_or_fail(&settings.nats, NATS_CONNECT_TIMEOUT).await?;
+        if !nats_client.server_info().auth_required {
+            return Err(AdapterError::AuthenticationRequired);
+        }
         let jetstream = NatsJetStreamClient::new(async_nats::jetstream::new(nats_client.clone()));
         validate_event_stream(&jetstream).await?;
         let sink = Arc::new(JetStreamEventSink::new(jetstream, JETSTREAM_ACK_TIMEOUT));
@@ -157,70 +226,83 @@ impl Adapter {
         F: Future<Output = ()> + Send,
     {
         let identities = self.projection.subscribe_identity();
-        let mut service = None;
+        let mut discovery = Discovery::new();
         let mut shutdown = Box::pin(shutdown);
         let result = async {
             tokio::select! {
                 biased;
                 () = &mut shutdown => return Ok(()),
-                registered = self.register(&mut service, self.service_config.clone()) => registered?,
+                registered = discovery.install(
+                    || self.register(self.service_config.clone()),
+                    || self.flush(),
+                    stop_service,
+                ) => registered?,
             }
             tokio::select! {
                 result = self.drive(&mut shutdown) => result,
-                result = self.refresh_discovery(&mut service, identities) => result,
+                result = self.refresh_discovery(&mut discovery, identities) => result,
             }
         }
         .await;
-        let stopped = self.stop(service).await;
+        let stopped = self.stop(discovery).await;
         result.and(stopped)
     }
 
-    async fn register(
-        &self,
-        service: &mut Option<async_nats::service::Service>,
-        config: RexAdapterServiceConfig,
-    ) -> Result<(), AdapterError> {
-        timeout(NATS_CONNECT_TIMEOUT, async {
-            let adapter = RexAdapterService::new(
-                config,
-                self.rex_client.clone(),
-                self.projection.clone(),
-                self.authorizer.clone(),
-            );
-            *service = Some(adapter.serve(&self.nats_client).await?);
-            self.nats_client
-                .flush()
-                .await
-                .map_err(|error| AdapterError::NatsFlush(error.to_string()))
-        })
-        .await
-        .map_err(|_| AdapterError::ServiceRegistrationTimeout)?
+    async fn register(&self, config: RexAdapterServiceConfig) -> Result<async_nats::service::Service, AdapterError> {
+        if !self.nats_client.server_info().auth_required {
+            return Err(AdapterError::AuthenticationRequired);
+        }
+        let adapter = RexAdapterService::new(
+            config,
+            self.rex_client.clone(),
+            self.projection.clone(),
+            self.authorizer.clone(),
+        );
+        Ok(adapter.serve(&self.nats_client).await?)
+    }
+
+    async fn flush(&self) -> Result<(), AdapterError> {
+        self.nats_client
+            .flush()
+            .await
+            .map_err(|error| AdapterError::NatsFlush(error.to_string()))
     }
 
     async fn refresh_discovery(
         &self,
-        service: &mut Option<async_nats::service::Service>,
+        discovery: &mut Discovery<async_nats::service::Service>,
         mut identities: watch::Receiver<Option<ProjectionIdentity>>,
     ) -> Result<(), AdapterError> {
+        let config_for = |identity: ProjectionIdentity| RexAdapterServiceConfig {
+            rex_host_id: identity.host_id,
+            rex_instance_id: identity.rex_instance_id,
+            rex_version: identity.rex_version,
+            api_revision: identity.api_revision,
+            api_server_revision: identity.api_server_revision,
+            ..self.service_config.clone()
+        };
         let mut current = self.service_config.clone();
         while identities.changed().await.is_ok() {
             let Some(identity) = identities.borrow_and_update().clone() else {
                 continue;
             };
-            let next = RexAdapterServiceConfig {
-                rex_host_id: identity.host_id,
-                rex_instance_id: identity.rex_instance_id,
-                rex_version: identity.rex_version,
-                api_revision: identity.api_revision,
-                api_server_revision: identity.api_server_revision,
-                ..self.service_config.clone()
-            };
+            let mut next = config_for(identity);
             if next == current {
                 continue;
             }
-            // Micro service metadata is immutable. Retire the old discovery responder before registering its replacement.
-            stop_service(service.take()).await?;
-            self.register(service, next.clone()).await?;
+            discovery
+                .install(
+                    || {
+                        // A second reconnect can supersede the identity during retry backoff.
+                        if let Some(identity) = identities.borrow_and_update().clone() {
+                            next = config_for(identity);
+                        }
+                        self.register(next.clone())
+                    },
+                    || self.flush(),
+                    stop_service,
+                )
+                .await?;
             current = next;
         }
         Err(AdapterError::Projection(ProjectionError::Unavailable))
@@ -243,10 +325,9 @@ impl Adapter {
         driver.run(shutdown).await
     }
 
-    async fn stop(&self, service: Option<async_nats::service::Service>) -> Result<(), AdapterError> {
-        let started = service.is_some();
-        let stop_result = stop_service(service).await;
-        if started
+    async fn stop(&self, discovery: Discovery<async_nats::service::Service>) -> Result<(), AdapterError> {
+        let stop_result = stop_service(discovery.service).await;
+        if discovery.started
             && let Ok(event) = self
                 .pipeline
                 .current_normalizer()
@@ -310,6 +391,8 @@ fn authorizer_from_settings(settings: &Settings) -> Arc<dyn Authorizer> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum AdapterError {
+    #[error("Rex requires NATS client credentials and a server that requires authentication")]
+    AuthenticationRequired,
     #[error("NATS connection failed: {0}")]
     Nats(#[from] ConnectError),
     #[error("Rex connection failed: {0}")]
@@ -334,6 +417,19 @@ pub enum AdapterError {
     NatsFlush(String),
     #[error("NATS drain failed: {0}")]
     NatsDrain(String),
+}
+
+impl AdapterError {
+    fn retry_registration(&self) -> bool {
+        matches!(
+            self,
+            Self::ServiceRegistrationTimeout
+                | Self::NatsFlush(_)
+                | Self::Service(RexAdapterServiceError::Serve(
+                    ServeError::Start(_) | ServeError::Endpoint { .. }
+                ))
+        )
+    }
 }
 
 #[cfg(test)]

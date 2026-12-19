@@ -1,3 +1,5 @@
+use std::time::{Duration, UNIX_EPOCH};
+
 use buffa::MessageField;
 use serde_json::json;
 use trogon_std::time::FixedEpochClock;
@@ -513,7 +515,6 @@ async fn active_window_cleared_publishes_nothing() {
 
 #[test]
 fn round2_pre_epoch_timestamp_has_nonnegative_nanos() {
-    use std::time::{Duration, UNIX_EPOCH};
     let fraction = timestamp_from_system_time(UNIX_EPOCH - Duration::from_nanos(1));
     assert_eq!((fraction.seconds, fraction.nanos), (-1, 999_999_999));
     let whole = timestamp_from_system_time(UNIX_EPOCH - Duration::from_secs(1));
@@ -538,4 +539,26 @@ async fn round2_view_revision_tracks_the_enriched_view() {
         .await
         .expect("normalize");
     assert_eq!(events[0].envelope.session_revision, Some(10));
+}
+
+#[tokio::test]
+async fn round3_older_enrichment_keeps_the_requested_session_revision_pending() {
+    let notice = raw(
+        14,
+        json!({
+            "type":"session_event", "payload":{"session_id":SESSION_ID,
+            "event":{"type":"session_view_changed","payload":{"revision":9}}}
+        }),
+    );
+    let enrichment = FakeEnrichment {
+        view: Some(view(8, "old")),
+        block: None,
+    };
+    let events = normalizer()
+        .normalize(&notice, &HeldState::default(), &enrichment)
+        .await
+        .expect("normalize");
+    assert!(matches!(&events[0].envelope.data,
+        Some(event_envelope::Data::SessionResyncRequired(required)) if required.session_revision == Some(9)
+    ));
 }

@@ -479,7 +479,8 @@ impl<C: EpochClock> EventNormalizer<C> {
                     Err(EnrichmentError::NotFound(_)) => return Ok(Vec::new()),
                     Err(EnrichmentError::Failed(error)) => return Err(NormalizeError::Enrichment(error)),
                 };
-                let Some(view) = view else {
+                let Some(view) = view.filter(|view| view.revision.is_some_and(|revision| revision >= payload.revision))
+                else {
                     return Ok(vec![self.resync_required(
                         raw,
                         &session_id,
@@ -1018,7 +1019,7 @@ pub(crate) fn program_status_record(
         .unwrap_or(observed_at);
     ProgramStatusRecord {
         record_id: Some(record_id.to_owned()),
-        root: Some(record_id.is_empty()),
+        root: Some(wire.root.unwrap_or(record_id.is_empty())),
         state: wire.state,
         kind: wire.kind,
         app: wire.app,
@@ -1213,6 +1214,8 @@ pub struct ProcessIdentityWire {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct ProgramStatusRecordWire {
+    #[serde(default)]
+    pub root: Option<bool>,
     #[serde(default)]
     pub state: Option<String>,
     #[serde(default)]

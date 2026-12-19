@@ -54,6 +54,12 @@ impl RebuildReason {
 #[error("Rex state read failed: {0}")]
 pub struct StateSourceError(pub String);
 
+impl From<rex_wire::InventoryError> for StateSourceError {
+    fn from(error: rex_wire::InventoryError) -> Self {
+        Self(error.0)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct RexBlockState {
     pub block: BlockSummary,
@@ -226,15 +232,48 @@ where
         let events = self.current_normalizer().normalize(raw, &held, enrichment).await?;
         let mut receipts = Vec::with_capacity(events.len());
         for event in events {
-            let resync = event.subject.event() == EventKind::SessionResyncRequired;
             receipts.push(self.publish_locked(event, &current).await?);
-            if resync {
-                return Err(PipelineError::StateSource(StateSourceError(
-                    "Rex session requires a fresh view".to_owned(),
-                )));
-            }
         }
         Ok(receipts)
+    }
+
+    /// An individual resync notice invalidates only that session. A newer
+    /// view or a destroy event can resolve the notice before this retry.
+    pub(crate) async fn recover_views(
+        &self,
+        source: &dyn EventEnrichment,
+        current: impl Fn() -> bool,
+    ) -> Result<(), PipelineError> {
+        for (session_id, required) in self.projection.pending_views() {
+            self.ensure_current(&current)?;
+            let Ok(Some(view)) = source.session_view(&session_id).await else {
+                continue;
+            };
+            let Some(revision) = view.revision.filter(|revision| *revision >= required) else {
+                continue;
+            };
+            let _gate = self.write_gate.lock().await;
+            if self.projection.required_view_revision(&session_id) != Some(required) {
+                continue;
+            }
+            let key = SessionKey::new(key_part(&session_id)).map_err(|_| NormalizeError::InvalidTargetId {
+                kind: "session",
+                id: session_id.clone(),
+            })?;
+            let replacement = self.current_normalizer().derived_event(
+                EventKind::SessionViewChanged,
+                EventTarget::Session(key),
+                &format!("session:{session_id}"),
+                &format!("view:{revision}"),
+                Some(revision),
+                EventSource::Reconciliation,
+                trogonai_proto::rex::v1::event_envelope::Data::SessionViewChanged(Box::new(SessionViewChanged {
+                    view: MessageField::some(view),
+                })),
+            )?;
+            self.publish_locked(replacement, &current).await?;
+        }
+        Ok(())
     }
 
     /// Starts a fresh epoch, re-reads Rex, publishes the baseline, and only
@@ -466,7 +505,7 @@ fn baseline_events(
                     EventKind::ProgramStatusChanged,
                     block_target.clone(),
                     &block_subject_key,
-                    &format!("status:{record_id}"),
+                    &format!("status:{}:{record_id}", record.root.unwrap_or(false)),
                     session.view.as_ref().and_then(|view| view.revision),
                     EventSource::Reconciliation,
                     trogonai_proto::rex::v1::event_envelope::Data::ProgramStatusChanged(Box::new(
@@ -700,7 +739,7 @@ where
             .call_rex("session.view", Session { session_id })
             .await
             .map_err(enrichment_error)?;
-        Ok(rex_wire::session_view(&reply.payload, &self.connection.host_id))
+        Ok(rex_wire::inventory_view(&reply.payload, &self.connection.host_id, session_id).ok())
     }
 
     async fn block_summary(&self, session_id: &str, block_id: &str) -> Result<Option<BlockSummary>, EnrichmentError> {

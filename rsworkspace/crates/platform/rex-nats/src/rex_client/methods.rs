@@ -416,21 +416,8 @@ impl RexControlClient {
         block_id: &str,
         keys: &[KeyStroke],
     ) -> Result<usize, RexClientError> {
-        for (index, key) in keys.iter().enumerate() {
-            let payload = block_event_request(session_id, block_id, key).map_err(|source| {
-                RexClientError::KeyLowering(super::KeyLoweringError::AtIndex {
-                    index,
-                    source: Box::new(source),
-                })
-            })?;
-            self.call_rex(RexAdapterMethod::BlockEvent, payload)
-                .await
-                .map_err(|source| RexClientError::KeyDelivery {
-                    index,
-                    source: Box::new(source),
-                })?;
-        }
-        Ok(keys.len())
+        let generation = self.connection_generation().ok_or(RexClientError::NotConnected)?;
+        send_keys_on_generation(self, generation, session_id, block_id, keys).await
     }
 
     async fn call_rex(&self, method: RexAdapterMethod, params: impl Serialize) -> Result<RexReply, RexClientError> {
@@ -439,4 +426,42 @@ impl RexControlClient {
             .map_err(|error| RexClientError::Protocol(format!("invalid Rex method: {error}")))?;
         self.call(RexRequest { method, payload }).await
     }
+}
+
+pub(crate) async fn send_keys_on_generation(
+    client: &dyn RexClient,
+    generation: u64,
+    session_id: &str,
+    block_id: &str,
+    keys: &[KeyStroke],
+) -> Result<usize, RexClientError> {
+    // Validate the entire sequence before the first write.
+    let events = keys
+        .iter()
+        .enumerate()
+        .map(|(index, key)| {
+            super::lower_block_event(session_id, block_id, key).map_err(|source| super::KeyLoweringError::AtIndex {
+                index,
+                source: Box::new(source),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let method = RexMethod::new(RexAdapterMethod::BlockEvent.as_str())
+        .map_err(|error| RexClientError::Protocol(format!("invalid Rex method: {error}")))?;
+    for (index, payload) in events.into_iter().enumerate() {
+        client
+            .call_on_generation(
+                generation,
+                RexRequest {
+                    method: method.clone(),
+                    payload,
+                },
+            )
+            .await
+            .map_err(|source| RexClientError::KeyDelivery {
+                index,
+                source: Box::new(source),
+            })?;
+    }
+    Ok(keys.len())
 }

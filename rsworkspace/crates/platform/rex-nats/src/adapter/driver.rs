@@ -83,6 +83,9 @@ where
         let Some(generation) = self.rex_client.connection_generation() else {
             return Ok(());
         };
+        self.pipeline
+            .projection()
+            .bind_connection(self.rex_client.clone(), generation);
         let mut events = self.rex_client.subscribe_events().await?;
         let mut heartbeat = tokio::time::interval(self.heartbeat_interval);
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -154,20 +157,26 @@ where
                     .pipeline
                     .prepare_rebuild(reason, &source, discarded_through, Some(server_revision), current)
                     .await?;
-                while let Ok(event) = queue.try_recv() {
-                    if event.seq > pending.snapshot_seq
-                        && let Some(retry) = self.apply_live(event, &source, current).await
-                    {
-                        return Ok(Some(retry));
-                    }
+                let floor = pending.snapshot_seq;
+                if let Some(retry) = self.catch_up(&mut queue, floor, &source, current).await {
+                    return Ok(Err(retry));
                 }
-                self.pipeline.finish_rebuild(pending, current).await?;
-                Ok::<_, PipelineError>(None)
+                let outcome = self.pipeline.finish_rebuild(pending, current).await?;
+                // The driver continues to queue events while JetStream
+                // acknowledges the announcement. Drain them before serving.
+                if let Some(retry) = self.catch_up(&mut queue, floor, &source, current).await {
+                    return Ok(Err(retry));
+                }
+                self.pipeline.projection().complete_catch_up(&outcome.state_epoch)?;
+                Ok::<_, PipelineError>(Ok(floor))
             }
             .await;
-            match result {
-                Ok(None) => retry_delay = REBUILD_RETRY_INITIAL,
-                Ok(Some(retry)) => {
+            let floor = match result {
+                Ok(Ok(floor)) => {
+                    retry_delay = REBUILD_RETRY_INITIAL;
+                    floor
+                }
+                Ok(Err(retry)) => {
                     reason = retry;
                     continue;
                 }
@@ -184,18 +193,48 @@ where
                     }
                     continue;
                 }
-            }
-            while let Some(event) = queue.recv().await {
-                if !current() {
-                    return;
+            };
+            let mut recovery = tokio::time::interval(REBUILD_RETRY_INITIAL);
+            recovery.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    item = queue.recv() => {
+                        let Some(event) = item else { return };
+                        if !current() {
+                            return;
+                        }
+                        if event.seq > floor && let Some(retry) = self.apply_live(event, &source, current).await {
+                            reason = retry;
+                            continue 'rebuild;
+                        }
+                    }
+                    _ = recovery.tick() => {
+                        if let Err(error) = self.pipeline.recover_views(&source, current).await {
+                            tracing::warn!(%error, "could not publish recovered view; rebuilding state");
+                            reason = RebuildReason::PublishFailure;
+                            continue 'rebuild;
+                        }
+                    }
                 }
-                if let Some(retry) = self.apply_live(event, &source, current).await {
-                    reason = retry;
-                    continue 'rebuild;
-                }
             }
-            return;
         }
+    }
+
+    async fn catch_up(
+        &self,
+        queue: &mut mpsc::Receiver<RexEvent>,
+        floor: u64,
+        source: &RexClientStateSource<R>,
+        current: impl Fn() -> bool + Copy,
+    ) -> Option<RebuildReason> {
+        while let Ok(event) = queue.try_recv() {
+            if event.seq > floor
+                && let Some(retry) = self.apply_live(event, source, current).await
+            {
+                return Some(retry);
+            }
+        }
+        None
     }
 
     fn state_source(&self) -> RexClientStateSource<R> {

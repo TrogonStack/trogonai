@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -40,6 +40,8 @@ const BOUND: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct FakeRex {
+    reconnects: AtomicU64,
+    reconnect_after_key: bool,
     calls: Mutex<Vec<RexRequest>>,
 }
 
@@ -60,8 +62,22 @@ impl RexClient for FakeRex {
         })
     }
 
+    fn connection_generation(&self) -> Option<u64> {
+        Some(self.reconnects.load(Ordering::SeqCst) + 1)
+    }
+
+    async fn call_on_generation(&self, generation: u64, request: RexRequest) -> Result<RexReply, RexClientError> {
+        if self.connection_generation() != Some(generation) {
+            return Err(RexClientError::GenerationChanged);
+        }
+        self.call(request).await
+    }
+
     async fn call(&self, request: RexRequest) -> Result<RexReply, RexClientError> {
         self.calls.lock().expect("calls").push(request.clone());
+        if self.reconnect_after_key && request.method.as_str() == "block.event" {
+            self.reconnects.fetch_add(1, Ordering::SeqCst);
+        }
         let payload = match request.method.as_str() {
             "session.create" => serde_json::json!({
                 "session_id": SESSION_ID,
@@ -192,6 +208,7 @@ impl Projection for FakeProjection {
     fn status(&self) -> ProjectionStatus {
         self.status_reads.fetch_add(1, Ordering::Relaxed);
         ProjectionStatus {
+            connection_generation: Some(1),
             state_epoch: self.state_epoch(),
             host_revision: self.host_revision(),
             state: self.state(),
@@ -1555,7 +1572,11 @@ async fn round2_direct_rex_replies_do_not_claim_a_projection_cursor() {
     .await;
     assert!(status.freshness.as_option().is_none());
     assert!(opened.freshness.as_option().is_none());
-    assert_eq!(projection.status_reads.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        projection.status_reads.load(Ordering::Relaxed),
+        2,
+        "one generation check per request"
+    );
     service.stop().await.expect("stop");
 }
 
@@ -1695,5 +1716,107 @@ async fn round2_create_keys_follow_the_operation_across_retries() {
         assert_ne!(group[0], group[2]);
     }
     assert_ne!(keys[3], keys[6]);
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round3_session_grant_preserves_epoch_mismatch_before_rex() {
+    let rex = Arc::new(FakeRex::default());
+    let projection = Arc::new(FakeProjection::default());
+    *projection.state_epoch.lock().expect("epoch") = StateEpoch::new("previous").expect("epoch");
+    let authorizer = Arc::new(DefaultAuthorizer::new(GrantSet::new(vec![grant(
+        AdapterMethod::SendInput,
+        SubjectTarget::Session(SessionKey::new(SESSION_KEY).expect("session")),
+    )])));
+    let (server, _connection, service) = start_service(rex.clone(), projection, authorizer).await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    let error = call_error::<_, SendInputResponse>(
+        &client,
+        subject(principal, &block_suffix(), AdapterMethod::SendInput),
+        &SendInputRequest {
+            context: buffa::MessageField::some(RequestContext {
+                state_epoch: Some("previous".to_owned()),
+                ..RequestContext::default()
+            }),
+            session_id: Some(SESSION_ID.to_owned()),
+            block_id: Some(BLOCK_ID.to_owned()),
+            text: Some("ok".to_owned()),
+            ..SendInputRequest::default()
+        },
+    )
+    .await;
+    assert_eq!(error.code().code(), Code::FAILED_PRECONDITION);
+    assert_eq!(error_info(&error).reason, "STATE_EPOCH_MISMATCH");
+    assert!(rex.calls().is_empty());
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round3_asserted_epoch_cannot_target_replacement_connection() {
+    let rex = Arc::new(FakeRex::default());
+    rex.reconnects.store(1, Ordering::SeqCst);
+    let (server, _connection, service) =
+        start_service(rex.clone(), Arc::new(FakeProjection::default()), block_grants(&[])).await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    let error = call_error::<_, OpenSessionResponse>(
+        &client,
+        subject(principal, "", AdapterMethod::OpenSession),
+        &OpenSessionRequest {
+            context: buffa::MessageField::some(RequestContext {
+                state_epoch: Some("epoch-1".to_owned()),
+                ..RequestContext::default()
+            }),
+            ..OpenSessionRequest::default()
+        },
+    )
+    .await;
+    assert_eq!(error.code().code(), Code::FAILED_PRECONDITION);
+    assert_eq!(error_info(&error).reason, "STATE_EPOCH_MISMATCH");
+    assert!(rex.calls().is_empty());
+    service.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round3_send_keys_stops_on_reconnect_after_first_key() {
+    let rex = Arc::new(FakeRex {
+        reconnect_after_key: true,
+        ..FakeRex::default()
+    });
+    let (server, _connection, service) = start_service(
+        rex.clone(),
+        Arc::new(FakeProjection::default()),
+        block_grants(&[AdapterMethod::SendKeys]),
+    )
+    .await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    let key = KeyStroke {
+        key: Some(trogonai_proto::rex::v1::key_stroke::Key::Named(
+            NamedKey::KEY_ENTER.into(),
+        )),
+        ..KeyStroke::default()
+    };
+    let error = call_error::<_, SendKeysResponse>(
+        &client,
+        subject(principal, &block_suffix(), AdapterMethod::SendKeys),
+        &SendKeysRequest {
+            context: buffa::MessageField::some(RequestContext {
+                state_epoch: Some("epoch-1".to_owned()),
+                ..RequestContext::default()
+            }),
+            session_id: Some(SESSION_ID.to_owned()),
+            block_id: Some(BLOCK_ID.to_owned()),
+            keys: vec![key.clone(), key],
+            ..SendKeysRequest::default()
+        },
+    )
+    .await;
+    assert_eq!(error.code().code(), Code::FAILED_PRECONDITION);
+    let info = error_info(&error);
+    assert_eq!(info.reason, "STATE_EPOCH_MISMATCH");
+    assert_eq!(info.metadata["key_index"], "1");
+    assert_eq!(rex.calls().len(), 1);
     service.stop().await.expect("stop");
 }

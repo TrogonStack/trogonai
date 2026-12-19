@@ -163,17 +163,17 @@ pub(crate) fn block_list(value: &Value, session_id: &str, host_id: &str) -> Vec<
         .unwrap_or_default()
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct InventoryError(pub String);
+
 // A partial inventory would replace the live projection with a truncated
 // baseline. Event enrichment can still use the tolerant readers above.
-pub(crate) fn inventory<'a>(
-    value: &'a Value,
-    collection: &str,
-    id: &str,
-) -> Result<&'a [Value], crate::projection::StateSourceError> {
+pub(crate) fn inventory<'a>(value: &'a Value, collection: &str, id: &str) -> Result<&'a [Value], InventoryError> {
     let rows = value
         .get(collection)
         .and_then(Value::as_array)
-        .ok_or_else(|| crate::projection::StateSourceError(format!("missing or invalid Rex {collection} array")))?;
+        .ok_or_else(|| InventoryError(format!("missing or invalid Rex {collection} array")))?;
     for row in rows {
         let valid = row.get(id).and_then(Value::as_str).is_some_and(|value| {
             let Some((kind, key)) = value.split_once(':') else {
@@ -188,30 +188,20 @@ pub(crate) fn inventory<'a>(
             }
         });
         if !valid {
-            return Err(crate::projection::StateSourceError(format!(
-                "invalid Rex {id} in {collection}"
-            )));
+            return Err(InventoryError(format!("invalid Rex {id} in {collection}")));
         }
     }
     Ok(rows)
 }
 
-fn optional_inventory<'a>(
-    value: &'a Value,
-    collection: &str,
-    id: &str,
-) -> Result<&'a [Value], crate::projection::StateSourceError> {
+fn optional_inventory<'a>(value: &'a Value, collection: &str, id: &str) -> Result<&'a [Value], InventoryError> {
     if value.get(collection).is_none() {
         return Ok(&[]);
     }
     inventory(value, collection, id)
 }
 
-pub(crate) fn inventory_view(
-    value: &Value,
-    host_id: &str,
-    session_id: &str,
-) -> Result<SessionView, crate::projection::StateSourceError> {
+pub(crate) fn inventory_view(value: &Value, host_id: &str, session_id: &str) -> Result<SessionView, InventoryError> {
     for window in optional_inventory(value, "windows", "window_id")? {
         for layer in optional_inventory(window, "layers", "layer_id")? {
             optional_inventory(layer, "blocks", "block_id")?;
@@ -219,7 +209,7 @@ pub(crate) fn inventory_view(
     }
     session_view(value, host_id)
         .filter(|view| view.session_id.as_deref() == Some(session_id) && view.revision.is_some())
-        .ok_or_else(|| crate::projection::StateSourceError("invalid session view during rebuild".to_owned()))
+        .ok_or_else(|| InventoryError("invalid session view during rebuild".to_owned()))
 }
 
 #[cfg(test)]

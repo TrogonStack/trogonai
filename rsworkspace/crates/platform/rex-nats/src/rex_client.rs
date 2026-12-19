@@ -113,6 +113,7 @@ pub(crate) mod params;
 
 pub use control::RexControlClient;
 pub use keys::{KeyLoweringError, lower_block_event, lower_key_stroke, lower_key_strokes};
+pub(crate) use methods::send_keys_on_generation;
 pub use methods::{
     AdapterRexMapping, RexAdapterMethod, SessionCreateRequest, SessionNewSplitRequest, SessionNewWindowRequest,
     TerminalBlobReadRequest, TerminalFormatRequest, TerminalWriteRequest, adapter_method_mappings,
@@ -124,6 +125,8 @@ pub enum RexClientError {
     NotImplemented(&'static str),
     #[error("Rex control connection is not established")]
     NotConnected,
+    #[error("Rex control connection changed before dispatch")]
+    GenerationChanged,
     #[error("Rex connection timed out")]
     Timeout,
     #[error("Rex connection failed: {0}")]
@@ -174,6 +177,12 @@ pub trait RexClient: Send + Sync {
     /// Calls one Rex method. No automatic retry is allowed for non-idempotent
     /// operations; a timeout leaves the effect unknown.
     async fn call(&self, request: RexRequest) -> Result<RexReply, RexClientError>;
+
+    /// Select the command channel and verify the generation atomically. A client
+    /// that cannot guarantee this must never forward a checked operation.
+    async fn call_on_generation(&self, _generation: u64, _request: RexRequest) -> Result<RexReply, RexClientError> {
+        Err(RexClientError::NotImplemented("generation-bound Rex calls"))
+    }
 
     /// Subscribes to raw Rex events on the connected control stream.
     async fn subscribe_events(&self) -> Result<RexEventStream, RexClientError>;

@@ -21,8 +21,10 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::http::HeaderValue;
-use trogon_nats::test_support::JetStreamTestServer;
-use trogon_nats::{DottedNatsToken, NatsConfig, NatsTls, connect_with_inbox_prefix};
+use trogon_nats::test_support::TlsTestServer;
+use trogon_nats::{
+    CredentialValue, DottedNatsToken, Location, NatsAuth, NatsConfig, NatsTls, connect_with_inbox_prefix,
+};
 use trogonai_proto::google::rpc::ErrorInfo;
 use trogonai_proto::rex::v1::{
     EventEnvelope, GetHostStatusRequest, GetHostStatusResponse, GetStateSnapshotRequest, GetStateSnapshotResponse,
@@ -419,19 +421,50 @@ async fn send_json(socket: &mut WebSocketStream<UnixStream>, value: Value) {
         .expect("send Rex frame");
 }
 
-fn settings(server: &JetStreamTestServer, socket_path: PathBuf) -> Settings {
+struct Broker {
+    _server: TlsTestServer,
+    config: NatsConfig,
+}
+
+impl Broker {
+    async fn start() -> Self {
+        let token = uuid::Uuid::now_v7().simple().to_string();
+        let server = TlsTestServer::start_with_configuration(&format!(
+            "jetstream {{store_dir: \"/data\"}}\nauthorization {{token: \"{token}\"}}"
+        ))
+        .await;
+        Self::new(server, &token)
+    }
+
+    fn new(server: TlsTestServer, token: &str) -> Self {
+        let auth = NatsAuth::Token(CredentialValue::parse(token).expect("fixture credential"));
+        let config = NatsConfig::new(vec![server.address().to_owned()], auth).with_tls(NatsTls::Enabled {
+            ca: Some(Location::Path(server.ca())),
+            client_cert: None,
+        });
+        Self {
+            _server: server,
+            config,
+        }
+    }
+
+    async fn jetstream(&self) -> async_nats::jetstream::Context {
+        async_nats::jetstream::new(trogon_nats::connect(&self.config, BOUND).await.expect("NATS client"))
+    }
+}
+
+fn settings(server: &Broker, socket_path: PathBuf) -> Settings {
     Settings {
         host_alias: HostAlias::new("host-a").expect("host"),
         rex_socket: socket_path,
-        nats: NatsConfig::from_url(server.address()).with_tls(NatsTls::Disabled),
+        nats: server.config.clone(),
         grants: Default::default(),
     }
 }
 
-async fn connect(server: &JetStreamTestServer, principal: &str) -> async_nats::Client {
-    let config = NatsConfig::from_url(server.address()).with_tls(NatsTls::Disabled);
+async fn connect(server: &Broker, principal: &str) -> async_nats::Client {
     let prefix = DottedNatsToken::new(format!("_INBOX.rex.{principal}")).expect("inbox prefix");
-    connect_with_inbox_prefix(&config, BOUND, &prefix)
+    connect_with_inbox_prefix(&server.config, BOUND, &prefix)
         .await
         .expect("connect")
 }
@@ -560,7 +593,7 @@ async fn wait_for_events(
 
 #[tokio::test]
 async fn wired_adapter_round_trips_requests_and_rebuilds_without_losing_events() {
-    let server = JetStreamTestServer::start().await;
+    let server = Broker::start().await;
     let jetstream = server.jetstream().await;
     let mut stream_config = expected_stream_config();
     stream_config.num_replicas = 1;
@@ -718,8 +751,8 @@ async fn wired_adapter_round_trips_requests_and_rebuilds_without_losing_events()
         .expect("adapter run");
 }
 
-async fn startup_server() -> JetStreamTestServer {
-    let server = JetStreamTestServer::start().await;
+async fn startup_server() -> Broker {
+    let server = Broker::start().await;
     let mut config = expected_stream_config();
     config.num_replicas = 1;
     server
@@ -867,7 +900,7 @@ async fn round2_reconnect_refreshes_discovery_and_host_status() {
 
 #[tokio::test]
 async fn startup_reports_failed_stream_validation_before_connecting_to_rex() {
-    let server = JetStreamTestServer::start().await;
+    let server = Broker::start().await;
     let rex = FakeRex::start();
     let result = timeout(
         BOUND,
@@ -878,5 +911,25 @@ async fn startup_reports_failed_stream_validation_before_connecting_to_rex() {
     assert!(
         matches!(result, Err(rex_nats::AdapterError::Stream(rex_nats::StreamValidationError::Missing(name))) if name == "REX_EVENTS")
     );
+    assert_eq!(rex.connections.load(Ordering::Acquire), 0);
+}
+
+#[tokio::test]
+async fn round3_anonymous_broker_is_refused_even_with_configured_credentials() {
+    let server = TlsTestServer::start_with_configuration("jetstream {store_dir: \"/data\"}").await;
+    let broker = Broker::new(server, &uuid::Uuid::now_v7().simple().to_string());
+    let mut config = expected_stream_config();
+    config.num_replicas = 1;
+    broker
+        .jetstream()
+        .await
+        .create_stream(config)
+        .await
+        .expect("create stream");
+    let rex = FakeRex::start();
+    let result = timeout(BOUND, Adapter::connect(settings(&broker, rex.socket_path.clone())))
+        .await
+        .expect("broker admission");
+    assert!(matches!(result, Err(rex_nats::AdapterError::AuthenticationRequired)));
     assert_eq!(rex.connections.load(Ordering::Acquire), 0);
 }
