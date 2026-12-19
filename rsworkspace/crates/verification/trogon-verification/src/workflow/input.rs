@@ -278,12 +278,63 @@ fn read_digest(path: &Path) -> Result<String> {
     Ok(value.into())
 }
 
+// The proof covers the edited checkout. Keep baseline diagnostics scoped to the operator tree.
+pub(super) fn candidate_store(opts: &Options) -> Result<PathBuf> {
+    Ok(opts
+        .release_dir
+        .as_ref()
+        .context("missing release directory")?
+        .join("candidate-evidence"))
+}
+
+pub(super) fn adapter(opts: &Options, action: &str) -> Result<Command> {
+    let mut command = Command::new("python3");
+    command
+        .arg("-B")
+        .arg(script("integrations/build.py"))
+        .arg(action)
+        .arg("--checkout")
+        .arg(opts.checkout.as_ref().context("missing candidate checkout")?)
+        .arg("--products")
+        .arg(opts.products.as_ref().context("missing product state")?)
+        .arg("--evidence")
+        .arg(candidate_store(opts)?);
+    Ok(command)
+}
+
+pub(super) struct Artifact {
+    pub path: PathBuf,
+    pub component: Vec<u8>,
+    pub artifact: String,
+    pub provenance: Vec<u8>,
+}
+
+impl Artifact {
+    pub fn rehearsal(options: &Options, p: &Products) -> Result<Self> {
+        let path = options.component.clone().context("missing rehearsal component")?;
+        let component = read_file(&path, 64 << 20)?;
+        let artifact = digest(&component);
+        let provenance = serde_json::to_vec(&(
+            "operator-supplied-component-v1",
+            &p.source_ref,
+            &p.resume_digest,
+            &artifact,
+        ))?;
+        Ok(Self {
+            path,
+            component,
+            artifact,
+            provenance,
+        })
+    }
+}
+
 pub(super) struct Inputs {
     pub design: Evidence,
     pub source: Option<Evidence>,
     pub products: Products,
     pub submission: Option<Submission>,
-    pub rehearsal: Option<super::build::Artifact>,
+    pub rehearsal: Option<Artifact>,
     pub policy: String,
     pub trust: Option<Trust>,
 }
@@ -358,7 +409,7 @@ impl Inputs {
                     .is_none_or(|s| s.principal_id != reviewer && s.candidate_ref.is_none()),
                 "invalid rehearsal submission"
             );
-            let artifact = super::build::Artifact::rehearsal(options, &products)?;
+            let artifact = Artifact::rehearsal(options, &products)?;
             let policy = digest(&serde_json::to_vec(&(
                 "scheduler-workflow-v1",
                 reviewer,
@@ -405,7 +456,7 @@ impl Evidence {
                 && candidate != products.resume_digest,
             "expected a distinct candidate"
         );
-        let output = super::build::adapter(options, "inspect")?
+        let output = adapter(options, "inspect")?
             .arg("--revision")
             .arg(products.revision.as_deref().context("missing base")?)
             .args(["--candidate-digest", candidate, "--source", receipt])
@@ -414,12 +465,7 @@ impl Evidence {
             output.status.success(),
             "candidate proof did not match committed source"
         );
-        let evidence = Self::from_report(
-            &super::build::candidate_store(options)?,
-            receipt,
-            "scheduler-proof",
-            output.stdout,
-        )?;
+        let evidence = Self::from_report(&candidate_store(options)?, receipt, "scheduler-proof", output.stdout)?;
         ensure!(
             evidence.checked.commit.is_some() && evidence.checked.inputs.get(RESUME).is_some_and(|d| d == candidate),
             "source receipt omits candidate bytes"

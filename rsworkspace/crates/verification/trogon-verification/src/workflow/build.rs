@@ -1,15 +1,11 @@
 use super::{
     Options, Run,
     constants::BUILD,
-    input::{Products, digest, read_file, script},
+    input::{Artifact, adapter, digest, read_file},
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{
-    io::Write,
-    path::PathBuf,
-    process::{Command, Stdio},
-};
+use std::{io::Write, process::Stdio};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
 #[serde(deny_unknown_fields)]
@@ -48,37 +44,6 @@ impl Request {
     }
 }
 
-// The proof covers the edited checkout. Keep baseline diagnostics scoped to the operator tree.
-pub(super) fn candidate_store(opts: &Options) -> Result<PathBuf> {
-    Ok(opts
-        .release_dir
-        .as_ref()
-        .context("missing release directory")?
-        .join("candidate-evidence"))
-}
-
-pub(super) fn adapter(opts: &Options, action: &str) -> Result<Command> {
-    let mut command = Command::new("python3");
-    command
-        .arg("-B")
-        .arg(script("integrations/build.py"))
-        .arg(action)
-        .arg("--checkout")
-        .arg(opts.checkout.as_ref().context("missing candidate checkout")?)
-        .arg("--products")
-        .arg(opts.products.as_ref().context("missing product state")?)
-        .arg("--evidence")
-        .arg(candidate_store(opts)?);
-    Ok(command)
-}
-
-pub(super) struct Artifact {
-    pub path: PathBuf,
-    pub component: Vec<u8>,
-    pub artifact: String,
-    pub provenance: Vec<u8>,
-}
-
 #[derive(Deserialize)]
 struct Envelope {
     statement: Statement,
@@ -90,24 +55,6 @@ struct Statement {
 }
 
 impl Artifact {
-    pub fn rehearsal(options: &Options, p: &Products) -> Result<Self> {
-        let path = options.component.clone().context("missing rehearsal component")?;
-        let component = read_file(&path, 64 << 20)?;
-        let artifact = digest(&component);
-        let provenance = serde_json::to_vec(&(
-            "operator-supplied-component-v1",
-            &p.source_ref,
-            &p.resume_digest,
-            &artifact,
-        ))?;
-        Ok(Self {
-            path,
-            component,
-            artifact,
-            provenance,
-        })
-    }
-
     pub fn verify(options: &Options, request: &Request) -> Result<Self> {
         let dir = options.release_dir.as_ref().context("missing release directory")?;
         let output = dir.join("build");

@@ -191,7 +191,7 @@ impl Run<'_> {
                 return Ok(stop);
             }
             let opts = self.options.clone();
-            signed = tokio::task::spawn_blocking(move || build::Artifact::verify(&opts, &request)).await??;
+            signed = tokio::task::spawn_blocking(move || input::Artifact::verify(&opts, &request)).await??;
             &signed
         };
         let provenance = self.pin(&built.provenance).await?;
@@ -276,7 +276,7 @@ impl Run<'_> {
         .await
     }
 
-    async fn deploy(&self, built: &build::Artifact) -> Result<Progress> {
+    async fn deploy(&self, built: &input::Artifact) -> Result<Progress> {
         let approval = self.reference("release-review");
         let component = &built.artifact;
         self.send(
