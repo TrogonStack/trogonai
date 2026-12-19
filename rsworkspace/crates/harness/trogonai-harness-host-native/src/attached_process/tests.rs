@@ -6,6 +6,7 @@ use std::sync::mpsc::channel;
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 use super::*;
+use crate::test_liveness::{describe, ended_or_awaiting_another_reaper};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[test]
@@ -138,10 +139,6 @@ fn a_write_to_a_server_that_never_reads_can_be_given_up_on() {
 
 const ORPHAN_HOST: &str = "TROGONAI_AGENT_TEST_ORPHAN_HOST_PIDFILE";
 
-fn server_alive(pid: i32) -> bool {
-    rustix::process::Pid::from_raw(pid).is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
-}
-
 #[test]
 fn orphan_host_that_attaches_a_server_and_waits() {
     let Some(pidfile) = SystemEnv.var_os(ORPHAN_HOST) else {
@@ -188,16 +185,18 @@ fn a_server_does_not_outlive_a_host_that_is_killed() {
     let _ = host.wait();
 
     let deadline = Instant::now() + std::time::Duration::from_secs(8);
-    while server_alive(server) && Instant::now() < deadline {
+    while !ended_or_awaiting_another_reaper(server) && Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    let survived = server_alive(server);
-    if survived && let Some(pid) = rustix::process::Pid::from_raw(server) {
+    let survivor = (!ended_or_awaiting_another_reaper(server)).then(|| describe(server));
+    if survivor.is_some()
+        && let Some(pid) = rustix::process::Pid::from_raw(server)
+    {
         let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
     }
     let _ = std::fs::remove_file(&pidfile);
 
-    assert!(!survived, "the server outlived the host that started it");
+    assert_eq!(survivor, None, "the server outlived the host that started it");
 }
 
 #[test]
