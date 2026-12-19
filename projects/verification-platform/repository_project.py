@@ -119,7 +119,9 @@ def initialize(root, project, profile, example, github=False):
         revision = git(TOOL, "rev-parse", "HEAD").strip()
         require(COMMIT.fullmatch(revision.decode()), "Expected a pinned TrogonAI commit")
         template = read(HERE / "examples/repository/verify.yml")
-        files[root / ".github/workflows/trogon-verify.yml"] = template.replace(b"__TROGON_REVISION__", revision)
+        files[root / ".github/workflows/trogon-verify.yml"] = template.replace(
+            b"__TROGON_REVISION__", revision
+        )
     if example:
         sample = {
             "id": "removal",
@@ -134,7 +136,9 @@ def initialize(root, project, profile, example, github=False):
             files[root / name] = read(HERE / "examples/repository" / Path(name).name)
     files[config] = (json.dumps(inputs, indent=2) + "\n").encode()
     for path in files:
-        require(path.resolve() == path and not path.exists(), "Refusing to replace an existing or linked input")
+        require(
+            path.resolve() == path and not path.exists(), "Refusing to replace an existing or linked input"
+        )
     for path, data in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("xb") as output:
@@ -174,6 +178,11 @@ class Project:
         require(path.is_file() and path.resolve() == path, "Run trogon verify init in this repository first")
         raw = read(path, 128 << 10)
         require(git(root, "show", f"{head}:{CONFIG}") == raw, "Commit the verification configuration first")
+        return cls.from_config(root, state, head, raw)
+
+    @classmethod
+    def from_config(cls, root, state, head, raw):
+        require(len(raw) <= 128 << 10, "Invalid verification configuration size")
         inputs = json.loads(raw, object_pairs_hook=unique)
         require(
             isinstance(inputs, dict) and type(inputs.get("version")) is int and inputs["version"] == 1,
@@ -268,17 +277,33 @@ class Project:
             self.snapshot(root)
             rows = repository_checks.run(root, self.checks, private(directory / "evidence"))
         self.clean()
-        report = {"schema": 1, "commit": self.commit, "tree": self.tree, "config": self.config, "checks": rows}
+        report = {
+            "schema": 1,
+            "commit": self.commit,
+            "tree": self.tree,
+            "config": self.config,
+            "checks": rows,
+        }
         save(directory / "report.json", encode(report))
         return report
 
     def report(self):
-        folder = self.session / "submission"
+        return self.evidence(self.session / "submission")[0]
+
+    def evidence(self, folder):
+        import repository_checks
+
+        packets = {}
         raw = read(folder / "report.json")
         report = json.loads(raw, object_pairs_hook=unique)
         require(
             raw == encode(report)
+            and isinstance(report, dict)
+            and report.keys() == {"schema", "commit", "tree", "config", "checks"}
+            and type(report["schema"]) is int
             and report["schema"] == 1
+            and isinstance(report["checks"], list)
+            and all(isinstance(row, dict) for row in report["checks"])
             and report["commit"] == self.commit
             and report["tree"] == self.tree
             and report["config"] == self.config
@@ -287,20 +312,11 @@ class Project:
         )
         for spec, row in zip(self.checks, report["checks"], strict=True):
             key = row["digest"]
-            require(HEX.fullmatch(key), "Invalid evidence reference")
+            require(isinstance(key, str) and HEX.fullmatch(key), "Invalid evidence reference")
             evidence = read(folder / "evidence" / key)
             require(digest(evidence) == key, "Retained proof evidence changed")
             packet = json.loads(evidence, object_pairs_hook=unique)
-            require(
-                packet["schema"] == 1
-                and packet["check"] == spec
-                and all(row[k] == spec[k] for k in ("id", "objective", "method")),
-                "Evidence does not match the committed check",
-            )
-            inventory = spec.get("theorems") or spec.get("tests") or [spec["file"]]
-            controls = spec.get("controls") or [spec["control"]]
-            require(
-                row["inventory"] == inventory and row["controls"] == controls,
-                "Check inventory or controls changed",
-            )
-        return report
+            require(evidence == encode(packet), "Noncanonical proof evidence")
+            repository_checks.validate_packet(spec, packet, row)
+            packets[spec["id"]] = packet
+        return report, packets
