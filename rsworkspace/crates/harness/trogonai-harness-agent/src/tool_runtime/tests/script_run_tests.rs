@@ -1444,7 +1444,11 @@ fn a_programs_keys_name_every_call_up_to_theirs() {
 
     for other in [[a, x, a], [x, b, a], [b, a, a]] {
         let keys = script_mcp_keys(&other, &[]);
-        let same = other.iter().zip([a, b, a]).take_while(|(new, old)| **new == *old).count();
+        let same = other
+            .iter()
+            .zip([a, b, a])
+            .take_while(|(new, old)| **new == *old)
+            .count();
         assert_eq!(keys[..same], first[..same], "{other:?}");
         assert!(
             keys[same..].iter().all(|key| !first.contains(key)),

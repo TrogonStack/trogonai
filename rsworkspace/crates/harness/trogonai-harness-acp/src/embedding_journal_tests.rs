@@ -1781,7 +1781,9 @@ fn keys_of_a_script_rerun_after_a_restart(reruns: &[&str], calls: &[&str]) -> Ve
     assert_eq!(result.disposition, Disposition::Accepted, "{result:?}");
 
     let keys = broker.idempotency_keys.lock().unwrap();
-    keys.iter().map(|key| key.clone().expect("every call has a key")).collect()
+    keys.iter()
+        .map(|key| key.clone().expect("every call has a key"))
+        .collect()
 }
 
 /// The process dies during a script's MCP call. The resumed model runs the same script under a
