@@ -2095,6 +2095,8 @@ fn exported_acp_prompt_reports_a_cancelled_approval_wait() {
 pub(crate) struct BrokeredEcho {
     traceparents: std::sync::Mutex<Vec<Option<String>>>,
     pub(crate) idempotency_keys: std::sync::Mutex<Vec<Option<String>>>,
+    /// The arguments of every call, as the server got them.
+    pub(crate) arguments: std::sync::Mutex<Vec<String>>,
     /// Whether a call reaches the server and is never answered.
     pub(crate) never_answers: std::sync::atomic::AtomicBool,
     /// Arguments whose call reaches the server and is never answered.
@@ -2190,6 +2192,10 @@ impl crate::mcp_broker::AcpMcpBroker for BrokeredEcho {
             .lock()
             .expect("not poisoned")
             .push(meta.idempotency_key.map(str::to_owned));
+        self.arguments
+            .lock()
+            .expect("not poisoned")
+            .push(arguments_json.to_owned());
         if let Some(requests) = requests {
             requests.engine_request(BROKERED_ENGINE_HANDLE);
         }

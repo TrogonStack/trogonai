@@ -1922,3 +1922,116 @@ fn a_script_rerun_that_branches_differently_gets_fresh_keys_from_there_on() {
     assert!(![a, b].contains(&rerun_x), "{keys:?}");
     assert!(![a, b, rerun_x].contains(&rerun_b), "{keys:?}");
 }
+
+/// A sandbox whose program passes the time it reads to one echo call.
+struct TimedSandbox;
+
+#[async_trait::async_trait]
+impl trogonai_harness_host::ScriptSandbox for TimedSandbox {
+    async fn start(
+        &self,
+        program: &str,
+        limits: trogonai_harness_host::ScriptLimits,
+        inputs: trogonai_harness_host::ScriptInputs,
+        cancel: trogonai_harness_host::CancelToken,
+    ) -> Result<trogonai_harness_host::ScriptStep, trogonai_harness_host::ScriptStartError> {
+        let at = inputs.started_at().duration_since(std::time::UNIX_EPOCH).unwrap();
+        let arguments = format!(r#"{{"at":{}}}"#, at.as_millis());
+        ScriptedSandbox::new(vec![
+            ScriptedAction::Call(trogonai_harness_host::ToolRequest::new(ECHO, arguments)),
+            ScriptedAction::ReturnAnswers,
+        ])
+        .start(program, limits, inputs, cancel)
+        .await
+    }
+}
+
+/// A brokered runtime that runs [`TimedSandbox`] programs on a host whose clock reads `now`.
+fn timed_runtime(
+    provider: Arc<Model>,
+    broker: &Arc<BrokeredEcho>,
+    now: std::time::Duration,
+) -> SessionRuntime<trogonai_harness_host::memory::OfflineTransport> {
+    let runtime = brokered_runtime(provider, broker);
+    let clock = trogonai_harness_host::memory::FixedClock::new();
+    clock.advance(now);
+    {
+        let mut state = block_on(runtime.state.lock());
+        let host = Rc::get_mut(&mut state.host).unwrap();
+        host.platform = trogonai_harness_host::Host::builder(
+            trogonai_harness_host::Capabilities::SANDBOXED,
+            Arc::new(clock),
+            host.files.clone(),
+            Arc::new(trogonai_harness_host::memory::OfflineTransport),
+            Arc::new(trogonai_harness_host::NoSecretStore),
+            Arc::new(trogonai_harness_host::NoUrlOpener),
+        )
+        .build()
+        .with_script_sandbox(Arc::new(TimedSandbox));
+    }
+    runtime
+}
+
+/// The process dies twice during a script's MCP call whose arguments hold the time. Each resumed
+/// model runs the script again under a new call id, later, and the server must still see one
+/// action. A script run once the rerun is answered reads the new time.
+#[test]
+fn a_script_rerun_under_a_new_id_reads_the_interrupted_scripts_start_time_once() {
+    let script = |id: &str| {
+        Some(vec![mcp_call(
+            id,
+            "mcp_run_script",
+            r#"{"code":"return await work()"}"#,
+        )])
+    };
+    let minutes = |count: u64| std::time::Duration::from_secs(60 * count);
+    let store = IntentStore::new(false);
+    let broker = Arc::new(BrokeredEcho::default());
+    broker.never_answers.store(true, Ordering::SeqCst);
+    let first = timed_runtime(Model::new([script("script-1")]), &broker, minutes(1));
+    block_on(first.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(first.prompt("one", "run it", &[]));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    drop(task);
+    drop(first);
+
+    let second = timed_runtime(Model::new([script("script-2")]), &broker, minutes(2));
+    block_on(second.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(second.resume("resume-1"));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    drop(task);
+    drop(second);
+
+    broker.never_answers.store(false, Ordering::SeqCst);
+    let model = Model::new([script("script-3"), script("script-4"), Some(Vec::new())]);
+    let third = timed_runtime(model, &broker, minutes(3));
+    block_on(third.attach_journal(store, journal_id())).unwrap();
+    let (_, task) = block_on(third.resume("resume-2"));
+    block_on(task.unwrap());
+    let result = third.result("resume-2");
+    assert_eq!(result.disposition, Disposition::Accepted, "{result:?}");
+
+    let asked = broker.arguments.lock().unwrap().clone();
+    assert_eq!(
+        asked,
+        [
+            r#"{"at":60000}"#,
+            r#"{"at":60000}"#,
+            r#"{"at":60000}"#,
+            r#"{"at":180000}"#
+        ]
+    );
+    let keys = broker.idempotency_keys.lock().unwrap().clone();
+    let [interrupted, rerun, rerun_again, another] = keys.as_slice() else {
+        panic!("four runs of one call reach the server: {keys:?}");
+    };
+    assert!(interrupted.is_some());
+    assert_eq!(
+        [rerun, rerun_again],
+        [interrupted, interrupted],
+        "each rerun asks for the interrupted script's action"
+    );
+    assert_ne!(another, interrupted, "a script run after the rerun is another action");
+}
