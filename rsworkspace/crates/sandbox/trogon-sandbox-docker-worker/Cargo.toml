@@ -37,7 +37,7 @@ sha2 = { workspace = true }
 tar = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "fs", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "fs", "sync", "time"] }
 tokio-util = { workspace = true, features = ["io", "rt"] }
 tracing = { workspace = true }
 trogon-nats = { workspace = true }
