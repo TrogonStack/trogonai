@@ -15,7 +15,10 @@ class Phase(Enum):
     EDIT = "Harness did not report a successful edit that changed the candidate."
     PROFILE = "The pinned model or tool profile could not be confirmed."
     SCOPE = "The edit exceeded the permitted Scheduler change."
+    WORKSPACE = "Scheduler regression inputs could not be prepared or changed."
+    FORMAT = "Scheduler formatting failed. Check rustfmt and the proposed edit."
     REGRESSION = "Scheduler formatting or regression checks failed."
+    TESTS = "Scheduler comparison or regression tests failed. Check the offline Cargo inputs and edit."
     SAVE = "The candidate or its receipts could not be saved."
 
     def record(self, launch):

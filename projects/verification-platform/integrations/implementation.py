@@ -31,11 +31,13 @@ from local import (
 PROVIDER = "harness"
 MODEL = "local/scheduler-implementation"
 FILE = "resume_schedule.rs"
-TASK = (
+ORIGINAL_TASK = (
     "Make ResumeSchedule commands comparable by schedule identity for duplicate detection. "
     "Keep the existing command fields and all behavior unchanged. "
     "Preserve the Rust formatting and make the smallest idiomatic change."
 )
+# Previously signed Board briefs remain bound to their original text and the same Rust oracle.
+TASK = ORIGINAL_TASK + " Derive PartialEq and Eq on ResumeSchedule without changing any other code."
 IDENTITY_TEST = "resume_command_compares_schedule_identity"
 ORACLE = b"""
 #[test]
@@ -89,7 +91,7 @@ def scope(project, design_ref, source):
     settings = request["profile"]
     files = {"model_digest", "server", "harness", "edit_tool", "read_tool"}
     require(settings["provider"] == PROVIDER and settings["model"] == MODEL
-            and settings["contract"] == contract() and request["task"] == TASK
+            and settings["contract"] == contract() and request["task"] in (ORIGINAL_TASK, TASK)
             and all(re.fullmatch("[a-f0-9]{64}", settings[k]) for k in files),
             "invalid offline implementation request")
     return {"project": project, "design_ref": design_ref,
@@ -199,7 +201,8 @@ def check_scope(base, output):
     before, original, after = parts(base)
     left, updated, right = parts(output)
     supported = {b"Debug", b"Clone", b"Eq", b"PartialEq", b"Hash"}
-    require(before == left and right == after and original < updated <= supported,
+    require(before == left and right == after and original < updated <= supported
+            and {b"PartialEq", b"Eq"} <= updated,
             "only new built-in identity traits on the command can run locally")
 
 
@@ -212,7 +215,7 @@ def check_regressions(outcomes):
 def regress(workspace, source, base, output, entering=None):
     check_scope(base, output)
     if entering:
-        entering(Phase.REGRESSION)
+        entering(Phase.WORKSPACE)
     candidate.prepare(workspace)
     implementation = workspace / candidate.DECIDE
     tests = implementation.with_suffix("") / "tests.rs"
@@ -220,8 +223,12 @@ def regress(workspace, source, base, output, entering=None):
     require(implementation.read_bytes() == base and digest(original) == source["test_digest"],
             "Scheduler inputs changed before regression")
     implementation.write_bytes(output)
+    if entering:
+        entering(Phase.FORMAT)
     run(["rustfmt", "--edition", "2024", "--check", candidate.DECIDE], cwd=workspace)
     tests.write_bytes(original + ORACLE)
+    if entering:
+        entering(Phase.TESTS)
     outcomes = candidate.regression(workspace, "candidate")
     check_regressions(outcomes)
     require(implementation.read_bytes() == output and tests.read_bytes() == original + ORACLE,
