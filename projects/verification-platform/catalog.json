@@ -102,6 +102,9 @@
     "scopes": ["hydro-scenarios"],
     "sources": [
       "projects/hydro-verification/.config/mise/lib/verify",
+      "projects/hydro-verification/.config/mise/config.toml",
+      "projects/hydro-verification/build.rs",
+      "projects/hydro-verification/src/lib.rs",
       "projects/hydro-verification/tests/decisions.rs",
       "projects/hydro-verification/Cargo.lock"
     ],

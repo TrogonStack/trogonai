@@ -53,6 +53,27 @@ class EvidenceTest(unittest.TestCase):
                 ev.execute(ev.programs()["hydro"], 1)
             launch.assert_not_called()
 
+    def test_complete_hydro_orderings_and_producer_inputs(self):
+        text = hydro()
+        self.assertEqual(ev.observe("hydro", text)["counts"], {
+            "removal": 70, "duplicate creation": 20, "missing schedule": 10,
+        })
+        for mutation in (
+            text.replace("70 Hydro", "69 Hydro"),
+            text.replace("exhaustive inputs: 20", "exhaustive inputs: 19"),
+            text.replace("20 Hydro", "21 Hydro"),
+            text.replace("10 Hydro", "2 Hydro"),
+            text.replace("0 filtered", "1 filtered"),
+            text + "\nother: 9 Hydro executions of production deciders",
+            text + "\ntest result: FAILED. 1 failed",
+        ):
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                ev.observe("hydro", mutation)
+        tracked = ev.programs()["hydro"].inputs
+        for path in ("build.rs", "src/lib.rs", ".config/mise/config.toml", "tests/decisions.rs"):
+            self.assertIn(f"projects/hydro-verification/{path}", tracked)
+        self.assertIn("rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/resume_schedule.rs", tracked)
+
     def test_zero_hydro_executions_cannot_pass(self):
         with self.assertRaises(ValueError):
             ev.observe("hydro", "test result: ok. 0 passed; 0 failed;")
@@ -84,6 +105,16 @@ class EvidenceTest(unittest.TestCase):
     def test_keys_are_digests(self):
         with self.assertRaises(ValueError):
             ev.get(Path("."), "../catalog.json")
+
+
+def hydro():
+    cases = {"removal": 70, "duplicate creation": 20, "missing schedule": 10}
+    rows = [
+        f"exhaustive inputs: {cases[label]}\ntest {test} ... ok\n{label}: {cases[label]} Hydro executions of production deciders"
+        for label, test in ev.SCENARIOS.items()
+    ]
+    rows.append("test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished")
+    return "\n".join(rows)
 
 
 def transcript(name):
