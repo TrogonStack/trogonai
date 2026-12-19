@@ -107,7 +107,11 @@ def initialize(root, project, profile, example, github=False):
     validate_project(project)
     config = root / CONFIG
     require(not config.exists(), "This checkout already has a verification configuration")
-    require(not example or profile == "checks", "The example is for the checks profile")
+    if example is True:
+        example = "lean"
+    examples = [example] if isinstance(example, str) else example or []
+    require(not examples or profile == "checks", "The example is for the checks profile")
+    require(len(set(examples)) == len(examples), "Duplicate example. Select each method once")
     inputs = {"version": 1, "project": project, "profile": profile}
     if profile == "checks":
         inputs["checks"] = []
@@ -119,7 +123,7 @@ def initialize(root, project, profile, example, github=False):
         next_step = "Commit the configuration, prepare the signed Scheduler tools and submit with --trust"
     files = {}
     if github:
-        require(example != "hydro", "Hydro is local only. Omit --github")
+        require("hydro" not in examples, "Hydro is local only. Omit --github")
         require(profile == "checks", "GitHub Actions supports the checks profile")
         revision = git(TOOL, "rev-parse", "HEAD").strip()
         require(COMMIT.fullmatch(revision.decode()), "Expected a pinned TrogonAI commit")
@@ -127,33 +131,29 @@ def initialize(root, project, profile, example, github=False):
         files[root / ".github/workflows/trogon-verify.yml"] = template.replace(
             b"__TROGON_REVISION__", revision
         )
-    if example in ("tlc", "hydro"):
+    if examples:
         import repository_hydro
         import repository_starter
 
-        sample, model = repository_hydro.starter() if example == "hydro" else repository_starter.tlc()
-        inputs["checks"].append(sample)
-        files.update({root / path: data for path, data in model.items()})
-    elif example:
-        sample = {
-            "id": "removal",
-            "method": "lean",
-            "objective": "A deleted schedule cannot resume",
-            "file": "verification/Removal.lean",
-            "theorems": ["removalPreventsResume", "pausedAllowsResume"],
-            "statements": {
-                "removalPreventsResume": "canResume Schedule.deleted = false",
-                "pausedAllowsResume": "∀ (s : Schedule), s = Schedule.paused → canResume s = true",
-            },
-            "control": "verification/BrokenRemoval.lean",
+        starters = {
+            "lean": repository_starter.lean,
+            "tlc": repository_starter.tlc,
+            "hydro": repository_hydro.starter,
         }
-        inputs["checks"].append(sample)
-        for name in (sample["file"], sample["control"]):
-            files[root / name] = read(HERE / "examples/repository" / Path(name).name)
+        for method in examples:
+            require(method in starters, "Unknown verification example")
+            sample, model = starters[method]()
+            inputs["checks"].append(sample)
+            for path, data in model.items():
+                require(root / path not in files, "Conflicting verification examples")
+                files[root / path] = data
     files[config] = (json.dumps(inputs, indent=2) + "\n").encode()
     for path in files:
         require(
-            path.resolve() == path and not path.exists(), "Refusing to replace an existing or linked input"
+            path.resolve() == path
+            and not path.exists()
+            and all(not p.exists() or p.is_dir() for p in path.parents if p.is_relative_to(root)),
+            "Refusing to replace an existing or linked input",
         )
     for path, data in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)

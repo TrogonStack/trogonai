@@ -55,6 +55,48 @@ class RepositoryCase(unittest.TestCase):
 
 
 class ProjectTests(RepositoryCase):
+    def init_cli(self, *flags):
+        with patch("sys.argv", ["trogon", str(self.root), "verify", "init", *flags]):
+            return cli.dispatch(cli.parse())
+
+    def test_combines_examples_as_distinct_checks_in_requested_order(self):
+        result = self.init_cli("--example", "tlc", "--example", "--example", "hydro")
+        self.commit()
+        checks = self.load().checks
+        self.assertEqual([spec["method"] for spec in checks], ["tlc", "lean", "hydro"])
+        self.assertEqual([spec["id"] for spec in checks], ["journal", "removal", "scheduler-interleavings"])
+        for spec in checks:
+            self.assertIn(f"verify reproduce --example {spec['method']}", result["next"])
+        self.assertCountEqual(result["files"], self.git("ls-files").decode().splitlines())
+
+    def test_rejects_duplicate_examples_and_local_only_ci_before_writing(self):
+        for flags, reason in (
+            (["--example", "--example", "lean"], "Duplicate"),
+            (["--example", "tlc", "--example", "tlc"], "Duplicate"),
+            (["--example", "hydro", "--example", "lean", "--github"], "local only"),
+            (["--example", "--example", "tlc", "--profile", "scheduler"], "checks profile"),
+        ):
+            with self.subTest(flags=flags), self.assertRaisesRegex(ValueError, reason):
+                self.init_cli(*flags)
+            self.assertEqual(list(self.root.iterdir()), [self.root / ".git"])
+        self.init_cli("--example", "--example", "tlc", "--github")
+        self.assertTrue((self.root / ".github/workflows/trogon-verify.yml").is_file())
+        self.assertEqual(len(json.loads(self.config.read_bytes())["checks"]), 2)
+
+    def test_late_conflict_protects_the_whole_batch(self):
+        for name in ("tlc/RetryGuard.tla", "tlc"):
+            conflict = self.root / "verification" / name
+            conflict.parent.mkdir(parents=True, exist_ok=True)
+            conflict.write_text("keep")
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "replace"):
+                self.init_cli("--example", "lean", "--example", "tlc", "--github")
+            self.assertFalse(self.config.exists())
+            self.assertFalse((self.root / ".github").exists())
+            self.assertFalse((self.root / "verification/Removal.lean").exists())
+            self.assertEqual(conflict.read_text(), "keep")
+            conflict.unlink()
+            conflict.parent.rmdir()
+
     def test_finds_root_and_pins_tool_checkout_in_opt_in_action(self):
         project.initialize(self.root, "sample", "checks", True, github=True)
         self.assertEqual(project.locate(self.root / "verification"), (self.root, self.state))

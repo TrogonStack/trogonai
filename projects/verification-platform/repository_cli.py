@@ -57,9 +57,11 @@ def parse():
     init.add_argument(
         "--example",
         nargs="?",
+        action="append",
+        default=[],
         const="lean",
         choices=tuple(repository_reproduce.STARTERS),
-        help="Include Lean (default), TLA+ or local Hydro checks with mutation controls",
+        help="Repeat to combine Lean (default), TLA+ and local Hydro checks with mutation controls",
     )
     init.add_argument(
         "--github",
@@ -271,9 +273,9 @@ def dispatch(args):
     if args.action == "init":
         default = re.sub("[^a-z0-9]+", "-", root.name.lower())[:44].strip("-")
         result = initialize(root, args.project or default, args.profile, args.example, args.github)
-        if args.example:
+        for example in args.example:
             result["next"] += (
-                f"\nFor setup and a deliberate failure run trogon verify reproduce --example {args.example}"
+                f"\nFor setup and a deliberate failure run trogon verify reproduce --example {example}"
             )
         return result
     if args.action == "explain":
