@@ -1,8 +1,8 @@
 mod constants;
-use constants::{HOST, MAX_STREAMS, PACKET_BYTES};
+use constants::{HOST, MAX_LOCAL_PREFIX_BYTES, MAX_STREAMS, PACKET_BYTES};
 
 use std::collections::{BTreeMap, VecDeque};
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, Read, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::time::Instant;
 
@@ -28,6 +28,7 @@ enum Stream {
     Control {
         socket: Option<TcpStream>,
         pending: VecDeque<u8>,
+        inbound: VecDeque<u8>,
         guest_closed: bool,
     },
 }
@@ -78,6 +79,48 @@ impl ControlBridge {
         }
     }
 
+    fn waiting_for_local_peer(&self) -> bool {
+        self.streams.values().any(|stream| {
+            matches!(
+                stream,
+                Stream::Control {
+                    socket: None,
+                    guest_closed: false,
+                    ..
+                }
+            )
+        })
+    }
+
+    fn reject_queued_local_peers(&self) -> Result<(), HostError> {
+        for _ in 0..MAX_STREAMS {
+            match self.listener.accept() {
+                Ok((peer, _)) => drop(peer),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    }
+
+    fn accept_live_peer(&self) -> Result<Option<(TcpStream, Vec<u8>)>, HostError> {
+        for _ in 0..MAX_STREAMS {
+            match self.listener.accept() {
+                Ok((mut peer, _)) => {
+                    peer.set_nonblocking(true)?;
+                    if let Some(prefix) = live_prefix(&mut peer) {
+                        return Ok(Some((peer, prefix)));
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+                Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(None)
+    }
+
     fn on_frame(&mut self, machine: &mut Machine, frame: &[u8]) -> Result<(), HostError> {
         let [kind, a, b, c, d, payload @ ..] = frame else {
             return Err(HostError::NetworkProtocol);
@@ -110,6 +153,7 @@ impl ControlBridge {
                             Some(Stream::Control {
                                 socket: None,
                                 pending: VecDeque::new(),
+                                inbound: VecDeque::new(),
                                 guest_closed: false,
                             })
                         } else {
@@ -163,6 +207,12 @@ impl ControlBridge {
             let Some(frame) = machine.receive_frame()? else { break };
             self.on_frame(machine, &frame)?;
         }
+        let mut accepted = if self.waiting_for_local_peer() {
+            self.accept_live_peer()?
+        } else {
+            self.reject_queued_local_peers()?;
+            None
+        };
         let mut retired = Vec::new();
         for (&id, stream) in &mut self.streams {
             let keep = match stream {
@@ -191,23 +241,31 @@ impl ControlBridge {
                 Stream::Control {
                     socket,
                     pending,
+                    inbound,
                     guest_closed,
                 } => {
                     if socket.is_none() {
-                        match self.listener.accept() {
-                            Ok((peer, _)) => {
-                                peer.set_nonblocking(true)?;
+                        match accepted.take() {
+                            Some((peer, prefix)) => {
+                                inbound.extend(prefix);
                                 *socket = Some(peer);
                                 if let Some(counters) = &mut self.counters {
                                     counters.local_tcp_accepted = counters.local_tcp_accepted.saturating_add(1);
                                 }
                             }
-                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
-                            Err(e) => return Err(e.into()),
+                            None => continue,
                         }
                     }
                     let Some(peer) = socket else { continue };
-                    pump(machine, id, peer, pending, *guest_closed, self.counters.as_mut())?
+                    pump(
+                        machine,
+                        id,
+                        peer,
+                        pending,
+                        inbound,
+                        *guest_closed,
+                        self.counters.as_mut(),
+                    )?
                 }
             };
             if !keep {
@@ -222,11 +280,29 @@ impl ControlBridge {
     }
 }
 
+fn live_prefix(peer: &mut impl Read) -> Option<Vec<u8>> {
+    let mut prefix = Vec::new();
+    let mut bytes = [0; PACKET_BYTES];
+    loop {
+        let remaining = MAX_LOCAL_PREFIX_BYTES - prefix.len();
+        if remaining == 0 {
+            return Some(prefix);
+        }
+        match peer.read(&mut bytes[..remaining.min(PACKET_BYTES)]) {
+            Ok(0) => return None,
+            Ok(n) => prefix.extend_from_slice(&bytes[..n]),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Some(prefix),
+            Err(_) => return None,
+        }
+    }
+}
+
 fn pump(
     machine: &mut Machine,
     id: u32,
     peer: &mut TcpStream,
     pending: &mut VecDeque<u8>,
+    inbound: &mut VecDeque<u8>,
     guest_closed: bool,
     mut counters: Option<&mut BridgeCounters>,
 ) -> Result<bool, MachineError> {
@@ -262,6 +338,15 @@ fn pump(
     let Some(room) = machine.receive_room(id)? else {
         return Ok(false);
     };
+    if room != 0 && !inbound.is_empty() {
+        let n = room.min(PACKET_BYTES).min(inbound.len());
+        let bytes: Vec<u8> = inbound.drain(..n).collect();
+        machine.send_frame(&packet(2, id, &bytes))?;
+        if let Some(counters) = &mut counters {
+            counters.local_to_guest_bytes = counters.local_to_guest_bytes.saturating_add(n as u64);
+        }
+        return Ok(true);
+    }
     let mut bytes = [0; PACKET_BYTES];
     if room != 0 {
         match peer.read(&mut bytes[..room.min(PACKET_BYTES)]) {

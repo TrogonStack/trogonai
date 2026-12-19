@@ -42,6 +42,12 @@ resumed.close();
 
 Opening completes when the emulator has booted or restored its machine state. Guest readiness comes from the guest itself. Console bytes use a single UART stream. Checkpoints contain guest memory and disk changes and should be stored as private workspace data. Restoration checks the exact module and packed base disk digests. `fork(options)` opens an independent Worker at a checkpoint. Pass `{ kind: 'bootSnapshot', state }` only for a raw initial state trusted by the operator. A machine belongs to its tab. Closing it or aborting its signal terminates the Worker, including a nonresponsive machine. Await `closed` to distinguish an explicit close, a guest halt and a runtime failure.
 
+## Fork an interactive Darwin guest
+
+Build the [clone-aware guest kernel](../../../rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/README.md#clone-a-darwin-ram-checkpoint) and use a matching ARM64 core. Set `entropy: 'darwin-xnu'` and include `-trgclone` in the cold boot arguments. The local console already selects these options. After guest startup, call `await machine.fork(options)` or open the same checkpoint in several workers.
+
+Each worker supplies fresh Web Crypto randomness and the current UTC time. The worker waits for XNU to acknowledge the update before making the clone available. A previous `TRGARM25` Darwin snapshot requires a new cold boot. Capture before starting authenticated applications because the checkpoint copies existing application secrets and user-space random generators.
+
 ## Offline assets
 
 To import a raw image from your own build, run `trogon-sandbox-pack-disk` and retain the resulting `disk.json` and `chunks/` together. Map `totalBytes` to `assets.disk.size`, `chunkSize` to `assets.disk.chunkBytes`, and each index in `presentChunks` to its `chunks/{idx}.bin` asset. Use the manifest's `compression` value. [Raw disk import](../../../rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/README.md#packed-disk-format)

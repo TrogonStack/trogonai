@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
 
 use bollard::models::{PortBinding, PortMap};
+use bytes::Bytes;
+use futures::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixListener;
 
-use super::{BollardEngine, TestLifeline, container_cpus, host_cpus, non_empty};
+use super::{BollardEngine, TestLifeline, collect_stream, container_cpus, host_cpus, non_empty};
 use crate::{ContainerHardening, ContainerRunSpec, DockerEngine, DockerError};
 
 fn spec() -> ContainerRunSpec {
@@ -329,4 +332,27 @@ fn assert_lifeline_label(config: &bollard::models::ContainerCreateBody) {
             .map(String::as_str),
         Some("lifeline-1")
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stream_that_stalls_mid_body_fails_naming_the_call() {
+    let first = futures::stream::iter([Ok(Bytes::from_static(b"head"))]);
+    let stalled = first.chain(futures::stream::pending());
+    let idle = Duration::from_secs(120);
+
+    let result = collect_stream(stalled, "export_container stream", idle).await;
+
+    assert!(
+        matches!(result, Err(DockerError::StreamStalled { operation: "export_container stream", idle: waited }) if waited == idle),
+        "{result:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stream_collects_every_chunk_until_it_ends() {
+    let chunks = futures::stream::iter([Ok(Bytes::from_static(b"a")), Ok(Bytes::from_static(b"b"))]);
+
+    let result = collect_stream(chunks, "export_container stream", Duration::from_secs(1)).await;
+
+    assert_eq!(result.ok(), Some(b"ab".to_vec()));
 }

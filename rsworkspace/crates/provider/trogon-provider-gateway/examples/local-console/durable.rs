@@ -1,9 +1,9 @@
 //! The local index stores hashed browser bindings, account metadata and event positions.
 //! Credentials and rotations remain in the broker's protected custody stores.
 use super::*;
-use auth::Authorization;
+use link::now;
 use managed_broker::DurableAuth;
-use std::time::{SystemTime, UNIX_EPOCH};
+use request::conflict;
 use storage::Storage;
 
 #[derive(serde::Serialize, Deserialize)]
@@ -31,23 +31,7 @@ fn positions<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ledger::Positions
         .map_err(|_| serde::de::Error::custom("invalid ledger positions"))
 }
 
-pub struct Link {
-    store: jetstream::kv::Store,
-    key: String,
-    revision: u64,
-    slot: usize,
-    browser_until: i64,
-}
-
 impl Link {
-    pub fn is_plan(&self) -> bool {
-        self.slot < 2
-    }
-
-    pub fn browser_expired(&self) -> bool {
-        !now().is_ok_and(|current| self.browser_until > current)
-    }
-
     async fn replace(&mut self, saved: &Saved) -> Result<(), ()> {
         let bytes = serde_json::to_vec(saved).map_err(|_| ())?;
         self.revision = self
@@ -69,22 +53,6 @@ impl Link {
         saved.session_until = saved.until;
         self.replace(&saved).await
     }
-
-    pub async fn clear(self) -> Result<(), ()> {
-        self.store
-            .delete_expect_revision(self.key, Some(self.revision))
-            .await
-            .map_err(|_| ())
-    }
-}
-
-fn now() -> Result<i64, ()> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| ())?
-        .as_secs()
-        .try_into()
-        .map_err(|_| ())
 }
 
 fn scope(host: &Host, slot: usize, registration: Option<&Registration>) -> Result<Binding, ()> {
@@ -268,7 +236,6 @@ impl Saved {
 
 #[path = "plan.rs"]
 mod plan;
-pub use plan::Plan;
 
 // OpenRouter has no unattended service access. An older link may only be
 // viewed and removed by the browser already associated with it.
@@ -296,7 +263,7 @@ pub async fn legacy_router(
         return Ok(None);
     };
     if saved.until <= now().map_err(|_| constants::DOWN)? {
-        return Ok(Some(host::conflict("reconnect")));
+        return Ok(Some(conflict("reconnect")));
     }
     if op == "status" {
         form.only(&["slot"])?;
@@ -332,7 +299,7 @@ pub async fn legacy_router(
         || form.get("connectionId") != Some(saved.id.as_str())
         || form.get("revision") != Some(revision.to_string().as_str())
     {
-        return Ok(Some(host::conflict("reconnect")));
+        return Ok(Some(conflict("reconnect")));
     }
     form.only(&["slot", "connectionId", "revision"])?;
     Box::pin(saved.remove_legacy(host, storage, link))
@@ -432,7 +399,7 @@ async fn activate(
         &suffix,
     ))
     .await
-    .map_err(|_| eprintln!("Cannot reopen local broker history or authorize its executor."))?;
+    .map_err(|_| terminal::error("Cannot reopen local broker history or authorize its executor."))?;
     let Ok(service) = Box::pin(Managed::durable(
         js,
         &host.tenant,
@@ -449,7 +416,7 @@ async fn activate(
     ))
     .await
     else {
-        eprintln!("Cannot authorize relay against the stored provider connection.");
+        terminal::error("Cannot authorize relay against the stored provider connection.");
         if resume {
             broker.suspend().await;
         } else {
@@ -474,38 +441,44 @@ async fn activate(
     Ok(c)
 }
 
-#[test]
-fn existing_links_open_without_ledger_boundaries_and_new_links_preserve_each_position() {
-    let old = json!({
-        "browser": vec![1u8; 32], "deployment": vec![2u8; 32],
-        "id": random(), "slot": 0, "until": 1, "session_until": 2
-    });
-    let mut saved: Saved = serde_json::from_value(old.clone()).unwrap();
-    assert_eq!(saved.ledger_start, ledger::Positions::default());
-    let mut previous = old;
-    let all = [3, 81, 79, 21, 4, 9, 90, 44, 11, 12, 13];
-    for length in 8..all.len() {
-        previous["ledger_start"] = json!(&all[..length]);
-        let loaded: Saved = serde_json::from_value(previous.clone()).unwrap();
-        assert_eq!(loaded.ledger_start[..length], all[..length]);
-        assert!(loaded.ledger_start[length..].iter().all(|position| *position == 0));
-    }
-    for invalid in [vec![0; 7], vec![0; 12]] {
-        previous["ledger_start"] = json!(invalid);
-        assert!(serde_json::from_value::<Saved>(previous.clone()).is_err());
-    }
-    saved.ledger_start = all;
-    let loaded: Saved = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
-    assert_eq!(loaded.ledger_start, saved.ledger_start);
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
 
-#[test]
-fn restart_never_extends_or_revives_a_browser_binding() {
-    let current = now().unwrap();
-    assert!(remaining(current - 1).is_err());
-    assert!(remaining(current).is_err());
-    assert!(remaining(current + 86400).is_err());
-    let deadline = remaining(current + 60).unwrap();
-    assert!(deadline > Instant::now());
-    assert!(deadline <= Instant::now() + Duration::from_secs(60));
+    #[test]
+    fn existing_links_open_without_ledger_boundaries_and_new_links_preserve_each_position() {
+        let old = json!({
+            "browser": vec![1u8; 32], "deployment": vec![2u8; 32],
+            "id": random(), "slot": 0, "until": 1, "session_until": 2
+        });
+        let mut saved: Saved = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(saved.ledger_start, ledger::Positions::default());
+        let mut previous = old;
+        let all = [3, 81, 79, 21, 4, 9, 90, 44, 11, 12, 13];
+        for length in 8..all.len() {
+            previous["ledger_start"] = json!(&all[..length]);
+            let loaded: Saved = serde_json::from_value(previous.clone()).unwrap();
+            assert_eq!(loaded.ledger_start[..length], all[..length]);
+            assert!(loaded.ledger_start[length..].iter().all(|position| *position == 0));
+        }
+        for invalid in [vec![0; 7], vec![0; 12]] {
+            previous["ledger_start"] = json!(invalid);
+            assert!(serde_json::from_value::<Saved>(previous.clone()).is_err());
+        }
+        saved.ledger_start = all;
+        let loaded: Saved = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(loaded.ledger_start, saved.ledger_start);
+    }
+
+    #[test]
+    fn restart_never_extends_or_revives_a_browser_binding() {
+        let current = now().unwrap();
+        assert!(remaining(current - 1).is_err());
+        assert!(remaining(current).is_err());
+        assert!(remaining(current + 86400).is_err());
+        let deadline = remaining(current + 60).unwrap();
+        assert!(deadline > Instant::now());
+        assert!(deadline <= Instant::now() + Duration::from_secs(60));
+    }
 }

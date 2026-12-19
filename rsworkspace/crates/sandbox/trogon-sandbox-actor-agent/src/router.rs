@@ -33,7 +33,7 @@ pub fn vsock_router(state: Arc<AgentState>) -> Router {
 /// Dedicated worker control surface for an authenticated guest connection.
 pub fn control_router(state: Arc<AgentState>) -> Router {
     let routes = agent_routes();
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "native-workspace"))]
     let routes = routes.route(
         crate::PREPARE_WORKSPACE_PATH,
         post(crate::workspace_startup::prepare).layer(axum::extract::DefaultBodyLimit::max(

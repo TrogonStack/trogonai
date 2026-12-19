@@ -22,7 +22,7 @@ x-telemetry-networks: &telemetry-networks
 
 services:
   trace-storage:
-    image: node:24.23.0-bookworm-slim
+    image: node:26.15.1-bookworm-slim
     network_mode: none
     read_only: true
     cap_drop: [ALL]
@@ -50,7 +50,7 @@ services:
       - ./collector.yaml:/etc/otelcol-contrib/config.yaml:ro
 
   trace-reader:
-    image: node:24.23.0-bookworm-slim
+    image: node:26.15.1-bookworm-slim
     profiles: [diagnostics]
     network_mode: none
     user: "10001:10001"

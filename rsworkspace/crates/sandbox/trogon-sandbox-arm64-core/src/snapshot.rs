@@ -1,9 +1,10 @@
 mod constants;
 
-use constants::{MAGIC, PAGE};
+use constants::{DARWIN_MAGIC, LEGACY_MAGIC, PAGE};
 
 use crate::{
     Fault, Machine,
+    board_clock::BoardClockSource,
     cpu::{Cpu, WaitKind},
     processor_mode::Mode,
 };
@@ -35,7 +36,7 @@ impl Machine {
     }
 
     pub fn snapshot(&self) -> Vec<u8> {
-        let mut result = MAGIC.to_vec();
+        let mut result = self.board_clock.snapshot_magic().to_vec();
         for value in [
             self.base,
             self.ram.len() as u64,
@@ -117,6 +118,9 @@ impl Machine {
         put(&mut result, u64::from(self.cpu.event));
         put(&mut result, self.cpu.wait_kind as u64);
         put(&mut result, u64::from(self.cpu.uao));
+        if self.board_clock != BoardClockSource::LegacyOneMhz {
+            put(&mut result, u64::from(self.board_clock as u8));
+        }
         for (i, page) in self.ram.as_chunks::<PAGE>().0.iter().enumerate() {
             if page.iter().any(|b| *b != 0) {
                 put(&mut result, i as u64);
@@ -126,9 +130,17 @@ impl Machine {
         result
     }
 
-    pub fn restore(mut source: &[u8]) -> Result<Self, Fault> {
-        let magic = take(&mut source, MAGIC.len())?;
+    pub fn restore(source: &[u8]) -> Result<Self, Fault> {
+        Self::decode_state(source, false)
+    }
+
+    pub(crate) fn decode_state(mut source: &[u8], clone: bool) -> Result<Self, Fault> {
+        let magic = take(&mut source, LEGACY_MAGIC.len())?;
+        if clone != (magic == b"TRGARM26") {
+            return Err(Fault::Snapshot);
+        }
         let version = match magic {
+            b"TRGARM26" => 26,
             b"TRGARM05" => 5,
             b"TRGARM06" => 6,
             b"TRGARM07" => 7,
@@ -148,7 +160,8 @@ impl Machine {
             b"TRGARM21" => 21,
             b"TRGARM22" => 22,
             b"TRGARM23" => 23,
-            b"TRGARM24" => 24,
+            magic if magic == LEGACY_MAGIC => 24,
+            magic if magic == DARWIN_MAGIC => 25,
             _ => return Err(Fault::Snapshot),
         };
         let base = word(&mut source)?;
@@ -346,6 +359,11 @@ impl Machine {
                 _ => return Err(Fault::Snapshot),
             };
         }
+        let board_clock = if version >= 25 {
+            BoardClockSource::from_snapshot(word(&mut source)?)?
+        } else {
+            BoardClockSource::LegacyOneMhz
+        };
         let mut ram = vec![0; bytes];
         let mut prev = None;
         while !source.is_empty() {
@@ -369,6 +387,9 @@ impl Machine {
             uart,
             net,
             gpu,
+            board_clock,
+            #[cfg(any(target_arch = "wasm32", test))]
+            clone_gate: Default::default(),
         })
     }
 }

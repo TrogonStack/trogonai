@@ -8,7 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { BrowserMachine } from '../src/index.js';
-import { browserCatalog, firstPartyColdConfig } from './browser-fixture.js';
+import { browserCatalog, firstPartyColdConfig, isHostModule } from './browser-fixture.js';
 import { proveFirstPartyCold } from './browser-session.js';
 
 test('cold catalog serves the explicit core and pinned guest files without a warm snapshot', async (t) => {
@@ -82,7 +82,7 @@ test('cold proof exchanges distinct guest bytes and reads both living copies', a
       assert.equal(boot.kernel, fixture.kernel);
       assert.equal(boot.initrd, fixture.initrd);
     } else {
-      assert.equal(await boot.state.text(), 'managed checkpoint');
+      assert.equal(await boot.state.text(), boots.length === 5 ? 'managed checkpoint' : 'browser checkpoint');
     }
     return {
       closed: new Promise(() => {}),
@@ -90,33 +90,44 @@ test('cold proof exchanges distinct guest bytes and reads both living copies', a
         const text = input.trim();
         let output;
         if (text === 'uname -s -m') output = 'Darwin arm64';
+        else if (text.includes('/usr/bin/clone-probe'))
+          output =
+            'clone-probe ' + Math.floor(Date.now() / 1000) + ' ' + boots.length + ' ' + String(boots.length).repeat(32);
         else if (
           text ===
           "printf 'first-party-browser\\n' >/tmp/first-party-browser-state && sync && cksum /tmp/first-party-browser-state"
         )
           output = checksum;
-        else if (text === 'cat /tmp/first-party-browser-state; echo' && boot.kind === 'checkpoint')
+        else if (
+          text ===
+            'while IFS= read -r line || [ -n "$line" ]; do printf \'%s\\n\' "$line"; done </tmp/first-party-browser-state' &&
+          boot.kind === 'checkpoint'
+        )
           output = 'managed-update';
+        else if (text.includes('ram- "$trg_ram"') && boot.kind === 'cold') output = 'ram-parent';
         else if (text === 'cksum /tmp/first-party-browser-state' && boot.kind === 'cold') output = checksum;
         else assert.fail('Unexpected guest command ' + text);
         commands.push([boot.kind, text]);
         options.onConsole(new TextEncoder().encode('\n' + output + '\n'));
       },
       checkpoint: async () => new Blob(['browser checkpoint']),
+      fork: async (options) =>
+        BrowserMachine.open(assets, { kind: 'checkpoint', state: new Blob(['browser checkpoint']) }, options),
       close: () => closed.push(boot.kind),
     };
   });
   const result = await proveFirstPartyCold(assets, fixture);
   assert.deepEqual(result, {
     boot: 'cold',
+    ramClones: 3,
     guest: 'Darwin arm64',
     moduleSha256: 'synthetic-core',
     original: checksum,
     portableFile: 'managed-update',
   });
-  assert.deepEqual(boots, ['cold', 'checkpoint']);
-  assert.deepEqual(closed, ['checkpoint', 'cold']);
-  assert.deepEqual(stages, ['first-party cold boot', 'portable checkpoint']);
+  assert.deepEqual(boots, ['cold', ...Array(4).fill('checkpoint')]);
+  assert.deepEqual(closed, [...Array(4).fill('checkpoint'), 'cold']);
+  assert.deepEqual(stages, ['first-party cold boot', 'RAM clones', 'portable checkpoint']);
   assert.deepEqual(
     commands.slice(-2).map(([kind]) => kind),
     ['checkpoint', 'cold'],
@@ -180,4 +191,12 @@ test('the cold CLI refuses an absent exchange before spawning the browser', asyn
   assert.equal(output.status, 1);
   assert.match(output.stdout + output.stderr, /SANDBOX_DARWIN_CHECKPOINT_TEST/);
   await assert.rejects(stat(marker), { code: 'ENOENT' });
+});
+
+test('browser servers serve the boot entropy module and restrict requests to host modules', () => {
+  assert.equal(isHostModule('/src/boot-entropy.js'), true);
+  assert.equal(isHostModule('/src/worker.js'), true);
+  for (const path of ['/src/../test.js', '/src/nested/module.js', '/src/index.d.ts', '/src/worker.js?x']) {
+    assert.equal(isHostModule(path), false);
+  }
 });

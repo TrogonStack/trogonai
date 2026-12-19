@@ -394,7 +394,7 @@ async fn oidc_sign_in_in_chromium() -> anyhow::Result<()> {
         .await?;
 
     let output = std::process::Command::new("node")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/browser-sign-in.cjs"))
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/browser-sign-in.mjs"))
         .env("BOARD_ENDPOINT", &endpoint)
         .env("BOARD_ID", &board)
         .env("BOARD_NAME", BOARD_NAME)

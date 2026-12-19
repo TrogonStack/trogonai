@@ -1,6 +1,6 @@
 /**
  * Mirrors docs/retries.md § "Reconcile provider state before retrying".
- * Run: node --experimental-transform-types docs/samples/retry-reconcile.ts
+ * Run: node docs/samples/retry-reconcile.ts
  */
 import { Client } from "@durable-nats/sdk";
 import type { Context } from "@durable-nats/sdk";

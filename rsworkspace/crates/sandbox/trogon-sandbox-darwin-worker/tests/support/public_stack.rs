@@ -106,21 +106,16 @@ pub async fn run(
     };
     let mount_fixture =
         SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() == Some(std::ffi::OsStr::new("1"));
+    let cold_probe = host_mount_fixture::readiness_custody_required(probe, false);
     let heartbeat_subject = trogon_sandbox_protocol::subjects::worker_heartbeat(ProviderKind::DarwinVm, worker);
     let mut beats = client.subscribe(heartbeat_subject).await?;
     trogon_nats::test_support::confirm_subscribed(client).await?;
     let ready_heartbeat = tokio::time::timeout(Duration::from_secs(20), beats.next())
         .await?
         .context("worker stopped heartbeating")?;
-    if mount_fixture {
+    if host_mount_fixture::readiness_custody_required(probe, mount_fixture) {
         let heartbeat: WorkerHeartbeat = serde_json::from_slice(&ready_heartbeat.payload)?;
-        ensure!(
-            &heartbeat.worker_id == worker
-                && heartbeat.capacity.current_leases == 0
-                && heartbeat.capacity.max_concurrent_leases > 0,
-            "mount escalation negative control requires an exact fresh free-worker heartbeat"
-        );
-        host_mount_fixture::capture_ready(&heartbeat)?;
+        host_mount_fixture::publish_validated_readiness(&heartbeat, worker, cold_probe)?;
     }
     let mut run = Command::new("node");
     nats_role_fixture::isolate(&mut run)?;
