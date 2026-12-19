@@ -2888,6 +2888,14 @@ fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
             AppRuntimeComposition::close_info_panel(&runtime);
             assert!(!AppRuntimeComposition::info_panel_active(&runtime));
         }
+        if command == "/undo" {
+            let transcript = runtime.transcript.lock().unwrap();
+            let entries = format!("{:?}", transcript.entries().last());
+            assert!(
+                entries.contains("isn't supported yet") && !entries.contains("Nothing to undo"),
+                "/undo must not claim there was nothing to take back: {entries}"
+            );
+        }
     }
     assert_eq!(
         runtime.transcript.lock().unwrap().entries().len(),
