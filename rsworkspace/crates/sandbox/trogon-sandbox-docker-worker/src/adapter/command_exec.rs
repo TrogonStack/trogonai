@@ -69,6 +69,7 @@ impl DockerWorkerProvider {
                 task: None,
                 stdin_task: None,
                 uncertainty: None,
+                collector_error: None,
                 exit: None,
             },
         );
@@ -373,6 +374,7 @@ impl DockerWorkerProvider {
                 task: None,
                 stdin_task: None,
                 uncertainty: None,
+                collector_error: None,
                 exit: None,
             },
         );

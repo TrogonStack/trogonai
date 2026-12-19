@@ -564,6 +564,55 @@ async fn a_confirmed_stop_settles_an_earlier_unconfirmed_termination() -> TestRe
     Ok(())
 }
 
+/// The command's deadline can fire, and fail to confirm a kill, while the collector of a killed command still lags.
+#[tokio::test]
+async fn a_late_termination_doubt_does_not_undo_a_confirmed_exit() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::Success).await?;
+    api.remote.slow_collector.store(true, Ordering::SeqCst);
+    let (provider, lease) = provider(&api, server.client().await).await?;
+    let execution = detached(&provider, &lease, 60).await?;
+    api.remote.started.notified().await;
+    let kill = provider
+        .kill_command_for_lease(&lease, &execution, UnixSignal::Kill)
+        .await;
+    DockerWorkerProvider::record_uncertainty(&provider.executions, &execution, "late doubt".into()).await;
+    let polled = provider.poll_command_for_lease(&lease, &execution).await;
+    settle_remote(&provider, &lease, &execution, &api).await?;
+    api.shutdown().await?;
+    assert_eq!(kill, KillCommandResponse::Signaled);
+    assert!(
+        matches!(&polled, Some(PollCommandResponse::Completed(output)) if output.exit_code == 137),
+        "a confirmed exit stays confirmed: {polled:?}"
+    );
+    Ok(())
+}
+
+/// The collector records its error shortly before its task ends, and a kill can be confirmed in between.
+#[tokio::test]
+async fn a_confirmed_exit_keeps_the_error_of_a_collector_that_is_still_ending() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::Success).await?;
+    api.remote.slow_collector.store(true, Ordering::SeqCst);
+    let (provider, lease) = provider(&api, server.client().await).await?;
+    let execution = detached(&provider, &lease, 60).await?;
+    api.remote.started.notified().await;
+    let lost = Err(anyhow::anyhow!("output stream lost"));
+    DockerWorkerProvider::record_command_result(&provider.executions, &lease, &execution, &lost).await;
+    let kill = provider
+        .kill_command_for_lease(&lease, &execution, UnixSignal::Kill)
+        .await;
+    let polled = provider.poll_command_for_lease(&lease, &execution).await;
+    settle_remote(&provider, &lease, &execution, &api).await?;
+    api.shutdown().await?;
+    assert_eq!(kill, KillCommandResponse::Signaled);
+    assert!(
+        matches!(&polled, Some(PollCommandResponse::Denied(LeaseError::Backend { message })) if message == "output stream lost"),
+        "the lost output must stay visible: {polled:?}"
+    );
+    Ok(())
+}
+
 /// A killed process is neither listed as running nor handed to a new start of its name while its output is pending.
 #[tokio::test]
 async fn a_confirmed_kill_ends_a_named_process_before_the_collector_records_it() -> TestResult {

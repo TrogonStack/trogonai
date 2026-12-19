@@ -14,7 +14,10 @@ pub(super) enum ExecutionState {
         stdin: Option<StdinHandle>,
         task: Option<Arc<CommandTask>>,
         stdin_task: Option<Arc<CommandTask>>,
+        /// Why it is not known whether the command ended. A confirmed exit settles it for good.
         uncertainty: Option<String>,
+        /// Why the collector ended without recording the output.
+        collector_error: Option<String>,
         /// Set once the engine confirms the exec exited while the collector still owns its output.
         exit: Option<ConfirmedExit>,
     },

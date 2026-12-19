@@ -31,10 +31,16 @@ impl DockerWorkerProvider {
         }
         match self.executions.lock().await.get(execution_id) {
             Some(state) if state.lease_id() != lease_id => None,
-            Some(ExecutionState::Running {
-                uncertainty: Some(message),
-                ..
-            }) => Some(PollCommandResponse::Denied(LeaseError::Backend {
+            Some(
+                ExecutionState::Running {
+                    collector_error: Some(message),
+                    ..
+                }
+                | ExecutionState::Running {
+                    uncertainty: Some(message),
+                    ..
+                },
+            ) => Some(PollCommandResponse::Denied(LeaseError::Backend {
                 message: message.clone(),
             })),
             Some(ExecutionState::Running { exit: Some(exit), .. }) => {
