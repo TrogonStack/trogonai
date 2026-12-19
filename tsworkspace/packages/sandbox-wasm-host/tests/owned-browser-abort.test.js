@@ -85,15 +85,15 @@ for (const resistant of [false, true]) {
     });
 
     const browserSource = [
-      "const { spawn } = require('node:child_process');",
-      "const { writeFileSync } = require('node:fs');",
+      "import { spawn } from 'node:child_process';",
+      "import { writeFileSync } from 'node:fs';",
       resistant ? 'process.on("SIGTERM", () => {});' : '',
       'const descendant = spawn(process.execPath, ["-e", ' +
         JSON.stringify((resistant ? 'process.on("SIGTERM", () => {});' : '') + 'setInterval(() => {}, 1000)') +
         '], { stdio: "ignore" });',
       'writeFileSync(process.argv[1], JSON.stringify({ browser: process.pid, descendant: descendant.pid }), { flag: "wx" });',
       'setInterval(() => {}, 1000);',
-    ].join('');
+    ].join('\n');
     const ownerSource = [
       "import { readFileSync, writeFileSync } from 'node:fs';",
       'import { OwnedBrowserProcess } from ' +
@@ -103,7 +103,9 @@ for (const resistant of [false, true]) {
         JSON.stringify(new URL('./owned-browser-node-command.js', import.meta.url).href) +
         ';',
       'const directory = process.argv[2];',
-      'const browser = nodeCommand(["-e", ' + JSON.stringify(browserSource) + ', directory + "/browser.json"]);',
+      'const browser = nodeCommand(["--input-type=module", "-e", ' +
+        JSON.stringify(browserSource) +
+        ', directory + "/browser.json"]);',
       'const owned = new OwnedBrowserProcess(browser.executable, browser.args, { persistentGroupLeader: true });',
       'const deadline = Date.now() + 3000;',
       'function publish() {',
