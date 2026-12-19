@@ -397,3 +397,28 @@ fn a_parent_made_on_the_way_stays_when_its_child_is_removed() {
     twins.agree(&Op::CreateDirAll("made/deep"), "ok", &[]);
     twins.agree(&Op::RemoveDir("made/deep"), "ok", &[]);
 }
+
+#[test]
+fn nothing_is_written_under_a_parent_that_is_not_a_directory() {
+    for (op, outcome) in [
+        (Op::Write("missing/file", "new"), "NotFound"),
+        (Op::Write("real/missing/file", "new"), "NotFound"),
+        (Op::Write("x/child", "new"), "WrongKind"),
+        (Op::Write("x/under/child", "new"), "WrongKind"),
+    ] {
+        Twins::seeded("write-parent").agree(&op, outcome, &[]);
+    }
+}
+
+#[test]
+fn nothing_is_renamed_under_a_parent_that_is_not_a_directory() {
+    for (op, outcome) in [
+        (Op::Rename("x", "missing/moved"), "NotFound"),
+        (Op::Rename("lnk", "missing/moved"), "NotFound"),
+        (Op::Rename("real/empty", "missing/moved"), "NotFound"),
+        (Op::Rename("x", "real/x/moved"), "WrongKind"),
+        (Op::Rename("lnk", "x/moved"), "WrongKind"),
+    ] {
+        Twins::seeded("rename-parent").agree(&op, outcome, &[]);
+    }
+}

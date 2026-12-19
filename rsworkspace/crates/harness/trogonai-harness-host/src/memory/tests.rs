@@ -503,7 +503,7 @@ fn nothing_that_is_not_there_has_an_identity() {
 
 #[test]
 fn writes_are_readable_back() {
-    let fs = MemoryFileSystem::new();
+    let fs = MemoryFileSystem::new().with_directory("/w");
     let host = memory_host(fs.clone());
     block_on(async {
         host.files()
@@ -792,4 +792,26 @@ fn scripted_terminal_sessions_hands_out_scripted_opens_in_order_and_remembers_th
         );
     });
     assert_eq!(sessions.opened().len(), 2);
+}
+
+#[test]
+fn a_directory_a_builder_implied_stays_when_what_is_under_it_is_taken_out() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/removed/inner/f", "body")
+        .with_file("/w/renamed/inner/f", "body");
+    block_on(async {
+        fs.remove(Path::new("/w/removed/inner/f")).await.expect("the file");
+        fs.remove_dir(Path::new("/w/removed/inner"))
+            .await
+            .expect("its directory stays, and is empty");
+        fs.write(Path::new("/w/removed/again"), b"body")
+            .await
+            .expect("the directory above stays");
+        fs.rename(Path::new("/w/renamed/inner"), Path::new("/w/moved"))
+            .await
+            .expect("the directory");
+        fs.write(Path::new("/w/renamed/again"), b"body")
+            .await
+            .expect("the directory above stays");
+    });
 }

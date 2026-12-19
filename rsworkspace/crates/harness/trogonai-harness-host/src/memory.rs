@@ -344,8 +344,8 @@ struct Contents {
     children: ChildIndex,
     files: BTreeMap<PathBuf, StoredFile>,
     links: BTreeMap<PathBuf, StoredLink>,
-    /// Directories created outright, which is the only way an empty one can
-    /// exist in a map keyed by what is stored.
+    /// Every directory, made outright or implied by a name stored beneath it,
+    /// so that one stays when the last name in it is taken out.
     created: BTreeSet<PathBuf>,
     /// Inodes handed to directories, which mostly exist only by implication and
     /// so cannot be numbered until something asks about one.
@@ -405,6 +405,7 @@ impl Contents {
     }
 
     fn put_file(&mut self, path: PathBuf, stored: StoredFile) {
+        self.add_parents(&path);
         if self.files.insert(path.clone(), stored).is_none() {
             self.children.add(&path);
         }
@@ -417,6 +418,7 @@ impl Contents {
     }
 
     fn put_link(&mut self, path: PathBuf, stored: StoredLink) {
+        self.add_parents(&path);
         if self.links.insert(path.clone(), stored).is_none() {
             self.children.add(&path);
         }
@@ -428,9 +430,19 @@ impl Contents {
         Some(stored)
     }
 
-    fn add_directory(&mut self, path: PathBuf) {
-        if self.created.insert(path.clone()) {
-            self.children.add(&path);
+    fn add_parents(&mut self, path: &Path) {
+        if let Some(parent) = path.parent() {
+            self.add_directory(parent);
+        }
+    }
+
+    /// Records a directory and every one above it not recorded already.
+    fn add_directory(&mut self, path: &Path) {
+        for directory in path.ancestors() {
+            if directory.as_os_str().is_empty() || !self.created.insert(directory.to_path_buf()) {
+                break;
+            }
+            self.children.add(directory);
         }
     }
 
@@ -573,6 +585,16 @@ impl Contents {
         Ok(())
     }
 
+    /// Refuses to store a name under something other than a directory.
+    ///
+    /// A relative name has no working directory here to be checked against.
+    fn require_parent(&self, path: &Path) -> Result<(), WalkError> {
+        match path.parent() {
+            Some(parent) if path.is_absolute() => self.require_directory(parent),
+            _ => Ok(()),
+        }
+    }
+
     /// Where a name's directory lands once every link along it is followed,
     /// joined with the name itself, unfollowed: the entry `lstat` and
     /// `readlink` describe on a real host.
@@ -597,7 +619,7 @@ impl Contents {
             return Err(WalkError::Occupied);
         }
         self.require_directory(parent)?;
-        self.add_directory(entry);
+        self.add_directory(&entry);
         Ok(())
     }
 
@@ -688,7 +710,7 @@ impl Contents {
         for path in created {
             if let Some(target) = moved(&path) {
                 self.remove_directory(&path);
-                self.add_directory(target);
+                self.add_directory(&target);
             }
         }
     }
@@ -798,12 +820,12 @@ impl MemoryFileSystem {
 
     /// Seeds a directory that holds nothing.
     ///
-    /// Every other directory here exists because something is stored beneath it.
-    /// An empty one has to be said out loud, and a resolver walking towards a
+    /// Storing a name records the directories above it. An empty one has to be
+    /// said out loud, and a resolver walking towards a
     /// name that does not exist yet needs the directory above it to.
     #[must_use]
     pub fn with_directory(self, path: impl Into<PathBuf>) -> Self {
-        crate::lock(&self.contents).add_directory(path.into());
+        crate::lock(&self.contents).add_directory(&path.into());
         self
     }
 
@@ -928,6 +950,7 @@ impl FileSystem for MemoryFileSystem {
             path.to_path_buf()
         };
         contents.permitted(&landing)?;
+        contents.require_parent(&landing).map_err(|error| error.at(path))?;
         contents.insert(landing, bytes.to_vec());
         Ok(())
     }
@@ -1138,6 +1161,7 @@ impl FileSystem for MemoryFileSystem {
         let mut contents = crate::lock(&self.contents);
         let source = contents.resolve_parent(from).map_err(|error| error.at(from))?;
         let destination = contents.resolve_parent(to).map_err(|error| error.at(to))?;
+        contents.require_parent(&destination).map_err(|error| error.at(to))?;
         if let Some(stored) = contents.take_file(&source) {
             contents.put_file(destination, stored);
             return Ok(());
@@ -1167,8 +1191,7 @@ impl FileSystem for MemoryFileSystem {
 
     /// Forgets a directory nothing is stored beneath.
     ///
-    /// A directory exists here because something is under it or because it was
-    /// created outright, and only the second kind can ever be empty. Refusing a
+    /// Refusing a
     /// directory that still holds a name is what makes this double able to say
     /// what a real host says when a caller aims a delete at a tree.
     ///
@@ -1477,7 +1500,7 @@ impl Directory for MemoryDirectory {
         if contents.occupied(&child) {
             return Err(FsError::AlreadyExists(child));
         }
-        contents.add_directory(child);
+        contents.add_directory(&child);
         Ok(())
     }
 

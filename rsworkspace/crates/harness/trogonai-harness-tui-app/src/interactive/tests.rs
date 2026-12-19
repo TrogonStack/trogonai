@@ -9406,7 +9406,7 @@ fn a_composer_typed_login_command_signs_in_through_the_footer_picker() {
         SessionWorkspaceRoot::new("/workspace").expect("workspace root"),
         migration,
     );
-    let interactive_files = MemoryFileSystem::new();
+    let interactive_files = MemoryFileSystem::new().with_directory("/home/test/.trogonai-agent");
     let files_snapshot = interactive_files.clone();
     let trace_log_path = Path::new("/home/test/.trogonai-agent/trace.log");
     let trace_log_bytes = b"first traced line\nsecond traced line\n".to_vec();
@@ -9934,7 +9934,7 @@ fn a_composer_typed_trace_command_writes_the_report_through_the_real_router() {
         SessionWorkspaceRoot::new("/workspace").expect("workspace root"),
         migration,
     );
-    let interactive_files = MemoryFileSystem::new();
+    let interactive_files = MemoryFileSystem::new().with_directory("/home/test/.trogonai-agent");
     let files_snapshot = interactive_files.clone();
     let trace_log_path = Path::new("/home/test/.trogonai-agent/trace.log");
     let trace_log_bytes = b"first traced line\nsecond traced line\n".to_vec();
