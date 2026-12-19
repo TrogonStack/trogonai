@@ -975,7 +975,7 @@
           "FILE:@@//rsworkspace/crates/a2a/a2a-nats/Cargo.toml 968ef41d1765a3cd14e290e099c6fe8311e5860863bbd1d9049531a474e8c3f5",
           "FILE:@@//rsworkspace/crates/a2a/a2a-pack/Cargo.toml 490d07a3c20b72d52458d16716649138b706ad2b8bc4019f0af39ff860f5a59d",
           "FILE:@@//rsworkspace/crates/platform/jsonrpc-nats/Cargo.toml c9da5bec55d52c39ee3cef5a51305e04c0c43e1c9191eb4e8fdaad868c10f080",
-          "FILE:@@//rsworkspace/crates/platform/trogon-nats/Cargo.toml ffabb48034acf51cb4e019891946619a410a1d25e48b3ebfece5ca88df4fa68e",
+          "FILE:@@//rsworkspace/crates/platform/trogon-nats/Cargo.toml 9ed9f1e764ef640261642421ae0567f980d2d1d2135517f81b275b3e728c40f1",
           "FILE:@@//rsworkspace/crates/platform/trogon-semconv/Cargo.toml 0bab21466a62f5f04a14f9682ff36b25b74fc6f947c6461c185b41af63f8a66b",
           "FILE:@@//rsworkspace/crates/platform/trogon-std/Cargo.toml 599dcba0d25386f87865090079df614dcfcd6823c597a57302bb8569b08d93b5",
           "FILE:@@//rsworkspace/crates/platform/trogon-service-config/Cargo.toml ac96151c67ae838700444c0a5a8133dc46ac80b649a87abf8ff0c5454110e44b",
