@@ -1,0 +1,53 @@
+# Collect and recheck local evidence
+
+Use the [evidence runner](../../evidence.py) from the repository root to retain a producer's output and the exact inputs checked by its adapter. The [producer reference](../reference/producers.md) lists prerequisites and exclusions. Keep the local evidence store private. Logs can include host paths and tool diagnostics.
+
+## Check a store implementation
+
+```sh
+python3 projects/verification-platform/evidence.py preflight
+python3 projects/verification-platform/evidence.py run decider-store --timeout 1800
+```
+
+The runner invokes the [store suite](../../../../.config/mise/tasks/verification/decider-store). The suite exercises the real JetStream adapter through testcontainers. It checks abstract Lean laws, bounded TLC models and Rust test cases separately. The runner checks the named inventory, retains the observed winning batch and preserves a second trace with just the replay suffix removed.
+
+Save the printed `receipt` digest as `RECEIPT`. The default store is `.trogonai/verification/evidence`. To use another private directory, pass the same `--store PATH` before each subcommand.
+
+```sh
+python3 projects/verification-platform/evidence.py inspect "$RECEIPT"
+python3 projects/verification-platform/evidence.py recheck-store "$RECEIPT"
+```
+
+Inspection checks object digests, the export manifest, the observations and the exact negative control. It reads the checkout and the retained files without launching any producer. Look at `changed` for direct input drift. Missing data or a changed conformance model blocks the check. The `artifacts` map identifies the retained files by digest, including `jetstream.json`, `omitted.json`, the model, configuration and diagnostics.
+
+The recheck runs the repository's pinned `everystate` against both retained traces using the matching local model and configuration. Require exit 0 for the complete trace and exit 20 at the final observation for the omitted suffix. This reproduces conformance after the original temporary directory is gone. It does not repeat the broker race, simulate a partition or verify the Scheduler's stale resume behavior.
+
+To export directly from the owner suite, set `TROGONAI_DECIDER_STORE_EXPORT` to a new directory under a private, existing parent. The suite refuses an existing destination. An interrupted export without a complete `manifest.json` is unusable. Running the suite without this variable leaves its regular cleanup unchanged.
+
+## Check a Scheduler journal
+
+```sh
+python3 projects/verification-platform/evidence.py run scheduler-journal --timeout 1800
+```
+
+Review `lean_model`, `tlc_model`, `counts` and `rust_tests` in the observation. A forged confirmation should violate `ConfirmedExact` in the designated control. That counterexample concerns the deliberately broken protocol. Recovery witnesses and the guarded model have their own recorded expectations.
+
+## Inspect a compiler-derived proof
+
+Follow the [Scheduler proof setup](../../../scheduler-proof/SETUP.md) and run the appropriate source producer to create its local proof artifacts. Only run a new extraction when you intend to replace the previous producer receipt.
+
+```sh
+mise run verification:scheduler-proof
+mise run verification:journal-source-proof
+```
+
+Import existing results with the matching commands below. Each invokes the owner's `--check` validation, which checks the current source, tool and generated artifact identities. It leaves existing proof artifacts in place.
+
+```sh
+python3 projects/verification-platform/evidence.py run scheduler-proof
+python3 projects/verification-platform/evidence.py run journal-source-proof
+```
+
+An `owner-freshness-only` observation preserves the owner receipt, theorem and control inventories, generated file digests, assumptions and tool digests. It records a freshness check at collection time. Inspection alone cannot establish that the toolchain or transitive dependencies still match. Repeat the owner validation after a change. Keep the producer's generated files for another freshness check or a manual audit.
+
+All collected receipts remain advisory. Independent verification and review are separate decisions.
