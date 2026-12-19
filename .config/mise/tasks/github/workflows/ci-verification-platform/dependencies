@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+#MISE description="Install locked dashboard test dependencies"
 set -euo pipefail
 
 exec mise run --skip-tools github:workflows:ci-pnpm-lockfiles:install
