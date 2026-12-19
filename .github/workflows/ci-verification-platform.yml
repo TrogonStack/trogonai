@@ -22,6 +22,8 @@ on:
       - 'rsworkspace/Cargo.lock'
       - 'rsworkspace/rust-toolchain.toml'
       - 'tsworkspace/apps/console/package.json'
+      - 'tsworkspace/apps/console/test/verification-*.mjs'
+      - 'tsworkspace/packages/proto/test/verification-*.mjs'
       - 'tsworkspace/pnpm-lock.yaml'
       - '.config/mise/config.toml'
       - '.config/mise/mise.lock'
