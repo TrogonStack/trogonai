@@ -98,7 +98,7 @@ impl AttemptRequest {
             registry,
         } = input;
         let current_user_message_index = messages.current_user_message_index();
-        let mut recovery_source_messages = messages.into_messages();
+        let (mut recovery_source_messages, statuses) = messages.into_parts();
         project_unavailable_tool_images(&mut recovery_source_messages, config.settings.result_limit.max_bytes);
         if let Some(strategy) = state.recovery.strategy
             && let Some(instruction) = recovery_instruction(
@@ -188,6 +188,21 @@ impl AttemptRequest {
         let mode = projected.mode();
         let mut messages = note_attachment_locations(projected.into_messages(), reading);
         collapse_repeated_reads(&mut messages, |call| only_reads(registry, call));
+        for message in &mut messages {
+            let Message::Assistant { tool_calls, .. } = message else {
+                continue;
+            };
+            for call in tool_calls {
+                if matches!(call.provenance, trogonai_harness_types::chat::Provenance::Local)
+                    && call.arguments_are_wellformed()
+                    && let Some(rendered) = registry
+                        .get(&call.name)
+                        .and_then(|tool| tool.replay_arguments(&call.arguments_json))
+                {
+                    call.arguments_json = rendered;
+                }
+            }
+        }
         let image_history_end = current_user_ordinal
             .and_then(|ordinal| {
                 messages
@@ -207,6 +222,10 @@ impl AttemptRequest {
             recovery_source_messages,
             exposure,
             provider_options: ProviderOptions {
+                responses: config.responses,
+                statuses,
+                prompt_cache_key: config.prompt_cache_key.clone(),
+                tool_errors: config.tool_errors,
                 service_tier: config.settings.service_tier,
                 // The gateway always takes the request. A configured route
                 // takes it only when its protocol places cache breakpoints.
@@ -231,6 +250,17 @@ impl AttemptRequest {
         &self.messages
     }
 
+    pub(crate) fn hook_messages(
+        &self,
+        hook: &dyn crate::model_call_hook::ModelCallHook,
+    ) -> std::borrow::Cow<'_, [Message]> {
+        if hook.typed_statuses() {
+            self.provider_options.statuses.restore(&self.messages)
+        } else {
+            std::borrow::Cow::Borrowed(&self.messages)
+        }
+    }
+
     /// How the request is showing the model its images.
     #[must_use]
     pub const fn route(&self) -> VisionRoute {
@@ -247,6 +277,11 @@ impl AttemptRequest {
     #[must_use]
     pub const fn exposure(&self) -> &StepToolExposure {
         &self.exposure
+    }
+
+    /// Names historical Responses calls a hook imported without results.
+    pub(crate) fn set_imported_calls(&mut self, calls: Vec<trogonai_harness_types::ToolCallId>) {
+        self.provider_options.imported_calls = calls;
     }
 
     /// The controls the request carries.

@@ -8,7 +8,9 @@ agent: the worker calls it over the actor's HTTP ingress, and it answers with th
 The guest protocol types are always available. The HTTP server and the
 `trogon-sandbox-actor-agent` binary sit behind the `server` feature (on by default), so a
 worker that only speaks the protocol depends on the crate with default features off and
-does not link the server.
+does not link the server. Native Darwin workspace index preparation (vendored libgit2)
+sits behind `native-workspace`, also on by default; build with
+`--no-default-features --features server` when a minimal guest must omit git2.
 
 ## Guest protocol
 

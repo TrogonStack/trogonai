@@ -75,6 +75,159 @@ client = await Client.connect(
 )
 ```
 
+## Keep application state across workflow runs
+
+A [durable object](../../docs/durable-objects.md) belongs to one origin, name
+and key. This example runs locally. Replace `Client.local()` with the
+connected client above to persist the account in JetStream. The client group
+selects the origin.
+
+```python
+import asyncio
+from durable_nats_sdk import Client, DurableObject, ObjectContext
+
+def deposit(ctx: ObjectContext[dict[str, int]], amount: int) -> int:
+    ctx.state["balance"] += amount
+    return ctx.state["balance"]
+
+account = DurableObject(
+    name="account",
+    initial_state={"balance": 0},
+    handlers={"deposit": deposit},
+    views={"balance": lambda ctx: ctx.state["balance"]},
+)
+
+async def main() -> None:
+    async with Client.local() as client:
+        alice = client.object(account, "alice")
+        assert await alice.call("deposit", 10, command_id="payment-1") == 10
+        assert await alice.call("deposit", 5, command_id="payment-2") == 15
+        assert await alice.call("deposit", 10, command_id="payment-1") == 10
+        assert await alice.view("balance") == 15
+
+asyncio.run(main())
+```
+
+For native NATS, bind `ObjectHandle(network, account, "alice")` to a connected
+`NatsNetwork`. Views read a fresh committed snapshot. Keep optimistic
+handlers synchronous and free of side effects. A version conflict can run a
+handler again, up to eight attempts before `ObjectContentionError`. If a
+reply is lost, repeat the call
+with the same command ID to recover the original result. Changing the method
+or input under that ID raises `ObjectCommandConflictError`. Omitting the input
+and passing `None` are distinct. Each named command retains a receipt that
+counts toward the origin's state limit. Use JSON-compatible values. The
+object API rejects clients configured for payload protection.
+
+## Run exclusive actor turns
+
+Use `await alice.call_exclusive("deposit", 10, command_id="payment-1")` to
+run the same deposit handler with an engine lease. Register a method under
+`exclusive_handlers` to require exclusive execution and allow `await`.
+For FIFO ordering across processes, connect each caller to the same origin
+on an engine supporting `object.turn.fifo.v1`. The SDK requires this capability
+for `call_exclusive` and never falls back to unordered acquisition.
+
+```python
+import asyncio
+from durable_nats_sdk import Client, DurableObject, ObjectContext
+
+async def append(ctx: ObjectContext[list[str]], text: str) -> int:
+    await asyncio.sleep(0.01)
+    ctx.state.append(text)
+    return len(ctx.state)
+
+chat = DurableObject(
+    name="chat",
+    initial_state=[],
+    exclusive_handlers={"append": append},
+    views={"history": lambda ctx: ctx.state},
+)
+
+async def main() -> None:
+    async with Client.local() as client:
+        session = client.object(chat, "alice")
+        lengths = await asyncio.gather(
+            session.call_exclusive("append", "hello", command_id="m1"),
+            session.call_exclusive("append", "hi", command_id="m2"),
+        )
+        assert sorted(lengths) == [1, 2]
+        assert sorted(await session.view("history")) == ["hello", "hi"]
+
+asyncio.run(main())
+```
+
+The engine admits exclusive calls in the order it receives their enqueue
+requests for one origin, object name and key. Concurrent calls may reach it
+in either order. Only the first live waiter can take the next turn, even if
+another waiter polls sooner. Each caller reads state after admission.
+Other keys can run concurrently. An ordinary `call` can evaluate concurrently,
+but its commit raises `ObjectTurnBusyError` while anyone holds or awaits the turn.
+
+`wait_timeout` defaults to 60 seconds and bounds acquisition only. A timeout
+raises `TimeoutError`. On timeout or cancellation the SDK tries to leave the
+queue immediately. Polling keeps a place alive. An abandoned place expires
+within five seconds. If a poll finds that the place expired, the call raises
+`ObjectTurnLostError` without running the handler or rejoining the queue.
+
+The SDK renews the lease while your handler awaits work. `lease_ms` defaults
+to 30,000 and accepts 1,000 through 300,000. Keep the event loop responsive.
+If renewal fails the SDK requests cancellation and raises
+`ObjectTurnLostError`. The engine rejects expired owners. Failure and caller
+cancellation trigger a best-effort release. A process crash leaves the
+lease to expire. A stable command ID recovers a committed result after a lost
+reply. Use separate idempotency keys for external effects because a turn
+cannot roll those back or prevent a stale process from finishing them.
+
+## Submit a durable actor invocation
+
+Use `submit` when the caller may disconnect before a worker is available.
+The engine records the input and queue position before it acknowledges the
+request. A worker can then claim the call using its object name and method.
+The actor shares state and FIFO ordering with exclusive calls on the same key.
+
+```python
+import asyncio
+from durable_nats_sdk import ActorContext, Client
+
+async def add(ctx: ActorContext[int], amount: int) -> int:
+    if ctx.checkpoint_index == 0:
+        ctx.state += amount
+        await ctx.checkpoint("added")
+    return ctx.state
+
+async def main() -> None:
+    async with Client.local() as client:
+        counter = client.actor("counter")
+        accepted = await counter.submit("alice", "add", 3, invocation_id="order-7")
+        assert accepted.status == "queued"
+
+        worker = client.actor_worker("counter", 0)
+        worker.register("add", add)
+        await worker.run_once()
+
+        done = await counter.get("alice", "order-7")
+        assert (done.status, done.result) == ("succeeded", 3)
+
+asyncio.run(main())
+```
+
+With `Client.connect`, the submitter and worker can use separate processes
+in the same group. With `Client.local`, they must share the same open local
+network. Use `await worker.run()` to poll continuously and run multiple
+workers for parallel keys.
+
+A checkpoint commits state and progress together while the worker retains the
+turn. If the worker disappears after the checkpoint, another worker can claim
+the same invocation after lease expiry. The handler starts at the top and uses
+`checkpoint_index` and `progress` to skip committed steps. The example skips
+the addition on retry. Use a stable provider key and [reconcile external
+effects](../../docs/external-effect-recovery.md) if a crash can interrupt the
+gap between a provider call and its checkpoint.
+
+See the [actor API](docs/api.md#durable_nats_sdkactors) for retries,
+cancellation and invocation identity.
+
 ## Feature checklist
 
 - **asyncio + generator coroutines + replay**: plain async/sync functions run

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Verify the repository is ESM-only with no CommonJS files, manifests, or require() calls"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+exec node .config/mise/lib/check-esm.mjs

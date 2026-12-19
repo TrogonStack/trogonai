@@ -1209,7 +1209,8 @@ defmodule DurableNats.Worker do
   end
 
   defp version_mismatch?(data) when is_binary(data) do
-    String.contains?(data, "version_mismatch")
+    data == "version_mismatch" or
+      String.starts_with?(data, "task.acquire failed: version_mismatch: ")
   end
 
   defp version_mismatch?(_data), do: false

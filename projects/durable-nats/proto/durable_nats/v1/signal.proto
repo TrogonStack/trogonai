@@ -14,6 +14,18 @@ service SignalService {
   rpc Close(SignalServiceCloseRequest) returns (SignalServiceCloseResponse);
 }
 
+// Structured Connect error detail for a signal refusal. The fields mirror
+// the engine data carried by the NATS response so a Connect caller can make
+// the same decision without parsing the human-readable error message.
+message SignalErrorDetail {
+  string code = 1;
+  string message = 2;
+  SignalReceipt receipt = 3;
+  optional bool retryable = 4;
+  optional uint64 active_generation = 5;
+  string task_id = 6;
+}
+
 message SignalReceipt {
   string inbox = 1;
   string signal = 2;

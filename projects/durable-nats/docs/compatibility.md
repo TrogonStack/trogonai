@@ -55,7 +55,8 @@ worker group for an in-flight run. The observed journal and replay rules are in
 
 ## Discovery and capability requirements
 
-The engine advertises `engine.info.v1`, `signal.inbox.v1`,
+The engine advertises `engine.info.v1`, `object.state.v1`, `object.turn.v1`,
+`object.turn.fifo.v1`, `object.invoke.v1`, `signal.inbox.v1`,
 `run.cancellation.v1`, `run.compensation.v1`, and the optional record and task capabilities in
 `ENGINE_CAPABILITIES`. Its discovery response has
 `scope: "responding_instance"`. A response describes the process that
@@ -63,6 +64,33 @@ answered, not every engine process behind a load balancer or broker. The
 engine implementation and its live transport test are
 [engine.rs](../src/engine.rs) and
 [engine_discovery_test.rs](../tests/engine_discovery_test.rs).
+
+The [object capability](durable-objects.md) covers `object.get` and
+`object.commit`. New engines read older origin records with an empty object
+map. Upgrade every process that can write an origin before storing objects.
+An older writer can drop the map when it rewrites that origin, even for
+unrelated workflow work. Keep such writers off origins that contain objects
+during rollback.
+
+The [exclusive turn capability](durable-objects.md#exclusive-actor-turns)
+adds `object.turn` and `object.turn.commit`. Upgrade all writers before
+using turns. An engine supporting only `object.state.v1` can discard an
+active lease and its token counter. Exclude those writers during rollback
+as well. Discovery covers only the responding engine.
+
+The four SDKs require `object.turn.fifo.v1` for exclusive calls. Upgrade
+every engine writer first. A turn-aware engine without FIFO support can
+drop the queue and holder's waiter ID when rewriting the origin. New
+engines accept older records with no queue. A legacy `acquire` cannot jump
+a live queue. New SDKs always request `enqueue`, so an older engine rejects
+the call. Drain pending callers and owners before rolling back.
+
+[Durable actor calls](durable-actors.md) require `object.invoke.v1` on
+**every engine writer**. Older writers can drop the inbox, checkpoint,
+result or a waiter's ordering relative to durable submissions on the next
+origin write. Draining active work leaves retained records behind. Keep
+incompatible writers out during rollback. New engines read older origins
+with an empty inbox and treat existing live waiters as preceding new calls.
 
 The signal inbox capability covers `signal.send`, `signal.receive`,
 `signal.bind`, `signal.receipt`, and `signal.close` over NATS and Connect-RPC.
@@ -184,6 +212,61 @@ separate run stopped that old-SDK worker after the engine upgrade, started a
 new-SDK default worker, and completed the same retained shape. That result
 qualifies one same-language, same-codec source replacement, not a
 mixed-language worker takeover.
+
+### Shared-origin rollout rule for actors and objects
+
+The actor and object fields are part of the retained origin snapshot. An older
+engine can deserialize a snapshot that contains fields it does not know and
+then write a snapshot without those fields. That write can erase actor inboxes,
+object turns, message intents, receipts, or invocation checkpoints.
+
+Before any actor or object request is enabled for an origin, stop or drain every
+older engine process that can write that origin. Start the compatible engine
+set, confirm that only those writers are subscribed to the origin's request
+partition, and then enable actor or object traffic. Rollback follows the same
+rule. Stop the newer writers before allowing an older writer to write retained
+state. A mixed deployment is safe for read-only inspection only until every
+writer understands the snapshot fields.
+
+This is the minimum compatibility contract for `object.state.v1`,
+`object.turn.v1`, `object.turn.fifo.v1`, and `object.invoke.v1`. Discovery and
+wire-version checks do not protect a shared origin from an older writer that
+accepts the request kind, so use the writer rollout rule in addition to worker
+capability admission.
+
+### Object receipt retention and origin payload budget
+
+Each object retains the latest 128 command receipts. A receipt is retained for
+idempotent retries and can be read with `object.get` by its command ID. Once the
+bound is exceeded, the oldest receipts by committed object version are removed.
+Retries for an evicted command ID no longer have a replay receipt and must be
+handled by the caller's normal conflict or recovery policy.
+
+Receipt results are part of the origin snapshot and count against the broker
+payload budget. The 128-entry bound limits unbounded history, but it does not
+make an arbitrarily large result safe. Keep state and receipt results within
+the configured payload limit and treat a `StateTooLarge` response as a failed
+commit that did not advance the object version.
+
+### Origin authorization boundary
+
+Origin authorization is deployment-owned in this release. The engine does not
+receive a caller principal in its NATS or Connect request contract, so it
+cannot independently prove that an envelope's `workflow:origin` belongs to the
+caller. Put the Connect listener and NATS credentials behind a trusted
+front-end or broker policy that assigns origins. Do not treat the origin name
+or subject partition as an authorization decision. A principal-bound request
+contract remains future work.
+
+### Suspended actor invocation expiry
+
+A suspended actor invocation receives a five-minute default wait deadline. If
+no matching resume arrives before that deadline, the engine marks the suspended
+head failed and removes it from the inbox so later FIFO work can proceed. A
+resume must include the exact recorded wait ID. A missing or different wait ID
+is rejected and leaves the suspension unchanged. A caller that needs a longer
+wait must use an explicit durable workflow wait or re-submit a new invocation
+according to its application policy.
 
 ### Then change workflow code
 

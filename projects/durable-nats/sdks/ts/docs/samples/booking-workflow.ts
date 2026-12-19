@@ -1,6 +1,6 @@
 /**
  * Mirrors docs/workflows.md § "Undoing completed steps".
- * Run: node --experimental-transform-types docs/samples/booking-workflow.ts
+ * Run: node docs/samples/booking-workflow.ts
  */
 import { Client, InterruptedError, Never } from "@durable-nats/sdk";
 import type { Context } from "@durable-nats/sdk";

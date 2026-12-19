@@ -203,11 +203,11 @@ async function bounded<T>(work: Promise<T>, milliseconds: number): Promise<T> {
 }
 
 function processScript(): string {
-  const child = `const fs=require('node:fs');process.on('SIGTERM',()=>{});const f=fs.readFileSync('/proc/self/stat','utf8');fs.writeFileSync(process.argv[1]+'.tmp',JSON.stringify({pid:process.pid,startTime:f.slice(f.lastIndexOf(')')+1).trim().split(/\\s+/)[19],marker:process.argv[2]}));fs.renameSync(process.argv[1]+'.tmp',process.argv[1]);setInterval(()=>{},1000);`;
-  return `const fs=require('node:fs');process.on('SIGTERM',()=>{});require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(child)},process.argv[2],process.argv[4]],{stdio:'ignore'});const f=fs.readFileSync('/proc/self/stat','utf8');fs.appendFileSync(process.argv[3],process.argv[4]+'\\n');fs.writeFileSync(process.argv[1]+'.tmp',JSON.stringify({pid:process.pid,startTime:f.slice(f.lastIndexOf(')')+1).trim().split(/\\s+/)[19],marker:process.argv[4]}));fs.renameSync(process.argv[1]+'.tmp',process.argv[1]);process.stdout.write(process.argv[4]);setInterval(()=>{},1000);`;
+  const child = `import fs from 'node:fs';process.on('SIGTERM',()=>{});const f=fs.readFileSync('/proc/self/stat','utf8');fs.writeFileSync(process.argv[1]+'.tmp',JSON.stringify({pid:process.pid,startTime:f.slice(f.lastIndexOf(')')+1).trim().split(/\\s+/)[19],marker:process.argv[2]}));fs.renameSync(process.argv[1]+'.tmp',process.argv[1]);setInterval(()=>{},1000);`;
+  return `import fs from 'node:fs';import { spawn } from 'node:child_process';process.on('SIGTERM',()=>{});spawn(process.execPath,['--input-type=module','-e',${JSON.stringify(child)},process.argv[2],process.argv[4]],{stdio:'ignore'});const f=fs.readFileSync('/proc/self/stat','utf8');fs.appendFileSync(process.argv[3],process.argv[4]+'\\n');fs.writeFileSync(process.argv[1]+'.tmp',JSON.stringify({pid:process.pid,startTime:f.slice(f.lastIndexOf(')')+1).trim().split(/\\s+/)[19],marker:process.argv[4]}));fs.renameSync(process.argv[1]+'.tmp',process.argv[1]);process.stdout.write(process.argv[4]);setInterval(()=>{},1000);`;
 }
 
-const probeScript = `const fs=require('node:fs');const paths=JSON.parse(process.argv[1]),marker=process.argv[2],extra=JSON.parse(process.argv[3]);const readStat=(pid)=>{try{const value=fs.readFileSync('/proc/'+pid+'/stat','utf8');return {pid:Number(pid),startTime:value.slice(value.lastIndexOf(')')+1).trim().split(/\\s+/)[19]};}catch(error){if(error.code==='ENOENT'||error.code==='ESRCH')return undefined;throw error;}};const ready=paths.slice(0,2).every(path=>fs.existsSync(path));const records=ready?paths.slice(0,2).map(path=>JSON.parse(fs.readFileSync(path,'utf8'))):[];const pids=fs.readdirSync('/proc').filter(value=>/^\\d+$/.test(value));if(pids.length>4096)throw Error('native_process_census_exceeded');const members=[];for(const pid of pids){let env;try{env=fs.readFileSync('/proc/'+pid+'/environ').toString().split('\\0');}catch(error){if(error.code==='ENOENT'||error.code==='ESRCH')continue;throw error;}if(env.includes('SANDBOX_ACCEPTANCE_FAMILY='+marker)){const identity=readStat(pid);if(identity)members.push(identity);}}const pinned=new Map([...records,...extra].map(identity=>[identity.pid+':'+identity.startTime,identity]));const tracked=[...pinned.values()].map(identity=>{const observed=readStat(identity.pid);return {pid:identity.pid,startTime:identity.startTime,state:observed&&observed.startTime===identity.startTime?'alive':'absent'};});const starts=fs.existsSync(paths[2])?fs.readFileSync(paths[2],'utf8').trim().split('\\n').filter(Boolean):[];process.stdout.write(JSON.stringify({ready,records,members,tracked,starts}));`;
+const probeScript = `import fs from 'node:fs';const paths=JSON.parse(process.argv[1]),marker=process.argv[2],extra=JSON.parse(process.argv[3]);const readStat=(pid)=>{try{const value=fs.readFileSync('/proc/'+pid+'/stat','utf8');return {pid:Number(pid),startTime:value.slice(value.lastIndexOf(')')+1).trim().split(/\\s+/)[19]};}catch(error){if(error.code==='ENOENT'||error.code==='ESRCH')return undefined;throw error;}};const ready=paths.slice(0,2).every(path=>fs.existsSync(path));const records=ready?paths.slice(0,2).map(path=>JSON.parse(fs.readFileSync(path,'utf8'))):[];const pids=fs.readdirSync('/proc').filter(value=>/^\\d+$/.test(value));if(pids.length>4096)throw Error('native_process_census_exceeded');const members=[];for(const pid of pids){let env;try{env=fs.readFileSync('/proc/'+pid+'/environ').toString().split('\\0');}catch(error){if(error.code==='ENOENT'||error.code==='ESRCH')continue;throw error;}if(env.includes('SANDBOX_ACCEPTANCE_FAMILY='+marker)){const identity=readStat(pid);if(identity)members.push(identity);}}const pinned=new Map([...records,...extra].map(identity=>[identity.pid+':'+identity.startTime,identity]));const tracked=[...pinned.values()].map(identity=>{const observed=readStat(identity.pid);return {pid:identity.pid,startTime:identity.startTime,state:observed&&observed.startTime===identity.startTime?'alive':'absent'};});const starts=fs.existsSync(paths[2])?fs.readFileSync(paths[2],'utf8').trim().split('\\n').filter(Boolean):[];process.stdout.write(JSON.stringify({ready,records,members,tracked,starts}));`;
 
 type Paths = [string, string, string];
 type Identity = z.output<typeof identitySchema>;
@@ -318,7 +318,7 @@ async function nativeFamily(
       const output = await bounded(
         sandbox.runCommand({
           cmd: 'node',
-          args: ['-e', probeScript, JSON.stringify(paths), marker, JSON.stringify(tracked)],
+          args: ['--input-type=module', '-e', probeScript, JSON.stringify(paths), marker, JSON.stringify(tracked)],
         }),
         5000,
       );
@@ -544,7 +544,7 @@ try {
   const targetPaths = pathsFor(targetName);
   const paramsFor = (name: string, paths: Paths) => ({
     cmd: 'node',
-    args: ['-e', processScript(), ...paths, name],
+    args: ['--input-type=module', '-e', processScript(), ...paths, name],
     env: { SANDBOX_ACCEPTANCE_FAMILY: name },
     process: { name },
     detached: true as const,

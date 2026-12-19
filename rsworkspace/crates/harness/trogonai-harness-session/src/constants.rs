@@ -328,6 +328,12 @@ pub(crate) const RECOVERY_ATTEMPTS: usize = 4;
 /// How many unguessable bytes a minted conversation identifier carries.
 pub(crate) const SESSION_ID_RANDOM_BYTES: usize = 9;
 
+/// How many names derived from its source a recovered session tries before it takes a random one.
+///
+/// Each derived name is either free, an earlier run's copy nobody has written to since, or a
+/// session somebody kept writing in. Only the last kind pushes a recovery on to the next name.
+pub(crate) const RECOVERED_SESSION_ID_ATTEMPTS: u8 = 4;
+
 /// How many unguessable bytes a minted terminal-session identifier carries.
 pub(crate) const TERMINAL_SESSION_ID_RANDOM_BYTES: usize = 16;
 

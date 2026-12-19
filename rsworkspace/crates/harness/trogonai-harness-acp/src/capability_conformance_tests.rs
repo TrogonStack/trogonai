@@ -286,8 +286,11 @@ fn an_upstream_client_walks_a_native_session_through_its_whole_life() {
     let session_id = client.new_session();
 
     let listed: upstream::ListSessionsResponse = client.ask("session/list", &upstream::ListSessionsRequest::new());
-    assert_eq!(listed.sessions.len(), 1);
-    assert_eq!(listed.sessions[0].session_id, session_id);
+    assert!(
+        listed.sessions.is_empty(),
+        "a session nothing was said in is not listed: {:?}",
+        listed.sessions
+    );
 
     let _: upstream::LoadSessionResponse = client.ask(
         "session/load",

@@ -4,7 +4,6 @@ use super::*;
 use axum::extract::{ConnectInfo, connect_info::Connected};
 use axum::http::Method;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use storage::Storage;
 use trogon_model_access::provider_connection::{
     session_rpc::native_responses_model, validation::session::oauth::PersonalProtocol,
 };
@@ -21,12 +20,6 @@ impl Connected<axum::serve::IncomingStream<'_, UnixListener>> for Peer {
     }
 }
 
-pub enum Access {
-    Models,
-    Responses(String),
-    Both(String),
-}
-
 impl Access {
     fn parse(access: &str, model: Option<&str>) -> Result<Self, Code> {
         match (access, model) {
@@ -35,43 +28,12 @@ impl Access {
                 Ok(Self::Responses(m.into()))
             }
             ("both", Some(m)) if PersonalProtocol::Responses.valid_native_model(m) => Ok(Self::Both(m.into())),
-            _ => Err(BAD),
+            _ => Err(constants::BAD),
         }
     }
-}
-
-// Claim once across executor rotations and container restarts. Never store
-// prompts or responses, including when delivery is uncertain.
-pub async fn claim(storage: &Storage, caller: &identity::Caller, connection: &str, key: Uuid) -> Result<(), Code> {
-    let name = format!("agent.{}.{}.{}", caller.agent(), connection, key);
-    storage
-        .claims
-        .create(name, bytes::Bytes::from_static(b"claimed"))
-        .await
-        .map(|_| ())
-        .map_err(|e| match e.kind() {
-            jetstream::kv::CreateErrorKind::AlreadyExists => Code::CONFLICT,
-            _ => DOWN,
-        })
-}
-
-pub enum Operation {
-    Models,
-    Responses {
-        model: String,
-        body: bytes::Bytes,
-        key: Uuid,
-    },
 }
 
 impl Operation {
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Models => "models",
-            Self::Responses { .. } => "responses",
-        }
-    }
-
     fn parse(method: &Method, uri: &Uri, headers: &HeaderMap, body: bytes::Bytes) -> Result<Self, Code> {
         if uri.query().is_some()
             || uri.authority().is_some()
@@ -80,13 +42,13 @@ impl Operation {
             || headers.contains_key(header::CONTENT_ENCODING)
             || headers.keys().any(|k| k.as_str().starts_with("x-trogonai-"))
         {
-            return Err(BAD);
+            return Err(constants::BAD);
         }
         let single = |key: &'static str| {
             let mut all = headers.get_all(key).iter();
-            let value = all.next().ok_or(BAD)?.to_str().map_err(|_| BAD)?;
+            let value = all.next().ok_or(constants::BAD)?.to_str().map_err(|_| constants::BAD)?;
             if all.next().is_some() {
-                return Err(BAD);
+                return Err(constants::BAD);
             }
             Ok(value)
         };
@@ -94,14 +56,14 @@ impl Operation {
             (&Method::GET, "/v1/models") if body.is_empty() => Ok(Self::Models),
             (&Method::POST, "/v1/responses") => {
                 if !single("content-type")?.eq_ignore_ascii_case("application/json") {
-                    return Err(BAD);
+                    return Err(constants::BAD);
                 }
                 let id = single("idempotency-key")?;
-                let key = Uuid::parse_str(id).map_err(|_| BAD)?;
+                let key = Uuid::parse_str(id).map_err(|_| constants::BAD)?;
                 if key.is_nil() || key.to_string() != id {
-                    return Err(BAD);
+                    return Err(constants::BAD);
                 }
-                let model = native_responses_model(&body).ok_or(BAD)?;
+                let model = native_responses_model(&body).ok_or(constants::BAD)?;
                 Ok(Self::Responses { model, body, key })
             }
             _ => Err(Code::NOT_FOUND),
@@ -112,15 +74,15 @@ impl Operation {
 pub async fn configure(State(host): State<Arc<Host>>, body: bytes::Bytes) -> Result<Code, Code> {
     let form = Form::parse(&body)?;
     form.only(&["agent", "slot", "access", "model"])?;
-    let agent = form.get("agent").ok_or(BAD)?;
-    let storage = host.storage.as_ref().ok_or(DOWN)?;
+    let agent = form.get("agent").ok_or(constants::BAD)?;
+    let storage = host.storage.as_ref().ok_or(constants::DOWN)?;
     let _policy = storage.policy.write().await;
     if form.get("access") == Some("off") {
         form.only(&["agent", "access"])?;
         Box::pin(storage.permissions.configure(&host, agent, None)).await?;
     } else {
-        let index = owner::slot(&form)?;
-        let access = Access::parse(form.get("access").ok_or(BAD)?, form.get("model"))?;
+        let index = request::slot(&form)?;
+        let access = Access::parse(form.get("access").ok_or(constants::BAD)?, form.get("model"))?;
         let slot = host.plans[index].lock().await;
         let (id, deployment) = slot.pin(&host, index).await?;
         Box::pin(
@@ -141,7 +103,7 @@ async fn handle(
     mut headers: HeaderMap,
     body: bytes::Bytes,
 ) -> Reply {
-    let storage = host.storage.as_ref().ok_or(DOWN)?;
+    let storage = host.storage.as_ref().ok_or(constants::DOWN)?;
     let authentication = trogon_provider_gateway::llm::telemetry::Stage::Authenticate.start();
     let identity = peer
         .0
@@ -249,12 +211,12 @@ mod tests {
         for name in ["cookie", "authorization", "x-trogonai-connection", "content-encoding"] {
             let mut extra = headers.clone();
             extra.insert(name, "invalid".parse().unwrap());
-            assert!(matches!(parse(&extra, bytes.clone()), Err(BAD)));
+            assert!(matches!(parse(&extra, bytes.clone()), Err(constants::BAD)));
         }
         for path in ["/v1/models?slot=work", "https://other.invalid/v1/models"] {
             assert!(matches!(
                 Operation::parse(&Method::GET, &path.parse().unwrap(), &HeaderMap::new(), Bytes::new()),
-                Err(BAD)
+                Err(constants::BAD)
             ));
         }
     }
@@ -265,9 +227,9 @@ mod tests {
         for name in ["idempotency-key", "content-type"] {
             let mut invalid = headers.clone();
             invalid.append(name, headers[name].clone());
-            assert!(matches!(parse(&invalid, bytes.clone()), Err(BAD)));
+            assert!(matches!(parse(&invalid, bytes.clone()), Err(constants::BAD)));
             invalid.remove(name);
-            assert!(matches!(parse(&invalid, bytes.clone()), Err(BAD)));
+            assert!(matches!(parse(&invalid, bytes.clone()), Err(constants::BAD)));
         }
         for id in [
             Uuid::nil().to_string(),
@@ -276,7 +238,7 @@ mod tests {
         ] {
             let mut invalid = headers.clone();
             invalid.insert("idempotency-key", id.parse().unwrap());
-            assert!(matches!(parse(&invalid, bytes.clone()), Err(BAD)));
+            assert!(matches!(parse(&invalid, bytes.clone()), Err(constants::BAD)));
         }
     }
 }

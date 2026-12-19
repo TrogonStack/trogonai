@@ -31,6 +31,12 @@ use crate::provider_connection::{
     transport::tests::custody_tests::SessionCustody,
 };
 
+/// How long fixture authority lasts unless a test withdraws or expires it.
+///
+/// One lease covers a whole scenario. A lifetime near the scenario's own duration expires between
+/// steps on a loaded host, and the product then correctly refuses the rest of the scenario.
+const AUTHORITY_LIFETIME: Duration = Duration::from_secs(60 * 60);
+
 #[tokio::test]
 async fn managed_session_requires_signed_ready_and_live_provider_authority() {
     managed_session(None, "gpt-4.1-2025-04-14").await;

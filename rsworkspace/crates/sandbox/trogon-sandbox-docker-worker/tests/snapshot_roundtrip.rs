@@ -9,7 +9,7 @@ use std::time::Duration;
 use docker_support::{ALPINE_IMAGE, TestResult, fresh_id};
 use trogon_sandbox_contract::ArtifactType;
 use trogon_sandbox_docker_worker::snapshot::{gunzip_tar, gzip_tar, pull_rootfs_layer, push_rootfs_artifact};
-use trogon_sandbox_providers::{BollardEngine, DockerEngine, InspectStatus, LocalDockerProvider};
+use trogon_sandbox_providers::{DockerEngine, InspectStatus, LocalDockerProvider};
 use zot_support::{Zot, sleeper_spec};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -17,7 +17,7 @@ async fn snapshot_roundtrip() -> TestResult {
     let zot = Zot::start().await?;
     let oci = zot.oci_client()?;
 
-    let source_engine = Arc::new(BollardEngine::connect()?);
+    let source_engine = Arc::new(docker_support::engine().await?);
     let provider = LocalDockerProvider::new(
         Arc::clone(&source_engine) as Arc<dyn DockerEngine>,
         docker_support::EGRESS_PROXY_IMAGE.to_string(),
@@ -52,7 +52,7 @@ async fn snapshot_roundtrip() -> TestResult {
     let restored_tar = gunzip_tar(&pulled_gz)?;
     assert_eq!(restored_tar.len(), raw_tar.len());
 
-    let restore_engine = Arc::new(BollardEngine::connect()?);
+    let restore_engine = Arc::new(docker_support::engine().await?);
     let restore_provider = LocalDockerProvider::new(
         Arc::clone(&restore_engine) as Arc<dyn DockerEngine>,
         docker_support::EGRESS_PROXY_IMAGE.to_string(),

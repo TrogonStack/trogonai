@@ -5,10 +5,10 @@
 //! other way to learn that the catalog it was shown is short.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use trogonai_harness_config::context_limits::EMERGENCY_CEILING_BYTES;
-use trogonai_harness_host::{FileSystem, Tracer};
+use trogonai_harness_host::Tracer;
 use trogonai_harness_text::TerminalSafe;
 use trogonai_harness_text::boundary::prefix_by_bytes;
 use trogonai_harness_tooling::limits::OutputLimit;
@@ -21,6 +21,7 @@ use crate::discovery::{SkillCandidateOpening, open_validated_skill_candidate_wit
 use crate::invocation_error::{ambiguous_skill, exact_skill_not_found, missing_skill, skill_location_mismatch};
 use crate::reference::{ExplicitSelection, collect_explicit_skill_selections};
 use crate::skill::{Skill, SkillResolution, resolve_skill};
+use crate::skill_host::{SkillDirectory, SkillHost};
 
 mod constants;
 pub use constants::DISCOVERY_MODEL_NOTICE;
@@ -469,7 +470,7 @@ pub struct SkillLoadTarget<'a> {
     /// The catalog entry that answered.
     pub skill: &'a Skill,
     /// Where it lives now, which is where its resources are read from.
-    pub directory: PathBuf,
+    pub directory: SkillDirectory,
     /// What the person is told about the catalog once the read is done.
     pub discovery_notice: Option<String>,
 }
@@ -487,7 +488,7 @@ pub struct SkillLoadTarget<'a> {
 /// discovery already had to say, because both are the same fact about the same
 /// catalog and the person should hear it once.
 pub async fn plan_skill_load<'a>(
-    files: &dyn FileSystem,
+    host: SkillHost<'_>,
     tracer: &Tracer,
     catalog: Catalog<'a>,
     authorities: &SymlinkAuthorities,
@@ -498,7 +499,7 @@ pub async fn plan_skill_load<'a>(
     let resolution = resolve_skill(catalog.skills, name, location);
     let opening = match resolution {
         SkillResolution::Found(skill) => {
-            Some(open_validated_skill_candidate_with_authorities(files, skill, authorities).await)
+            Some(open_validated_skill_candidate_with_authorities(host, skill, authorities).await)
         }
         _ => None,
     };

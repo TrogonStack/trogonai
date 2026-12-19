@@ -204,12 +204,9 @@ test(
       'assert.equal(page.status, 200);',
       '} finally { session.client?.close(); }',
     ].join('\n');
-    const flags = process.allowedNodeEnvironmentFlags.has('--experimental-transform-types')
-      ? ['--experimental-transform-types']
-      : [];
     await promisify(execFile)(
       process.execPath,
-      [...flags, '--input-type=module', '-e', child, sessionId, session.sandbox.sandboxId],
+      ['--input-type=module', '-e', child, sessionId, session.sandbox.sandboxId],
       {
         cwd: new URL('.', import.meta.url),
         timeout: 45_000,

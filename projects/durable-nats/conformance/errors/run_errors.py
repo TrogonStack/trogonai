@@ -551,6 +551,37 @@ async def observe_engine(
         {"origin": origin, "id": "missing-task", "version": 0, "pid": "p", "ttl": 1000},
     )
 
+    # Both refusals must leave the same offer available to a compatible worker.
+    task_id = "versioned-offer"
+    await nats_success(
+        nc,
+        origin,
+        "promise.create",
+        {
+            "id": task_id,
+            "timeoutAt": now + 3_600_000,
+            "param": {},
+            "tags": {
+                "workflow:target": "nats://workers.main",
+                "workflow:fn": "work",
+                "workflow:fn-version": "v2",
+            },
+        },
+        "setup-versioned-offer",
+    )
+    offer = {"id": task_id, "version": 0, "pid": "worker", "ttl": 60_000}
+    wrong = {**offer, "declaration": [{"function": "work", "version": "v1"}]}
+    case = "lease_conflict_task_acquire_version_mismatch"
+    await nats_case(case, "task.acquire", wrong, "err-version-mismatch")
+    http_case(case, "TaskService", "Acquire", {"origin": origin, **wrong})
+    await nats_success(
+        nc,
+        origin,
+        "task.acquire",
+        {**offer, "declaration": [{"function": "work", "version": "v2"}]},
+        "claim-versioned-offer",
+    )
+
     for transport in ("nats", "http"):
         task_id = f"lease-{transport}"
         await setup_stale_task(nc, origin, task_id)
@@ -710,6 +741,10 @@ def wire_matches(expected: dict[str, Any], observed: dict[str, Any], transport: 
                 errors.append(
                     f"NATS {field} {observed.get(field)!r} != {expected[field]!r}"
                 )
+        if "data_reason" in expected:
+            data = observed.get("data")
+            if not isinstance(data, dict) or data.get("reason") != expected["data_reason"]:
+                errors.append(f"NATS missing refusal reason {expected['data_reason']!r}")
         return errors
 
     if "error" in expected:
@@ -719,6 +754,11 @@ def wire_matches(expected: dict[str, Any], observed: dict[str, Any], transport: 
     for field in ("status", "code", "body_shape"):
         if field in expected and observed.get(field) != expected[field]:
             errors.append(f"HTTP {field} {observed.get(field)!r} != {expected[field]!r}")
+    if "message_prefix" in expected:
+        body = observed.get("body")
+        message = body.get("message") if isinstance(body, dict) else None
+        if not isinstance(message, str) or not message.startswith(expected["message_prefix"]):
+            errors.append(f"HTTP missing refusal prefix {expected['message_prefix']!r}")
     return errors
 
 

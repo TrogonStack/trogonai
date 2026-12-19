@@ -15,6 +15,10 @@ what the team can check before coding, against the implementation and after depl
 a review channel and a tester reassignment. The interactive example uses
 sample data to explain the proposed coordination model.
 
+Read [Supervising running agents](./research/agent-platform/agent-supervision.md)
+to see what a Board reviewer can learn from a task, who can answer a
+permission request and what happens when a browser disconnects.
+
 ## Harness
 
 The [Harness product page](./product/harness.md) shows how an application embeds
@@ -23,6 +27,9 @@ for a native application, [embed the Wasm component](./how-to/harness/embed-sess
 in Wasmtime, or [run your first turn](./get-started/harness/first-turn.md) from
 the terminal. The [documentation map](./reference/harness/documentation-map.md)
 links to the other interfaces and their contracts.
+
+[How the harness composes FreeHand and Pi behavior](./architecture/harness/styles.md)
+explains which choices each binary makes and how to compare it with the upstream agent.
 
 ## Credential Broker
 
