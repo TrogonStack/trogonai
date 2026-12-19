@@ -60,6 +60,9 @@ enum Operation {
         sequence: u64,
     },
     #[cfg(feature = "scheduler-target")]
+    /// Advance the Scheduler release to the next review.
+    Workflow(trogon_verification::workflow::Options),
+    #[cfg(feature = "scheduler-target")]
     /// Deliver or reconcile a recorded Scheduler target operation.
     Target {
         root: PathBuf,
@@ -85,6 +88,20 @@ struct Inspection<'a> {
     lifecycle: Vec<LifecycleView<'a>>,
     deliveries: &'a BTreeMap<String, Delivery>,
     receipts: &'a [Receipt],
+}
+
+fn inspect<'a>(project: &'a str, state: &'a trogon_verification::Project) -> Result<Inspection<'a>> {
+    Ok(Inspection {
+        project,
+        head: state.head,
+        position: state.position,
+        policy: &state.policy,
+        withdrawn: &state.withdrawn,
+        proof: state.proofs.view(now()?, &state.restrictions(), &state.policy),
+        lifecycle: state.lifecycle.view(),
+        deliveries: &state.deliveries,
+        receipts: &state.receipts,
+    })
 }
 
 fn print(value: impl Serialize) -> Result<()> {
@@ -156,19 +173,10 @@ async fn main() -> Result<()> {
         Operation::Process { limit } => print(service.process(project, limit).await?),
         Operation::Inspect => {
             let state = service.load(project).await?;
-            let restrictions = state.restrictions();
-            print(Inspection {
-                project,
-                head: state.head,
-                position: state.position,
-                policy: &state.policy,
-                withdrawn: &state.withdrawn,
-                proof: state.proofs.view(now()?, &restrictions, &state.policy),
-                lifecycle: state.lifecycle.view(),
-                deliveries: &state.deliveries,
-                receipts: &state.receipts,
-            })
+            print(inspect(project, &state)?)
         }
+        #[cfg(feature = "scheduler-target")]
+        Operation::Workflow(args) => print(trogon_verification::workflow::run(&store, project, &args).await?),
         #[cfg(feature = "scheduler-target")]
         Operation::Target {
             root,

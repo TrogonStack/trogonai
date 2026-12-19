@@ -55,5 +55,5 @@ pub(super) fn qualify(component: &[u8]) -> Result<()> {
             },
         ]),
     });
-    run_suite(component, &suite, OutputFormat::Tap, Strictness::Strict)
+    run_suite(component, &suite, OutputFormat::Quiet, Strictness::Strict)
 }

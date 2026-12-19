@@ -22,6 +22,14 @@ use crate::{
 };
 use store::Store;
 
+pub(crate) fn qualify(component: &[u8]) -> Result<()> {
+    scheduler::qualify(component)
+}
+
+pub(crate) fn suite_digest() -> String {
+    scheduler::suite_digest()
+}
+
 pub struct LocalTarget {
     store: Store,
 }
