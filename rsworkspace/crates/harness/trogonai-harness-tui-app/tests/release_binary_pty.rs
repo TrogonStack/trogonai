@@ -8658,15 +8658,18 @@ fn native_info_panels_preserve_a_running_turn_and_composer_at_60_by_12() {
             if command == "/status" {
                 assert!(screen.contains('▼'), "overflow must advertise scrolling: {screen}");
             }
+            // The panel has one row here. The app paints every scroll position, even for
+            // buffered presses, but one read can hold several of those frames, so the
+            // rows come from the frames and not from the screen between reads.
             let mut all = screen;
-            for _ in 0..25 {
-                write_master(&terminal.master, b"\x1b[B");
-                drain_prompt_terminal(&terminal, &mut vt);
-                all.push_str(&vt.screen());
-            }
+            let scroll_start = vt.frames.len();
+            write_master(&terminal.master, &b"\x1b[B".repeat(25));
             let bottom = info_panel_screen(&terminal, &mut vt, &profile, &format!("{title}-bottom"), |screen| {
                 screen.contains("more above")
             });
+            all.extend(vt.frames[scroll_start..].iter().map(|frame| frame.join("\n")));
+            // That wait can return before the bottom frame has ended.
+            all.push_str(&bottom);
             assert!(
                 bottom.contains("LIVE_PANEL_LAST_ROW"),
                 "scrolling must preserve the last transcript row: {bottom}"
