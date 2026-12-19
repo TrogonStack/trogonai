@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 use trogon_sandbox_contract::{
-    CapabilityNeed, CapabilityRequirements, EgressEnforcementLevel, EnvDigest, IsolationTier, SuspendLevel,
+    CapabilityNeed, CapabilityRequirements, EgressEnforcementLevel, EnvDigest, ImageKind, IsolationTier, SuspendLevel,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -86,6 +86,7 @@ fn populated_requirements_round_trip_with_exact_json() -> TestResult {
         env_digest: Some(EnvDigest::new(ENV_DIGEST)?),
         region: Some("eu-west".to_owned()),
         lease_lifetime_seconds: Some(CapabilityRequirements::NO_TTL_LIFETIME),
+        image_kind: Some(ImageKind::WasmComponent),
         ..CapabilityRequirements::default()
     };
     let mut expected = all_needs_false();
@@ -103,6 +104,7 @@ fn populated_requirements_round_trip_with_exact_json() -> TestResult {
         "env_digest": ENV_DIGEST,
         "region": "eu-west",
         "lease_lifetime_seconds": 4_294_967_295_u32,
+        "image_kind": "wasm_component",
     }))? {
         expected.insert(key, value);
     }

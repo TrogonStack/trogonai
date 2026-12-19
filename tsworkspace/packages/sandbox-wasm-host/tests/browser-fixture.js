@@ -3,6 +3,10 @@ import { constants } from 'node:fs';
 import { access, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
+export function isHostModule(path) {
+  return /^\/src\/[a-z]+(?:-[a-z]+)*\.js$/.test(path);
+}
+
 export async function firstPartyColdConfig(env) {
   if (env.SANDBOX_FIRST_PARTY_COLD !== '1') return undefined;
   const exchange = env.SANDBOX_DARWIN_CHECKPOINT_TEST;

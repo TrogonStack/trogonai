@@ -635,6 +635,40 @@ fn announce_wakes_matching_parked_tasks_and_keeps_the_versioned_subject() {
 }
 
 #[test]
+fn announce_matches_the_encoded_group_without_aliasing_literal_escapes() {
+    let mut state = OriginState::new(ORIGIN);
+    let created = call(
+        &mut state,
+        "promise.create",
+        json!({
+            "id": "run",
+            "timeoutAt": NOW + 60_000,
+            "param": {},
+            "tags": {
+                "workflow:target": "nats://workers.ops%2Feast",
+                "workflow:fn": "work",
+                "workflow:fn-version": "v2",
+            }
+        }),
+    );
+    assert_eq!(created["head"]["status"], 200, "{created}");
+
+    for (group, expected) in [("ops%2Feast", 0), ("ops/east", 1)] {
+        let reply = call(
+            &mut state,
+            "worker.announce",
+            json!({"group": group, "declaration": [{"function": "work", "version": "v2"}]}),
+        );
+        assert_eq!(reply["head"]["status"], 200, "{reply}");
+        assert_eq!(reply["data"]["reoffered"], expected, "{group}: {reply}");
+    }
+    assert_eq!(
+        execute_addresses(&state, "run"),
+        vec!["nats://workers.ops%2Feast.v2"]
+    );
+}
+
+#[test]
 fn announce_does_not_store_a_roster() {
     let mut state = OriginState::new(ORIGIN);
     assert_eq!(

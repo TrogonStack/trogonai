@@ -16,7 +16,7 @@ impl DaytonaApi {
         user: Option<&str>,
     ) -> Result<String, OrdinaryCommandRuntimeError> {
         let line = std::iter::once("node")
-            .chain(["-e", script])
+            .chain(["--input-type=module", "-e", script])
             .chain(arguments.iter().copied())
             .map(quote)
             .collect::<Vec<_>>()

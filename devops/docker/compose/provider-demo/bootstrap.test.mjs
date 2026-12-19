@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { bootstrap } from './bootstrap.cjs';
+import { bootstrap } from './bootstrap.mjs';
 
 function volumes(t) {
   const dir = mkdtempSync(join(tmpdir(), 'demo-custody-'));

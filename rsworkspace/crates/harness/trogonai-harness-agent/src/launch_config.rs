@@ -109,8 +109,12 @@ pub struct LaunchConfig<Transport> {
     /// Whether a session is offered only [`Self::tool_registry`], with none of
     /// the tools or skills a host adds around it.
     pub composed_tools_only: bool,
+    /// Show retained results within the configured byte limit without a retrieval handle.
+    pub inline_tool_results: bool,
     /// Whether a bounded turn tells the model how many steps it has left.
     pub step_pacing: StepPacing,
+    /// Per-turn presentation and recovery choices, resolved after settings.
+    pub turn_policy: crate::runtime_config::TurnPolicy,
     /// How a turn keeps its conversation inside the model's context window.
     pub history_strategy: HistoryStrategy,
     /// Sees, and may replace, every request a turn sends to the model.
@@ -202,7 +206,9 @@ impl<Transport> LaunchConfig<Transport> {
             allow_acp_mcp: true,
             allow_native_tools: true,
             composed_tools_only: false,
+            inline_tool_results: false,
             step_pacing: StepPacing::default(),
+            turn_policy: Default::default(),
             history_strategy: HistoryStrategy::default(),
             model_call_hook: None,
             tool_registry: Registry::new(),
@@ -342,6 +348,14 @@ impl<Transport> LaunchConfig<Transport> {
     #[must_use]
     pub const fn with_composed_tools_only(mut self, only: bool) -> Self {
         self.composed_tools_only = only;
+        self
+    }
+
+    /// Keeps tool-shaped results visible up to the configured limit, even
+    /// when the session also stores a durable copy for replay.
+    #[must_use]
+    pub const fn with_inline_tool_results(mut self, inline: bool) -> Self {
+        self.inline_tool_results = inline;
         self
     }
 

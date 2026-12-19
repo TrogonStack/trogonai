@@ -8,6 +8,14 @@ See [signals.md](signals.md) for the durable signal inbox guide.
 from durable_nats_sdk import (
     Client,
     Context,
+    DurableObject,
+    ObjectCommandConflictError,
+    ObjectContentionError,
+    ObjectContext,
+    ObjectHandle,
+    ObjectTurnBusyError,
+    ObjectTurnLostError,
+    ObjectViewContext,
     EXTERNAL_WAIT_TIMEOUT_AT,
     ExternalWaitId,
     Encryptor,
@@ -67,6 +75,9 @@ namespaces for workflow, promise, and schedule operations.
 | Signature | Description |
 |-----------|-------------|
 | `with_dependency(key: str, value: Any) -> Client` | Register a dependency; returns `self`. |
+| `actor(name: str) -> ActorClient` | Submit, inspect and cancel invocations for one object name. |
+| `actor_worker(name: str, initial_state, *, lease_ms=30_000) -> ActorWorker` | Create a pull worker in the same origin. |
+| `object(definition: DurableObject, key: str) -> ObjectHandle` | Bind keyed application state to this client's origin. |
 | `worker() -> Worker` | Create a `Worker` bound to this instance. |
 | `async close() -> None` | Drain the network connection. |
 | `async __aenter__() -> Client` | Enter async context manager. |
@@ -113,8 +124,78 @@ creates the external promise when missing and is first-write-wins.
 | `async reject(wait_id: str, reason: Any = None, *, timeout_at: int = EXTERNAL_WAIT_TIMEOUT_AT) -> DurablePromise` | Reject a wait with a reason. |
 
 A wait ID must be a non-empty string. `timeout_at` is epoch milliseconds and
-must be a safe integer. An existing promise that was not created as an
-external wait is rejected with `NotExternalError`.
+must be a safe integer. If the ID belongs to an ordinary promise, all
+`client.waits` methods raise `NotExternalError`. Use `client.promises.get`
+to read an ordinary promise. Settlement creates a wait only when the engine
+confirms the ID is missing. An unrecognized 404 raises `UnknownReplyError`
+without creating or settling a promise.
+
+---
+
+## `durable_nats_sdk.objects`
+
+`DurableObject(name, initial_state, handlers={}, views={}, exclusive_handlers={})`
+defines a family of keyed objects. A handler takes an `ObjectContext` with
+`key` and mutable `state`. A view gets an `ObjectViewContext` with a detached
+snapshot. Either method may also accept an input. Omitting input and passing
+`None` give a command different identities.
+
+| ObjectHandle method | Behavior |
+| --- | --- |
+| `await view(method, [value])` | Run a synchronous view on the latest committed state or the initial state. |
+| `await call(method, [value], *, command_id=None)` | Invoke a synchronous method from `handlers` optimistically. Stale versions cause reevaluation. |
+| `await call_exclusive(method, [value], *, command_id=None, lease_ms=30_000, wait_timeout=60.0)` | Wait up to `wait_timeout` seconds in engine enqueue order for the key. Invoke a method from `handlers` or `exclusive_handlers` once under the lease. Only the latter mapping accepts coroutine functions. Requires `object.turn.fifo.v1`. |
+
+On both mutation paths a command ID retains the original result. Reusing an
+ID for a different input or method raises `ObjectCommandConflictError`.
+Repeated version conflicts raise `ObjectContentionError`. An optimistic
+write while a turn is held or queued raises `ObjectTurnBusyError`. Acquisition
+timeout raises `TimeoutError`. An expired queue entry, failed renewal or rejected
+ownership token raises `ObjectTurnLostError`. See the [exclusive actor turn example](../README.md#run-exclusive-actor-turns)
+for lease limits and cancellation behavior.
+
+---
+
+## `durable_nats_sdk.actors`
+
+[Durable actor invocations](../README.md#submit-a-durable-actor-invocation)
+require `object.invoke.v1`. For a native NATS network use
+`ActorClient(network, name)` and `ActorWorker(network, name, initial_state)`.
+Protected payloads are unsupported.
+
+| Operation | Behavior |
+| --- | --- |
+| `await actor.submit(key, method, value, *, invocation_id, max_attempts=3)` | Persist work and return its current `ActorInvocation`. The attempt limit counts the first claim and ranges from 1 to 100. |
+| `await actor.get(key, invocation_id)` | Read the retained invocation. An unknown ID raises `ServerError` with status 404. |
+| `await actor.cancel(key, invocation_id)` | Cancel queued or running work. Prior checkpoints survive. Terminal records stay unchanged. |
+| `worker.register(method, handler)` | Register a synchronous or async function accepting `(ctx, value)`. The worker only claims a compatible head of a key's FIFO queue. |
+| `await worker.run_once()` | Run at most one attempt. Return its updated invocation or `None` when idle. |
+| `await worker.run(*, poll_interval=0.05)` | Poll until cancelled. The delay between idle polls is in seconds. |
+| `await ctx.checkpoint(progress)` | Save current state and progress in one commit. Await each checkpoint before issuing another. |
+
+An invocation ID is scoped to the origin, object name and key. Repeat a
+submission with the same ID, method, encoded input and attempt limit to
+recover after a lost reply. Changing those parameters raises
+`ActorInvocationConflictError`. The default input codec writes compact
+UTF-8 JSON with sorted keys and unpadded base64url. Retries from another
+language must preserve the encoded bytes, including numeric forms such as
+`1` and `1.0`.
+
+An `ActorInvocation` includes `name`, `key`, `invocation_id`, `method`, `input`,
+`sequence`, `attempt`, `max_attempts`, `checkpoint_index`, `progress`, `status`
+and `result`. Status starts as `queued`, changes to `running` on claim and
+ends as `succeeded`, `failed` or `cancelled`. Only `succeeded` carries a
+result, which may be `None`. Sequences start at one per key.
+
+An `ActorContext` exposes mutable `state`, `key`, `invocation_id`, `attempt`,
+`checkpoint_index` and `progress`. The first claim starts attempt one with
+checkpoint index zero. A successful return commits final state and result
+together. A handler exception or lease expiry requeues the same invocation at
+the front until it reaches its attempt limit. Raise `ActorTerminalError` to
+fail immediately. The worker renews its lease every third of the lease
+duration (1,000 to 300,000 ms). A rejected ownership token raises
+`ObjectTurnLostError`. Cancelling the worker task stops renewal. Use
+`actor.cancel` to retire the invocation itself.
 
 ---
 
@@ -376,7 +457,8 @@ promise whose stored timeout is far-future.
 ### `class NotExternalError(ValueError)`
 
 The ID passed to `ctx.external` or `client.waits` already belongs to an
-ordinary promise. It is a `ValueError` for compatibility and is also
+ordinary promise. The exception's `wait_id` identifies the conflicting ID.
+It is a `ValueError` for compatibility and is also
 exported as `ExternalWaitNotExternalError`.
 
 ### `class RaceRejectedError(Exception)`

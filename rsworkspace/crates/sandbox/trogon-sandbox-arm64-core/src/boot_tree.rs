@@ -1,4 +1,4 @@
-use crate::{Fault, Machine, UART};
+use crate::{Fault, Machine, UART, board_clock::BoardClockSource};
 use crate::{
     gic::{DISTRIBUTOR, REDISTRIBUTOR},
     virtio_pci::{BAR_WINDOW, BAR_WINDOW_BYTES, ECAM, ECAM_BYTES},
@@ -159,8 +159,20 @@ impl Machine {
         seed: &[u8],
         minimum: usize,
     ) -> Result<(), Fault> {
-        if args.contains(&0) || args.len() > 65535 || seed.len() != 32 {
+        let linux = seed.len() == 32;
+        let darwin = seed.len() == 32 + 256;
+        if args.contains(&0) || args.len() > 65535 || !(linux || darwin) {
             return Err(Fault::Image);
+        }
+        if darwin && seed[32..].iter().all(|byte| *byte == 0) {
+            return Err(Fault::Image);
+        }
+        self.board_clock = BoardClockSource::LegacyOneMhz;
+        if darwin {
+            self.board_clock = BoardClockSource::DarwinGenericOneGhz;
+            if args.split(u8::is_ascii_whitespace).any(|token| token == b"-trgclone") {
+                self.clone_gate = crate::ram_clone::CloneGate::Ready;
+            }
         }
         let mut raw = Vec::new();
         let initrd = if gzip {
@@ -185,7 +197,10 @@ impl Machine {
         let mut command = args.to_vec();
         command.push(0);
         t.property("bootargs", &command);
-        t.property("rng-seed", seed);
+        t.property("rng-seed", &seed[..32]);
+        if darwin {
+            t.property("random-seed", &seed[32..]);
+        }
         t.property("linux,initrd-start", &start.to_be_bytes());
         t.property("linux,initrd-end", &end.to_be_bytes());
         t.property("stdout-path", b"/uart@9000000\0");
@@ -231,3 +246,7 @@ impl Machine {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "boot_tree_tests.rs"]
+mod tests;

@@ -4,6 +4,15 @@ The `connect-serve` command exposes the workflow service through Connect, gRPC, 
 
 Use Connect JSON for unary requests with a plain HTTP client. A gRPC client can use the service definitions under [proto/durable_nats/v1](../proto/durable_nats/v1/) over HTTP/2. Worker dispatch, timer delivery, and recovery still require the broker.
 
+[Durable objects](durable-objects.md) use `durable_nats.v1.ObjectService/GetObject`
+and `/CommitObject` over HTTP, or `object.get` and `object.commit` over NATS.
+[Exclusive calls](durable-objects.md#exclusive-actor-turns) use `/TurnObject` and
+`/CommitObjectTurn`, or `object.turn` and `object.turn.commit` over NATS.
+A stale version returns success with `committed: false`. Check that flag
+before treating a write as committed. [Durable actor calls](durable-actors.md#wire-contract)
+use `/InvokeObject` or `object.invoke` over NATS, including worker claims,
+checkpoints and result retrieval.
+
 Signal inbox operations use `durable_nats.v1.SignalService` over the same
 HTTP listener, and the NATS envelope kinds `signal.send`, `signal.receive`,
 `signal.bind`, `signal.receipt`, and `signal.close`. See

@@ -994,6 +994,56 @@ fn a_child_an_older_trogonai_never_indexed_is_found_by_the_migration_pass() {
     });
 }
 
+/// The control branch a session grows once it has children, and the index in it.
+const CONTROL_DIR: &str = "subagent";
+
+#[test]
+fn preparing_a_turn_of_a_session_with_no_children_creates_no_control_branch() {
+    let harness = Harness::new();
+    let world = World::holding(&names(&["parent"]));
+    world.index(&names(&["parent"]));
+    block_on(async {
+        let sessions = world.store().await;
+        let host = harness.host();
+        let parent = session("parent");
+
+        let prepared = Projector::with_persistence(&sessions, &sessions)
+            .prepare(&host, &parent)
+            .await;
+
+        assert!(prepared.is_none(), "a session with no children has nothing to deliver");
+        let parent_dir = world.sessions.dir("parent").expect("the parent's directory");
+        assert!(
+            !parent_dir.names().iter().any(|name| name == CONTROL_DIR),
+            "no child exists, so no relationship index is made before the first provider request: {:?}",
+            parent_dir.names()
+        );
+    });
+}
+
+#[test]
+fn the_control_branch_appears_when_the_first_child_does() {
+    let harness = Harness::new();
+    let world = World::holding(&names(&["parent", "child"]));
+    block_on(async {
+        let sessions = world.store().await;
+        let host = harness.host();
+        let parent = session("parent");
+        Projector::with_persistence(&sessions, &sessions)
+            .prepare(&host, &parent)
+            .await;
+        let parent_dir = world.sessions.dir("parent").expect("the parent's directory");
+        assert!(!parent_dir.names().iter().any(|name| name == CONTROL_DIR));
+
+        adopt(&sessions, &host, "parent", "child").await;
+
+        assert!(
+            parent_dir.names().iter().any(|name| name == CONTROL_DIR),
+            "adopting a child makes the branch the index lives in"
+        );
+    });
+}
+
 #[test]
 fn a_legacy_edge_beyond_the_first_pages_is_still_found_across_restarts() {
     let harness = Harness::new();

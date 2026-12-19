@@ -1,7 +1,7 @@
 //! One line per model call: how big the context was and what the run has used so far.
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use trogonai_harness_types::ProviderUsage;
 
@@ -110,6 +110,140 @@ impl fmt::Display for MeterLine {
 fn dollars(micros: u64) -> String {
     let ten_thousandths = micros.saturating_add(50) / 100;
     format!("${}.{:04}", ten_thousandths / 10_000, ten_thousandths % 10_000)
+}
+
+/// Running totals for the completed steps of one session.
+///
+/// Tokens and cost come from [`ProviderUsage`] as the provider reported them. Elapsed time is
+/// measured from the first completed step's request, not from each call on its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StepMeter {
+    steps: u64,
+    input_tokens: u64,
+    cached_tokens: u64,
+    output_tokens: u64,
+    spend: Spend,
+    started_at: Option<SystemTime>,
+}
+
+impl Default for StepMeter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StepMeter {
+    /// A meter that has seen no completed steps.
+    #[must_use]
+    pub(crate) const fn new() -> Self {
+        Self {
+            steps: 0,
+            input_tokens: 0,
+            cached_tokens: 0,
+            output_tokens: 0,
+            spend: Spend::Charged(0),
+            started_at: None,
+        }
+    }
+
+    /// Remembers when the session's first answered request went out.
+    pub(crate) fn note_start(&mut self, started_at: SystemTime) {
+        if self.started_at.is_none() {
+            self.started_at = Some(started_at);
+        }
+    }
+
+    /// Adds one completed step and returns the status the next request can carry.
+    pub(crate) fn record(
+        &mut self,
+        usage: &ProviderUsage,
+        context_window: Option<u32>,
+        started_at: SystemTime,
+        now: SystemTime,
+    ) -> StepStatus {
+        self.note_start(started_at);
+        self.steps = self.steps.saturating_add(1);
+        self.input_tokens = self.input_tokens.saturating_add(usage.input_tokens.unwrap_or(0));
+        self.cached_tokens = self.cached_tokens.saturating_add(usage.cache_read_tokens.unwrap_or(0));
+        self.output_tokens = self.output_tokens.saturating_add(usage.output_tokens.unwrap_or(0));
+        self.spend = match (self.spend, usage.charged_micros) {
+            (Spend::Charged(so_far), Some(charged)) => Spend::Charged(so_far.saturating_add(charged)),
+            (Spend::Charged(_) | Spend::Unknown, None) | (Spend::Unknown, Some(_)) => Spend::Unknown,
+        };
+        let origin = self.started_at.unwrap_or(started_at);
+        StepStatus {
+            step: self.steps,
+            context_tokens: usage.input_tokens.unwrap_or(0),
+            context_window,
+            input_tokens: self.input_tokens,
+            cached_tokens: self.cached_tokens,
+            output_tokens: self.output_tokens,
+            cost_micros: match self.spend {
+                Spend::Charged(micros) => Some(micros),
+                Spend::Unknown => None,
+            },
+            elapsed: now.duration_since(origin).unwrap_or_default(),
+        }
+    }
+}
+
+/// What one completed step reports to the model.
+///
+/// Missing token counts contribute zero. The window and cost appear only when known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StepStatus {
+    /// Which completed step this was, counting from one.
+    pub(crate) step: u64,
+    /// The prompt tokens the provider counted for this step's call.
+    pub(crate) context_tokens: u64,
+    /// The model's context window, when the catalog names one.
+    pub(crate) context_window: Option<u32>,
+    /// Prompt tokens across every completed step so far.
+    pub(crate) input_tokens: u64,
+    /// Cached prompt tokens across every completed step that reported them.
+    pub(crate) cached_tokens: u64,
+    /// Generated tokens across every completed step so far.
+    pub(crate) output_tokens: u64,
+    /// What every completed step so far was charged, in millionths of a US dollar.
+    pub(crate) cost_micros: Option<u64>,
+    /// How long the session has been running since its first answered request.
+    pub(crate) elapsed: Duration,
+}
+
+impl fmt::Display for StepStatus {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "[harness] turn {} | context {}",
+            self.step,
+            TokenCount(self.context_tokens)
+        )?;
+        if let Some(window) = self.context_window.filter(|window| *window > 0) {
+            write!(formatter, " / {}", TokenCount(u64::from(window)))?;
+        }
+        write!(
+            formatter,
+            " tokens | total in {} (cached {}) out {}",
+            TokenCount(self.input_tokens),
+            TokenCount(self.cached_tokens),
+            TokenCount(self.output_tokens),
+        )?;
+        if let Some(micros) = self.cost_micros {
+            write!(formatter, " | ${:.2}", micros as f64 / 1_000_000.0)?;
+        }
+        write!(formatter, " | {:.1} min elapsed", self.elapsed.as_secs_f64() / 60.0)
+    }
+}
+
+struct TokenCount(u64);
+
+impl fmt::Display for TokenCount {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0 < 1_000 {
+            return self.0.fmt(formatter);
+        }
+        write!(formatter, "{},{:03}", Self(self.0 / 1_000), self.0 % 1_000)
+    }
 }
 
 #[cfg(test)]

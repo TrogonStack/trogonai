@@ -373,21 +373,23 @@
       "nats": {
         "kind": "task.acquire",
         "status": 409,
-        "data_shape": "connect_error"
+        "data_shape": "connect_error",
+        "data_reason": "version_mismatch"
       },
       "http": {
         "status": 409,
         "code": "already_exists",
-        "body_shape": "connect_error"
+        "body_shape": "connect_error",
+        "message_prefix": "task.acquire failed: version_mismatch: "
       },
       "mutation_may_have_applied": false,
       "safe_action": "correct_request",
       "irreversible_effect_authorized": false,
-      "evidence": "source",
+      "evidence": "observed",
       "sdk_errors": {
         "typescript": "Error with response.head.status 409 and data.reason version_mismatch",
         "python": "ServerError(status=409, ...) with data.reason version_mismatch",
-        "rust": "ClientError::ServerError { code: 409, .. } with data.reason version_mismatch",
+        "rust": "ClientError::ServerReply { code: 409, .. } with data.reason version_mismatch",
         "elixir": "{:error, {409, kind, data}} with data.reason version_mismatch"
       },
       "notes": "The worker declaration does not serve the function version recorded on the task. The task state, lease version, attempt, and retry envelope are unchanged. The worker must not run the task; a correctly declared worker may acquire the same offer."

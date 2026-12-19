@@ -1,6 +1,7 @@
 //! Direct, non-delegated model checks for the local host. A ceiling only narrows
 //! the independently authorized connection and its pinned catalog model.
 
+use super::constants;
 use std::time::SystemTime;
 
 use async_nats::jetstream;
@@ -27,8 +28,6 @@ use trogonai_proto::{
         subjects::v1alpha1::{PolicySubject, policy_subject},
     },
 };
-
-const MAX_EVENTS: u64 = 4096;
 
 #[derive(Clone)]
 struct Subjects(SubjectScope);
@@ -119,7 +118,7 @@ enum State {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum Invalid {
+enum InvalidError {
     #[error("model ceiling has a missing or mismatched agent")]
     Agent,
     #[error("local model ceiling requires exactly one catalog model")]
@@ -129,30 +128,31 @@ enum Invalid {
 }
 
 impl Evolve<Event> for State {
-    type Error = Invalid;
+    type Error = InvalidError;
 
     fn evolve(self, event: &Event) -> Result<Self, Self::Error> {
         let (subject, ceiling) = match event {
             Event::Set(event) => {
-                let policy = event.policy.as_option().ok_or(Invalid::Policy)?;
+                let policy = event.policy.as_option().ok_or(InvalidError::Policy)?;
                 if policy.within.len() != 1 {
-                    return Err(Invalid::Policy);
+                    return Err(InvalidError::Policy);
                 }
                 (
                     event.subject.as_option(),
-                    Some(ModelCeiling::try_from(policy).map_err(|_| Invalid::Policy)?),
+                    Some(ModelCeiling::try_from(policy).map_err(|_| InvalidError::Policy)?),
                 )
             }
             Event::Cleared(event) => (event.subject.as_option(), None),
         };
-        let Subject::Agent(agent) = Subject::try_from(subject.ok_or(Invalid::Agent)?).map_err(|_| Invalid::Agent)?
+        let Subject::Agent(agent) =
+            Subject::try_from(subject.ok_or(InvalidError::Agent)?).map_err(|_| InvalidError::Agent)?
         else {
-            return Err(Invalid::Agent);
+            return Err(InvalidError::Agent);
         };
         match self {
-            Self::Missing if ceiling.is_none() => Err(Invalid::Transition),
-            Self::Recorded { agent: current, .. } if current != agent => Err(Invalid::Agent),
-            Self::Recorded { ceiling: current, .. } if current == ceiling => Err(Invalid::Transition),
+            Self::Missing if ceiling.is_none() => Err(InvalidError::Transition),
+            Self::Recorded { agent: current, .. } if current != agent => Err(InvalidError::Agent),
+            Self::Recorded { ceiling: current, .. } if current == ceiling => Err(InvalidError::Transition),
             _ => Ok(Self::Recorded { agent, ceiling }),
         }
     }
@@ -182,7 +182,7 @@ impl<const FIRST: bool> Decider for Set<FIRST> {
     type StreamId = AgentId;
     type State = State;
     type Event = Event;
-    type DecideError = Invalid;
+    type DecideError = InvalidError;
 
     const WRITE_PRECONDITION: WritePrecondition = if FIRST {
         WritePrecondition::NoStream
@@ -196,7 +196,7 @@ impl<const FIRST: bool> Decider for Set<FIRST> {
 
     fn decide(state: &State, change: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if FIRST != matches!(state, State::Missing) {
-            return Err(Invalid::Transition);
+            return Err(InvalidError::Transition);
         }
         let event = Event::Set(ModelCeilingSet {
             subject: change.command.subject.clone(),
@@ -204,7 +204,7 @@ impl<const FIRST: bool> Decider for Set<FIRST> {
         });
         match state.clone().evolve(&event)? {
             State::Recorded { agent, .. } if agent == change.agent => Ok(Decision::event(event)),
-            _ => Err(Invalid::Agent),
+            _ => Err(InvalidError::Agent),
         }
     }
 }
@@ -262,11 +262,11 @@ impl ModelPolicy {
                     stream_id: agent,
                     from: ReadFrom::Beginning,
                 },
-                MAX_EVENTS + 1,
+                constants::MAX_EVENTS + 1,
             )
             .await
             .map_err(|_| ())?;
-        if history.events.len() as u64 > MAX_EVENTS
+        if history.events.len() as u64 > constants::MAX_EVENTS
             || history.events.last().map(|event| event.stream_position) != history.current_position
         {
             return Err(());
@@ -322,7 +322,7 @@ impl ModelPolicy {
         CommandExecution::new(&self.store, &change)
             .with_command_id(CommandId::derive(&uuid::Uuid::NAMESPACE_URL, &key))
             .with_expected_revision(revision)
-            .with_replay_limit(ReplayLimit::try_new(MAX_EVENTS - 1).map_err(|_| ())?)
+            .with_replay_limit(ReplayLimit::try_new(constants::MAX_EVENTS - 1).map_err(|_| ())?)
             .execute()
             .await
             .map(|_| ())

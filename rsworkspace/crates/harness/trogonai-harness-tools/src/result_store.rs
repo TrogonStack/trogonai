@@ -18,8 +18,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::Serialize;
+use trogonai_harness_contracts::tool::ShellSession;
 use trogonai_harness_contracts::{ToolResultFailure, ToolResultStore};
-use trogonai_harness_host::private_state::PrivateDirHandle;
+use trogonai_harness_host::private_state::{LeafName, PrivateDirHandle, PrivateStore};
 use trogonai_harness_session::child_store::{
     ChildStoreError, ManagedChildKind, ManagedFile, ManagedName, ManagedStat, SessionChildCapability,
 };
@@ -146,7 +147,10 @@ pub fn prepare(
     }
 }
 
-fn externally_backed_inline_result(
+/// Prepares already sanitized text that fits the caller's inline budget.
+/// The handle stays in session memory for replay, outside the model's text.
+#[must_use]
+pub fn externally_backed_inline_result(
     tool_call_id: &str,
     tool_name: &str,
     output_bytes: usize,
@@ -702,6 +706,7 @@ async fn read_stored_text(
 pub struct SessionToolResults {
     session_dir: Arc<dyn PrivateDirHandle>,
     display_session_path: String,
+    shell: Option<ShellSession>,
 }
 
 impl SessionToolResults {
@@ -711,7 +716,24 @@ impl SessionToolResults {
         Self {
             session_dir,
             display_session_path: display_session_path.into(),
+            shell: None,
         }
+    }
+
+    /// Grants an opted-in shell the current session's public model settings,
+    /// event log path and private recovery directory.
+    #[must_use]
+    pub fn with_shell_session(mut self, provider: &str, model: &str, reasoning: Option<&str>) -> Self {
+        let directory = std::path::Path::new(&self.display_session_path);
+        if directory.is_absolute() {
+            self.shell = Some(ShellSession {
+                log: directory.join(trogonai_harness_session::log_markers::EVENTS_FILE),
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+                reasoning: reasoning.map(str::to_owned),
+            });
+        }
+        self
     }
 
     async fn holding(&self) -> Result<SessionChildCapability, ToolResultFailure> {
@@ -746,6 +768,25 @@ fn named(handle: &str) -> Result<ResultHandle, ToolResultFailure> {
 
 #[async_trait]
 impl ToolResultStore for SessionToolResults {
+    fn shell_session(&self) -> Option<&ShellSession> {
+        self.shell.as_ref()
+    }
+
+    async fn bash_output_directory(&self) -> Result<(PrivateStore, std::path::PathBuf), ToolResultFailure> {
+        if self.shell.is_none() {
+            return Err(ToolResultFailure::Refused(
+                "no private shell output directory".to_owned(),
+            ));
+        }
+        let name = LeafName::from_static(".bash-output");
+        let directory = PrivateStore::new(Arc::clone(&self.session_dir))
+            .child(&name)
+            .await
+            .map_err(|error| ToolResultFailure::Refused(error.to_string()))?;
+        let path = std::path::Path::new(&self.display_session_path).join(name.as_str());
+        Ok((directory, path))
+    }
+
     async fn read_window(
         &self,
         handle: &str,

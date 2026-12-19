@@ -44,14 +44,14 @@ pub(crate) fn pause_keeps_state_and_resume_restores_it<'a>(l: &'a Held<'a>) -> C
             let frozen = l.freeze(verb).await?;
             let done = matches!(frozen, SandboxFreezeResponse::Done);
             ensure(done, "the verb to be done", &frozen)?;
-            let refused = l.run(&["echo", "x"], false).await?;
+            let refused = l.run_owned(&l.target.command_profile.echo("x"), false).await?;
             let correct = refuses_when(&refused, verb);
             ensure(correct, "a paused lease to refuse a command", &refused)?;
         }
         let read = l.read(path, l.target.timeout).await?;
         let ok = matches!(&read, ReadFileResponse::Content { data } if data == b"kept");
         ensure(ok, "the state to survive the pause", &read)?;
-        let out = outcomes::completed(l.run(&["echo", "back"], false).await?)?;
+        let out = outcomes::completed(l.run_owned(&l.target.command_profile.echo("back"), false).await?)?;
         ensure(out.exit_code == 0, "a resumed lease to run a command", &out)
     })
 }

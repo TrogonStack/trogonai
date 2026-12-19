@@ -75,7 +75,7 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
     )
     .await;
 
-    nc.flush().await.ok();
+    super::shutdown::close_nats(nc, super::shutdown::NATS_CLOSE_GRACE).await;
     result
 }
 

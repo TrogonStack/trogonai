@@ -53,7 +53,7 @@ async fn repository_board_in_chromium() -> anyhow::Result<()> {
             .await?;
     }
     let status = std::process::Command::new("node")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/browser.cjs"))
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/browser.mjs"))
         .env("BOARD_ENDPOINT", &endpoint)
         .env("BOARD_ID", &board)
         .env("BOARD_TOKEN", &auth.owner)

@@ -18,6 +18,8 @@ use serde_json::{json, Value as Json};
 
 use crate::{Batch, BatchEntry, Runtime, JOURNAL_HEADER, MODULE_TAG, RUNTIME_TAG};
 
+mod protected;
+
 pub(crate) const WAIT_HEADER: &str = "workflow:wasm-wait";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +66,12 @@ impl std::fmt::Debug for Capture {
 
 impl Capture {
     pub fn parse(bytes: &[u8]) -> Result<Self, CaptureError> {
+        let snapshot = Self::from_wire(bytes)?;
+        snapshot.validate()?;
+        Ok(snapshot)
+    }
+
+    fn from_wire(bytes: &[u8]) -> Result<Self, CaptureError> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Wire {
@@ -76,7 +84,7 @@ impl Capture {
         }
 
         let wire: Wire = serde_json::from_slice(bytes).map_err(|_| CaptureError::Corrupt)?;
-        let snapshot = Self {
+        Ok(Self {
             version: wire.version,
             origin: wire.origin,
             revision: wire.revision,
@@ -89,9 +97,7 @@ impl Capture {
             root: wire.root,
             children: wire.children,
             references: wire.references,
-        };
-        snapshot.validate()?;
-        Ok(snapshot)
+        })
     }
 
     pub(crate) fn tail(&self) -> Result<Batch, CaptureError> {

@@ -1228,6 +1228,15 @@ fn a_programs_mcp_call_in_a_later_turn_gets_another_idempotency_key() {
 
 /// The key the server sees for the program's one MCP call, run in turn 1 numbered by `source`.
 fn script_mcp_key_from(source: trogonai_harness_types::TurnSource) -> String {
+    script_mcp_key_in(source, None)
+}
+
+/// The key the server sees for the program's one MCP call, run in turn 1 numbered by `source`,
+/// in the child turn `child` when there is one.
+fn script_mcp_key_in(
+    source: trogonai_harness_types::TurnSource,
+    child: Option<&trogonai_harness_tooling::mcp_registry::ChildTurn>,
+) -> String {
     let mut fixtures = scripting(vec![call_mcp("mcp__docs__list"), ScriptedAction::ReturnAnswers]).listing();
     let keys = Arc::new(KeyRecording::default());
     fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
@@ -1242,10 +1251,39 @@ fn script_mcp_key_from(source: trogonai_harness_types::TurnSource) -> String {
     request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(1), call.id));
     let mut machine = fixtures.machine();
     machine.turn_source = source;
+    machine.subagent = child.map(|turn| ChildCalls {
+        ordinal: std::num::NonZeroU64::MIN,
+        turn: Some(turn),
+    });
     block_on(execute_authorized(&machine, request)).expect("a result");
     let keys = keys.0.lock().expect("not poisoned");
     assert_eq!(keys.len(), 1, "the program's one MCP call reached the server");
     keys[0].clone()
+}
+
+#[test]
+fn a_programs_mcp_call_in_a_child_turn_names_the_child_and_its_work() {
+    let child_turn = |child: &str, work: &str| {
+        trogonai_harness_tooling::mcp_registry::ChildTurn::new(
+            trogonai_harness_types::SessionId::new(child).expect("child id"),
+            trogonai_harness_types::WorkId::new(work).expect("work id"),
+        )
+    };
+    let source = crate::subagent_adapter::CHILD_TURN_SOURCE;
+    let first = script_mcp_key_in(source, Some(&child_turn("child-a", "work-1")));
+
+    assert_eq!(
+        first,
+        script_mcp_key_in(source, Some(&child_turn("child-a", "work-1"))),
+        "a rerun keeps its key"
+    );
+    assert_ne!(first, script_mcp_key_in(source, Some(&child_turn("child-a", "work-2"))));
+    assert_ne!(first, script_mcp_key_in(source, Some(&child_turn("child-b", "work-1"))));
+    assert_ne!(
+        first,
+        script_mcp_key_in(source, None),
+        "the parent's turn 1 is another call"
+    );
 }
 
 #[test]

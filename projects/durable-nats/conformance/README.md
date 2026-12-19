@@ -1,11 +1,25 @@
 # Conformance Fixtures
 
-Engine-generated JSON fixtures that pin the NATS wire protocol and the
-Connect-RPC HTTP layer contracts for cross-SDK verification.
+Shared fixtures that pin the NATS wire protocol, Connect-RPC HTTP contracts
+and SDK behavior across languages.
 
 - [payload_protection/](payload_protection/): encrypted payload envelopes, keyed fingerprints, and failure vectors.
 
 ## Files
+
+### Durable actor recovery
+
+The [mixed-language crash test](interop.md#durable-actors) verifies accepted
+calls, checkpoint recovery and FIFO across worker replacement using both
+transports and all four SDKs. Run it separately with `--actors-only`.
+
+### [object_fingerprints.json](object_fingerprints.json)
+
+Each vector gives a name, key, method, optional input and expected command
+fingerprint. The four SDKs check the same examples, including omitted versus
+null input, reordered map keys, nested Unicode values and the largest safe
+integer. The [live object matrix](interop.md#durable-objects) checks that a
+different SDK can recover a receipt written by the first.
 
 ### `routing_subjects.json`
 

@@ -90,19 +90,19 @@ structured `data` object. `data_code()` returns the engine code, and
 
 | Code | Status | Meaning |
 | --- | --- | --- |
-| `conflict` | 409 | Same identity, different payload. `data.receipt` is the original receipt on NATS. |
+| `conflict` | 409 | Same identity, different payload. `data.receipt` is the original receipt. |
 | `workflow_finished` | 409 | New message or bind on a terminal logical run. |
-| `generation_closed` | 409 | Explicit generation is not active. `data.activeGeneration` is present on NATS. |
+| `generation_closed` | 409 | Explicit generation is not active. `data.activeGeneration` is present. |
 | `expired` | 410 | New message arrived after `timeoutAt`. |
-| `inbox_full` | 429 | Inbox or per-signal capacity is full. `data.retryable` is true on NATS. |
+| `inbox_full` | 429 | Inbox or per-signal capacity is full. `data.retryable` is true. |
 
-The Connect error body carries only the Connect code and message. The SDK
-recovers the engine code from the message, so `data_code()` and the status
-match on both transports. `expired` is HTTP 400 on the wire and 410 in the
-SDK error, as on NATS. `receipt`, `retryable`, and `activeGeneration` are only present
-when the engine sends them, which is the NATS path. Use
-`SignalClient::receipt` to recover the original receipt after a conflict over
-HTTP.
+NATS replies carry the structured data directly. Connect engines attach a
+typed `durable_nats.v1.SignalErrorDetail` with the same `code`, `message`,
+`receipt`, `retryable`, `activeGeneration`, and `taskId` fields. The SDK
+prefers that detail, so `data_code()` and the status match on both
+transports; `expired` is HTTP 400 on the wire and 410 in the SDK error. When
+talking to an older Connect engine without details, the SDK falls back to
+the legacy `"<operation> failed: <code>: <detail>"` message format.
 
 `signal_receipt_missing` and `signal_close` on an unknown inbox are
 status-only 404 errors, surfaced as `ClientError::ServerError`.

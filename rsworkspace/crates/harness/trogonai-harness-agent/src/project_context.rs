@@ -11,7 +11,7 @@
 
 use std::cmp::Ordering;
 use std::fmt::Write as _;
-use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -21,7 +21,7 @@ use trogonai_harness_config::{EMERGENCY_CEILING_BYTES, Limits as ContextLimits, 
 use trogonai_harness_contracts::TargetEntryKind;
 use trogonai_harness_host::Host;
 use trogonai_harness_host::env::Environment;
-use trogonai_harness_host::fs::{FileSystem, FsError};
+use trogonai_harness_host::fs::{FileSystem, FsError, contained_link_target};
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_permissions::CommandShellSource;
 use trogonai_harness_permissions::command_effect::TargetOs;
@@ -1006,7 +1006,7 @@ async fn load_rule_with_budget(
         Err(_) => return RuleLoad::Omitted(OmissionReason::Unreadable),
     };
     let reading_path = if link.is_some() {
-        match contained_symlink_target(files, path, additional_link_authority).await {
+        match contained_link_target(files, path, additional_link_authority).await {
             Some(target) => target,
             None => return RuleLoad::Omitted(OmissionReason::Symlink),
         }
@@ -1085,17 +1085,6 @@ async fn load_rule_with_budget(
         text: body,
         observed_bytes,
     })
-}
-
-async fn contained_symlink_target(
-    files: &dyn FileSystem,
-    path: &Path,
-    additional_authority: Option<&Path>,
-) -> Option<PathBuf> {
-    let authority = files.canonicalize(path.parent()?).await.ok()?;
-    let target = files.canonicalize(path).await.ok()?;
-    (path_inside(&authority, &target) || additional_authority.is_some_and(|home| path_inside(home, &target)))
-        .then_some(target)
 }
 
 /// How far the nearest thing the turn is about sits below `scope`.

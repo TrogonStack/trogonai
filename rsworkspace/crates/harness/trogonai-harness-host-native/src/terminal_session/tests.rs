@@ -922,6 +922,66 @@ fn descendant_output_after_root_exit_reaches_the_session() {
     );
 }
 
+#[test]
+fn root_exit_hangs_up_an_untrapped_background_descendant() {
+    const SURVIVED: &[u8] = b"DESCENDANT_SURVIVED_HANGUP";
+    let launch = TerminalLaunch::bare(
+        trogonai_harness_host::Command::new("/bin/sh")
+            .arg("-c")
+            // The descendant waits for a line from the terminal. The root
+            // leads the session, so the kernel hangs the descendant up before
+            // the root's exit can be waited for. The line sent after that
+            // wait can only be answered by a descendant that survived.
+            .arg("exec 3<&0; ( read -r _ <&3; printf DESCENDANT_SURVIVED_HANGUP ) & echo started")
+            .with_only(std::collections::BTreeMap::new()),
+        TerminalSize::new(24, 80),
+    );
+    let mut handle =
+        ClosingTerminal(block_on(NativeTerminalSessions::new().open(launch)).expect("the terminal command starts"));
+    let mut events = handle.0.events().expect("the terminal has one event stream");
+    let root = block_on(async {
+        loop {
+            match events.next().await {
+                Some(Ok(TerminalEvent::Lifecycle(TerminalLifecycle::CommandStarted(pid)))) => break pid,
+                Some(Ok(_)) => {}
+                other => panic!("the command did not start: {other:?}"),
+            }
+        }
+    });
+    let root = rustix::process::Pid::from_raw(root.get()).expect("a positive command PID");
+    loop {
+        match rustix::process::waitid(
+            rustix::process::WaitId::Pid(root),
+            rustix::process::WaitIdOptions::EXITED | rustix::process::WaitIdOptions::NOWAIT,
+        ) {
+            // The supervisor already reaped it, so it has exited too.
+            Ok(_) | Err(Errno::CHILD) => break,
+            Err(Errno::INTR) => {}
+            Err(error) => panic!("the owned command's exit cannot be observed: {error}"),
+        }
+    }
+    // A session whose descendant was hung up may have ended and refuse this.
+    let _ = block_on(handle.0.write(b"\n"));
+    // Ends only once nothing holds the terminal, so the descendant is gone.
+    let observed = drain(events);
+    let output: Vec<u8> = observed
+        .iter()
+        .filter_map(|event| match event {
+            Ok(TerminalEvent::Output(bytes)) => Some(bytes.as_slice()),
+            _ => None,
+        })
+        .flatten()
+        .copied()
+        .collect();
+    let printed = |needle: &[u8]| output.windows(needle.len()).any(|window| window == needle);
+    assert!(printed(b"started"), "the root forked the descendant: {observed:?}");
+    assert!(!printed(SURVIVED), "the descendant outlived the root: {observed:?}");
+    assert!(
+        matches!(observed.last(), Some(Ok(TerminalEvent::Ended(ExitStatus::Code(0))))),
+        "the root exits successfully: {observed:?}"
+    );
+}
+
 fn tracked_entry(pid: i32, parent: Option<i32>, identity: u64) -> ProcessEntry {
     ProcessEntry {
         pid: ProcessId::new(pid).expect("a positive fixture process id"),
@@ -1608,6 +1668,9 @@ fn run_descendant_close_scenario_with_omission(
             child: Some(child),
         }
     });
+    // The leader leads the terminal's session, so its exit hangs up the process
+    // group its descendant shares. The shell descendants ignore hangups as well
+    // as termination, leaving close() a live process that only a kill ends.
     let script = if leader_exit == LeaderExit::DetachedNonleaderThread {
         "\"$3\" --exact terminal_session::tests::nonleader_terminal_parent --nocapture & trap 'exit 0' TERM; wait"
     } else if leader_exit == LeaderExit::DetachedMany {
@@ -1619,11 +1682,11 @@ fn run_descendant_close_scenario_with_omission(
     } else if detached {
         "\"$3\" --exact terminal_session::tests::detached_terminal_descendant --nocapture & trap 'exit 0' TERM; wait"
     } else if naturally {
-        "sh -c 'trap \"\" TERM; printf x >>\"$2\" || exit 1; printf %s \"$$\" >\"$1\"; \
+        "sh -c 'trap \"\" HUP TERM; printf x >>\"$2\" || exit 1; printf %s \"$$\" >\"$1\"; \
          for n in $(seq 1 200); do printf x >>\"$2\"; printf .; sleep 0.02; done' \
          child \"$1\" \"$2\" & while [ ! -s \"$1\" ]; do sleep 0.01; done; exit 0"
     } else {
-        "sh -c 'trap \"\" TERM; printf x >>\"$2\" || exit 1; printf %s \"$$\" >\"$1\"; \
+        "sh -c 'trap \"\" HUP TERM; printf x >>\"$2\" || exit 1; printf %s \"$$\" >\"$1\"; \
          if [ -n \"$3\" ]; then IFS= read -r line <\"$3\"; fi; \
          for n in $(seq 1 200); do printf x >>\"$2\"; printf .; sleep 0.02; done' \
          child \"$1\" \"$2\" \"$4\" & trap 'exit 0' TERM; wait"

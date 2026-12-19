@@ -1,0 +1,5 @@
+# Keep BOM and CRLF bytes so fixture digests survive clone and checkout.
+fixtures/**/crlf-bom.txt -text whitespace=cr-at-eol
+
+# Trailing spaces are input to the Pi fuzzy-match case.
+fixtures/pi.edit.*/tree/workspace/fuzzy.txt -text whitespace=-blank-at-eol

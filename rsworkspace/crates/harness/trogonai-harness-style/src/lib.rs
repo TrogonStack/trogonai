@@ -10,7 +10,8 @@
 //!
 //! The pieces styles share stand alone too: a blocking [`BashTool`], the
 //! [`ReadTool`], [`EditTool`] and [`WriteTool`] that work on files inside the
-//! workspace, the [`OutputShape`] that trims what a command printed, the instruction loader
+//! workspace, [`apply_edits`] for a batch of replacements against one snapshot,
+//! the [`OutputShape`] that trims what a command printed, the instruction loader
 //! that finds a workspace's guidance file, the [`Meter`] that writes one line
 //! per model call and the [`TranscriptFile`] that lets the model edit its own
 //! conversation. None of them reads settings, environment variables or flags;
@@ -22,24 +23,39 @@ mod edit_tool;
 mod file_tool;
 mod instructions;
 mod meter;
+mod opening;
 mod output_shape;
+mod prompt_command;
 mod read_tool;
 mod session_files;
 mod style;
 mod style_session;
 mod transcript_file;
+mod wording;
 mod write_tool;
 
-pub use bash_tool::{BASH_TOOL_NAME, BashTool, DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S};
-pub use edit_tool::{EDIT_TOOL_NAME, EditTool};
-pub use instructions::{FREEHAND_INSTRUCTION_FILES, Instructions, InstructionsError, load_instructions};
+pub use bash_tool::{BASH_TOOL_NAME, BashPresentation, BashTool, DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S};
+pub use edit_tool::{EDIT_TOOL_NAME, EditPresentation, EditReplacement, EditTool, apply_edits};
+pub use instructions::{
+    DiscoveredInstruction, FREEHAND_INSTRUCTION_FILES, InstructionDiscovery, InstructionGrant, InstructionOrigin,
+    InstructionTrust, InstructionWalk, Instructions, InstructionsError, append_discovered_to_system_prompt,
+    discover_instructions, load_instructions, prepend_discovered,
+};
 pub use meter::{Meter, MeterLine};
+pub use opening::{
+    FirstUserRenderer, ListedSkill, Opening, OpeningContext, OpeningDocs, OpeningError, OpeningFacts, OpeningHost,
+    OpeningKind, OpeningModel, SkillCollision, SkillRoot, SystemRenderer, compose_opening,
+};
 pub use output_shape::{FREEHAND_MAX_CHARS, OutputShape, PI_MAX_BYTES, PI_MAX_LINES};
-pub use read_tool::{READ_TOOL_NAME, ReadTool};
+pub use prompt_command::PromptCommand;
+pub use read_tool::{READ_TOOL_NAME, ReadPresentation, ReadTool};
 pub use session_files::SessionFiles;
 pub use style::{
     CallHookFactory, ComposeError, ComposeInputs, InstructionPlacement, RAISED_TOOL_RESULT_BYTES, Style, compose,
+    compose_with_tools, named_reasoning,
 };
 pub use style_session::{Reply, StyleSession, StyleSessionError};
 pub use transcript_file::TranscriptFile;
-pub use write_tool::{WRITE_TOOL_NAME, WriteTool};
+pub use trogonai_harness_types::{ReasoningEffort, SessionId};
+pub use wording::ToolWording;
+pub use write_tool::{WRITE_TOOL_NAME, WritePresentation, WriteTool};

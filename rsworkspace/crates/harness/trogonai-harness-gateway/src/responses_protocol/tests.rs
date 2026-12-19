@@ -1,10 +1,82 @@
 use serde_json::json;
 
-use trogonai_harness_types::chat::{Message, ToolCall};
+use trogonai_harness_images::VerifiedSnapshot;
+use trogonai_harness_types::chat::{ImageAttachment, Message, ToolCall};
 use trogonai_harness_types::provider::{ProviderId, ProviderSelection};
-use trogonai_harness_types::{ToolCallId, ToolImage, ToolName, ToolResultMemory};
+use trogonai_harness_types::{ToolCallId, ToolImage, ToolName, ToolResultMemory, ToolStatus};
 
 use super::*;
+
+fn write_input(messages: &[Message], limits: ReplayLimits) -> Result<Value, ResponsesInputError> {
+    write_input_with_options(
+        messages,
+        limits,
+        ToolErrorPresentation::default(),
+        &VerifiedImages::none(),
+    )
+}
+
+#[test]
+fn unresolved_attachments_and_misplaced_snapshots_stop_the_request() {
+    let prompt = Message::User {
+        content: "check".to_owned(),
+        images: vec![ImageAttachment {
+            id: 1,
+            path: "photo.png".to_owned(),
+            media_type: "image/png".to_owned(),
+            snapshot_path: None,
+            snapshot_sha256: None,
+        }],
+    };
+    assert_eq!(
+        write_input(&[prompt], ReplayLimits::default()),
+        Err(ResponsesInputError::UnsupportedMessage { index: 0 })
+    );
+    let messages = [
+        Message::user("check"),
+        Message::assistant(Some("ok".to_owned()), vec![]),
+    ];
+    for index in [1, 2] {
+        let snapshot = VerifiedSnapshot::from_admitted(b"png".to_vec(), "image/png");
+        let images = VerifiedImages::attached_to(index, vec![snapshot]);
+        assert_eq!(
+            write_input_with_options(
+                &messages,
+                ReplayLimits::default(),
+                ToolErrorPresentation::default(),
+                &images
+            ),
+            Err(ResponsesInputError::UnsupportedMessage { index })
+        );
+    }
+}
+
+#[test]
+fn verbatim_errors_only_change_the_wire_text_of_failed_tools() {
+    let id = ToolCallId::new("read-call").expect("valid fixture");
+    let name = ToolName::new("read").expect("valid fixture");
+    let messages = [
+        Message::assistant(None, vec![ToolCall::local(id.clone(), name.clone(), "{}".into())]),
+        Message::tool_result(id, name, "missing file", ToolStatus::Error),
+    ];
+    let ordinary = write_input(&messages, ReplayLimits::default()).expect("valid fixture");
+    let verbatim = write_input_with_options(
+        &messages,
+        ReplayLimits::default(),
+        ToolErrorPresentation::Verbatim,
+        &Default::default(),
+    )
+    .expect("valid fixture");
+    assert_eq!(ordinary[1]["output"], "Tool error: missing file");
+    assert_eq!(verbatim[1]["output"], "missing file");
+    assert!(matches!(
+        messages[1],
+        Message::ToolResult {
+            status: ToolStatus::Error,
+            ..
+        }
+    ));
+}
 
 #[test]
 fn malformed_tool_arguments_are_rejected_before_encoding() {
@@ -113,6 +185,7 @@ fn tool_result_images_are_written_beside_the_text() {
     assert_eq!(input[1]["output"][0]["type"], "input_text");
     assert_eq!(input[1]["output"][0]["text"], "result");
     assert_eq!(input[1]["output"][1]["type"], "input_image");
+    assert_eq!(input[1]["output"][1]["detail"], "auto");
     assert_eq!(input[1]["output"][1]["image_url"], "data:image/png;base64,cG5n");
 }
 

@@ -18,9 +18,6 @@ async function runCli(
   fixture: 'writable-root' | 'no-connect',
   nodeEnvironment?: string,
 ) {
-  const flags = process.allowedNodeEnvironmentFlags.has('--experimental-transform-types')
-    ? ['--experimental-transform-types']
-    : [];
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     SANDBOX_PROVIDER: provider,
@@ -39,7 +36,7 @@ async function runCli(
     new URL('./index.ts', import.meta.url),
     ['Greet the world', '--repo', 'https://example.invalid/demo.git'],
     {
-      execArgv: [...flags, '--import', new URL('./test-support/gateway.ts', import.meta.url).href],
+      execArgv: ['--import', new URL('./test-support/gateway.ts', import.meta.url).href],
       env,
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     },

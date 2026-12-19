@@ -22,7 +22,7 @@ x-telemetry-networks: &telemetry-networks
 
 services:
   trace-storage:
-    image: node:24.23.0-bookworm-slim
+    image: node:26.15.1-bookworm-slim
     network_mode: none
     read_only: true
     cap_drop: [ALL]
@@ -50,7 +50,7 @@ services:
       - ./collector.yaml:/etc/otelcol-contrib/config.yaml:ro
 
   trace-reader:
-    image: node:24.23.0-bookworm-slim
+    image: node:26.15.1-bookworm-slim
     profiles: [diagnostics]
     network_mode: none
     user: "10001:10001"
@@ -191,7 +191,7 @@ services:
     stop_grace_period: 35s
     init: true
     healthcheck:
-      test: ["CMD", "node", "-e", "require('http').request({socketPath:process.env.HOME+'/.local/share/trogonai/console/backend-'+process.env.TROGONAI_LOCAL_CONSOLE_PORT+'.sock',method:'POST',path:'/ready'},r=>process.exit(r.statusCode===200?0:1)).end()"]
+      test: ["CMD", "node", "--input-type=module", "-e", "import http from 'node:http';http.request({socketPath:process.env.HOME+'/.local/share/trogonai/console/backend-'+process.env.TROGONAI_LOCAL_CONSOLE_PORT+'.sock',method:'POST',path:'/ready'},r=>process.exit(r.statusCode===200?0:1)).end()"]
       interval: 3s
       timeout: 4s
       retries: 35
@@ -235,7 +235,7 @@ services:
       backend:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "require('https').get({hostname:'localhost',family:4,port:process.env.TROGONAI_LOCAL_CONSOLE_PORT,path:'/provider-settings',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1))"]
+      test: ["CMD", "node", "--input-type=module", "-e", "import https from 'node:https';https.get({hostname:'localhost',family:4,port:process.env.TROGONAI_LOCAL_CONSOLE_PORT,path:'/provider-settings',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1))"]
       interval: 3s
       timeout: 4s
       retries: 15

@@ -9435,6 +9435,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "rex-nats"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "async-trait",
+ "buffa",
+ "buffa-types",
+ "bytes",
+ "chrono",
+ "clap",
+ "confique",
+ "futures-core",
+ "futures-util",
+ "grpc-nats-micro",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "trogon-identity-types",
+ "trogon-nats",
+ "trogon-service-config",
+ "trogon-std",
+ "trogon-telemetry",
+ "trogonai-proto",
+ "uuid",
+]
+
+[[package]]
 name = "rfc6979"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13324,6 +13358,7 @@ dependencies = [
  "tokio-stream",
  "tokio-util",
  "tokio-vsock",
+ "toml",
  "tower",
  "tower-http 0.7.1",
  "tracing",
@@ -13410,6 +13445,7 @@ dependencies = [
  "smoltcp",
  "thiserror 2.0.21",
  "trogon-std",
+ "zeroize",
 ]
 
 [[package]]
@@ -15220,6 +15256,7 @@ dependencies = [
  "trogon-policy-eval",
  "trogon-proto-preflight",
  "trogon-secret-store",
+ "trogon-semconv",
  "trogon-service-config",
  "trogon-session-plan",
  "trogon-session-store",
@@ -15293,6 +15330,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures",
+ "jsonschema",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -15842,6 +15880,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "trogon-std",
  "trogonai-harness-host-native",
  "trogonai-harness-tools",
  "ureq",
@@ -16460,6 +16499,7 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "futures-executor",
+ "image",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -16470,10 +16510,13 @@ dependencies = [
  "trogonai-harness-gateway",
  "trogonai-harness-host",
  "trogonai-harness-host-native",
+ "trogonai-harness-images",
  "trogonai-harness-output",
  "trogonai-harness-permissions",
+ "trogonai-harness-text",
  "trogonai-harness-tooling",
  "trogonai-harness-types",
+ "unicode-normalization",
 ]
 
 [[package]]

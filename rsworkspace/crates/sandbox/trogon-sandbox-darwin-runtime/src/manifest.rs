@@ -68,6 +68,20 @@ fn digest_file(mut file: File) -> Result<Digest> {
     Ok(Digest::from_sha256(hash.finish().as_ref().try_into()?))
 }
 
+/// Check the operator-owned input before pinning it or admitting a templated worker.
+pub fn validate_ram_template(path: &Path, boot_args: &str) -> Result<()> {
+    ensure!(
+        boot_args.split_ascii_whitespace().any(|arg| arg == "-trgclone"),
+        "RAM templates require -trgclone"
+    );
+    let metadata = path.metadata()?;
+    ensure!(
+        metadata.is_file() && metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o077 == 0,
+        "RAM templates must be private regular files owned by the current user"
+    );
+    Ok(())
+}
+
 impl Artifact {
     fn check_identity(&self) -> Result<()> {
         ensure!(
@@ -196,6 +210,7 @@ pub(crate) struct Manifest {
     pub initrd: Artifact,
     pub disk: Artifact,
     pub module: Option<Artifact>,
+    ram_template: Option<Artifact>,
     pub packed_disk_digest: Option<Digest>,
     pub boot_args: String,
     pub max_memory_mib: std::num::NonZeroU32,
@@ -236,6 +251,17 @@ impl Manifest {
             );
         }
         Ok(())
+    }
+
+    pub(crate) fn configure_wasm_restore(&self, host: &mut tokio::process::Command, disk_snapshot: Option<&Path>) {
+        if let Some(disk) = disk_snapshot {
+            host.arg("--disk-snapshot").arg(disk);
+        } else if let Some(template) = &self.ram_template {
+            host.arg("--ram-template")
+                .arg(&template.path)
+                .arg("--ram-template-sha256")
+                .arg(template.digest.hex());
+        }
     }
 
     pub(crate) fn snapshot_compatibility(&self) -> Result<String> {
@@ -287,6 +313,11 @@ impl Manifest {
             this.module.is_none() || (this.max_cpus.get() == 1 && this.max_memory_mib.get() <= 2048),
             "Wasm supports one CPU and at most 2048 MiB"
         );
+        if let Some(template) = &mut this.ram_template {
+            ensure!(this.module.is_some(), "RAM templates require Wasm");
+            template.verify(parent)?;
+            validate_ram_template(&template.path, &this.boot_args)?;
+        }
         for asset in [&mut this.host, &mut this.kernel, &mut this.initrd, &mut this.disk]
             .into_iter()
             .chain(this.module.iter_mut())
@@ -380,6 +411,15 @@ impl Manifest {
         }
         let request = &payload.request;
         let spec = &request.spec;
+        if let Some(template) = &self.ram_template
+            && matches!(spec.image(), SandboxImage::Registry { .. })
+        {
+            template.check_identity()?;
+            ensure!(
+                spec.memory_mib() == self.max_memory_mib,
+                "RAM template requires the configured memory size"
+            );
+        }
         ensure!(
             spec.platform().guest.is_some_and(|g| g.matches(self.guest())),
             "guest target mismatch"

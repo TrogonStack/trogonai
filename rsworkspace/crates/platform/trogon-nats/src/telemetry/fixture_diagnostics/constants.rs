@@ -1,6 +1,8 @@
 use std::time::Duration;
 
 pub(super) const LABEL: &str = "io.nats-fixture.diagnostics";
+// What testcontainers gives a request that sets no startup timeout.
+pub(super) const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 // Only bounds a Docker daemon that stops answering. Sizing a container reads its filesystem, which takes
 // more than a second on a busy host, and those are the hosts whose fixtures fail.
 pub(super) const COLLECTION_BUDGET: Duration = Duration::from_secs(10);

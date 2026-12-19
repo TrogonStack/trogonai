@@ -6,6 +6,8 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
+import { nodeLauncherEnv } from '../test/node-launcher-env.ts';
+
 let home: string;
 
 beforeEach(() => {
@@ -19,7 +21,7 @@ function run(slot: string, input: unknown = null) {
   return spawnSync(process.execPath, [join(import.meta.dirname, 'integration-registration.ts')], {
     encoding: 'utf8',
     input: JSON.stringify(input),
-    env: { HOME: home, TROGONAI_CHATGPT_SLOT: slot },
+    env: { ...nodeLauncherEnv, HOME: home, TROGONAI_CHATGPT_SLOT: slot },
   });
 }
 

@@ -45,9 +45,9 @@ pub(crate) struct ResponsesTurn {
 }
 
 impl ResponsesTurn {
-    pub(crate) fn new(capture: Option<usize>, credential: Option<&str>) -> Self {
+    pub(crate) fn new(capture: Option<usize>, credential: Option<&str>, replay_item_ids: bool) -> Self {
         Self {
-            reducer: Reducer::new(),
+            reducer: Reducer::with_item_ids(replay_item_ids),
             events: EventCollector::new(),
             limits: StreamLimits {
                 aggregate_bytes: MAX_STREAM_BYTES,

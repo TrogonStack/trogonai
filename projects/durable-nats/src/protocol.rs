@@ -683,6 +683,169 @@ pub struct PromiseSearchResponseData {
     pub inventory_complete: bool,
 }
 
+// ---- Durable objects ----
+
+pub const MAX_OBJECT_VERSION: u64 = (1 << 53) - 1;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TurnAction {
+    Enqueue,
+    Poll,
+    Withdraw,
+    Acquire,
+    Renew,
+    Release,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+#[validate(schema(function = "validate_turn"))]
+pub struct ObjectTurnData {
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    pub name: String,
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    pub key: String,
+    pub action: TurnAction,
+    #[validate(range(min = 1000, max = 300000))]
+    pub lease_ms: Option<u32>,
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    pub turn_token: Option<String>,
+    #[validate(
+        length(min = 1, max = 128),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    pub waiter_id: Option<String>,
+}
+
+fn validate_turn(data: &ObjectTurnData) -> Result<(), validator::ValidationError> {
+    match (
+        data.action,
+        data.lease_ms,
+        &data.turn_token,
+        &data.waiter_id,
+    ) {
+        (TurnAction::Enqueue | TurnAction::Poll, Some(_), None, Some(_))
+        | (TurnAction::Withdraw, None, None, Some(_))
+        | (TurnAction::Acquire, Some(_), None, None)
+        | (TurnAction::Renew, Some(_), Some(_), None)
+        | (TurnAction::Release, None, Some(_), None) => Ok(()),
+        _ => Err(validator::ValidationError::new("invalid_object_turn")),
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectTurnResponse {
+    pub granted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_token: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+pub struct ObjectGetData {
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    pub name: String,
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    pub key: String,
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    pub command_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+#[validate(schema(function = "validate_object_commit"))]
+pub struct ObjectCommitData {
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    pub name: String,
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    pub key: String,
+    #[validate(range(max = MAX_OBJECT_VERSION))]
+    pub expected_version: u64,
+    pub state: Value,
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    pub command_id: Option<String>,
+    pub fingerprint: Option<String>,
+    pub result: Option<Value>,
+    #[validate(
+        length(min = 1),
+        custom(function = "crate::validate::no_null_bytes_str")
+    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_token: Option<String>,
+}
+
+fn validate_object_commit(data: &ObjectCommitData) -> Result<(), validator::ValidationError> {
+    match (&data.command_id, &data.fingerprint) {
+        (None, None) if data.result.is_none() => Ok(()),
+        (Some(_), Some(hash))
+            if hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+        {
+            Ok(())
+        }
+        _ => Err(validator::ValidationError::new("invalid_object_command")),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ObjectReceipt {
+    pub version: u64,
+    pub fingerprint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ObjectGetResponse<V = Value, R = ObjectReceipt> {
+    pub version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<V>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<R>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ObjectCommitResponse<R = ObjectReceipt> {
+    pub version: u64,
+    pub committed: bool,
+    pub duplicate: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<R>,
+}
+
 // ---- Signal inbox request data ----
 
 #[derive(Debug, Clone, Serialize, Deserialize, Validate)]
