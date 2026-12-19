@@ -171,9 +171,7 @@ def collect(store, name, binding):
         ev.run_bounded(
             ("mise", "run", "verification:" + name), TIMEOUT, os.environ.copy()
         )
-    key = ev.collect(store, name, TIMEOUT)
-    packet = read(store, key)
-    return ev.put(store, ev.encode(dict(packet, qualification=binding)))
+    return ev.collect(store, name, TIMEOUT, qualification=binding)
 
 
 def verify_packet(store, name, key, plan, binding):
