@@ -4,7 +4,6 @@ use super::*;
 use axum::extract::{ConnectInfo, connect_info::Connected};
 use axum::http::Method;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use storage::Storage;
 use trogon_model_access::provider_connection::{
     session_rpc::native_responses_model, validation::session::oauth::PersonalProtocol,
 };
@@ -21,12 +20,6 @@ impl Connected<axum::serve::IncomingStream<'_, UnixListener>> for Peer {
     }
 }
 
-pub enum Access {
-    Models,
-    Responses(String),
-    Both(String),
-}
-
 impl Access {
     fn parse(access: &str, model: Option<&str>) -> Result<Self, Code> {
         match (access, model) {
@@ -40,38 +33,7 @@ impl Access {
     }
 }
 
-// Claim once across executor rotations and container restarts. Never store
-// prompts or responses, including when delivery is uncertain.
-pub async fn claim(storage: &Storage, caller: &identity::Caller, connection: &str, key: Uuid) -> Result<(), Code> {
-    let name = format!("agent.{}.{}.{}", caller.agent(), connection, key);
-    storage
-        .claims
-        .create(name, bytes::Bytes::from_static(b"claimed"))
-        .await
-        .map(|_| ())
-        .map_err(|e| match e.kind() {
-            jetstream::kv::CreateErrorKind::AlreadyExists => Code::CONFLICT,
-            _ => constants::DOWN,
-        })
-}
-
-pub enum Operation {
-    Models,
-    Responses {
-        model: String,
-        body: bytes::Bytes,
-        key: Uuid,
-    },
-}
-
 impl Operation {
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Models => "models",
-            Self::Responses { .. } => "responses",
-        }
-    }
-
     fn parse(method: &Method, uri: &Uri, headers: &HeaderMap, body: bytes::Bytes) -> Result<Self, Code> {
         if uri.query().is_some()
             || uri.authority().is_some()
@@ -119,7 +81,7 @@ pub async fn configure(State(host): State<Arc<Host>>, body: bytes::Bytes) -> Res
         form.only(&["agent", "access"])?;
         Box::pin(storage.permissions.configure(&host, agent, None)).await?;
     } else {
-        let index = owner::slot(&form)?;
+        let index = request::slot(&form)?;
         let access = Access::parse(form.get("access").ok_or(constants::BAD)?, form.get("model"))?;
         let slot = host.plans[index].lock().await;
         let (id, deployment) = slot.pin(&host, index).await?;
