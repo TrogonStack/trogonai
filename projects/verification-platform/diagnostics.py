@@ -306,8 +306,6 @@ def diagnose(store, row, key):
             packet["producer"] != row["producer"]
             or not packet["inputs"].keys() <= set(row["inputs"])
             or not all(HEX.fullmatch(value) for value in packet["inputs"].values())
-            or type(packet["duration_ns"]) is not int
-            or not 0 <= packet["duration_ns"] < 2**63
         ):
             return
         row.update(

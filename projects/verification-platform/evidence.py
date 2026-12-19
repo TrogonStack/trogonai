@@ -494,14 +494,25 @@ def collect(store, name, timeout, *, qualification=None):
 
 
 def _validate(store, packet):
-    program = programs().get(packet["producer"])
-    if (
-        not program
-        or type(packet["schema"]) is not int
-        or packet["schema"] not in (1, 2)
-        or encode(packet["program"]) != encode(asdict(program))
+    fields = {
+        "schema", "producer", "program", "inputs", "observation",
+        "output", "artifacts", "duration_ns",
+    }
+    if not isinstance(packet, dict) or packet.keys() - {"qualification"} != fields:
+        raise ValueError("unexpected or missing receipt fields")
+    if type(packet["schema"]) is not int or packet["schema"] not in (1, 2):
+        raise ValueError("unsupported receipt schema")
+    if type(packet["duration_ns"]) is not int or not 0 <= packet["duration_ns"] < 2**63:
+        raise ValueError("invalid duration_ns")
+    if "qualification" in packet and (
+        not isinstance(packet["qualification"], str)
+        or not re.fullmatch("[a-f0-9]{64}", packet["qualification"])
     ):
-        raise ValueError("unexpected program or schema")
+        raise ValueError("invalid merge qualification")
+    name = packet["producer"]
+    program = programs().get(name) if isinstance(name, str) else None
+    if not program or encode(packet["program"]) != encode(asdict(program)):
+        raise ValueError("unexpected producer or program")
     inputs = packet["inputs"]
     if not isinstance(inputs, dict) or not all(
         isinstance(value, str) and re.fullmatch("[a-f0-9]{64}", value)
@@ -513,7 +524,7 @@ def _validate(store, packet):
         required = owner.ARTIFACTS | {"manifest.json"}
     elif program.method in owner.SOURCES:
         required = {"result.json"}
-    refs = packet.get("artifacts", {})
+    refs = packet["artifacts"]
     if not isinstance(refs, dict) or refs.keys() != required:
         raise ValueError("invalid evidence artifact inventory")
     artifacts = {name: get(store, value) for name, value in refs.items()}
@@ -533,7 +544,10 @@ def _validate(store, packet):
 
 
 def inspect(store, key):
-    packet = json.loads(get(store, key), object_pairs_hook=unique_fields)
+    raw = get(store, key)
+    packet = json.loads(raw, object_pairs_hook=unique_fields)
+    if encode(packet) != raw:
+        raise ValueError("noncanonical receipt encoding")
     changed = _validate(store, packet)
     return dict(packet, changed=changed, receipt=key, advisory=True)
 
