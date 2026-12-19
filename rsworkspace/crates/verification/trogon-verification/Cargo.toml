@@ -11,6 +11,8 @@ workspace = true
 scheduler-target = ["dep:trogon-decider-test"]
 
 [dependencies]
+trogon-sandbox-client.workspace = true
+trogon-sandbox-contract.workspace = true
 clap.workspace = true
 trogon-std.workspace = true
 trogon-decider-test = { workspace = true, optional = true }

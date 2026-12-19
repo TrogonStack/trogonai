@@ -1,7 +1,8 @@
-//! Application-owned report ledger. Provider commands are restricted to the local sandbox fixture.
+//! Application-owned report ledger. Live execution is restricted to a disposable local sandbox.
 mod constants;
 mod delivery;
 mod fixture;
+mod live;
 mod store;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -16,15 +17,28 @@ use crate::{
 
 pub use delivery::{Delivery, RecordedSlot};
 pub use fixture::run_fixture;
+pub use live::{LiveRequest, LiveResult, run_live};
 pub use store::{ReportReceipt, ReportStore};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Provider {
     WasmCloud,
     Kubernetes,
 }
 
 impl Provider {
+    pub(crate) fn destination(self, app: &str) -> String {
+        format!("t3code.due.v1.agent.{app}.{}", self.name())
+    }
+
+    pub(crate) fn live_policy(self) -> &'static str {
+        match self {
+            Self::Kubernetes => "local_kind_runc_v1",
+            Self::WasmCloud => "local_wash_v1",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::WasmCloud => "wasmcloud",
@@ -186,7 +200,13 @@ impl ReportView {
                     "invalid launch deadline"
                 );
                 ensure!(
-                    *spec == provider.fixture_spec(self.input_digest.clone(), spec.deadline),
+                    match self.policy_ref.as_str() {
+                        "fixture_fixed_v1" => *spec == provider.fixture_spec(self.input_digest.clone(), spec.deadline),
+                        _ =>
+                            self.policy_ref == provider.live_policy()
+                                && self.input_digest == provider.live_digest(&spec.image_digest)
+                                && *spec == provider.live_spec(&spec.image_digest, spec.deadline)?,
+                    },
                     "unapproved sandbox spec"
                 );
                 ensure!(
@@ -207,7 +227,7 @@ impl ReportView {
                         && lease.provider == spec.provider
                         && lease.allocated
                         && !lease.compensated
-                        && lease.isolation_verified
+                        && lease.isolation_verified == (self.policy_ref == "fixture_fixed_v1")
                         && lease.idle == (spec.provider == "kubernetes"),
                     "unverified allocation"
                 );
@@ -264,7 +284,12 @@ impl ReportView {
                         && !done.output.is_empty()
                         && done.output.len() as u64 <= spec.output_limit
                         && std::str::from_utf8(&done.output).is_ok()
-                        && done.result_ref == digest(&done.output),
+                        && done.result_ref == digest(&done.output)
+                        && (self.policy_ref == "fixture_fixed_v1"
+                            || [Provider::WasmCloud, Provider::Kubernetes].into_iter().any(|provider| {
+                                self.policy_ref == provider.live_policy()
+                                    && done.output == provider.live_output(&self.input_digest)
+                            })),
                     "missing or invalid report result"
                 );
                 Fact::ReportCompleted(done.clone())
