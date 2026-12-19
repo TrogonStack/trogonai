@@ -1,23 +1,20 @@
-//! Per-agent permission history, shared across slots. A slot name is only a
+//! Who may change and use per-agent permissions. A slot name is only a
 //! selector during an owner action. The resulting target is an immutable ID.
 use super::*;
-use service::{Access, Operation};
+use permission_store::{Permissions, subject};
 use std::convert::Infallible;
 use storage::Storage;
 use trogon_connector_control::{
     admin::{AdminContext, AdminNamespace},
     connection_control::ConnectionAuthority,
-    connection_permissions::{ConnectionPermissionRead, ConnectionPermissionReader},
     connection_permissions_writer::{
         AuthorityDecision, ConnectionOwnerAdministration, ConnectionOwnerFacts, ConnectionOwnerReader,
         ConnectionPermissionAuthorities, ConnectionPermissionWriter, ConnectionScopeAdministration,
         OwnerAdministrationOperation, PolicySubjectBinding, PolicySubjectBindingAuthority,
     },
 };
-use trogon_decider_nats::{ensure_bucket, ensure_stream};
 use trogon_decider_runtime::CommandId;
 use trogonai_proto::{
-    agents::agents::v1alpha1::AgentId,
     connections::{connections::v1alpha1::ConnectionLifecycle, types::v1alpha1 as types},
     policy::{
         connection_permissions::v1alpha1 as v1,
@@ -27,27 +24,12 @@ use trogonai_proto::{
     projects::projects::v1alpha1::ProjectId,
 };
 
-pub struct Permissions {
-    js: jetstream::Context,
-    events: jetstream::stream::Stream,
-    snapshots: jetstream::kv::Store,
-    reader: ConnectionPermissionReader,
-}
-
 fn project() -> types::ProjectResourceParent {
     types::ProjectResourceParent {
         project_id: ProjectId {
             value: "project".into(),
         }
         .into(),
-    }
-}
-
-fn subject(agent: &str) -> PolicySubject {
-    PolicySubject {
-        subject: Some(policy_subject::Subject::AgentId(Box::new(AgentId {
-            value: agent.into(),
-        }))),
     }
 }
 
@@ -244,53 +226,6 @@ impl ConnectionScopeAdministration for Admin<'_> {
 }
 
 impl Permissions {
-    pub async fn open(js: jetstream::Context) -> Result<Self, ()> {
-        let subjects = vec![format!("{}.>", constants::PREFIX)];
-        let events = ensure_stream(
-            &js,
-            jetstream::stream::Config {
-                name: "AGENT_CONNECTION_PERMISSIONS".into(),
-                subjects: subjects.clone(),
-                allow_atomic_publish: true,
-                deny_delete: true,
-                deny_purge: true,
-                ..Default::default()
-            },
-        )
-        .await
-        .map_err(|_| ())?;
-        let actual = &events.cached_info().config;
-        if actual.subjects != subjects
-            || actual.mirror.is_some()
-            || actual.sources.as_ref().is_some_and(|s| !s.is_empty())
-            || actual.republish.is_some()
-        {
-            return Err(());
-        }
-        let snapshots = ensure_bucket(
-            &js,
-            jetstream::kv::Config {
-                bucket: "AGENT_PERMISSION_SNAPSHOTS".into(),
-                history: 1,
-                ..Default::default()
-            },
-        )
-        .await
-        .map_err(|_| ())?;
-        let reader = ConnectionPermissionReader::new(js.clone(), events.clone(), snapshots.clone(), constants::PREFIX)
-            .map_err(|_| ())?;
-        Ok(Self {
-            js,
-            events,
-            snapshots,
-            reader,
-        })
-    }
-
-    async fn load(&self, name: &str) -> Result<ConnectionPermissionRead, Code> {
-        self.reader.load(&subject(name)).await.map_err(|_| constants::DOWN)
-    }
-
     pub async fn target(&self, caller: &identity::Caller) -> Result<String, Code> {
         let current = self.load(caller.agent()).await?;
         Ok(exact_target(current.policy().ok_or(constants::DENIED)?)?.to_owned())

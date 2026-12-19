@@ -155,13 +155,20 @@ impl DockerApi {
     }
 }
 
-async fn read_request(stream: &mut TcpStream) -> Result<(String, serde_json::Value), FixtureError> {
+/// Reads one request, or `None` when the client hangs up before sending any of it. The worker drops requests in
+/// flight by design (a removal wait drops its event subscription when it ends and cuts an inspection off at its
+/// deadline); on a loaded host the drop can land after the connection opened but before the request was written.
+async fn read_request(stream: &mut TcpStream) -> Result<Option<(String, serde_json::Value)>, FixtureError> {
     let mut bytes = Vec::new();
     let (header_end, content_len) = loop {
         let mut chunk = [0; 4096];
         let count = stream.read(&mut chunk).await?;
         if count == 0 {
-            return Err("the Docker client must send its request".into());
+            return if bytes.is_empty() {
+                Ok(None)
+            } else {
+                Err("the Docker client closed before finishing its request headers".into())
+            };
         }
         bytes.extend_from_slice(&chunk[..count]);
         if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
@@ -196,7 +203,7 @@ async fn read_request(stream: &mut TcpStream) -> Result<(String, serde_json::Val
     } else {
         serde_json::from_slice(&bytes[header_end..header_end + content_len])?
     };
-    Ok((path, body))
+    Ok(Some((path, body)))
 }
 
 async fn json_reply(stream: &mut TcpStream, status: &str, body: serde_json::Value) -> Result<(), FixtureError> {
@@ -211,7 +218,9 @@ async fn json_reply(stream: &mut TcpStream, status: &str, body: serde_json::Valu
 }
 
 async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<(), FixtureError> {
-    let (path, body) = read_request(&mut stream).await?;
+    let Some((path, body)) = read_request(&mut stream).await? else {
+        return Ok(());
+    };
     let path = path.split('?').next().unwrap_or_default();
     if path.ends_with("/containers/command-fixture/exec") {
         let command = body["Cmd"].as_array().ok_or("exec create has no command")?;
@@ -977,6 +986,27 @@ async fn accepted_container_kill_retains_custody_until_exact_resource_absence() 
     retry?;
     assert!(forgotten && absent && task.is_finished());
     Ok(())
+}
+
+/// A worker that drops a request before writing it (#3194) must not fail the fixture's shutdown.
+#[tokio::test]
+async fn the_fake_api_accepts_a_client_that_hangs_up_before_its_request() -> TestResult {
+    let api = DockerApi::start(SignalReply::ApiError).await?;
+    let address = api.endpoint.trim_start_matches("http://").to_string();
+    drop(TcpStream::connect(&address).await?);
+    // The fixture accepts in order, so an answer on a later connection means it took the dropped one too.
+    let mut later = TcpStream::connect(&address).await?;
+    later
+        .write_all(b"GET /v1.47/info HTTP/1.1\r\nHost: fixture\r\n\r\n")
+        .await?;
+    let mut answer = Vec::new();
+    later.read_to_end(&mut answer).await?;
+    assert!(
+        answer.starts_with(b"HTTP/1.1 200"),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+    api.shutdown().await
 }
 
 mod checkpoint_probe_tests;

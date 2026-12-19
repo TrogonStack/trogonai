@@ -164,7 +164,7 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
         let birth_pin = BirthPin::seal(&docker, &native, &birth_grant, birth_lease.as_str()).await?;
         let imported_id = snapshot.seal_import(&docker).await?;
         ensure!(birth_pin.image == imported_id && snapshot.reads() > 0, "actual cold source did not import the immutable snapshot");
-        targeted_warm_support::command(&nats, &signer, &birth, &format!("if(require('fs').readFileSync('/tmp/rollback-snapshot-control','utf8')!=={:?})process.exit(7);process.stdout.write('snapshot-source-control')", snapshot.marker()), b"snapshot-source-control").await?;
+        targeted_warm_support::command(&nats, &signer, &birth, &format!("import fs from 'node:fs';if(fs.readFileSync('/tmp/rollback-snapshot-control','utf8')!=={:?})process.exit(7);process.stdout.write('snapshot-source-control')", snapshot.marker()), b"snapshot-source-control").await?;
         let birth_release_phase = begin_pool_phase(&nats, &mut heartbeats, &worker_id).await?;
         targeted_warm_support::legacy_release(&nats, &signer, &birth).await?;
         pooled_heartbeat(&mut heartbeats, &worker_id, &snapshot.reference.digest, birth_release_phase).await?;
@@ -177,7 +177,7 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
         let legacy_grant = targeted_warm_support::granted(targeted_warm_support::dispatch(&nats, &signer, &legacy_subject, &legacy).await?)?;
         ensure!(legacy_grant.sandbox_id.as_str() == birth_pin.id, "genuine Legacy positive must be the exact warm hit, never a cold substitute");
         birth_pin.verify(&docker, &native).await?;
-        targeted_warm_support::command(&nats, &signer, &legacy, "if(require('fs').existsSync('/tmp/rollback-snapshot-control'))process.exit(8);process.stdout.write('legacy-warm-control')", b"legacy-warm-control").await?;
+        targeted_warm_support::command(&nats, &signer, &legacy, "import fs from 'node:fs';if(fs.existsSync('/tmp/rollback-snapshot-control'))process.exit(8);process.stdout.write('legacy-warm-control')", b"legacy-warm-control").await?;
         let legacy_release_phase = begin_pool_phase(&nats, &mut heartbeats, &worker_id).await?;
         targeted_warm_support::legacy_release(&nats, &signer, &legacy).await?;
         pooled_heartbeat(&mut heartbeats, &worker_id, &snapshot.reference.digest, legacy_release_phase).await?;
@@ -236,7 +236,7 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
             let marker_nonce = fresh_id();
             let current_marker = format!("/tmp/current-warm-owner-{marker_nonce}");
             targeted_warm_support::command(&nats, &signer, &assigned,
-                &format!("require('fs').writeFileSync({current_marker:?},{marker_nonce:?});process.stdout.write('current-owner-marker-ready')"),
+                &format!("import fs from 'node:fs';fs.writeFileSync({current_marker:?},{marker_nonce:?});process.stdout.write('current-owner-marker-ready')"),
                 b"current-owner-marker-ready").await?;
             late_old_effects_preserved = true;
             for (index, prior) in [&birth, &legacy].into_iter().enumerate() {
@@ -249,7 +249,7 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
                 let old_outcome = targeted_warm_support::old_command_probe(&nats, &signer, prior, &forbidden).await?;
                 old_reply_outcomes.push(old_outcome.label());
                 let current_proof = observed_errors.ok("current owner proof after a late old command", targeted_warm_support::command(&nats, &signer, &assigned,
-                    &format!("const fs=require('fs');if(fs.readFileSync({current_marker:?},'utf8')!=={marker_nonce:?}||fs.existsSync({forbidden:?}))process.exit(9);process.stdout.write('late-old-effects-absent')"),
+                    &format!("import fs from 'node:fs';if(fs.readFileSync({current_marker:?},'utf8')!=={marker_nonce:?}||fs.existsSync({forbidden:?}))process.exit(9);process.stdout.write('late-old-effects-absent')"),
                     b"late-old-effects-absent").await);
                 late_old_effects_preserved &= old_outcome.did_not_acknowledge_execution() && current_proof
                     && observed_errors.ok("warm birth pin after a late old command", birth_pin.verify(&docker, &native).await)

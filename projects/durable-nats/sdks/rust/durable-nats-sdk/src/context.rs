@@ -831,7 +831,7 @@ impl Context {
         self.cancellation.is_canceled()
     }
 
-    /// A cheap clonable cancellation signal for this execution.
+    /// A cheap cloneable cancellation signal for this execution.
     pub fn cancellation(&self) -> RunCancellation {
         self.cancellation.clone()
     }
@@ -976,6 +976,18 @@ impl Context {
         let id = format!("{}/{}", self.task_id, self.sequencer.position().await);
         let stored = self.cache.get(&id).await;
         NextChild { id, stored }
+    }
+
+    /// Check a candidate argument encoding without claiming a child. Protected
+    /// fingerprints use the key recorded with the child, even after rotation.
+    pub fn matches_args_digest(&self, recorded: &ArgsDigest, args: &[Value]) -> Result<bool> {
+        #[cfg(feature = "payload-protection")]
+        if self.codec().is_protected() {
+            return self
+                .codec()
+                .verify_fingerprint(recorded.as_str(), &serde_json::to_value(args)?);
+        }
+        Ok(recorded == &ArgsDigest::of(args)?)
     }
 
     async fn call(

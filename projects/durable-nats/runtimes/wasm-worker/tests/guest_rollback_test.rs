@@ -1,4 +1,6 @@
 mod common;
+#[path = "common/compare.rs"]
+mod compare;
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -92,7 +94,9 @@ async fn rollout_and_rollback_release_mismatched_tasks_for_the_pinned_component(
                 .unwrap();
             deliver(&transport, &task(&transport, id).await, pinned).await;
             assert_eq!(task(&transport, id).await.state, "suspended");
-            let capture = Capture::parse(&server.capture(origin, id).await).unwrap();
+            let bytes = server.capture(origin, id).await;
+            compare::compare(&bytes, pinned).await;
+            let capture = Capture::parse(&bytes).unwrap();
             assert_eq!(
                 capture.replay(pinned, None).await.original.outcome,
                 Outcome::Frontier {
@@ -135,7 +139,9 @@ async fn rollout_and_rollback_release_mismatched_tasks_for_the_pinned_component(
             assert!(root.is_resolved(), "{root:?}");
             assert_eq!(root.tags[MODULE_TAG], ModuleHash::of(pinned).as_str());
             assert_eq!(codec::decode::<i64>(&root.value).unwrap(), Some(expected));
-            let capture = Capture::parse(&server.capture(origin, id).await).unwrap();
+            let bytes = server.capture(origin, id).await;
+            compare::compare(&bytes, pinned).await;
+            let capture = Capture::parse(&bytes).unwrap();
             assert_eq!(
                 capture.replay(pinned, None).await.original.outcome,
                 Outcome::Match

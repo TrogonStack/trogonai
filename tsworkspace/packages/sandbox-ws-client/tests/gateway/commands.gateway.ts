@@ -93,7 +93,7 @@ test(
 
     async function node(code: string, options: Omit<z.input<typeof commandSchema>, 'code'> = {}) {
       const { code: script, ...params } = commandSchema.parse({ code, ...options });
-      const result = await sandbox.runCommand({ cmd: 'node', args: ['-e', script], ...params });
+      const result = await sandbox.runCommand({ cmd: 'node', args: ['--input-type=module', '-e', script], ...params });
       return resultSchema.parse({
         exitCode: result.exitCode,
         stdout: result.stdout(),
@@ -113,7 +113,7 @@ test(
       const [major, minor] = runtime.node.split('.').map(Number);
       assert.ok(major! > 22 || (major === 22 && minor! >= 7));
       assert.equal(
-        (await node(`require('node:fs').mkdirSync(${JSON.stringify(directory + '/nested')},{recursive:true})`))
+        (await node(`import fs from 'node:fs';fs.mkdirSync(${JSON.stringify(directory + '/nested')},{recursive:true})`))
           .exitCode,
         0,
       );
@@ -199,7 +199,7 @@ test(
 
     await context.test('timeout reports timedOut and terminates the command process group', async () => {
       const marker = directory + '/process-group.json';
-      const code = `const fs=require('node:fs');const{spawn}=require('node:child_process');const identity=pid=>{const value=fs.readFileSync('/proc/'+pid+'/stat','utf8');return{pid,start:value.slice(value.lastIndexOf(')')+2).trim().split(/\\s+/)[19]}};const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});child.on('spawn',()=>{fs.writeFileSync(${JSON.stringify(marker)},JSON.stringify({parent:identity(process.pid),child:identity(child.pid)}));setInterval(()=>{},1000)})`;
+      const code = `import fs from 'node:fs';import { spawn } from 'node:child_process';const identity=pid=>{const value=fs.readFileSync('/proc/'+pid+'/stat','utf8');return{pid,start:value.slice(value.lastIndexOf(')')+2).trim().split(/\\s+/)[19]}};const child=spawn(process.execPath,['--input-type=module','-e','setInterval(()=>{},1000)'],{stdio:'ignore'});child.on('spawn',()=>{fs.writeFileSync(${JSON.stringify(marker)},JSON.stringify({parent:identity(process.pid),child:identity(child.pid)}));setInterval(()=>{},1000)})`;
       const result = await node(code, { timeoutSeconds: 1 });
       assert.equal(result.timedOut, true);
       assert.equal(result.exitCode, -1);
@@ -207,7 +207,7 @@ test(
       const raw = await sandbox.readFile({ path: marker });
       assert.ok(raw, 'the timed command must first record its actual process identities');
       const processes = processGroupSchema.parse(JSON.parse(raw));
-      const check = `const fs=require('node:fs');const expected=${JSON.stringify(processes)};process.stdout.write(JSON.stringify(Object.values(expected).map(({pid,start})=>{try{const value=fs.readFileSync('/proc/'+pid+'/stat','utf8');const fields=value.slice(value.lastIndexOf(')')+2).trim().split(/\\s+/);return fields[19]!==start?'replaced':fields[0]==='Z'?'zombie':'alive'}catch(error){if(error.code==='ENOENT')return'absent';throw error}})))`;
+      const check = `import fs from 'node:fs';const expected=${JSON.stringify(processes)};process.stdout.write(JSON.stringify(Object.values(expected).map(({pid,start})=>{try{const value=fs.readFileSync('/proc/'+pid+'/stat','utf8');const fields=value.slice(value.lastIndexOf(')')+2).trim().split(/\\s+/);return fields[19]!==start?'replaced':fields[0]==='Z'?'zombie':'alive'}catch(error){if(error.code==='ENOENT')return'absent';throw error}})))`;
       const deadline = Date.now() + 10_000;
       let observed: z.output<typeof stoppedGroupSchema>;
       do {

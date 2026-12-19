@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { browserCatalog, firstPartyColdConfig } from './browser-fixture.js';
+import { browserCatalog, firstPartyColdConfig, isHostModule } from './browser-fixture.js';
 import { exchangeCheckpoint } from './checkpoint-exchange.js';
 import { OwnedBrowserProcess } from './owned-browser-process.js';
 
@@ -79,7 +79,7 @@ for (const [engine, binary] of [
           } else if (req.url === '/exchange' && req.method === 'POST' && exchange) {
             await exchangeCheckpoint(req, res, exchange, 'fixture_tests::exchange_darwin_checkpoint', 512 << 20);
             return;
-          } else if (req.url === '/tests/browser-session.js' || /^\/src\/[a-z]+\.js$/.test(req.url)) {
+          } else if (req.url === '/tests/browser-session.js' || isHostModule(req.url)) {
             mime = 'text/javascript';
             body = await readFile(new URL('..' + req.url, import.meta.url));
           } else if (files.has(req.url)) {
@@ -102,7 +102,17 @@ for (const [engine, binary] of [
         server.close();
       });
       const profile = await mkdtemp(join(tmpdir(), 'sandbox-guest-chrome-'));
-      t.after(() => rm(profile, { recursive: true, force: true, maxRetries: 3 }));
+      let owned;
+      t.after(async () => {
+        try {
+          await owned?.stop();
+        } catch (error) {
+          t.diagnostic('Browser cleanup failed: ' + error.message);
+          throw error;
+        } finally {
+          await rm(profile, { recursive: true, force: true, maxRetries: 3 });
+        }
+      });
       const url = 'http://127.0.0.1:' + server.address().port + '/';
       const args =
         engine === 'Firefox'
@@ -115,7 +125,7 @@ for (const [engine, binary] of [
               '--user-data-dir=' + profile,
               url,
             ];
-      const owned = new OwnedBrowserProcess(binary, args, { persistentGroupLeader: true });
+      owned = new OwnedBrowserProcess(binary, args, { persistentGroupLeader: true });
       const { child } = owned;
       const closed =
         process.platform === 'win32'
@@ -137,6 +147,7 @@ for (const [engine, binary] of [
           assert.deepEqual(receipts, [
             {
               boot: 'cold',
+              ramClones: 3,
               guest: 'Darwin arm64',
               moduleSha256: assets.module.sha256,
               original: '4134529375 20 /tmp/first-party-browser-state',
@@ -161,7 +172,6 @@ for (const [engine, binary] of [
         t.diagnostic(JSON.stringify(receipts));
       } finally {
         clearTimeout(timer);
-        await owned.stop();
       }
     },
   );

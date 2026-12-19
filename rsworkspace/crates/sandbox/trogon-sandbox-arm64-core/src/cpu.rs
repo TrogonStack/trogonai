@@ -2,6 +2,7 @@ pub(crate) use crate::{cpu_state::Cpu, wait_kind::WaitKind};
 mod decoded;
 mod dispatch;
 mod execution;
+mod fallback;
 
 #[cfg(test)]
 mod simd_tests;
@@ -91,7 +92,7 @@ impl FeatureIdRegister {
         match self {
             Self::Pfr0 => (1 << 24) | 0x11,
             Self::Dfr0 => (1 << 20) | (1 << 12) | 6,
-            Self::Isar0 => (2 << 20) | (1 << 12) | (1 << 8),
+            Self::Isar0 => (2 << 20) | (1 << 12) | (1 << 8) | (2 << 4),
             Self::Isar1 => 2 << 20,
             Self::Mmfr0 => (15 << 24) | (1 << 20) | 2,
             Self::Mmfr1 => 1 << 20,
@@ -278,6 +279,7 @@ impl Machine {
         let (dst, src, other, width) = (usize::from(dst), usize::from(src), usize::from(other), u32::from(width));
         match operands {
             Operands::Fallback => unreachable!(),
+            Operands::UnsignedOffset => self.execute_unsigned_offset(op, src, dst)?,
             Operands::Invalid => return Err(Fault::Instruction { pc, op }),
             Operands::VariableShift(kind) => {
                 let value = self.cpu.read(src, false) & mask;

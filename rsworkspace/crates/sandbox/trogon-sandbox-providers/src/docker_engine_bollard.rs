@@ -47,6 +47,26 @@ where
     if items.is_empty() { None } else { Some(items.to_vec()) }
 }
 
+/// Collects a streamed response body, failing once `idle` passes without a chunk.
+///
+/// bollard's client timeout ends when the response headers arrive, so without this a daemon that stalls mid-body
+/// would hang the caller forever.
+async fn collect_stream(
+    stream: impl futures::Stream<Item = Result<Bytes, bollard::errors::Error>>,
+    operation: &'static str,
+    idle: std::time::Duration,
+) -> Result<Vec<u8>, DockerError> {
+    let mut stream = std::pin::pin!(stream);
+    let mut out = Vec::new();
+    loop {
+        match tokio::time::timeout(idle, stream.next()).await {
+            Ok(Some(chunk)) => out.extend_from_slice(&chunk.map_err(DockerError::api(operation))?),
+            Ok(None) => return Ok(out),
+            Err(_) => return Err(DockerError::StreamStalled { operation, idle }),
+        }
+    }
+}
+
 /// The test process lifeline an engine ties its containers to; see [`BollardEngine::with_test_lifeline`].
 struct TestLifeline {
     container: String,
@@ -443,13 +463,12 @@ impl DockerEngine for BollardEngine {
     }
 
     async fn export_rootfs(&self, container_id: &str) -> Result<Vec<u8>, DockerError> {
-        let mut stream = self.client.export_container(container_id);
-        let mut out = Vec::new();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(DockerError::api("export_container stream"))?;
-            out.extend_from_slice(&chunk);
-        }
-        Ok(out)
+        collect_stream(
+            self.client.export_container(container_id),
+            "export_container stream",
+            self.client.timeout(),
+        )
+        .await
     }
 
     async fn import_rootfs(&self, tar: &[u8], repo: &str, tag: &str) -> Result<String, DockerError> {

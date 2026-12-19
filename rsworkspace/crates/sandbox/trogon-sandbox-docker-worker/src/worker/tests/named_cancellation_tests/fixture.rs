@@ -147,7 +147,7 @@ impl Fixture {
     pub(super) fn request(&self, name: &str, key: &str, marker: &str) -> anyhow::Result<RunCommandRequest> {
         Ok(serde_json::from_value(json!({
             "lease_id": self.lease.as_str(),
-            "command": ["node", "-e", FAMILY, marker],
+            "command": ["node", "--input-type=module", "-e", FAMILY, marker],
             "env": { "SANDBOX_ACCEPTANCE_FAMILY": marker },
             "detached": true,
             "deadline": "lease",
@@ -360,6 +360,7 @@ impl Fixture {
                         &self.lease,
                         vec![
                             "node".into(),
+                            "--input-type=module".into(),
                             "-e".into(),
                             PROBE.into(),
                             marker.into(),

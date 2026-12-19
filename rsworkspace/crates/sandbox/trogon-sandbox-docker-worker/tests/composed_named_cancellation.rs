@@ -64,8 +64,8 @@ const WORKLOAD_ROLE: &str = "workload";
 const FAMILY_ENV: &str = "SANDBOX_ACCEPTANCE_FAMILY";
 
 /// The child of a named family: it records its own kernel identity and then idles, ignoring SIGTERM.
-const CHILD_SCRIPT: &str = r#"const fs=require('node:fs');process.on('SIGTERM',()=>{});const f=fs.readFileSync('/proc/self/stat','utf8');fs.writeFileSync(process.argv[1]+'.tmp',JSON.stringify({pid:process.pid,startTime:f.slice(f.lastIndexOf(')')+1).trim().split(/\s+/)[19],marker:process.argv[2]}));fs.renameSync(process.argv[1]+'.tmp',process.argv[1]);setInterval(()=>{},1000);"#;
-const PARENT_HEAD: &str = r#"const fs=require('node:fs');process.on('SIGTERM',()=>{});require('node:child_process').spawn(process.execPath,['-e',"#;
+const CHILD_SCRIPT: &str = r#"import fs from 'node:fs';process.on('SIGTERM',()=>{});const f=fs.readFileSync('/proc/self/stat','utf8');fs.writeFileSync(process.argv[1]+'.tmp',JSON.stringify({pid:process.pid,startTime:f.slice(f.lastIndexOf(')')+1).trim().split(/\s+/)[19],marker:process.argv[2]}));fs.renameSync(process.argv[1]+'.tmp',process.argv[1]);setInterval(()=>{},1000);"#;
+const PARENT_HEAD: &str = r#"import fs from 'node:fs';import { spawn } from 'node:child_process';process.on('SIGTERM',()=>{});spawn(process.execPath,['--input-type=module','-e',"#;
 const PARENT_TAIL: &str = r#",process.argv[2],process.argv[4]],{stdio:'ignore'});const f=fs.readFileSync('/proc/self/stat','utf8');fs.appendFileSync(process.argv[3],process.argv[4]+'\n');fs.writeFileSync(process.argv[1]+'.tmp',JSON.stringify({pid:process.pid,startTime:f.slice(f.lastIndexOf(')')+1).trim().split(/\s+/)[19],marker:process.argv[4]}));fs.renameSync(process.argv[1]+'.tmp',process.argv[1]);process.stdout.write(process.argv[4]);setInterval(()=>{},1000);"#;
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -347,7 +347,7 @@ fn paths_for(root: &str, name: &str) -> [String; 3] {
 /// A detached named launch of the two-process family script; `strong` asks for an assigned, cancelable launch.
 fn named_launch(lease: &LeaseId, name: &str, paths: &[String; 3], strong: bool) -> anyhow::Result<RunCommandRequest> {
     let options = CommandOptions::default();
-    let mut command = vec!["node".to_owned(), "-e".to_owned(), process_script()?];
+    let mut command = vec!["node".to_owned(), "--input-type=module".to_owned(), "-e".to_owned(), process_script()?];
     command.extend(paths.iter().cloned());
     command.push(name.to_owned());
     Ok(RunCommandRequest {

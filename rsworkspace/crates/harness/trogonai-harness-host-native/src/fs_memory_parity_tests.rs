@@ -64,6 +64,9 @@ const PROBES: &[&str] = &[
     "lnk",
     "moved",
     "dangling",
+    "missing",
+    "made",
+    "real/made",
 ];
 
 struct Twins {
@@ -153,6 +156,7 @@ impl Twins {
             Op::Kind(name) => shape(files.entry_identity(&at(name)).await, |identity| {
                 format!("{:?}", identity.kind)
             }),
+            Op::CreateDirAll(name) => shape(files.create_dir_all(&at(name)).await, |()| String::new()),
             Op::RemoveDir(name) => shape(files.remove_dir(&at(name)).await, |()| String::new()),
             Op::CopyPermissions(from, to) => {
                 shape(files.copy_permissions(&at(from), &at(to)).await, |()| String::new())
@@ -186,6 +190,7 @@ enum Op {
     Read(&'static str),
     Canonicalize(&'static str),
     Kind(&'static str),
+    CreateDirAll(&'static str),
     RemoveDir(&'static str),
     CopyPermissions(&'static str, &'static str),
     Remove(&'static str),
@@ -298,4 +303,48 @@ fn writing_follows_links_in_the_name_and_at_its_end() {
     ] {
         Twins::seeded("dotdot-write").agree(&op, outcome, &[]);
     }
+}
+
+#[test]
+fn a_step_up_out_of_a_missing_name_is_not_found() {
+    for op in [
+        Op::Read("missing/../x"),
+        Op::Read("missing/.."),
+        Op::Read("link/missing/../x"),
+        Op::Canonicalize("missing/../x"),
+        Op::Kind("missing/../x"),
+        Op::Write("missing/../x", "new"),
+        Op::Remove("missing/../x"),
+        Op::RemoveDir("missing/../real/empty"),
+        Op::Rename("missing/../x", "moved"),
+        Op::Rename("x", "missing/../moved"),
+        Op::CopyPermissions("missing/../real/bin", "real/copy"),
+    ] {
+        Twins::seeded("dotdot-missing").agree(&op, "NotFound", &["real/copy"]);
+    }
+}
+
+#[test]
+fn a_step_up_out_of_a_file_is_the_wrong_kind() {
+    for op in [
+        Op::Read("x/../x"),
+        Op::Read("lnk/../x"),
+        Op::Read("x/under/../x"),
+        Op::Canonicalize("x/../x"),
+        Op::Kind("x/../x"),
+        Op::Write("x/../real/new", "new"),
+        Op::CreateDirAll("x/../made"),
+        Op::Remove("x/../x"),
+        Op::RemoveDir("x/../real/empty"),
+        Op::Rename("x/../x", "moved"),
+        Op::Rename("x", "real/x/../moved"),
+        Op::CopyPermissions("x/../real/bin", "real/copy"),
+    ] {
+        Twins::seeded("dotdot-file").agree(&op, "WrongKind", &["real/copy"]);
+    }
+}
+
+#[test]
+fn creating_directories_creates_the_ones_the_name_steps_back_out_of() {
+    Twins::seeded("dotdot-create-dir-all").agree(&Op::CreateDirAll("missing/../real/made"), "ok", &[]);
 }

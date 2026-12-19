@@ -251,7 +251,7 @@ impl Fixture {
     }
 
     async fn probe(&self, script: &str, arguments: Vec<String>) -> anyhow::Result<CommandOutput> {
-        let mut command = vec!["node".into(), "-e".into(), script.into()];
+        let mut command = vec!["node".into(), "--input-type=module".into(), "-e".into(), script.into()];
         command.extend(arguments);
         tokio::time::timeout(
             Duration::from_secs(10),
@@ -374,7 +374,7 @@ impl Fixture {
 }
 
 /// Reports the uid and the effective, permitted and bounding capabilities of the probe and of PID 1.
-const CAPABILITIES: &str = r#"const fs=require('node:fs');const fields=path=>{const status=fs.readFileSync(path,'utf8'),result={};for(const name of ['Uid','CapEff','CapPrm','CapBnd']){const match=status.match(new RegExp('^'+name+':\\s*([^\\n]+)','m'));if(!match)throw Error('capability diagnostic field missing');result[name]=match[1].trim();}return result;};const probe=fields('/proc/self/status');process.stdout.write(JSON.stringify({uid:process.getuid(),effective:probe.CapEff,probe,pid1:fields('/proc/1/status')}));"#;
+const CAPABILITIES: &str = r#"import fs from 'node:fs';const fields=path=>{const status=fs.readFileSync(path,'utf8'),result={};for(const name of ['Uid','CapEff','CapPrm','CapBnd']){const match=status.match(new RegExp('^'+name+':\\s*([^\\n]+)','m'));if(!match)throw Error('capability diagnostic field missing');result[name]=match[1].trim();}return result;};const probe=fields('/proc/self/status');process.stdout.write(JSON.stringify({uid:process.getuid(),effective:probe.CapEff,probe,pid1:fields('/proc/1/status')}));"#;
 
 async fn refuse_effective_isolation(mode: Isolation) -> anyhow::Result<()> {
     let fixture = Fixture::new(mode).await?;
@@ -438,8 +438,9 @@ async fn refuse_effective_isolation(mode: Isolation) -> anyhow::Result<()> {
             "unsafe-strong",
             vec![
                 "node".into(),
+                "--input-type=module".into(),
                 "-e".into(),
-                "require('node:fs').writeFileSync(process.argv[1],'released')".into(),
+                "import fs from 'node:fs';fs.writeFileSync(process.argv[1],'released')".into(),
                 path.clone(),
             ],
         )?;
@@ -448,7 +449,7 @@ async fn refuse_effective_isolation(mode: Isolation) -> anyhow::Result<()> {
         let released = loop {
             let output = fixture
                 .probe(
-                    "process.stdout.write(String(require('node:fs').existsSync(process.argv[1])))",
+                    "import fs from 'node:fs';process.stdout.write(String(fs.existsSync(process.argv[1])))",
                     vec![path.clone()],
                 )
                 .await?;
@@ -502,12 +503,12 @@ async fn default_native_supervisor_environment_and_control_remain_inaccessible()
     let fixture = Fixture::new(Isolation::Default).await?;
     let observed = async {
         let path = format!("/tmp/protected-helper-{}", fresh_id());
-        let request = fixture.request("protected-helper", vec!["node".into(), "-e".into(),
-            "require('node:fs').writeFileSync(process.argv[1],'started');setInterval(()=>{},1000)".into(), path.clone()])?;
+        let request = fixture.request("protected-helper", vec!["node".into(), "--input-type=module".into(), "-e".into(),
+            "import fs from 'node:fs';fs.writeFileSync(process.argv[1],'started');setInterval(()=>{},1000)".into(), path.clone()])?;
         ensure!(matches!(fixture.run(&request).await?, RunCommandResponse::Started(_)), "default native strong positive did not start");
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
-            let output = fixture.probe("process.stdout.write(String(require('node:fs').existsSync(process.argv[1])))", vec![path.clone()]).await?;
+            let output = fixture.probe("import fs from 'node:fs';process.stdout.write(String(fs.existsSync(process.argv[1])))", vec![path.clone()]).await?;
             ensure!(output.exit_code == 0, "default user-work observer failed");
             if output.stdout == b"true" { break; }
             ensure!(output.stdout == b"false" && tokio::time::Instant::now() < deadline,
@@ -519,7 +520,7 @@ async fn default_native_supervisor_environment_and_control_remain_inaccessible()
             container_id: active.container_id, worker_id: fixture.provider.worker_id.clone(), registration_id: active.registration_id, target: active.dispatch_target };
         let stored = fixture.provider.command_custody.load(&owner, &LaunchKey::new("protected-helper")?).await?.context("default native custody missing")?;
         let native = stored.record.native.context("default native binding missing")?;
-        let output = fixture.probe("const fs=require('node:fs'),pid=process.argv[1];const probe=path=>{try{const fd=fs.openSync(path,'r');fs.closeSync(fd);return 'accessible';}catch(error){return error.code;}};process.stdout.write(JSON.stringify({environment:probe('/proc/'+pid+'/environ'),control:probe('/proc/'+pid+'/fd/0')}));", vec![native.helper_pid.to_string()]).await?;
+        let output = fixture.probe("import fs from 'node:fs';const pid=process.argv[1];const probe=path=>{try{const fd=fs.openSync(path,'r');fs.closeSync(fd);return 'accessible';}catch(error){return error.code;}};process.stdout.write(JSON.stringify({environment:probe('/proc/'+pid+'/environ'),control:probe('/proc/'+pid+'/fd/0')}));", vec![native.helper_pid.to_string()]).await?;
         ensure!(output.exit_code == 0, "default helper isolation observer failed");
         let result: serde_json::Value = serde_json::from_slice(&output.stdout)?;
         ensure!(result["environment"] == "EACCES" && result["control"] == "EACCES", "default helper environment/control was guest accessible");
@@ -543,24 +544,24 @@ async fn configured_bare_warm_reset_preserves_default_init_and_exact_keepalive()
         let inspected = fixture.provider.docker.inspect_container(fixture.grant.sandbox_id.as_str(), None).await?;
         let actual_init = inspected.host_config.as_ref().and_then(|host| host.init) == Some(true);
         ensure!(inspected.config.as_ref().and_then(|config| config.cmd.as_ref()).is_some_and(|cmd| cmd.iter().map(String::as_str).eq(["sleep", "infinity"])), "Bare fixture does not hold the framework keepalive command");
-        let keepalive = fixture.probe("const fs=require('node:fs'),init=process.argv[1]==='true';const stat=pid=>{try{const value=fs.readFileSync('/proc/'+pid+'/stat','utf8'),fields=value.slice(value.lastIndexOf(')')+1).trim().split(/\\s+/);return {pid:Number(pid),start:fields[19],parent:Number(fields[1])};}catch(error){if(error.code==='ENOENT'||error.code==='ESRCH')return;throw error;}};const values=init?fs.readdirSync('/proc').filter(pid=>/^\\d+$/.test(pid)).map(stat).filter(value=>value&&value.parent===1):[stat(1)];if(values.length!==1||!values[0])throw Error('keepalive ancestry is ambiguous');const value=values[0],cmd=fs.readFileSync('/proc/'+value.pid+'/cmdline').toString().split('\\0').filter(Boolean);if(JSON.stringify(cmd)!==JSON.stringify(['sleep','infinity']))throw Error('keepalive command changed');process.stdout.write(JSON.stringify({pid:value.pid,start:value.start}));", vec![actual_init.to_string()]).await?;
+        let keepalive = fixture.probe("import fs from 'node:fs';const init=process.argv[1]==='true';const stat=pid=>{try{const value=fs.readFileSync('/proc/'+pid+'/stat','utf8'),fields=value.slice(value.lastIndexOf(')')+1).trim().split(/\\s+/);return {pid:Number(pid),start:fields[19],parent:Number(fields[1])};}catch(error){if(error.code==='ENOENT'||error.code==='ESRCH')return;throw error;}};const values=init?fs.readdirSync('/proc').filter(pid=>/^\\d+$/.test(pid)).map(stat).filter(value=>value&&value.parent===1):[stat(1)];if(values.length!==1||!values[0])throw Error('keepalive ancestry is ambiguous');const value=values[0],cmd=fs.readFileSync('/proc/'+value.pid+'/cmdline').toString().split('\\0').filter(Boolean);if(JSON.stringify(cmd)!==JSON.stringify(['sleep','infinity']))throw Error('keepalive command changed');process.stdout.write(JSON.stringify({pid:value.pid,start:value.start}));", vec![actual_init.to_string()]).await?;
         ensure!(keepalive.exit_code == 0, "independent framework keepalive pin failed");
         let keepalive: serde_json::Value = serde_json::from_slice(&keepalive.stdout)?;
         let temporary = format!("/tmp/warm-reset-{}", fresh_id());
         let workspace = format!("{WORKSPACE_MOUNT_PATH}/warm-reset-marker");
-        fixture.provider.run_command_for_lease_detached(&fixture.lease, vec!["node".into(), "-e".into(),
-            "const fs=require('node:fs');fs.mkdirSync(require('node:path').dirname(process.argv[2]),{recursive:true});fs.writeFileSync(process.argv[2],'tenant');const value=fs.readFileSync('/proc/self/stat','utf8'),start=value.slice(value.lastIndexOf(')')+1).trim().split(/\\s+/)[19];fs.writeFileSync(process.argv[1],JSON.stringify({pid:process.pid,start}));setInterval(()=>{},1000);".into(), temporary.clone(), workspace.clone()], Some("/tmp".into()),
+        fixture.provider.run_command_for_lease_detached(&fixture.lease, vec!["node".into(), "--input-type=module".into(), "-e".into(),
+            "import fs from 'node:fs';import path from 'node:path';fs.mkdirSync(path.dirname(process.argv[2]),{recursive:true});fs.writeFileSync(process.argv[2],'tenant');const value=fs.readFileSync('/proc/self/stat','utf8'),start=value.slice(value.lastIndexOf(')')+1).trim().split(/\\s+/)[19];fs.writeFileSync(process.argv[1],JSON.stringify({pid:process.pid,start}));setInterval(()=>{},1000);".into(), temporary.clone(), workspace.clone()], Some("/tmp".into()),
             &CommandEnv::default(), 30, None, StreamedOutput::Disabled, StdinMode::Closed, OutputRetention::Buffer, CommandDeadline::Lease, 65536, None).await?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         let guest = loop {
-            let output = fixture.probe("const fs=require('node:fs');process.stdout.write(fs.existsSync(process.argv[1])?fs.readFileSync(process.argv[1],'utf8'):'null');", vec![temporary.clone()]).await?;
+            let output = fixture.probe("import fs from 'node:fs';process.stdout.write(fs.existsSync(process.argv[1])?fs.readFileSync(process.argv[1],'utf8'):'null');", vec![temporary.clone()]).await?;
             ensure!(output.exit_code == 0, "warm guest identity observer failed");
             let guest: serde_json::Value = serde_json::from_slice(&output.stdout)?;
             if !guest.is_null() { break guest; }
             ensure!(tokio::time::Instant::now() < deadline, "warm guest never started");
             tokio::time::sleep(Duration::from_millis(25)).await;
         };
-        let before = fixture.probe("const fs=require('node:fs'),guest=JSON.parse(process.argv[1]),keepalive=JSON.parse(process.argv[2]);const alive=value=>{const stat=fs.readFileSync('/proc/'+value.pid+'/stat','utf8');return stat.slice(stat.lastIndexOf(')')+1).trim().split(/\\s+/)[19]===value.start;};process.stdout.write(JSON.stringify({guest:alive(guest),keepalive:alive(keepalive),temporary:fs.existsSync(process.argv[3]),workspace:fs.existsSync(process.argv[4])}));", vec![guest.to_string(), keepalive.to_string(), temporary.clone(), workspace.clone()]).await?;
+        let before = fixture.probe("import fs from 'node:fs';const guest=JSON.parse(process.argv[1]),keepalive=JSON.parse(process.argv[2]);const alive=value=>{const stat=fs.readFileSync('/proc/'+value.pid+'/stat','utf8');return stat.slice(stat.lastIndexOf(')')+1).trim().split(/\\s+/)[19]===value.start;};process.stdout.write(JSON.stringify({guest:alive(guest),keepalive:alive(keepalive),temporary:fs.existsSync(process.argv[3]),workspace:fs.existsSync(process.argv[4])}));", vec![guest.to_string(), keepalive.to_string(), temporary.clone(), workspace.clone()]).await?;
         ensure!(before.exit_code == 0, "warm reset independent pre-state pin failed");
         let before: serde_json::Value = serde_json::from_slice(&before.stdout)?;
         ensure!(before["guest"] == true && before["keepalive"] == true && before["temporary"] == true && before["workspace"] == true,
@@ -574,7 +575,7 @@ async fn configured_bare_warm_reset_preserves_default_init_and_exact_keepalive()
         };
         ensure!(same_running, "warm reset killed the exact framework keepalive and canonical container");
         reset??;
-        let output = fixture.probe("const fs=require('node:fs'),keepalive=JSON.parse(process.argv[1]),guest=JSON.parse(process.argv[2]);const alive=value=>{try{const stat=fs.readFileSync('/proc/'+value.pid+'/stat','utf8');return stat.slice(stat.lastIndexOf(')')+1).trim().split(/\\s+/)[19]===value.start;}catch(error){if(error.code==='ENOENT'||error.code==='ESRCH')return false;throw error;}};process.stdout.write(JSON.stringify({keepalive:alive(keepalive),guest:alive(guest),temporary:fs.existsSync(process.argv[3]),workspace:fs.existsSync(process.argv[4])}));",
+        let output = fixture.probe("import fs from 'node:fs';const keepalive=JSON.parse(process.argv[1]),guest=JSON.parse(process.argv[2]);const alive=value=>{try{const stat=fs.readFileSync('/proc/'+value.pid+'/stat','utf8');return stat.slice(stat.lastIndexOf(')')+1).trim().split(/\\s+/)[19]===value.start;}catch(error){if(error.code==='ENOENT'||error.code==='ESRCH')return false;throw error;}};process.stdout.write(JSON.stringify({keepalive:alive(keepalive),guest:alive(guest),temporary:fs.existsSync(process.argv[3]),workspace:fs.existsSync(process.argv[4])}));",
             vec![keepalive.to_string(), guest.to_string(), temporary, workspace]).await?;
         ensure!(output.exit_code == 0, "warm reset post-state observer failed");
         let result: serde_json::Value = serde_json::from_slice(&output.stdout)?;

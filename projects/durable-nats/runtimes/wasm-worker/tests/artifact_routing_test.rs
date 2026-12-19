@@ -227,6 +227,8 @@ async fn rehearse(server: &LiveServer, path: Path) {
             "expected suspension, failed lookup and recovery for {id}"
         );
         assert_eq!(task.attempt_count.unwrap_or_default(), 0);
+        assert!(task.failure_class.is_none());
+        assert!(task.next_retry_at.is_none());
         let root = promises.get(id).await.unwrap();
         assert!(root.is_resolved());
         assert_eq!(root.tags[MODULE_TAG], pin.as_str());
