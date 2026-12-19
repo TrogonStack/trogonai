@@ -8,7 +8,7 @@ use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{Clock, Entropy, LeafName, Mode, Timer};
 use trogonai_harness_types::config::ReasoningEffort;
 use trogonai_harness_types::execution::{ExecutionMemory, ToolExecutionStep, UserTurn};
-use trogonai_harness_types::history::AssistantHistoryTurn;
+use trogonai_harness_types::history::{AssistantHistoryTurn, CompactedSummaryHistoryTurn};
 use trogonai_harness_types::id::SessionId;
 use trogonai_harness_types::memory::ToolResultMemory;
 use trogonai_harness_types::persisted_result::{PersistedToolResult, PersistedToolStatus};
@@ -1474,6 +1474,103 @@ fn a_title_that_cannot_be_written_does_not_fail_the_turn() {
     assert_eq!(block_on(session.conversation_title()).expect("metadata reads"), None);
     drop(session);
     assert_eq!(reopen(&store, &harness).state().history.turns().len(), 1);
+}
+
+/// A compaction that spills the active prefix, raising the reader requirement when `raises`.
+fn commit_compaction(
+    session: &mut LoadedWritableSession,
+    harness: &Harness,
+    raises: bool,
+) -> Result<CommitPosition, LoadedWritableError> {
+    let mut prefix = AssistantHistoryTurn::new(UserTurn::new("name the release"), "");
+    prefix.definition = raises.then(|| trogonai_harness_types::ContentHash::of(b"agent definition"));
+    block_on(session.commit_context_compaction(
+        CompactedSummaryHistoryTurn::new("the release still needs a name", 1, 1),
+        Some(prefix),
+        None,
+        130,
+        &harness.tracer,
+    ))
+}
+
+#[test]
+fn a_compaction_that_spills_the_prefix_replaces_each_file_once() {
+    let home = home();
+    let harness = Harness::new();
+    let store = store_over(&home, OpenMode::Writable);
+    let mut session = started(&store, &harness, state(TURN_COMMIT_SESSION));
+
+    home.faults().fail_dir_sync_at(u32::MAX);
+    commit_compaction(&mut session, &harness, true).expect("compaction committed");
+
+    assert_eq!(
+        home.faults().dir_syncs(),
+        2,
+        "one replace each for session.json and display.json"
+    );
+    drop(session);
+    assert_eq!(
+        block_on(reopen(&store, &harness).conversation_title())
+            .expect("metadata")
+            .as_deref(),
+        Some("name the release")
+    );
+}
+
+#[test]
+fn a_crash_between_the_compaction_metadata_and_its_events_recovers() {
+    let home = home();
+    let harness = Harness::new();
+    let store = store_over(&home, OpenMode::Writable);
+    let mut session = started(&store, &harness, state(TURN_COMMIT_SESSION));
+    let before = find_file_bytes(&home, EVENTS_FILE);
+    commit_compaction(&mut session, &harness, true).expect("compaction committed");
+    drop(session);
+
+    // Put back what the disk held when the process died.
+    assert!(replace_memory_file(&home, EVENTS_FILE, before.as_bytes()));
+    assert!(remove_memory_file(&home, crate::display_metadata::SIDECAR_FILE));
+
+    let mut reopened = reopen(&store, &harness);
+    assert!(reopened.state().history.turns().is_empty());
+    assert_eq!(
+        block_on(reopened.conversation_title()).expect("metadata").as_deref(),
+        Some("name the release")
+    );
+    commit_compaction(&mut reopened, &harness, true).expect("compaction committed again");
+}
+
+#[test]
+fn a_compaction_appends_nothing_until_its_reader_requirement_is_durable() {
+    let home = home();
+    let harness = Harness::new();
+    let store = store_over(&home, OpenMode::Writable);
+    let mut session = started(&store, &harness, state(TURN_COMMIT_SESSION));
+    let events = find_file_bytes(&home, EVENTS_FILE);
+    let metadata = find_file_bytes(&home, MANIFEST_FILE);
+
+    home.faults().fail_file_sync_at(1);
+    assert!(commit_compaction(&mut session, &harness, true).is_err());
+    drop(session);
+
+    assert_eq!(find_file_bytes(&home, EVENTS_FILE), events);
+    assert_eq!(find_file_bytes(&home, MANIFEST_FILE), metadata);
+}
+
+#[test]
+fn a_title_that_cannot_be_written_does_not_fail_the_compaction() {
+    let home = home();
+    let harness = Harness::new();
+    let store = store_over(&home, OpenMode::Writable);
+    let mut session = started(&store, &harness, state(TURN_COMMIT_SESSION));
+    let events = find_file_bytes(&home, EVENTS_FILE);
+
+    home.faults().fail_rename();
+    commit_compaction(&mut session, &harness, false).expect("compaction committed");
+    home.faults().heal();
+
+    assert_eq!(block_on(session.conversation_title()).expect("metadata reads"), None);
+    assert_ne!(find_file_bytes(&home, EVENTS_FILE), events);
 }
 
 #[test]
