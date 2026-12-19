@@ -19,7 +19,10 @@ use agent_client_protocol::v1::schema::{
     RequestPermissionRequest, SessionNotification, SessionUpdate, StopReason, TextContent, ToolCallUpdate,
     ToolCallUpdateFields,
 };
-use board_acp_worker::{PermissionPolicy, TaskClient, Turn, run_one};
+use board_acp_worker::{
+    BoardPermissionResponder, PermissionError, PermissionIdentity, PermissionPolicy, PermissionResponder, TaskClient,
+    Turn, run_one,
+};
 use board_client::tasks::{self, RunTarget};
 use board_client::trogonai::board::v1 as api;
 use tokio_util::sync::CancellationToken;
@@ -527,6 +530,82 @@ async fn a_task_cancelled_mid_turn_stops_the_worker_and_the_agent() {
         .expect("the worker cancels the agent's turn after losing the claim");
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_supervised_permission_timeout_cancels_and_clears_the_board_request() {
+    let fixture = board().await;
+    let id = ready_task(&fixture, "wait for a supervised permission").await;
+    let task = tasks::claim_task(
+        &fixture.client,
+        &fixture.board,
+        RunTarget::Thread(id.clone()),
+        60_000,
+        "permission-timeout",
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .0;
+    tasks::record_session(&fixture.client, &fixture.board, &task, "session-timeout")
+        .await
+        .unwrap();
+
+    let responder = Arc::new(BoardPermissionResponder::new(
+        fixture.client.clone(),
+        fixture.board.clone(),
+        Duration::from_secs(2),
+    ));
+    responder.bind_task(&task.id);
+    let request = {
+        let responder = Arc::clone(&responder);
+        tokio::spawn(async move {
+            responder
+                .request(
+                    PermissionIdentity {
+                        epoch: task.epoch(),
+                        session: "session-timeout".into(),
+                        tool_call: "call-timeout".into(),
+                    },
+                    vec![PermissionOption::new("allow", "Allow", PermissionOptionKind::AllowOnce)],
+                )
+                .await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if thread(&fixture, &id)
+                .await
+                .task
+                .as_option()
+                .and_then(|task| task.permission.as_option())
+                .is_some()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("permission request was recorded");
+    responder.cancel();
+    assert_eq!(request.await.unwrap(), Err(PermissionError::Cancelled));
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if thread(&fixture, &id)
+                .await
+                .task
+                .as_option()
+                .and_then(|task| task.permission.as_option())
+                .is_none()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("permission cancellation was cleared");
 }
 
 /// Issue #2509. The harness gives each MCP tool call the idempotency key

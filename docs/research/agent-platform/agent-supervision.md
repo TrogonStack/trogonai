@@ -36,8 +36,8 @@ jobs and devices.
 
 | Priority | Capability | Reviewer question | TrogonAI today | Gap or reuse |
 | --- | --- | --- | --- | --- |
-| P0 | Live agent supervision | Is the agent on this task still running? | **Fragmented.** The [task API][task-api] returns the recorded session ID when present. The [inspector][inspector] shows the lease. [Console teams][preview] uses sample data. | [Open the run](#find-the-running-agent) from its task. Show the checkout, agent and current state. Distinguish live work from saved history. |
-| P0 | Live approvals through Board Inbox | Can I approve this tool call before the request expires? | **Missing connection.** Harness [accepts replies][reply], but the Board worker [answers by policy][policy]. | [Route the pending request](#answer-a-permission-request) to an authorized reviewer. Return the answer once and reject stale replies. |
+| P0 | Live agent supervision | Is the agent on this task still running? | **Partial.** The [task API][task-api] returns the recorded session ID and live-run metadata when present. The [inspector][inspector] shows the lease, session, checkout, machine, agent, liveness, terminal, diff and result. [Console teams][preview] uses sample data. | [Open the run](#find-the-running-agent) from its task. Connect the metadata to an interactive run and distinguish live work from saved history. |
+| P0 | Live approvals through Board Inbox | Can I approve this tool call before the request expires? | **Available in supervised mode.** The Board task stores the exact request identity and options. Board Inbox surfaces attention for an authorized reviewer, and the worker returns one validated answer. | Verify the complete route in production. Keep the task action as the source of truth and reject stale, replaced, timed-out or canceled replies. |
 | P1 | Cross-device terminal handoff | Can I switch devices while the tests keep running? | **Partial.** [Workers reattach][worker] on the same lease. The [browser gateway][disconnect] requests closure when the socket drops. | Let an authorized viewer [rejoin the same shell](#return-to-the-same-terminal). Show replay gaps and define who may type. |
 | P1 | Machine and checkout discovery | Which machine holds my active checkout? | **Fragmented.** Sandbox offers [SSH to a lease][ssh] and a [worker dashboard][dashboard]. | Show which machines are reachable, which checkouts are active and where to continue a run. |
 | P1 | Checkout, diff and result navigation | Which change produced this test result? | **Fragmented.** Harness isolates [child worktrees][children]. Sandbox reserves [Git slots][slots]. Board shows [artifacts][artifacts]. | Link each task to its checkout, branch, diff and results. Separate hiding a view, detaching, stopping work and discarding it. |
@@ -73,7 +73,7 @@ also shows the supervised permission request and the live-run links when they
 are present. A recorded ID can outlive the worker's claim, so the view labels
 saved history separately from a currently live process.
 
-The missing view would connect a project and [checkout](../../adr/0067-session-checkout-not-workspace.md)
+The fuller view would connect a project and [checkout](../../adr/0067-session-checkout-not-workspace.md)
 to a machine, task, active agent, terminal, diff and results. A reviewer
 should be able to tell whether a run needs input, is still working, has
 finished or can only be resumed from history.

@@ -1,0 +1,86 @@
+use super::*;
+use serde_json::json;
+
+#[test]
+fn task_projection_preserves_permission_and_live_run() {
+    let task = task_from_legacy(&json!({
+        "session": "session-1",
+        "permission": {
+            "epoch": 4,
+            "session": "session-1",
+            "tool_call": "call-1",
+            "options": [{"option_id": "allow", "label": "Allow once", "kind": "allow_once"}],
+            "response_option_id": "",
+            "response_cancelled": false
+        },
+        "live_run": {
+            "checkout": "/repo",
+            "machine": "worker-1",
+            "agent": "acp-agent",
+            "liveness": "running",
+            "terminal": "session-1",
+            "diff": "",
+            "result": ""
+        }
+    }))
+    .unwrap();
+    let permission = task.permission.as_option().expect("permission");
+    assert_eq!(permission.tool_call, "call-1");
+    assert_eq!(permission.options[0].label, "Allow once");
+    assert_eq!(
+        task.live_run.as_option().and_then(|run| run.machine.as_deref()),
+        Some("worker-1")
+    );
+}
+
+#[test]
+fn permission_and_live_run_events_decode() {
+    let permission = json!({
+        "epoch": 4,
+        "session": "session-1",
+        "tool_call": "call-1",
+        "options": [{"option_id": "allow", "label": "Allow once", "kind": "allow_once"}],
+        "response_option_id": "",
+        "response_cancelled": false
+    });
+    assert!(matches!(
+        task_event_from_legacy(&json!({"event": "permission_requested", "permission": permission}))
+            .unwrap()
+            .event,
+        Some(TaskEventCase::PermissionRequested(_))
+    ));
+    assert!(matches!(
+        task_event_from_legacy(&json!({
+            "event": "permission_answered",
+            "epoch": 4,
+            "session": "session-1",
+            "tool_call": "call-1",
+            "option_id": "allow",
+            "cancelled": false
+        }))
+        .unwrap()
+        .event,
+        Some(TaskEventCase::PermissionAnswered(_))
+    ));
+    assert!(matches!(
+        task_event_from_legacy(&json!({"event": "permission_cleared"}))
+            .unwrap()
+            .event,
+        Some(TaskEventCase::PermissionCleared(_))
+    ));
+    assert!(matches!(
+        task_event_from_legacy(&json!({
+            "event": "live_run_recorded",
+            "live_run": {"checkout": "/repo", "liveness": "running"}
+        }))
+        .unwrap()
+        .event,
+        Some(TaskEventCase::LiveRunRecorded(_))
+    ));
+    assert!(matches!(
+        task_event_from_legacy(&json!({"event": "live_run_cleared"}))
+            .unwrap()
+            .event,
+        Some(TaskEventCase::LiveRunCleared(_))
+    ));
+}

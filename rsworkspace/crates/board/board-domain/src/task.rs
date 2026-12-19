@@ -787,6 +787,8 @@ impl TaskExt for Task {
             }
             Some(TaskEventCase::Blocked(blocked)) => {
                 self.block_kind = None;
+                self.permission = Default::default();
+                self.live_run = Default::default();
                 self.status = blocked_status(blocked.reason.clone()).into();
             }
             Some(TaskEventCase::Canceled(_)) => {
@@ -919,7 +921,10 @@ impl TaskExt for Task {
                 if tool_call.trim().is_empty() || options.is_empty() || self.permission().is_some() {
                     return if self.permission().is_some()
                         && self.permission().is_some_and(|pending| {
-                            pending.epoch == *epoch && pending.session == session && pending.tool_call == *tool_call
+                            pending.epoch == *epoch
+                                && pending.session == session
+                                && pending.tool_call == *tool_call
+                                && pending.options == *options
                         }) {
                         Ok(vec![])
                     } else if self.permission().is_some() {
@@ -969,11 +974,6 @@ impl TaskExt for Task {
                 let pending = self.permission().ok_or(TaskError::PermissionMismatch)?;
                 if pending.epoch != *epoch || pending.session != *session || pending.tool_call != *tool_call {
                     return Err(TaskError::PermissionMismatch);
-                }
-                if pending.response_option_id.as_deref().unwrap_or_default().is_empty()
-                    && !pending.response_cancelled.unwrap_or(false)
-                {
-                    return Err(TaskError::InvalidState);
                 }
                 permission_cleared_event()
             }

@@ -346,6 +346,71 @@ fn lease_from_legacy(value: &Value) -> Result<v1::Lease, String> {
     })
 }
 
+fn task_permission_option_from_legacy(value: &Value) -> Result<v1::TaskPermissionOption, String> {
+    let value = value
+        .as_object()
+        .ok_or_else(|| "expected task permission option".to_owned())?;
+    Ok(v1::TaskPermissionOption {
+        option_id: value
+            .get("option_id")
+            .or_else(|| value.get("optionId"))
+            .map(string)
+            .transpose()?
+            .unwrap_or_default(),
+        label: value.get("label").map(string).transpose()?.unwrap_or_default(),
+        kind: value.get("kind").map(string).transpose()?.unwrap_or_default(),
+    })
+}
+
+fn task_permission_from_legacy(value: &Value) -> Result<v1::TaskPermission, String> {
+    let value = value.as_object().ok_or_else(|| "expected task permission".to_owned())?;
+    let options = value
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|options| {
+            options
+                .iter()
+                .map(task_permission_option_from_legacy)
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    Ok(v1::TaskPermission {
+        epoch: value.get("epoch").and_then(Value::as_u64).unwrap_or_default(),
+        session: value.get("session").map(string).transpose()?.unwrap_or_default(),
+        tool_call: value
+            .get("tool_call")
+            .or_else(|| value.get("toolCall"))
+            .map(string)
+            .transpose()?
+            .unwrap_or_default(),
+        options,
+        response_option_id: value
+            .get("response_option_id")
+            .or_else(|| value.get("responseOptionId"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        response_cancelled: value
+            .get("response_cancelled")
+            .or_else(|| value.get("responseCancelled"))
+            .and_then(Value::as_bool),
+    })
+}
+
+fn task_live_run_from_legacy(value: &Value) -> Result<v1::TaskLiveRun, String> {
+    let value = value.as_object().ok_or_else(|| "expected task live run".to_owned())?;
+    let string_field = |name: &str| value.get(name).and_then(Value::as_str).map(str::to_owned);
+    Ok(v1::TaskLiveRun {
+        checkout: string_field("checkout"),
+        machine: string_field("machine"),
+        agent: string_field("agent"),
+        liveness: string_field("liveness"),
+        terminal: string_field("terminal"),
+        diff: string_field("diff"),
+        result: string_field("result"),
+    })
+}
+
 fn task_status_from_legacy(value: &Value) -> Result<v1::TaskStatus, String> {
     let value = value.as_object().ok_or_else(|| "expected task status".to_owned())?;
     let state = match value.get("state").and_then(Value::as_str) {
@@ -388,8 +453,14 @@ fn task_from_legacy(value: &Value) -> Result<v1::Task, String> {
         cancel_reason: value.get("cancel_reason").and_then(Value::as_str).map(str::to_owned),
         block_kind: value.get("block_kind").and_then(Value::as_str).map(str::to_owned),
         session: value.get("session").and_then(Value::as_str).map(str::to_owned),
-        permission: Default::default(),
-        live_run: Default::default(),
+        permission: match value.get("permission") {
+            None | Some(Value::Null) => Default::default(),
+            Some(permission) => task_permission_from_legacy(permission)?.into(),
+        },
+        live_run: match value.get("live_run").or_else(|| value.get("liveRun")) {
+            None | Some(Value::Null) => Default::default(),
+            Some(live_run) => task_live_run_from_legacy(live_run)?.into(),
+        },
         status: value
             .get("status")
             .map(task_status_from_legacy)
@@ -474,6 +545,32 @@ fn task_event_from_legacy(value: &Value) -> Result<v1::TaskEvent, String> {
         Some("session_recorded") => TaskEventCase::SessionRecorded(Box::new(v1::TaskSessionRecordedEvent {
             session: string(value.get("session").ok_or("expected session")?)?,
         })),
+        Some("permission_requested") => {
+            TaskEventCase::PermissionRequested(Box::new(v1::TaskPermissionRequestedEvent {
+                permission: task_permission_from_legacy(value.get("permission").ok_or("expected permission")?)?.into(),
+            }))
+        }
+        Some("permission_answered") => TaskEventCase::PermissionAnswered(Box::new(v1::TaskPermissionAnsweredEvent {
+            epoch: value.get("epoch").and_then(Value::as_u64).unwrap_or_default(),
+            session: value.get("session").map(string).transpose()?.unwrap_or_default(),
+            tool_call: value
+                .get("tool_call")
+                .or_else(|| value.get("toolCall"))
+                .map(string)
+                .transpose()?
+                .unwrap_or_default(),
+            option_id: value
+                .get("option_id")
+                .or_else(|| value.get("optionId"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            cancelled: value.get("cancelled").and_then(Value::as_bool),
+        })),
+        Some("permission_cleared") => TaskEventCase::PermissionCleared(Box::default()),
+        Some("live_run_recorded") => TaskEventCase::LiveRunRecorded(Box::new(v1::TaskLiveRunRecordedEvent {
+            live_run: task_live_run_from_legacy(value.get("live_run").ok_or("expected live run")?)?.into(),
+        })),
+        Some("live_run_cleared") => TaskEventCase::LiveRunCleared(Box::default()),
         _ => TaskEventCase::Ready(Box::default()),
     };
     Ok(v1::TaskEvent { event: Some(event) })
@@ -708,3 +805,6 @@ pub fn from_legacy_event(value: &Value) -> Result<v1::ThreadEvent, String> {
         },
     })
 }
+
+#[cfg(test)]
+mod tests;

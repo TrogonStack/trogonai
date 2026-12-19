@@ -1598,7 +1598,8 @@ impl ThreadState {
                     ..
                 } => true,
                 ThreadAction::Task { command, .. } => {
-                    matches!(command, TaskCommand::Claim { .. }) || command.lease_epoch().is_some()
+                    (matches!(command, TaskCommand::Claim { .. }) || command.lease_epoch().is_some())
+                        && !matches!(command, TaskCommand::AnswerPermission { .. })
                 }
                 _ => false,
             }
@@ -2385,6 +2386,7 @@ impl ThreadState {
                 if vercel.is_none()
                     && task.lease_is_workload.is_some_and(|kind| kind != cmd.actor_is_workload)
                     && command.lease_epoch().is_some()
+                    && !matches!(command, TaskCommand::AnswerPermission { .. })
                 {
                     return Err(ThreadError::Task(crate::task::TaskError::StaleLease));
                 }

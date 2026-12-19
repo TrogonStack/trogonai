@@ -17,6 +17,7 @@ use board_client::trogonai::board::v1 as api;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 use crate::agent_client::{TaskClient, TurnText};
 use crate::constants::{
@@ -146,6 +147,17 @@ pub(crate) struct Claimed {
     pub(crate) thread: api::Thread,
 }
 
+struct PermissionBinding<'a> {
+    client: &'a TaskClient,
+}
+
+impl Drop for PermissionBinding<'_> {
+    fn drop(&mut self) {
+        self.client.cancel_permissions();
+        self.client.clear_permission_epoch();
+    }
+}
+
 /// Wait up to `settings.wait` for a ready task and claim it.
 pub(crate) async fn claim(board: &BoardClient, settings: &WorkerSettings) -> Result<Option<(HeldTask, api::Thread)>> {
     let key = format!("acp-worker-{}", ulid::Ulid::generate().to_string().to_lowercase());
@@ -175,9 +187,8 @@ pub(crate) async fn work(
     let Claimed { task, thread } = claimed;
     client.bind_permission_epoch(task.epoch());
     client.bind_permission_task(&task.id);
+    let _permission_binding = PermissionBinding { client };
     if stop.is_cancelled() {
-        client.cancel_permissions();
-        client.clear_permission_epoch();
         tasks::release(board, &settings.board, &task).await?;
         return Ok(Turn::Stopped);
     }
@@ -186,7 +197,6 @@ pub(crate) async fn work(
         Ok(opened) => opened,
         Err(error) => {
             let reason = format!("could not open an agent session: {error}");
-            client.clear_permission_epoch();
             return fail(board, settings, &task, reason).await;
         }
     };
@@ -200,7 +210,7 @@ pub(crate) async fn work(
         &session.0,
         board_client::trogonai::board::v1::TaskLiveRun {
             checkout: cwd.display().to_string(),
-            machine: std::env::var("HOSTNAME").unwrap_or_else(|_| "unknown".into()),
+            machine: SystemEnv.var("HOSTNAME").unwrap_or_else(|_| "unknown".into()),
             agent: "acp-agent".into(),
             liveness: "running".into(),
             terminal: session.0.to_string(),
@@ -226,15 +236,11 @@ pub(crate) async fn work(
     let ended = match held {
         Ok(Some(ended)) => ended,
         Ok(None) => {
-            client.cancel_permissions();
-            client.clear_permission_epoch();
             cancel(agent, &session).await;
             tasks::release(board, &settings.board, &task).await?;
             return Ok(Turn::Stopped);
         }
         Err(error) => {
-            client.cancel_permissions();
-            client.clear_permission_epoch();
             if !resumable(board, settings, &task.id).await {
                 cancel(agent, &session).await;
             }
@@ -248,7 +254,6 @@ pub(crate) async fn work(
     let answered = !text.trim().is_empty();
     let reason = match stop_reason {
         StopReason::EndTurn if answered => {
-            client.clear_permission_epoch();
             tasks::complete_with_reply(board, &settings.board, &task, &text).await?;
             info!(task = %task.id, "Completed a task");
             return Ok(Turn::Completed { task: task.id });
@@ -259,7 +264,6 @@ pub(crate) async fn work(
     if answered {
         tasks::reply(board, &settings.board, &task, &text).await?;
     }
-    client.clear_permission_epoch();
     fail(board, settings, &task, reason).await
 }
 

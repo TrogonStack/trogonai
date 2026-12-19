@@ -73,6 +73,7 @@ async function operate(action) {
     operation = undefined;
     byId("connect").removeAttribute("aria-busy");
     workspace.removeAttribute("aria-busy");
+    if (currentThread?.task) renderTaskPermission();
   }
 }
 
@@ -461,14 +462,20 @@ function notifyMentions(events) {
   const viewer = session.viewerActor;
   if (!viewer || notifications?.permission !== "granted") return;
 
-  for (const {kind, message, threadId, channel} of events) {
-    if (kind === "task.permission_requested" && threadId && !notifiedMessages.has("permission:" + threadId)) {
+  for (const event of events) {
+    const {kind, message, threadId, channel} = event;
+    const permission = event.permission || event.task?.permission || message?.permission;
+    const permissionIdentity = permission && [permission.epoch, permission.session, permission.toolCall].every(value => value !== undefined)
+      ? `${permission.epoch}:${permission.session}:${permission.toolCall}` : threadId;
+    const permissionKey = permissionIdentity && `permission:${threadId}:${permissionIdentity}`;
+    if (kind === "task.permission_requested" && threadId && permissionKey && !notifiedMessages.has(permissionKey)) {
       try {
         const notification = new notifications("Agent permission requested", {
           body: "A supervised task is waiting for a reviewer decision.",
           tag: `board:${encodeURIComponent(session.board)}:permission:${encodeURIComponent(threadId)}`,
         });
-        notifiedMessages.add("permission:" + threadId);
+        notifiedMessages.add(permissionKey);
+        if (notifiedMessages.size > 256) notifiedMessages.delete(notifiedMessages.values().next().value);
         const receivingSession = session;
         notification.onclick = async () => {
           notification.close();

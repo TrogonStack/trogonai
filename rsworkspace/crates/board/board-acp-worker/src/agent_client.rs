@@ -134,19 +134,17 @@ impl ClientHandler for TaskClient {
         args: RequestPermissionRequest,
     ) -> agent_client_protocol::Result<RequestPermissionResponse> {
         let permission_epoch = *self.permission_epoch.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(broker) = &self.broker
-            && let Some(epoch) = permission_epoch
-        {
+        if let Some(broker) = &self.broker {
+            let Some(epoch) = permission_epoch else {
+                return Err(agent_client_protocol::Error::internal_error());
+            };
             let identity = PermissionIdentity {
                 epoch,
                 session: args.session_id.to_string(),
                 tool_call: args.tool_call.tool_call_id.to_string(),
             };
-            let options = args.options.iter().map(|option| option.option_id.to_string()).collect();
-            let choice = broker
-                .request(identity, options)
-                .await
-                .map_err(permission_error)?;
+            let options = args.options.clone();
+            let choice = broker.request(identity, options).await.map_err(permission_error)?;
             let outcome = if choice.cancelled {
                 RequestPermissionOutcome::Cancelled
             } else {

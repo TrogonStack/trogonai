@@ -462,6 +462,13 @@ impl Store {
         let can_configure = native_task_configuration_access(permissions, locked, Some(&root.author), &actor);
         let can_answer_permission = can_write
             && !workload
+            && task.status().case().is_some_and(|status| {
+                matches!(status, TaskStatusCase::Claimed(claimed)
+                    if claimed
+                        .lease
+                        .as_option()
+                        .is_some_and(|lease| lease.expires_at_ms > crate::tasks::clock_ms().unwrap_or_default()))
+            })
             && task.permission().is_some_and(|permission| {
                 permission.response_option_id.as_deref().unwrap_or_default().is_empty()
                     && !permission.response_cancelled.unwrap_or(false)

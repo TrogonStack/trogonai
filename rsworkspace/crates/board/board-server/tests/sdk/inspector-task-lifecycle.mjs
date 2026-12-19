@@ -44,13 +44,13 @@ async function verify() {
   const destination = endpoint + "/board/inspect?" + new URLSearchParams({board, view: "tasks", thread: created.threadId});
   const browser = await chromium.launch({headless: true, executablePath: process.env.BOARD_TEST_CHROMIUM});
 
-  async function open(token) {
+  async function open(token, expectedState = "Ready") {
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
     await signIn(page, token);
     await page.goto(destination);
     await page.getByRole("button", {name: "Connect", exact: true}).click();
-    await state(page, "Ready");
+    await state(page, expectedState);
     await idle(page);
     return page;
   }
@@ -148,9 +148,15 @@ async function verify() {
       toolCall: "call-inspector-fixture",
       options: [{optionId: "allow-once", label: "Allow once", kind: "allow_once"}, {optionId: "reject-once", label: "Reject once", kind: "reject_once"}],
     }});
+    const pendingInbox = await request("/inbox", undefined, observerToken);
+    assert.equal(pendingInbox.unreadCount, "1");
+    assert.equal(pendingInbox.items[0].reasons[0].kind, "review_request");
+    assert.match(pendingInbox.items[0].reasons[0].sourceId, /^permission:/);
     await observer.getByRole("region", {name: "Pending agent permission", exact: true}).waitFor();
     await observer.getByRole("button", {name: "Allow once", exact: true}).click();
     await observer.getByRole("status").filter({hasText: "Permission answer sent."}).waitFor();
+    const answeredInbox = await request("/inbox", undefined, observerToken);
+    assert.equal(answeredInbox.unreadCount, "0");
     const stale = await requestRaw(mutation, {answerPermission: {
       epoch: secondLease.epoch,
       session: "session-inspector-fixture",
@@ -160,6 +166,12 @@ async function verify() {
     }}, observerToken);
     assert.equal(stale.status, 412, "a settled permission request rejects a stale answer");
 
+    await request(mutation, {clearPermission: {
+      epoch: secondLease.epoch,
+      session: "session-inspector-fixture",
+      toolCall: "call-inspector-fixture",
+    }});
+
     phase = "permission cancellation survives inspector reconnect";
     await request(mutation, {requestPermission: {
       epoch: secondLease.epoch,
@@ -168,14 +180,14 @@ async function verify() {
       options: [{optionId: "allow-once", label: "Allow once", kind: "allow_once"}],
     }});
     await observer.close();
-    const reconnectedObserver = await open(observerToken);
+    const reconnectedObserver = await open(observerToken, "Claimed");
     await reconnectedObserver.getByRole("region", {name: "Pending agent permission", exact: true}).waitFor();
     await reconnectedObserver.getByRole("button", {name: "Cancel request", exact: true}).click();
     await reconnectedObserver.getByRole("status").filter({hasText: "Permission request canceled."}).waitFor();
+    const canceledInbox = await request("/inbox", undefined, observerToken);
+    assert.equal(canceledInbox.unreadCount, "0");
     const afterCancel = await request(path);
     assert.equal(afterCancel.task.permission.responseCancelled, true);
-    await reconnectedObserver.close();
-
     await button(owner, "Fail task").click();
     await owner.getByLabel("Failure reason", {exact: true}).fill("The fixture check failed.");
     const attempts = [];
@@ -207,6 +219,7 @@ async function verify() {
     await change(owner, "Confirm cancellation", "cancel", "Canceled");
     await state(reconnectedObserver, "Canceled");
     assert.equal((await request(path)).task.state, "canceled");
+    await reconnectedObserver.close();
     assert.equal(await button(reconnectedObserver, "Reopen task").isVisible(), false);
   } catch (error) {
     error.message = "Inspector task lifecycle (" + phase + "): " + error.message;

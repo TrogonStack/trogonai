@@ -133,6 +133,10 @@ async fn main() -> Result<()> {
         args.lease >= Duration::from_secs(3),
         "--lease must be at least 3s so renewals can keep up"
     );
+    ensure!(
+        !(args.sandbox.sandbox && args.supervised_permissions),
+        "--supervised-permissions is not supported with --sandbox"
+    );
     let token = SystemEnv.var("BOARD_TOKEN").ok();
     let board = board_client::connect(&args.endpoint, connectrpc::Protocol::Connect, token.as_deref(), None)?;
 
