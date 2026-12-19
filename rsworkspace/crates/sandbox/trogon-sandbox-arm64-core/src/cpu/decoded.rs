@@ -74,6 +74,7 @@ pub(super) enum ShiftedKind {
 #[derive(Clone, Copy)]
 pub(super) enum Operands {
     Fallback,
+    UnsignedOffset,
     Invalid,
     VariableShift(Shift),
     Bitfield {
@@ -124,6 +125,7 @@ impl Decoded {
             operands: Operands::Invalid,
         };
         decoded.operands = match opcode.classify() {
+            None if op & 0x3b00_0000 == 0x3900_0000 => Operands::UnsignedOffset,
             None => Operands::Fallback,
             Some(DispatchKind::VariableShift) => Operands::VariableShift(Shift::new((op >> 10) & 3)),
             Some(DispatchKind::Bitfield) => {

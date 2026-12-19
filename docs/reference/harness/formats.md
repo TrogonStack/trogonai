@@ -52,7 +52,7 @@ string rather than omitting the key.
 `conversation_language`, `history`, and `history_len`. `parse_stored_session`
 refuses a file whose `history_len` does not equal `history.len()`, so the count
 is part of the record and not a hint. `workspace_root` is load-bearing for
-*where* the session resumes: an absent or unparseable root leaves
+*where* the session resumes: an absent or unparsable root leaves
 `StoredSession::workspace_root` as `None`, and the migration then continues the
 session in the workspace it was opened from
 (`migration::migrated_workspace_root`). Work identifiers are deliberately not
@@ -739,10 +739,12 @@ A `model_metadata` row may hold `context_window`, `max_output_tokens` and
 - On an `anthropic-messages` provider it may also hold `supports_vision`,
   `reasoning_efforts`, a list of at most 16 distinct effort names, and
   `thinking`, which is `adaptive` (default) or `omitted`.
-- On an `openai-responses` provider it may also hold `reasoning_efforts`.
-  Each name is sent as `reasoning.effort` exactly as written, so list the
-  levels the model accepts. `supports_vision` is refused: this protocol does
-  not send attached images yet, and no model on it is offered as seeing one.
+- On an `openai-responses` provider it may also hold `reasoning_efforts` and
+  `supports_vision`. Each effort name is sent as `reasoning.effort` exactly
+  as written, so list the levels the model accepts. Set `supports_vision`
+  to `true` only for models that accept image inputs. The harness sends
+  verified prompt images and attached tool images as `input_image` parts.
+  Models without this setting default to text input.
 
 #### Request pacing
 

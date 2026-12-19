@@ -4,9 +4,12 @@
 mod body;
 #[path = "inference_client.rs"]
 mod client;
+mod constants;
+#[path = "inference_model.rs"]
+mod model;
 #[path = "request_method.rs"]
 mod request_method;
-#[path = "responses.rs"]
+#[path = "responses/mod.rs"]
 mod responses;
 #[path = "inference_signals.rs"]
 mod signals;
@@ -18,8 +21,9 @@ use axum::{
     middleware::{self, Next},
     response::Response,
 };
-use client::{Call, safe_model};
+use client::Call;
 pub use client::{ProviderRequest, begin_responses};
+use constants::SCOPE;
 use opentelemetry::{
     Context, KeyValue, global,
     propagation::TextMapPropagator,
@@ -34,8 +38,6 @@ use trogon_model_access::provider_connection::session_rpc::{InvocationReference,
 use trogon_semconv::attribute::{self, TROGONAI_RELAY_INVOCATION as INVOCATION, TROGONAI_STREAM_OUTCOME as OUTCOME};
 use trogon_semconv::span;
 use uuid::Uuid;
-
-const SCOPE: &str = "trogonai.llm.gateway";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Ingress {

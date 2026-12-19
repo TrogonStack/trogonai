@@ -378,11 +378,15 @@ fn retained_refresh(transport: Transport) {
     };
     assert_eq!(cancelled.status, ToolStatus::Cancelled);
     assert!(cancelled.observations.is_none());
-    wait_until(|| {
-        transcript(&log)
-            .iter()
-            .any(|frame| frame["fixture"] == "retained-refresh-released")
-    });
+    wait_until(
+        "the fixture to release the retained refresh",
+        &[fixture_peer.watch()],
+        || {
+            transcript(&log)
+                .iter()
+                .any(|frame| frame["fixture"] == "retained-refresh-released")
+        },
+    );
     let retry = ToolContext {
         host: handles.host.tool_host(),
         session_id: session_id.clone(),
@@ -570,11 +574,15 @@ fn native_refresh_failure(transport: Transport, failure: NativeRefreshFailure) {
     assert!(fixture_peer.child.try_wait().unwrap().is_none());
     std::fs::write(&release, b"release").unwrap();
     let result = drive(dispatch.as_mut(), "settle native failed refresh");
-    wait_until(|| {
-        transcript(&log)
-            .iter()
-            .any(|frame| frame["fixture"] == "retained-refresh-released")
-    });
+    wait_until(
+        "the fixture to release the retained refresh",
+        &[fixture_peer.watch()],
+        || {
+            transcript(&log)
+                .iter()
+                .any(|frame| frame["fixture"] == "retained-refresh-released")
+        },
+    );
     match failure {
         NativeRefreshFailure::SessionCancel => {
             assert_eq!(result.status, ToolStatus::Cancelled);
@@ -614,7 +622,7 @@ fn native_refresh_failure(transport: Transport, failure: NativeRefreshFailure) {
         assert_eq!(failed.catalog_generation, original.catalog_generation);
         assert!(failed.refresh_attempt > original.refresh_attempt);
         assert!(failed.retry_at_ms > original.retry_at_ms);
-        wait_until(|| {
+        wait_until("the failed refresh retry time", &[], || {
             let now = trogonai_harness_mcp::streamable_http::now_ms(handles.host.clock.as_ref());
             u64::try_from(now).is_ok_and(|now| now >= failed.retry_at_ms)
         });
@@ -923,7 +931,7 @@ fn native_wire_cancel_recovery(transport: Transport) {
             .count(),
         2
     );
-    wait_until(|| {
+    wait_until("the settled refresh retry time", &[], || {
         let now = trogonai_harness_mcp::streamable_http::now_ms(handles.host.clock.as_ref());
         u64::try_from(now).is_ok_and(|now| now >= settled.retry_at_ms)
     });

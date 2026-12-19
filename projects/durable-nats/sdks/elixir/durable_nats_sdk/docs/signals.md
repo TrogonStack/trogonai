@@ -162,18 +162,19 @@ transports:
 
 | `data.code` | Status | Meaning |
 | --- | --- | --- |
-| `conflict` | 409 | Same identity, different payload. NATS also returns the original `data.receipt`. |
+| `conflict` | 409 | Same identity, different payload. `data.receipt` is the original receipt on both transports. |
 | `workflow_finished` | 409 | New message or bind on a terminal logical run. |
-| `generation_closed` | 409 | Explicit generation is not active. NATS also returns `data.activeGeneration`. |
+| `generation_closed` | 409 | Explicit generation is not active. `data.activeGeneration` is returned. |
 | `expired` | 410 | New message arrived after `timeoutAt`. |
-| `inbox_full` | 429 | Inbox or per-signal capacity is full. NATS also returns `data.retryable`. |
+| `inbox_full` | 429 | Inbox or per-signal capacity is full. `data.retryable` is returned. |
 
-NATS replies carry `data.code` directly. The Connect bridge puts the engine
-code in the error message as `"<operation> failed: <code>: <detail>"`; the SDK
-recovers it and maps the refusal to the same status. For example, `expired`
-is HTTP 400 `failed_precondition` on the Connect wire and status 410 in the
-SDK error. A Connect error whose code and HTTP status do not match the
-protocol mapping is an `{:unrecognized_reply, details}`.
+NATS replies carry `data.code` directly. Connect engines attach a typed
+`durable_nats.v1.SignalErrorDetail` with the same structured fields. The SDK
+prefers that detail and falls back to the legacy
+`"<operation> failed: <code>: <detail>"` message for older Connect engines.
+For example, `expired` is HTTP 400 `failed_precondition` on the Connect wire
+and status 410 in the SDK error. A Connect error whose code and HTTP status
+do not match the protocol mapping is an `{:unrecognized_reply, details}`.
 
 A missing receipt read returns status 404 without a `data.code`.
 

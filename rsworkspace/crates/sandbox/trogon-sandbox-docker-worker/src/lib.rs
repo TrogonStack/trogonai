@@ -15,6 +15,8 @@ mod launch_guard;
 mod port_forward;
 mod profile;
 #[cfg(test)]
+mod stalled_daemon;
+#[cfg(test)]
 mod support_tests;
 mod telemetry;
 

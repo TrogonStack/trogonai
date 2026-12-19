@@ -3,8 +3,8 @@ use std::sync::LazyLock;
 use trogon_sandbox_contract::{
     CapabilitySupport::{Supported, Unsupported},
     DormancyCapability, EgressCapability, EgressEnforcementLevel, IsolationCapability, IsolationTier,
-    LifecycleCapability, PerformanceProfile, ProviderCapabilityProfile, ProviderKind, ResourceLimitMechanism,
-    SnapshotCapability, VolumeCapability, VolumeMode,
+    LifecycleCapability, PerformanceProfile, PlacementCapability, ProviderCapabilityProfile, ProviderKind,
+    ResourceLimitMechanism, SnapshotCapability, VolumeCapability, VolumeMode,
 };
 
 /// What this worker can and cannot do, as advertised in its heartbeat.
@@ -86,6 +86,6 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| Provi
         max_concurrent_sandboxes: None,
     },
     resources: Default::default(),
-    placement: Default::default(),
+    placement: PlacementCapability::wasm_component_only(),
     ingress: Default::default(),
 });

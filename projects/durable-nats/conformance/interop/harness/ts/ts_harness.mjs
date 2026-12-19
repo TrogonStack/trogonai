@@ -6,16 +6,25 @@
 //        [--codec native|standard] [--request-transport connect]
 // replay --nats URL --http URL --root-id ID
 // signal --nats URL --http URL --group GROUP --steps JSON
+// actor|object|turn --nats URL --http URL --group GROUP --steps JSON [--request-transport connect|nats]
 
+import { appendFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import {
+  ActorClient,
+  ActorWorker,
   Client,
   Worker,
   ConnectNetwork,
   FunctionRegistry,
+  NatsNetwork,
+  ObjectCommandConflictError,
+  ObjectHandle,
   defaultCodec,
+  object,
   replay,
   signalErrorCode,
+  workerSubject,
 } from "../../../../sdks/ts/dist/index.js";
 
 const emit = (payload) => {
@@ -108,7 +117,7 @@ async function start(client, workerSdk, fn, rootId, value, codecMode) {
     param: paramFor(workerSdk, fn, value, codecMode),
     tags: {
       "workflow:fn": fn,
-      "workflow:target": `nats://workers.${client.group}`,
+      "workflow:target": `nats://${workerSubject(client.group)}`,
     },
   });
 }
@@ -346,6 +355,101 @@ async function runSignal(opts) {
   emit({ sdk: "typescript", steps: results });
 }
 
+async function runActor(opts) {
+  const nats = opts["request-transport"] === "nats";
+  const connection = nats
+    ? await NatsNetwork.connect({ url: opts.nats }, opts.group)
+    : await Client.connect({ natsUrl: opts.nats, httpUrl: opts.http, group: opts.group });
+  const results = [];
+  try {
+    for (const step of JSON.parse(opts.steps)) {
+      if (step.op === "work") {
+        const options = { leaseMs: 2000 };
+        const worker = nats
+          ? new ActorWorker(connection, "counter", 0, options)
+          : connection.actorWorker("counter", 0, options);
+        worker.register("add", async (ctx, input) => {
+          for (let i = (ctx.progress ?? 0) + 1; i <= input; i++) {
+            await appendFile(step.ledger, [ctx.invocationId, ctx.attempt, i].join(" ") + "\n");
+            ctx.state++;
+            await ctx.checkpoint(i);
+            if (step.hold && i === 3) {
+              emit({ checkpointed: true });
+              await new Promise(resolve => setTimeout(resolve, 60000));
+            }
+          }
+          return ctx.state;
+        });
+        results.push({ worked: !!await worker.runOnce() });
+        continue;
+      }
+      const actor = nats
+        ? new ActorClient(connection, "counter", step.key)
+        : connection.actor("counter", step.key);
+      const { status, sequence, attempt, checkpointIndex, result } = step.op === "submit"
+        ? await actor.submit("add", step.input, { invocationId: step.id })
+        : await actor.get(step.id);
+      results.push({ status, sequence, attempt, checkpointIndex, result });
+    }
+  } finally {
+    await connection.close();
+  }
+  emit({ sdk: "typescript", steps: results });
+}
+
+async function runObject(opts, exclusive) {
+  let delayMs;
+  function deposit(ctx, { amount, memo }) {
+    ctx.state.balance += amount;
+    ctx.state.memo = memo;
+    return ctx.state;
+  }
+  const account = object({
+    name: "account",
+    initialState: { balance: 0, memo: "" },
+    handlers: exclusive ? {} : { deposit },
+    exclusiveHandlers: exclusive ? {
+      async deposit(ctx, input) {
+        if (delayMs !== undefined) {
+          emit({ entered: true });
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+        return deposit(ctx, input);
+      },
+    } : {},
+    views: { snapshot: (ctx) => ctx.state },
+  });
+  const transport = opts["request-transport"] ?? "connect";
+  if (!["connect", "nats"].includes(transport)) throw new Error("unknown object transport");
+  const connection = transport === "nats"
+    ? await NatsNetwork.connect({ url: opts.nats }, opts.group)
+    : await Client.connect({ natsUrl: opts.nats, httpUrl: opts.http, group: opts.group });
+  const results = [];
+  try {
+    for (const step of JSON.parse(opts.steps)) {
+      const { op, key, input, commandId, leaseMs } = step;
+      delayMs = step.delayMs;
+      const handle = transport === "nats"
+        ? new ObjectHandle(connection, account, key)
+        : connection.object(account, key);
+      try {
+        const value = op === "view"
+          ? await handle.view("snapshot")
+          : exclusive
+            ? await handle.callExclusive(op, input, { commandId, leaseMs })
+            : await handle.call(op, input, { commandId });
+        results.push({ ok: true, value });
+      } catch (error) {
+        if (!(error instanceof ObjectCommandConflictError)) throw error;
+        results.push({ ok: false, code: error.code });
+      }
+    }
+  } finally {
+    await connection.close();
+  }
+  emit({ sdk: "typescript", steps: results });
+}
+
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   strict: false,
@@ -368,4 +472,6 @@ if (command === "worker") await runWorker(values);
 else if (command === "client") await runClient(values);
 else if (command === "replay") await runReplay(values);
 else if (command === "signal") await runSignal(values);
+else if (command === "actor") await runActor(values);
+else if (command === "object" || command === "turn") await runObject(values, command === "turn");
 else throw new Error(`unknown command: ${command}`);

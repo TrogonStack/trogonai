@@ -24,6 +24,33 @@ pub use constants::{IOCTL_SET_CONTROLLING_TERMINAL, IOCTL_SET_WINDOW_SIZE};
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub use constants::{IOCTL_SET_CONTROLLING_TERMINAL, IOCTL_SET_WINDOW_SIZE};
 
+/// Which half of [`lead_session_with_terminal`] the kernel refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LeadSessionError {
+    /// `setsid` failed.
+    Session(Errno),
+    /// The `TIOCSCTTY` ioctl failed.
+    ControllingTerminal(Errno),
+}
+
+impl From<LeadSessionError> for std::io::Error {
+    fn from(error: LeadSessionError) -> Self {
+        match error {
+            LeadSessionError::Session(errno) | LeadSessionError::ControllingTerminal(errno) => errno.into(),
+        }
+    }
+}
+
+/// Makes this process the leader of a new session whose controlling terminal
+/// is `terminal`.
+///
+/// Two raw system calls, with no allocation and no lock, so it is also safe to
+/// call between `fork` and `exec`.
+pub(crate) fn lead_session_with_terminal(terminal: impl AsFd) -> Result<(), LeadSessionError> {
+    rustix::process::setsid().map_err(LeadSessionError::Session)?;
+    rustix::process::ioctl_tiocsctty(terminal).map_err(LeadSessionError::ControllingTerminal)
+}
+
 /// Starts `os` as the leader of a new session whose controlling terminal is
 /// the terminal already wired to its standard input, as a terminal emulator
 /// starts its shell. Without it `open("/dev/tty")` fails with `ENXIO` and the
@@ -40,16 +67,16 @@ pub(crate) fn lead_session_on_pty(os: &mut OsCommand) {
         reason = "std offers no stable way to make a child a session leader with a controlling terminal"
     )]
     // SAFETY: the hook runs in the forked child between `fork` and `exec`,
-    // where only async-signal-safe work is allowed. It makes two raw system
-    // calls, `setsid` and `ioctl(TIOCSCTTY)`, through rustix, which neither
-    // allocates nor takes a lock. `std::io::stdin` is not used because its
-    // first call allocates a buffer.
+    // where only async-signal-safe work is allowed. `lead_session_with_terminal`
+    // makes two raw system calls, `setsid` and `ioctl(TIOCSCTTY)`, through
+    // rustix, which neither allocates nor takes a lock, and turning its errno
+    // into an `io::Error` does not allocate either. `std::io::stdin` is not
+    // used because its first call allocates a buffer.
     unsafe {
         os.pre_exec(|| {
-            rustix::process::setsid()?;
             // Descriptor 0 stays open for the rest of the hook: `std` has
             // already pointed it at the pty slave.
-            rustix::process::ioctl_tiocsctty(rustix::fd::BorrowedFd::borrow_raw(0))?;
+            lead_session_with_terminal(rustix::fd::BorrowedFd::borrow_raw(0))?;
             Ok(())
         });
     }

@@ -610,6 +610,139 @@ describe("signal errors", () => {
     }
   });
 
+  it("uses typed Connect signal details instead of the formatted message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            code: "already_exists",
+            message: "formatted text that must not be needed",
+            details: [
+              {
+                type: "durable_nats.v1.SignalErrorDetail",
+                value:
+                  "Cghjb25mbGljdBIRZGlmZmVyZW50IHBheWxvYWQaMQoFaW5ib3gSCGFwcHJvdmFsGgNtLTEgByoIYWNjZXB0ZWQyBGhhc2g4pA1Ae1AAWAIgASgDMgZ0YXNrLWE",
+              },
+            ],
+          }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+    const signals = new SignalNamespace(httpNetwork(), defaultCodec);
+    const error = await signals
+      .send({ inbox: "i", signal: "s", messageId: "m" })
+      .then(() => undefined, (caught: unknown) => caught);
+
+    const response = (error as {
+      response?: { head: { status: number }; data: Record<string, unknown> };
+    }).response;
+    expect(response?.head.status).toBe(409);
+    expect(response?.data).toMatchObject({
+      code: "conflict",
+      message: "different payload",
+      receipt: {
+        messageId: "m-1",
+        sequence: 7,
+        timeoutAt: 1700,
+        acceptedAt: 123,
+        deliveryCount: 0,
+        generation: 2,
+      },
+      retryable: true,
+      activeGeneration: 3,
+      taskId: "task-a",
+    });
+    expect(signalErrorCode(error)).toBe("conflict");
+  });
+
+  it("prefers structured signal debug data over the formatted message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            code: "resource_exhausted",
+            message: "formatted text that must not be needed",
+            details: [
+              {
+                type: "type.googleapis.com/durable_nats.v1.SignalErrorDetail",
+                debug: {
+                  code: "inbox_full",
+                  message: "full",
+                  retryable: true,
+                  activeGeneration: 2,
+                },
+              },
+            ],
+          }),
+          { status: 429, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+    const signals = new SignalNamespace(httpNetwork(), defaultCodec);
+    const error = await signals
+      .send({ inbox: "i", signal: "s", messageId: "m" })
+      .then(() => undefined, (caught: unknown) => caught);
+
+    const response = (error as {
+      response?: { head: { status: number }; data: Record<string, unknown> };
+    }).response;
+    expect(response?.head.status).toBe(429);
+    expect(response?.data).toEqual({
+      code: "inbox_full",
+      message: "full",
+      retryable: true,
+      activeGeneration: 2,
+    });
+    expect(signalErrorCode(error)).toBe("inbox_full");
+  });
+
+  it("does not apply signal details to unrelated operations", () => {
+    const response = reconstructResponse("promise.get", "corr", 409, {
+      code: "already_exists",
+      message: "plain error",
+      details: [
+        {
+          type: "durable_nats.v1.SignalErrorDetail",
+          debug: { code: "conflict", message: "wrong operation" },
+        },
+      ],
+    });
+
+    expect(response.head.status).toBe(409);
+    expect(response.data).toBe("plain error");
+  });
+
+  it("rejects signal details whose code disagrees with the HTTP status", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            code: "internal",
+            message: "internal failure",
+            details: [
+              {
+                type: "durable_nats.v1.SignalErrorDetail",
+                debug: { code: "conflict", message: "wrong status" },
+              },
+            ],
+          }),
+          { status: 500, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+    const signals = new SignalNamespace(httpNetwork(), defaultCodec);
+    const error = await signals
+      .send({ inbox: "i", signal: "s", messageId: "m" })
+      .then(() => undefined, (caught: unknown) => caught);
+
+    expect(isUnrecognizedReply(error)).toBe(true);
+    expect((error as { reason?: string }).reason).toBe("status");
+  });
+
   it("rejects a Connect signal error whose code disagrees with its HTTP status", async () => {
     vi.stubGlobal(
       "fetch",

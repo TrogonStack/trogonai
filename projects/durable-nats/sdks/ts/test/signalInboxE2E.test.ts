@@ -70,6 +70,19 @@ describe.skipIf(!E2E)("signal inbox e2e", () => {
           expect(sent.receipt.state).toBe("accepted");
           expect(sent.activeGeneration).toBe(0);
 
+          await expect(client.signals.send({
+            ...identity,
+            payload: { decision: "denied" },
+          })).rejects.toMatchObject({
+            response: {
+              head: { status: 409 },
+              data: {
+                code: "conflict",
+                receipt: { messageId: identity.messageId, sequence: sent.receipt.sequence },
+              },
+            },
+          });
+
           const receipt = await client.signals.receipt(identity);
           expect(receipt.receipt.sequence).toBe(1);
           expect(receipt.receipt.state).toBe("accepted");
@@ -155,6 +168,7 @@ describe.skipIf(!E2E)("signal inbox e2e", () => {
             inbox,
             signal: "approval",
             messageId: "m-1",
+            generation: 3,
             inboxCapacity: 1,
             signalCapacity: 1,
           });
@@ -169,6 +183,9 @@ describe.skipIf(!E2E)("signal inbox e2e", () => {
           expect(error).toBeInstanceOf(Error);
           expect(errorStatus(error)).toBe(429);
           expect(signalErrorCode(error)).toBe("inbox_full");
+          expect(error).toMatchObject({
+            response: { data: { retryable: true, activeGeneration: 3 } },
+          });
         } finally {
           await client.close();
         }

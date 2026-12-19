@@ -1,6 +1,7 @@
 {
   "name": "trogonai-tsworkspace",
   "private": true,
+  "type": "module",
   "scripts": {
     "build": "turbo run build",
     "test": "turbo run test",
@@ -14,6 +15,9 @@
     "oxfmt": "0.58.0",
     "oxlint": "1.73.0",
     "turbo": "2.10.4"
+  },
+  "engines": {
+    "node": ">=26.15.1"
   },
   "packageManager": "pnpm@11.5.1"
 }

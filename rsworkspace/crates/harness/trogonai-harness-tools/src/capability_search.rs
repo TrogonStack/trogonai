@@ -14,7 +14,7 @@ use trogonai_harness_contracts::{
 };
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_mcp::runtime::{Access, DynamicToolCatalog, RuntimeError};
-use trogonai_harness_skills::{ROOT_POLICY, SharedSymlinkAuthorities, load_visible_skills_with_authorities};
+use trogonai_harness_skills::{ROOT_POLICY, SharedSymlinkAuthorities, SkillHost, load_visible_skills_with_authorities};
 use trogonai_harness_tooling::capability_retrieval::{DEFAULT_LIMIT, Kind, RelevancePolicy, Request};
 use trogonai_harness_tooling::lexical_relevance::{self, PreparedQuery};
 use trogonai_harness_tooling::limits::OutputLimit;
@@ -469,7 +469,7 @@ impl CapabilitySearchTool {
         let (skill_output, skill_notice) = if searches_skills {
             let workspace = context.workspace_roots.first().map(PathBuf::as_path);
             let discovery = load_visible_skills_with_authorities(
-                context.host.files(),
+                SkillHost::from(&context.host),
                 workspace,
                 context.home.as_deref(),
                 &self.managed_skills_dir,

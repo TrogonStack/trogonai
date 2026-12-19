@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+#MISE description="Run the subprocess worker's real-bubblewrap tests with bubblewrap required"
+set -euo pipefail
+
+# Bubblewrap, python3 and curl are installed because the tests drive all
+# three; TROGONAI_REQUIRE_BWRAP=1 then makes a missing or unusable one fail a
+# test instead of skipping it (#3236).
+#
+# Hosted Ubuntu runners confine bubblewrap with AppArmor twice: the
+# apparmor_restrict_unprivileged_userns sysctl, and the `bwrap-userns-restrict`
+# profile, whose `unpriv_bwrap` child denies CAP_SYS_ADMIN inside the user
+# namespace bubblewrap makes. The nested PID-namespace helper needs that
+# capability to make a user namespace of its own (it writes
+# /proc/self/setgroups), so with the profile loaded every test that starts it
+# failed with EACCES. Both are lifted for this job's VM only.
+if ! command -v bwrap >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends bubblewrap python3 curl
+fi
+if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+fi
+if [[ -e /etc/apparmor.d/bwrap-userns-restrict ]]; then
+  sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+fi
+
+bwrap --version
+if ! bwrap --unshare-user --unshare-pid --unshare-net --ro-bind / / true; then
+  echo "::error::bubblewrap cannot create the namespaces the real-bubblewrap tests need"
+  exit 1
+fi
+
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+cd "$root/rsworkspace"
+
+log="$(mktemp)"
+# --no-fail-fast so one failing test binary does not hide the others. The
+# `a_host_without_*` tests check the helper by calling it with a tool made to
+# look missing, so they print the skip line on purpose and would be counted
+# below; the Bazel run of the crate covers them.
+TROGONAI_REQUIRE_BWRAP=1 cargo test --locked --no-fail-fast -p trogon-sandbox-subprocess-worker -- --nocapture --skip a_host_without 2>&1 | tee "$log"
+
+# A skipped test passes, so count them: none may be skipped for a missing
+# tool, and the run must have passed tests.
+skipped="$(grep -c '^skipping: no `' "$log" || true)"
+passed="$(grep -E '^test result: ok\.' "$log" | sed -E 's/.* ([0-9]+) passed.*/\1/' | awk '{ n += $1 } END { print n + 0 }')"
+echo "real-bubblewrap run: ${passed:-0} tests passed, ${skipped} skipped for a missing tool"
+if [[ "${skipped}" -ne 0 || "${passed:-0}" -eq 0 ]]; then
+  echo "::error::the real-bubblewrap tests skipped ${skipped} and passed ${passed:-0}"
+  exit 1
+fi

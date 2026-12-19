@@ -18,6 +18,7 @@ mod chart_egress_error;
 mod check_failure;
 mod check_fn;
 mod command_checks;
+mod command_profile;
 mod conformance_grant;
 mod constants;
 mod counting_provider;
@@ -59,6 +60,7 @@ pub use chart_egress::{
 pub use chart_egress_error::ChartEgressError;
 pub use check_failure::CheckFailureError;
 pub use check_fn::{CheckFn, CheckFuture};
+pub use command_profile::CommandProfile;
 pub use conformance_grant::ConformanceGrant;
 pub use constants::LATENCY_STEPS;
 pub use counting_provider::CountingProvider;

@@ -17,7 +17,7 @@ pub struct PrepareWorkspace<'a> {
     pub index: &'a IndexWitness,
 }
 
-#[cfg(all(target_os = "macos", feature = "server"))]
+#[cfg(all(target_os = "macos", feature = "native-workspace"))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct IncomingWorkspacePreparation {
