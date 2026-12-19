@@ -1,7 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use crate::execution::http_ingress::IngressFailure;
-use crate::execution::linear_response_policy::{LINEAR_RESPONSE_POLICY_ID, LINEAR_RESPONSE_POLICY_SHA256};
+use crate::execution::response_policy::{LINEAR_RESPONSE_POLICY_ID, LINEAR_RESPONSE_POLICY_SHA256};
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::sync::mpsc;
@@ -405,6 +405,26 @@ fn response_policy_fails_closed_at_construction() {
 }
 
 #[test]
+fn response_policy_is_required_for_each_reviewed_host_in_binding_profiles() {
+    let mut proxy = binding(443).binding().clone();
+    proxy.upstream = EgressHost {
+        host: "api.linear.app".to_owned(),
+        port: 443,
+    }
+    .into();
+    let mut profile = profile(443, Placement::Bearer(Box::default()));
+    profile.api_destinations[0].upstream = proxy.upstream.clone();
+    let result = HttpEffect::for_binding_profiles(
+        vec![HttpEffectBinding::new(proxy, profile)],
+        Vec::new(),
+        EgressPolicy::reviewed(),
+        TransportLimits::platform(),
+        Arc::new(ConcurrencyBudget::default()),
+    );
+    assert!(matches!(result, Err(HttpEffectError::UnsupportedResponsePolicy)));
+}
+
+#[test]
 fn response_policy_applies_only_to_the_binding_that_requires_it() {
     let linear_binding = AdmittedHttpBinding::new(
         ProxyBinding {
@@ -489,7 +509,7 @@ fn response_policy_applies_only_to_the_binding_that_requires_it() {
     let effect = HttpEffect::for_binding_profiles(
         vec![
             HttpEffectBinding::new(linear_binding.binding().clone(), linear_profile)
-                .with_response_policy(LinearResponsePolicy::pinned()),
+                .with_response_policy(ResponsePolicy::pinned()),
             HttpEffectBinding::new(other_binding.binding().clone(), other_profile),
         ],
         Vec::new(),
@@ -548,7 +568,7 @@ async fn pinned_linear_policy_rejects_encoded_echo_in_a_filtered_header() {
     let error = effect.validate_request(&binding, &wrong_path).unwrap_err();
     assert!(matches!(
         error,
-        HttpEffectError::Transport(TransportError::ResponsePolicy(LinearResponsePolicyError::RequestPath))
+        HttpEffectError::Transport(TransportError::ResponsePolicy(ResponsePolicyError::RequestPath))
     ));
     assert!(error.is_pre_dispatch());
 

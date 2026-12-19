@@ -17,7 +17,7 @@ use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use super::*;
 
 const RELAY_ORIGIN: &str = "https://relay.example.invalid";
-const UPSTREAM_HOST: &str = "api.linear.app";
+const UPSTREAM_HOST: &str = "api.example.invalid";
 
 #[test]
 fn generic_stream_requires_one_complete_responses_object_within_the_probe_limit() {
@@ -277,6 +277,20 @@ fn public_address_policy_rejects_special_ranges() {
 }
 
 #[test]
+fn response_policy_is_checked_before_preparing_a_provider_request() {
+    let transport = reviewed_transport();
+    let binding = binding("api.linear.app", 443, RELAY_ORIGIN);
+    let profile = profile("api.linear.app", 443);
+    let headers = signed_headers(b"{}", &[]);
+    let target = format!("{RELAY_ORIGIN}/v1/connection-proxy/graphql");
+    let request = request("POST", &target, &headers, b"{}");
+    assert!(matches!(
+        transport.prepare(&binding, &profile, &[], &request),
+        Err(TransportError::ResponsePolicy(ResponsePolicyError::MissingPolicy))
+    ));
+}
+
+#[test]
 fn prepare_carries_the_exact_signed_request() {
     let transport = reviewed_transport();
     let binding = binding(UPSTREAM_HOST, 443, RELAY_ORIGIN);
@@ -289,8 +303,8 @@ fn prepare_carries_the_exact_signed_request() {
     let prepared = transport.prepare(&binding, &profile, &[], &request).unwrap();
 
     assert_eq!(prepared.method(), "POST");
-    assert_eq!(prepared.url().as_str(), "https://api.linear.app/v1/issues?limit=1");
-    assert_eq!(prepared.authority(), "api.linear.app");
+    assert_eq!(prepared.url().as_str(), "https://api.example.invalid/v1/issues?limit=1");
+    assert_eq!(prepared.authority(), "api.example.invalid");
     assert_eq!(prepared.body(), body);
     let names: Vec<&str> = prepared.headers().iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, vec!["accept-encoding", "content-type", "x-end-to-end", "accept"]);

@@ -31,7 +31,7 @@ use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 
 use super::http_admission::HttpAdmissionRequest;
 use super::journaled_http::{AdmittedHttpBinding, ProviderResponseObservation};
-use super::linear_response_policy::{LinearResponsePolicy, LinearResponsePolicyError};
+use super::response_policy::{ResponsePolicy, ResponsePolicyError};
 
 /// Effective finite bounds for one relay operation.
 ///
@@ -272,7 +272,7 @@ pub enum TransportError {
     #[error("the provider response echoed credential material")]
     CredentialEcho,
     #[error(transparent)]
-    ResponsePolicy(#[from] LinearResponsePolicyError),
+    ResponsePolicy(#[from] ResponsePolicyError),
     #[error("the relay deadline elapsed")]
     DeadlineExceeded,
     #[error("the provider could not be reached before dispatch")]
@@ -346,7 +346,7 @@ pub struct PreparedProviderRequest {
     authority: String,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
-    response_policy: Option<LinearResponsePolicy>,
+    response_policy: Option<ResponsePolicy>,
     stream_sender: Option<Sender<Vec<u8>>>,
 }
 
@@ -462,7 +462,7 @@ impl ProviderResponse {
 pub struct HttpTransport {
     pub(super) native_responses: bool,
     policy: EgressPolicy,
-    response_policies: HashMap<String, LinearResponsePolicy>,
+    response_policies: HashMap<String, ResponsePolicy>,
     limits: TransportLimits,
     client: reqwest::Client,
 }
@@ -506,7 +506,7 @@ impl HttpTransport {
         })
     }
 
-    pub fn with_response_policies(mut self, policies: HashMap<String, LinearResponsePolicy>) -> Self {
+    pub fn with_response_policies(mut self, policies: HashMap<String, ResponsePolicy>) -> Self {
         self.response_policies = policies;
         self
     }
@@ -562,7 +562,6 @@ impl HttpTransport {
                     || destination.file_import_rules.is_set()
                     || profile.response_policy.is_set()
                     || self.response_policies.contains_key(&binding.binding_id().value)
-                    || super::linear_response_policy::requires_linear_policy(proxy)
                 {
                     return Err(TransportError::InvalidBinding);
                 }
@@ -603,6 +602,11 @@ impl HttpTransport {
         }
         enforce_restrictions(restrictions, method, upstream, target.path)?;
         let response_policy = self.response_policies.get(binding.binding_id().value.as_str()).copied();
+        super::response_policy::validate_binding_policy(
+            proxy,
+            profile.response_policy.as_option(),
+            response_policy.as_ref(),
+        )?;
         if let Some(policy) = &response_policy {
             policy.check_request(method, target.path, request.headers())?;
         }
@@ -1452,7 +1456,7 @@ const fn hex_value(byte: Option<u8>) -> Option<u8> {
     }
 }
 
-fn validate_dns_name(host: &str) -> Result<(), TransportError> {
+pub(super) fn validate_dns_name(host: &str) -> Result<(), TransportError> {
     if host.is_empty()
         || host.len() > MAX_DNS_NAME_BYTES
         || !host.is_ascii()

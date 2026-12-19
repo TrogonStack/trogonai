@@ -30,7 +30,7 @@ use super::journaled_http::{
     AdmittedHttpBinding, HttpEffectPort, HttpEffectResponse, HttpRequestFacts, HttpResponseRejection,
     PinnedHttpRequest, ProviderResponseObservation, SendAuthorization,
 };
-use super::linear_response_policy::{LinearResponsePolicy, LinearResponsePolicyError, requires_linear_policy};
+use super::response_policy::{ResponsePolicy, ResponsePolicyError};
 use crate::acquisition::{CredentialMaterial, VerifiedCredential};
 
 #[derive(Debug, thiserror::Error)]
@@ -172,7 +172,7 @@ struct ConcurrencyPermit {
 pub struct HttpEffectBinding {
     binding: ProxyBinding,
     profile: ProxyProfile,
-    response_policy: Option<LinearResponsePolicy>,
+    response_policy: Option<ResponsePolicy>,
 }
 
 impl HttpEffectBinding {
@@ -186,13 +186,13 @@ impl HttpEffectBinding {
     }
 
     #[must_use]
-    pub fn with_response_policy(mut self, response_policy: LinearResponsePolicy) -> Self {
+    pub fn with_response_policy(mut self, response_policy: ResponsePolicy) -> Self {
         self.response_policy = Some(response_policy);
         self
     }
 
     #[must_use]
-    pub const fn response_policy(&self) -> Option<&LinearResponsePolicy> {
+    pub const fn response_policy(&self) -> Option<&ResponsePolicy> {
         self.response_policy.as_ref()
     }
 }
@@ -259,12 +259,8 @@ impl HttpEffect {
         concurrency: Arc<ConcurrencyBudget>,
     ) -> Result<Self, HttpEffectError> {
         let response_policy = match profile.response_policy.as_option() {
-            Some(reference) => Some(
-                LinearResponsePolicy::resolve(Some(reference))
-                    .map_err(|_| HttpEffectError::UnsupportedResponsePolicy)?,
-            ),
-            None if bindings.iter().any(requires_linear_policy) => {
-                return Err(HttpEffectError::UnsupportedResponsePolicy);
+            Some(reference) => {
+                Some(ResponsePolicy::resolve(Some(reference)).map_err(|_| HttpEffectError::UnsupportedResponsePolicy)?)
             }
             None => None,
         };
@@ -320,8 +316,7 @@ impl HttpEffect {
             let destination = http_transport::validate_destination(&entry.profile, &entry.binding)?;
             let injection = resolve_injection(&entry.profile, entry.binding.credential_role.as_option())?;
             if entry.profile.transport_profile == HttpTransportProfile::ModelSseHttpsV1
-                && (requires_linear_policy(&entry.binding)
-                    || entry.response_policy.is_some()
+                && (entry.response_policy.is_some()
                     || entry.profile.response_policy.is_set()
                     || destination.file_import_rules.is_set()
                     || !matches!(injection.placement, InjectionPlacement::Bearer))
@@ -332,17 +327,14 @@ impl HttpEffect {
                 http_transport::validate_restrictions(std::slice::from_ref(profile_restrictions))?;
             }
             limits = limits.narrowed(entry.profile.limits.as_option())?;
-            match (entry.profile.response_policy.as_option(), entry.response_policy) {
-                (Some(reference), Some(policy)) => {
-                    policy
-                        .admit(reference)
-                        .map_err(|_| HttpEffectError::UnsupportedResponsePolicy)?;
-                    response_policies.insert(binding_id.clone(), policy);
-                }
-                (Some(_), None) | (None, Some(_)) => {
-                    return Err(HttpEffectError::UnsupportedResponsePolicy);
-                }
-                (None, None) => {}
+            super::response_policy::validate_binding_policy(
+                &entry.binding,
+                entry.profile.response_policy.as_option(),
+                entry.response_policy.as_ref(),
+            )
+            .map_err(|_| HttpEffectError::UnsupportedResponsePolicy)?;
+            if let Some(policy) = entry.response_policy {
+                response_policies.insert(binding_id.clone(), policy);
             }
             profiles.insert(binding_id, BindingProfile { profile: entry.profile });
         }
@@ -594,8 +586,7 @@ impl<'request> HttpEffectPort<HttpAdmissionRequest<'request>> for HttpEffect {
             _ => return None,
         };
         match source {
-            TransportError::CredentialEcho
-            | TransportError::ResponsePolicy(LinearResponsePolicyError::CredentialEcho) => {
+            TransportError::CredentialEcho | TransportError::ResponsePolicy(ResponsePolicyError::CredentialEcho) => {
                 Some(HttpResponseRejection::CredentialResponseRejected)
             }
             TransportError::ResponseContentTooLarge => Some(HttpResponseRejection::ResponseTooLarge),
