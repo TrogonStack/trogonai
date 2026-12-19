@@ -14,10 +14,10 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-cli https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-impact https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
-mise install python rust github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
+mise install python rust buf github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
 (cd rsworkspace && mise exec -- cargo build --locked -p trogon-verification --features scheduler-target)
 export TROGON="$PWD/projects/verification-platform/bin/trogon"
 "$TROGON" verify --help
@@ -41,6 +41,28 @@ git commit -s -m "test: check that a removed schedule stays removed"
 The example proves that a deleted schedule cannot resume in a small model. The broken version allows it to resume. Its proof must fail for that precise reason. Replace the example with your own claims before relying on the results for your application. Omit `--example` to start with an empty list of checks.
 
 `check` runs the committed inputs without starting a service. It returns a nonzero exit code on a failed proof, missing control or dirty checkout. Use `check --json` to compare the commit, tree, configuration digest and check digests on a second machine. The CLI reads regular Git blobs from the current SHA-1 commit. Symlinks, submodule contents and ignored files cannot supply inputs.
+
+### Find affected checks before a full run
+
+Save a baseline in the same working tree before editing the project.
+
+```sh
+"$TROGON" verify check
+BASE="$(git rev-parse HEAD)"
+```
+
+Commit your change. Compare the committed inputs and run only the affected checks for local feedback.
+
+```sh
+"$TROGON" verify impact --since "$BASE"
+"$TROGON" verify check --affected-since "$BASE" --json
+```
+
+Use the full SHA of an ancestor with a successful full check or submission in this worktree. The comparison reads the baseline configuration from Git and verifies the private report and each evidence digest. It lists new, changed, unchanged and removed checks. A missing or damaged baseline requires a new full check at that revision. Reports from older tools without input and tool identities also need a fresh run.
+
+The comparison includes check definitions, source and control files, adjacent TLA+ modules and tool pins. Hydro build scripts and Lean metaprogramming can read other inputs. The CLI flags those checks for a fresh run when it detects them. An unchanged result only describes the recorded inputs.
+
+An empty focused result means no checks ran. Focused runs cannot become a baseline or publish a guarantee. Run `check` without flags to force every producer. The first `submit` always runs all checks again and starts an independent review for that commit.
 
 ### Run checks on GitHub
 
