@@ -3,7 +3,7 @@ import { request, type IncomingMessage, type RequestListener, type ServerRespons
 import { extname, join } from 'node:path';
 
 const callbacks = new Set(['/auth/callback', '/auth/provider/callback']);
-const gets = new Set(['/auth/config']);
+const gets = new Set(['/.well-known/trogonai-authentication', '/auth/config']);
 const localPosts = new Set([
   '/auth/chatgpt/ledger',
   '/auth/provider/ledger',

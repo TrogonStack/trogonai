@@ -19,6 +19,9 @@ use http::{
     },
 };
 use serde::{Deserialize, Serialize};
+use trogon_dashboard_auth::{
+    AUTHENTICATION_CONFIG_PATH, PublicDashboardAuthentication, WELL_KNOWN_AUTHENTICATION_PATH,
+};
 
 use super::config::{ClientId, ClientSecret, PublicUrl, SessionLifetime, TokenEntry};
 use super::constants::{
@@ -68,6 +71,16 @@ pub struct BrowserSignIn {
 pub struct SignInReadiness {
     public_url: PublicUrl,
     ready: Arc<OnceLock<Arc<BrowserSignIn>>>,
+}
+
+/// Adds the public authentication discovery resource to a product router. The compatibility route remains available
+/// while browser clients migrate to the well-known path.
+pub fn mount_public_authentication(router: Router, authentication: PublicDashboardAuthentication) -> Router {
+    let routes = Router::new()
+        .route(WELL_KNOWN_AUTHENTICATION_PATH, get(public_authentication))
+        .route(AUTHENTICATION_CONFIG_PATH, get(public_authentication))
+        .with_state(authentication);
+    router.merge(routes)
 }
 
 impl SignInReadiness {
@@ -269,6 +282,10 @@ fn no_store(mut response: Response) -> Response {
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+async fn public_authentication(State(authentication): State<PublicDashboardAuthentication>) -> Response {
+    no_store(Json(authentication).into_response())
 }
 
 fn failure_page(status: StatusCode) -> Response {

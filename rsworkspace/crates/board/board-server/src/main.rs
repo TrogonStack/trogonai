@@ -11,7 +11,7 @@ use board_server::{
     Gateway, VercelBindings, VercelHttpWakeDelivery, VercelSlackSources, VercelWakeCredential,
     auth::{SpiceDbRoots, TenantAuthority},
     nats_connection::BoardNatsConnection,
-    sign_in::{BrowserAccess, BrowserRoutes, PreparedSignIn},
+    sign_in::{BrowserAccess, BrowserRoutes, PreparedSignIn, mount_public_authentication},
 };
 use serde::Deserialize;
 use trogon_std::env::{ReadEnv, SystemEnv, non_blank_var};
@@ -116,11 +116,15 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
     let browser_access = BrowserAccess::from_env(&env)?;
     let audience = required(&env, "BOARD_OIDC_AUDIENCE")?;
     let issuer = required(&env, "BOARD_OIDC_ISSUER")?;
-    if let BrowserAccess::SignIn(config) = &browser_access {
-        config
-            .dashboard_authentication(&issuer)
-            .context("shared dashboard authentication contract")?;
-    }
+    let public_authentication = match &browser_access {
+        BrowserAccess::SignIn(config) => Some(
+            config
+                .dashboard_authentication(&issuer)
+                .context("shared dashboard authentication contract")?
+                .public_view(),
+        ),
+        BrowserAccess::WithoutSignIn(_) => None,
+    };
     let store = store.with_tenant_id(required(&env, "BOARD_TENANT")?);
     let authority = TenantAuthority::discover(
         &issuer,
@@ -258,6 +262,10 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         _ => {
             anyhow::bail!("BOARD_VERCEL_COMPAT_BOARD and BOARD_VERCEL_COMPAT_URL must both be set")
         }
+    };
+    let router = match public_authentication {
+        Some(authentication) => mount_public_authentication(router, authentication),
+        None => router,
     };
     let router = browser_routes.mount(router);
     let addr = env.var("BOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());

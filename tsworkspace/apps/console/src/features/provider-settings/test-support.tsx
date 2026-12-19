@@ -10,6 +10,7 @@ import {
 import { vi } from 'vitest';
 
 import ProviderSettings from './provider-settings';
+import { PUBLIC_AUTHENTICATION_PATH } from './auth-config';
 
 export const first = 'A'.repeat(43);
 export const second = 'E'.repeat(43);
@@ -38,7 +39,7 @@ const publicAuthConfig = {
 
 export function stubProviderFetch(request: typeof fetch) {
   vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
-    if (input === '/auth/config') return Promise.resolve(Response.json(publicAuthConfig));
+    if (input === PUBLIC_AUTHENTICATION_PATH) return Promise.resolve(Response.json(publicAuthConfig));
     return request(input, init);
   });
 }

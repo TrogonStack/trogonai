@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { loadPublicAuthConfig } from './auth-config';
+import { loadPublicAuthConfig, PUBLIC_AUTHENTICATION_PATH } from './auth-config';
 
 const config = {
   apiVersion: 'trogonai.dev/v1alpha1',
@@ -33,7 +33,7 @@ it('loads the public authentication configuration from the same origin', async (
   vi.stubGlobal('fetch', fetch);
 
   await expect(loadPublicAuthConfig()).resolves.toEqual(config);
-  expect(fetch).toHaveBeenCalledExactlyOnceWith('/auth/config', {
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(PUBLIC_AUTHENTICATION_PATH, {
     credentials: 'same-origin',
     mode: 'same-origin',
     redirect: 'error',

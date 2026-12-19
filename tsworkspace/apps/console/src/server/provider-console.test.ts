@@ -113,17 +113,20 @@ it('requests the public provider origin from the signed-in status endpoint', asy
   expect((await call('POST', '/auth/provider/status', { origin, accept: 'application/json' })).status).toBe(200);
 });
 
-it('forwards the public authentication configuration without forwarding browser credentials', async () => {
+it('forwards the well-known authentication configuration without forwarding browser credentials', async () => {
   const seen = vi.fn();
   const call = await fixture((req, res) => {
     seen(req.method, req.url, req.headers.origin, req.headers.cookie, req.headers.authorization);
     res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"kind":"DashboardAuthentication"}');
   });
-  const reply = await call('GET', '/auth/config', { cookie: 'session=private' });
-  expect(reply.status).toBe(200);
-  expect(reply.text).toBe('{"kind":"DashboardAuthentication"}');
-  expect(reply.headers['content-type']).toBe('application/json');
-  expect(seen).toHaveBeenCalledExactlyOnceWith('GET', '/auth/config', undefined, undefined, undefined);
+  for (const path of ['/.well-known/trogonai-authentication', '/auth/config']) {
+    const reply = await call('GET', path, { cookie: 'session=private' });
+    expect(reply.status).toBe(200);
+    expect(reply.text).toBe('{"kind":"DashboardAuthentication"}');
+    expect(reply.headers['content-type']).toBe('application/json');
+  }
+  expect(seen).toHaveBeenNthCalledWith(1, 'GET', '/.well-known/trogonai-authentication', undefined, undefined, undefined);
+  expect(seen).toHaveBeenNthCalledWith(2, 'GET', '/auth/config', undefined, undefined, undefined);
 });
 
 it('preserves manual callback completion, account forms and Connect request bodies', async () => {

@@ -17,6 +17,7 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
+use trogon_dashboard_auth::{AUTHENTICATION_CONFIG_PATH, WELL_KNOWN_AUTHENTICATION_PATH};
 use trogon_nats::NatsConfig;
 use trogon_secrets_client::TenantAccount;
 use trogon_std::env::SystemEnv;
@@ -139,7 +140,8 @@ fn router(app: Console, relay: Relay) -> Router {
     let rpc = relay.service(app.origin.clone(), app.sessions.clone());
     Router::new()
         .route("/internal/provider-ready", post(provider_ready))
-        .route("/auth/config", get(authentication_config))
+        .route(WELL_KNOWN_AUTHENTICATION_PATH, get(authentication_config))
+        .route(AUTHENTICATION_CONFIG_PATH, get(authentication_config))
         .route("/auth/login", post(login))
         .route("/auth/callback", get(callback))
         .route("/auth/logout", post(logout))

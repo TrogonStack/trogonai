@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 
+export const PUBLIC_AUTHENTICATION_PATH = '/.well-known/trogonai-authentication';
+
 const metadataSchema = z.object({ name: z.string().min(1) }).strict();
 const sessionSchema = z
   .discriminatedUnion('kind', [
@@ -73,7 +75,7 @@ export const publicAuthConfigSchema = z
 export type PublicAuthConfig = z.infer<typeof publicAuthConfigSchema>;
 
 export async function loadPublicAuthConfig(signal?: AbortSignal): Promise<PublicAuthConfig> {
-  const response = await fetch('/auth/config', {
+  const response = await fetch(PUBLIC_AUTHENTICATION_PATH, {
     credentials: 'same-origin',
     mode: 'same-origin',
     redirect: 'error',
