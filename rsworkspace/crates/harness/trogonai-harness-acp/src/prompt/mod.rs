@@ -25,7 +25,7 @@ pub mod input;
 pub mod mcp_bridge;
 mod mcp_catalog;
 #[cfg(test)]
-mod mcp_catalog_tests;
+pub(crate) mod mcp_catalog_tests;
 pub mod mcp_definition;
 pub mod mcp_runtime_adapter;
 pub mod operation;

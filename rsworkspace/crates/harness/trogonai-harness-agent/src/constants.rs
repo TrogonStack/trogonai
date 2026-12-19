@@ -25,6 +25,9 @@ pub(crate) const TRIMMED: [char; 4] = [' ', '\t', '\r', '\n'];
 /// What the model is told when its calls were dropped for the same reason.
 pub(crate) const LENGTH_LIMIT_BLOCKER: &str = "Provider response hit the length limit, so I did not execute the returned tool calls. Latest partial response is preserved above; retry with a narrower prompt or inspect stored tool output before continuing.";
 
+/// What separates an output from the identical-failure escalation appended to it.
+pub(crate) const IDENTICAL_FAILURE_ESCALATION: &str = "\n\nThis exact call has already failed ";
+
 /// What the dim footnote block a flush can emit begins with.
 pub(crate) const FOOTNOTE_PROJECTION_PREFIX: &str = "\n\u{1b}[2m[";
 

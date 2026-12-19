@@ -68,6 +68,7 @@ pub mod image_location_notes;
 pub mod input_interrupt_runtime;
 pub mod input_question_runtime;
 pub mod input_queue_runtime;
+pub mod interrupted_repeat;
 pub mod interruption;
 pub mod journaled_provider;
 pub mod kernel_checkpoint;

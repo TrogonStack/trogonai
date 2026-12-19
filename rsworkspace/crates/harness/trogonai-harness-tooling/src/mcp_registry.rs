@@ -20,10 +20,10 @@ use trogonai_harness_mcp::runtime::{
     Access, CallMeta, DynamicToolCaller, RuntimeError, is_advertised_dynamic_tool_name,
 };
 use trogonai_harness_types::hash::ContentHasher;
-use trogonai_harness_types::{SessionId, ToolActivityKind, ToolName, TurnId};
+use trogonai_harness_types::{DurableToolText, SessionId, ToolActivityKind, ToolCallId, ToolName, TurnId};
 
 mod constants;
-pub use constants::DYNAMIC_TOOL_DESCRIPTION;
+pub use constants::{DYNAMIC_TOOL_DESCRIPTION, REPEATED_CALL_NOTE};
 
 /// Whether a name the model called names a dynamic MCP tool it may run.
 #[derive(Debug)]
@@ -111,6 +111,15 @@ impl RestartNonce {
     }
 }
 
+/// The action a call asks its server for, as the idempotency key names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallOperation {
+    /// The call that first asked for the action.
+    pub call: ToolCallId,
+    /// Whether this call asks again for what an interrupted call asked for.
+    pub repeats: bool,
+}
+
 /// One dynamic MCP tool, standing in front of the runtime that runs it.
 pub struct DynamicMcpTool {
     spec: ToolSpec,
@@ -118,6 +127,7 @@ pub struct DynamicMcpTool {
     turn: Option<TurnId>,
     child: Option<SessionId>,
     restart: Option<RestartNonce>,
+    operation: Option<CallOperation>,
 }
 
 impl DynamicMcpTool {
@@ -137,6 +147,7 @@ impl DynamicMcpTool {
             turn: None,
             child: None,
             restart: None,
+            operation: None,
         }
     }
 
@@ -173,6 +184,17 @@ impl DynamicMcpTool {
     #[must_use]
     pub const fn across_restarts(mut self, restart: Option<RestartNonce>) -> Self {
         self.restart = restart;
+        self
+    }
+
+    /// The same tool, serving a call that asks for `operation`.
+    ///
+    /// The key then names the operation's call, so a repeat of an interrupted call carries the
+    /// interrupted call's key, and its result tells the model so. `None` is a call that is its
+    /// own operation.
+    #[must_use]
+    pub fn for_operation(mut self, operation: Option<CallOperation>) -> Self {
+        self.operation = operation;
         self
     }
 }
@@ -218,9 +240,11 @@ impl Tool for DynamicMcpTool {
 /// server the session id. A session with no journal also puts the run in the
 /// key, because its turn numbers start over after a restart. A subagent child's call also
 /// names the child, because it carries its parent's session id; see
-/// [`DynamicMcpTool::in_child`].
+/// [`DynamicMcpTool::in_child`]. `call` is the call's own id unless it repeats an
+/// interrupted one; see [`DynamicMcpTool::for_operation`].
 fn idempotency_key(
     context: &ToolContext,
+    call: &ToolCallId,
     turn: Option<TurnId>,
     child: Option<&SessionId>,
     restart: Option<RestartNonce>,
@@ -239,7 +263,7 @@ fn idempotency_key(
         None => hasher.update(b"-"),
     }
     hasher.update(b"\0");
-    hasher.update(context.call_id.as_str().as_bytes());
+    hasher.update(call.as_str().as_bytes());
     if let Some(RestartNonce(run)) = restart {
         hasher.update(b"\0run\0");
         hasher.update(run.to_string().as_bytes());
@@ -264,7 +288,11 @@ impl DynamicMcpTool {
         // turn's trace when it is traced itself, and so it can recognise a
         // rerun of the same call.
         let traceparent = context.trace_parent.map(|span| span.traceparent());
-        let idempotency_key = idempotency_key(context, self.turn, self.child.as_ref(), self.restart);
+        let call = self
+            .operation
+            .as_ref()
+            .map_or(&context.call_id, |operation| &operation.call);
+        let idempotency_key = idempotency_key(context, call, self.turn, self.child.as_ref(), self.restart);
         let answer = self
             .caller
             .call_with_meta(
@@ -279,11 +307,20 @@ impl DynamicMcpTool {
             .await
             .map_err(|failure| self.execution_failure(&failure))?;
 
-        let Some(result) = answer else {
+        let Some(mut result) = answer else {
             return Err(ToolError::Failed(unsupported_tool_message(self.spec.name.as_str())));
         };
 
         let is_error = result.status != CallStatus::Success;
+        if !is_error && self.operation.as_ref().is_some_and(|operation| operation.repeats) {
+            // Ahead of the answer, where a cut to the output ceiling cannot drop it.
+            result.model_output.insert_str(0, REPEATED_CALL_NOTE);
+            // A long answer is shown from its complete text instead, which is worth more than the
+            // note when there is no room for both.
+            result.durable_text = result.durable_text.map(|complete| {
+                DurableToolText::new(format!("{REPEATED_CALL_NOTE}{}", complete.as_str())).unwrap_or(complete)
+            });
+        }
         if !result.images.is_empty() || result.durable_text.is_some() {
             let mut outcome = ToolOutcome::text(result.model_output).with_images(result.images);
             outcome.durable_text = result.durable_text;
