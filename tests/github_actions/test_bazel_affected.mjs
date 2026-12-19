@@ -22,10 +22,10 @@ const lock = (leaf, { baseDeps = ['wrapper'] } = {}) => [
   entry('wrapper', '1.0.0', ['leaf']),
 ].join('\n');
 
-const moduleLock = (spec, inputs = []) => JSON.stringify({
+const moduleLock = (spec, inputs = [], hub = 'crates') => JSON.stringify({
   moduleExtensions: {
     '@@rules_rust+//crate_universe:extensions.bzl%crate': {
-      general: { generatedRepoSpecs: { 'crates__leaf-1.0.0': spec }, recordedInputs: inputs },
+      general: { generatedRepoSpecs: { [`${hub}__leaf-1.0.0`]: spec }, recordedInputs: inputs },
     },
   },
 });
@@ -60,6 +60,15 @@ test('a module lock change selects the consumers of a changed crate repository',
   const contents = {
     'rsworkspace/Cargo.lock': [lock('1.0.0'), lock('1.0.0')],
     'MODULE.bazel.lock': [moduleLock({ patch: 'a' }), moduleLock({ patch: 'b' })],
+  };
+  assert.deepEqual(run(['MODULE.bazel.lock'], contents), ['rsworkspace/crates/base']);
+});
+
+test('a changed wasm crate repository selects the same consumers', () => {
+  const wasm = (patch) => moduleLock({ patch }, [], 'crates_wasm');
+  const contents = {
+    'rsworkspace/Cargo.lock': [lock('1.0.0'), lock('1.0.0')],
+    'MODULE.bazel.lock': [wasm('a'), wasm('b')],
   };
   assert.deepEqual(run(['MODULE.bazel.lock'], contents), ['rsworkspace/crates/base']);
 });

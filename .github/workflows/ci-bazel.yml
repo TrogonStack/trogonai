@@ -441,7 +441,9 @@ jobs:
       # then breaks main's build (#3114).
       - name: Build crates with changed manifests
         if: ${{ env.FULL_BAZEL != 'true' }}
-        run: mise run --skip-tools github:workflows:ci-bazel:build-affected --base HEAD^1
+        env:
+          BUILD_BASE: HEAD^1
+        run: mise run --skip-tools github:workflows:ci-bazel:build-affected
 
       - name: Check Bazel jobs
         if: ${{ env.FULL_BAZEL == 'true' }}

@@ -11,6 +11,8 @@ import { changedFiles, workspaceMembers } from './rust-affected.mjs';
 const CARGO_LOCK = 'rsworkspace/Cargo.lock';
 const MODULE_LOCK = 'MODULE.bazel.lock';
 const CRATE_EXTENSION = '@@rules_rust+//crate_universe:extensions.bzl%crate';
+// The wasm hub locks the versions rsworkspace/Cargo.lock pins.
+const CRATE_HUBS = ['crates', 'crates_wasm'];
 
 // Cargo.lock packages by "name version".
 export function lockPackages(lockfile) {
@@ -70,11 +72,11 @@ export function moduleLockChanges(before, after, packages) {
   const [old, now] = [before, after].map((text) => JSON.parse(text).moduleExtensions[CRATE_EXTENSION]?.general);
   const specs = old?.generatedRepoSpecs ?? {};
   const keys = [...packages]
-    .filter(([, { name, version }]) => {
-      const repo = `crates__${name}-${version.replaceAll('+', '-')}`;
+    .filter(([, { name, version }]) => CRATE_HUBS.some((hub) => {
+      const repo = `${hub}__${name}-${version.replaceAll('+', '-')}`;
       const spec = now?.generatedRepoSpecs[repo];
       return spec !== undefined && JSON.stringify(spec) !== JSON.stringify(specs[repo]);
-    })
+    }))
     .map(([key]) => key);
   const inputs = new Set(old?.recordedInputs);
   const files = (now?.recordedInputs ?? [])
