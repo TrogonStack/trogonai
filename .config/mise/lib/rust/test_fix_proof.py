@@ -1,5 +1,6 @@
 import io
 import os
+import sys
 import tempfile
 import runpy
 import subprocess
@@ -69,3 +70,17 @@ class FixProofCargoTests(unittest.TestCase):
             wrapper = task["capped_wrapper"](directory)
             result = subprocess.run([wrapper, "echo", "build"], capture_output=True, text=True, check=True)
         self.assertEqual(result.stdout, "build --cap-lints=warn\n")
+
+    def test_the_wrapper_keeps_the_hyphenated_variables_cargo_sets_for_rustc(self):
+        task = runpy.run_path(str(TASK))
+        name = "CARGO_BIN_EXE_some-hyphenated-bin"
+        with tempfile.TemporaryDirectory() as directory:
+            wrapper = task["capped_wrapper"](directory)
+            result = subprocess.run(
+                [wrapper, sys.executable, "-c", f"import os; print(os.environ.get({name!r}))"],
+                env={**os.environ, name: "/path/to/bin"},
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        self.assertEqual(result.stdout, "/path/to/bin\n")
