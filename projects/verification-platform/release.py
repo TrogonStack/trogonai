@@ -13,6 +13,7 @@ import tempfile
 import time
 from contextlib import ExitStack
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import dashboard
 import diagnostics
@@ -170,7 +171,28 @@ def validate_trust(session):
         identities.add(identity)
 
 
+def shared_account(environ):
+    names = ("NATS_URL", "NATS_CREDS", "NATS_CA")
+    require(all(environ.get(name) for name in names) and not environ.get("NATS_TLS_DISABLED"),
+            "Shared releases require TLS, a trusted CA and an operator credentials file")
+    for endpoint in environ["NATS_URL"].split(","):
+        url = urlsplit(endpoint)
+        require(url.scheme in ("tls", "nats") and url.hostname and url.port and url.username is None
+                and not url.query and not url.fragment and not url.path,
+                "Use explicit NATS server URLs without credentials")
+    for name in ("NATS_CREDS", "NATS_CA"):
+        path = Path(environ[name])
+        require(path.is_absolute() and path.is_file(), f"Set {name} to a mounted file")
+    return {name: environ[name] for name in names}
+
+
 def launch(args):
+    shared = args.shared_incarnation
+    transport = shared_account(os.environ) if shared else {}
+    # Only the trusted journal clients receive the operator connection settings.
+    for name in list(os.environ):
+        if name.startswith(("NATS_", "SSH_")):
+            os.environ.pop(name)
     session = args.release_dir
     script = [sys.executable, "-B", ADAPTER / "products.py"]
     design = json.loads(run([*script, "design", "--state", session / "products", "--project", args.project,
@@ -182,7 +204,9 @@ def launch(args):
     data = session / "data"
     if manifest.exists():
         config = json.loads(manifest.read_bytes())
-        require(config["project"] == args.project and data.is_dir() and (session / "target").is_dir(),
+        require(config.get("shared") == shared and (not shared or config["incarnation"] == shared)
+                and config["project"] == args.project and (not shared) == data.is_dir()
+                and (session / "target").is_dir(),
                 "Restore the previous session and original project")
     else:
         require(not data.exists() and not (session / "target").exists(), "Missing original journal pin")
@@ -190,7 +214,10 @@ def launch(args):
         current = [r["receipt"] for r in receipts if r["producer"] == "scheduler-journal" and r["status"] == "current"]
         require(len(current) == 1, "Collect the Scheduler journal evidence first")
         config = {"project": args.project, "design": current[0]}
-        data.mkdir()
+        if shared:
+            config.update(shared=shared, incarnation=shared)
+        else:
+            data.mkdir()
         (session / "target").mkdir()
         (session / "reviews").mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NATS_", "SSH_"))}
@@ -203,14 +230,21 @@ def launch(args):
             children.append(stack.enter_context(dashboard.child(command, env)))
             return children[-1]
 
-        broker = start(["nats-server", "-js", "-a", "127.0.0.1", "-p", "-1", "-sd", data,
-                        "--ports_file_dir", ports])
-        env.update(NATS_URL=dashboard.broker_url(broker, Path(ports)), NATS_TLS_DISABLED="true")
+        if shared:
+            env.update(transport)
+            verify.extend(["--replicas", "3"])
+            prior = json.loads(run([*verify, "--incarnation", shared, "inspect"], env=env))
+            require(manifest.exists() or prior["position"] == 0, "Shared release project already exists")
+        else:
+            broker = start(["nats-server", "-js", "-a", "127.0.0.1", "-p", "-1", "-sd", data,
+                            "--ports_file_dir", ports])
+            env.update(NATS_URL=dashboard.broker_url(broker, Path(ports)), NATS_TLS_DISABLED="true")
+            if not manifest.exists():
+                config.update(json.loads(run([*verify, "init"], env=env)))
         if not manifest.exists():
-            config.update(json.loads(run([*verify, "init"], env=env)))
             record(manifest, json.dumps(config).encode())
         verify.extend(["--incarnation", config["incarnation"]])
-        for role in ROLES:
+        for role in (() if shared else ROLES):
             verifier = role == "verifier"
             actor = "workflow-verifier" if verifier else args.reviewer
             key = session / ("verifier.pub" if verifier else "reviewer.pub")
@@ -236,12 +270,16 @@ def main():
     parser.add_argument("--evidence", type=Path, default=HERE.parents[1] / ".trogonai/verification/evidence")
     parser.add_argument("--port", type=int, default=9151)
     parser.add_argument("--providers", action="store_true")
+    parser.add_argument("--shared-incarnation", help="Use an existing three-replica account and external review writers")
     args = parser.parse_args()
     require(re.fullmatch("[a-z][a-z0-9-]{0,62}", args.project) and not args.project.startswith("rehearsal-")
             and 1024 <= args.port <= 65535, "Use a release project and an unprivileged port")
     require(re.fullmatch("[a-z0-9_][a-z0-9_-]{0,95}", args.reviewer)
             and args.reviewer != "operator" and not args.reviewer.startswith(("workflow-", "rehearsal-")),
             "Use the independent reviewer's account name")
+    require(args.shared_incarnation is None or
+            (args.shared_incarnation.strip() and not args.providers and args.project != "signed-test"),
+            "Use an existing journal pin, a dedicated project and no local provider fixtures in shared mode")
     os.umask(0o077)
     session = args.release_dir.absolute()
     args.release_dir = session

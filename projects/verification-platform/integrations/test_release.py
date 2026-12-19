@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 try:
     from local import ROOT, digest, port, run
+    from promote_test import promote
     from test_build import builder
 finally:
     sys.path.pop(0)
@@ -34,7 +35,7 @@ class SignedRelease(unittest.TestCase):
         self.providers = os.environ.get("VERIFY_DASHBOARD_PROVIDERS") == "1"
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("NATS_", "SSH_"))}
         self.agents = {}
-        for name in ("reviewer", "verifier", "builder"):
+        for name in ("reviewer", "verifier", "builder", "publisher"):
             public = self.enterContext(builder())
             self.agents[name] = os.environ["SSH_AUTH_SOCK"]
             shutil.copyfile(public, self.session / f"{name}.pub")
@@ -181,6 +182,9 @@ class SignedRelease(unittest.TestCase):
             out.write(b"changed")
         self.action(view, "resume", 409)
         self.post("/api/scheduler/route", pin, 409)
+        if os.environ.get("VERIFY_SIGNED_ROUTE") == "1":
+            self.stop()
+            promote(self, pin)
 
 
 if __name__ == "__main__":

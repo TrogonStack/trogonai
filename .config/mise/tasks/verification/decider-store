@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 #MISE description="Verify Decider store laws, protocol interleavings and adapter conformance"
-#MISE tools={"github:leanprover/lean4"="4.35.0-rc4"}
 set -euo pipefail
 
 cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
@@ -8,7 +7,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 model=tlaworkspace/decider-store
 
-lean -DwarningAsError=true projects/decider-store-contract/StoreLaws.lean | tee "$work/laws"
+readonly -a lean_command=(mise exec github:leanprover/lean4@4.35.0-rc4 -- lean)
+"${lean_command[@]}" -DwarningAsError=true projects/decider-store-contract/StoreLaws.lean | tee "$work/laws"
 for law in snapshotReplay currentAppendsWholeBatch staleWritesNothing secondWriterConflicts \
   replayAfterContention timeoutIsAmbiguous noMoreCommits immutableGuardAtMostOnce exactBatchAfterLaterAppends; do
   grep -Fxq "'DeciderStore.$law' does not depend on any axioms" "$work/laws" || {
@@ -85,7 +85,7 @@ if [[ -n "${TROGONAI_DECIDER_STORE_EXPORT:-}" ]]; then
   cp "$work"/{jetstream.json,omitted.json,conformance,control,laws,stores} \
     "$model"/{DeciderStore.tla,Guarded.cfg} "$export_dir/"
   everystate --version > "$export_dir/everystate.version"
-  lean --version > "$export_dir/lean.version"
+  "${lean_command[@]}" --version > "$export_dir/lean.version"
   (cd rsworkspace && rustc --version && cargo --version) > "$export_dir/rust.version"
   python3 - "$export_dir" "$status" <<'PYTHON'
 import hashlib

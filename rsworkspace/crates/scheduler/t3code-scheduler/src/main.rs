@@ -3,18 +3,22 @@
 mod constants;
 mod delivery;
 mod leadership;
+mod readiness;
 mod route;
 
 use clap::Parser;
 use std::{path::PathBuf, sync::Arc};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use async_nats::{Client, jetstream};
 use trogon_nats::{DottedNatsToken, NatsConfig, connect_once_with_reconnect_quarantine};
 use trogon_scheduler::command_host::{RoutedDecider, ScheduleCommandHost, SubjectPrefix};
 use trogon_scheduler::processor::execution::ExecutionRuntime;
 use trogon_scheduler::query_host::ScheduleQueryHost;
-use trogon_std::{env::SystemEnv, fs::SystemFs};
+use trogon_std::{
+    env::{ReadEnv, SystemEnv},
+    fs::SystemFs,
+};
 use trogon_telemetry::ServiceName;
 
 use constants::{IO_TIMEOUT, LEASE_SECONDS, PREFIX};
@@ -37,9 +41,18 @@ async fn main() -> Result<()> {
 }
 
 async fn run() -> Result<()> {
+    let ready_file = readiness::clear_stale(SystemEnv.var_os("TROGON_SCHEDULER_READY_FILE").map(PathBuf::from))?;
+    let required = match SystemEnv.var("TROGON_SCHEDULER_REQUIRE_VERIFIED_ROUTE").as_deref() {
+        Ok("true") => true,
+        Ok("false") | Err(std::env::VarError::NotPresent) => false,
+        _ => bail!("TROGON_SCHEDULER_REQUIRE_VERIFIED_ROUTE must be true or false"),
+    };
     let route = match Options::parse().verified_route {
         Some(file) => Some(route::load(&file).await?),
-        None => None,
+        None => {
+            ensure!(!required, "a verified Scheduler deployment requires --verified-route");
+            None
+        }
     };
     let config = NatsConfig::from_env(&SystemEnv);
     // On disconnect, let lease renewal fail before a new transport can replay buffered writes.
@@ -53,13 +66,14 @@ async fn run() -> Result<()> {
     .await
     .map_err(|error| anyhow::anyhow!("{error}"))?;
     let js = jetstream::new(client.clone());
-    leadership::run(&js, serve(client, &js, route)).await
+    leadership::run(&js, serve(client, &js, route, ready_file)).await
 }
 
 async fn serve(
     client: Client,
     js: &jetstream::Context,
     route: Option<(RoutedDecider, Arc<route::Guard>)>,
+    ready_file: Option<PathBuf>,
 ) -> Result<()> {
     let (module, guard) = route.unzip();
     if let Some(guard) = &guard {
@@ -81,6 +95,10 @@ async fn serve(
     };
     let queries = ScheduleQueryHost::subscribe(client.clone(), prefix, store.schedules_bucket).await?;
     client.flush().await?;
+    if let Some(guard) = &guard {
+        guard.check().await?;
+    }
+    let _ready = ready_file.map(readiness::Marker::publish).transpose()?;
     tracing::info!(prefix = PREFIX, "scheduler ready");
     let current = || async {
         match &guard {

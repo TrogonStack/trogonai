@@ -173,7 +173,7 @@ pub async fn serve(
         valid_token(principal.actor)
             && matches!(
                 principal.role,
-                "reviewer" | "verifier" | "design-reviewer" | "code-reviewer" | "release-owner"
+                "reviewer" | "verifier" | "design-reviewer" | "code-reviewer" | "release-owner" | "publisher"
             ),
         "invalid review grant"
     );

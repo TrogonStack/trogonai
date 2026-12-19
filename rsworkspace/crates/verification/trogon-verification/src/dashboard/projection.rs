@@ -1,4 +1,4 @@
-use super::{App, Mode, error};
+use super::{App, Mode, error, schedule::RoutePin};
 use anyhow::{Result, ensure};
 use axum::{
     Json,
@@ -18,7 +18,10 @@ use trogon_verification::{
     report::{ReportStore, State as ReportState},
     target::LocalTarget,
     wire::Receipt,
-    wire::{Decision, ObjectPin, ProposeClaim, TargetReceipt, decision::Outcome, fact::Value, proof_event::Fact},
+    wire::{
+        AuthorizeRoute, Decision, ObjectPin, ProposeClaim, TargetReceipt, decision::Outcome, fact::Value,
+        proof_event::Fact,
+    },
     workflow::Progress,
 };
 
@@ -187,6 +190,8 @@ struct Snapshot<'a> {
     project: &'a str,
     incarnation: String,
     route_expired: bool,
+    route_grant: Option<&'a AuthorizeRoute>,
+    runtime_status: Option<&'static str>,
     position: u64,
     head: u64,
     policy: &'a str,
@@ -206,6 +211,58 @@ struct Snapshot<'a> {
     product_mode: &'static str,
     busy: bool,
     progress: Option<&'a Progress>,
+}
+
+async fn runtime_status(app: &App, state: &Project, sampled_at: u64) -> Option<&'static str> {
+    let directory = app.options.runtime_directory.as_ref()?;
+    let ready = app.options.scheduler_ready.as_ref()?;
+    let Some(grant) = state.current_route(sampled_at) else {
+        return Some(match &state.route {
+            Some(r) if r.expires_at <= sampled_at => "expired",
+            Some(_) => "blocked",
+            None => "awaiting approval",
+        });
+    };
+    let expected = RoutePin::for_grant(app, grant);
+    let route = directory.join("route.json");
+    let matches = tokio::fs::symlink_metadata(&route)
+        .await
+        .is_ok_and(|m| m.is_file() && m.len() <= 8192)
+        && pin_matches(&route, &expected).await;
+    if !matches {
+        return Some("awaiting route");
+    }
+    if !tokio::fs::symlink_metadata(ready)
+        .await
+        .is_ok_and(|m| m.is_file() && m.len() == 6)
+        || !tokio::fs::read(ready).await.is_ok_and(|b| b == b"ready\n")
+        || !std::fs::File::open(ready)
+            .is_ok_and(|file| matches!(file.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))
+    {
+        return Some("awaiting scheduler");
+    }
+    if !app
+        .store
+        .project_head(&app.project)
+        .await
+        .is_ok_and(|head| head == state.head)
+        || !now().is_ok_and(|t| t < grant.expires_at)
+    {
+        return Some("stale");
+    }
+    Some("ready")
+}
+
+#[derive(Deserialize)]
+struct RuntimeRoute {
+    pin: RoutePin,
+}
+
+async fn pin_matches(path: &Path, expected: &RoutePin) -> bool {
+    let Ok(bytes) = tokio::fs::read(path).await else {
+        return false;
+    };
+    serde_json::from_slice::<RuntimeRoute>(&bytes).is_ok_and(|route| &route.pin == expected)
 }
 
 async fn read(app: &App) -> Result<Response> {
@@ -277,6 +334,8 @@ async fn read(app: &App) -> Result<Response> {
     let snapshot = Snapshot {
         project: inspection.project,
         incarnation: app.store.incarnation(),
+        route_grant: view.project.route.as_ref(),
+        runtime_status: runtime_status(app, &view.project, sampled_at).await,
         route_expired: matches!(&target, Ok(Some(t)) if t.phase == "routed" && t.expires_at <= sampled_at),
         position: inspection.position,
         head: inspection.head,

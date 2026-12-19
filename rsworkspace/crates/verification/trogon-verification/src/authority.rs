@@ -24,6 +24,7 @@ pub fn owner(action: &Action) -> Result<(&'static str, &'static str)> {
         Action::FlagDeliveryUncertainty(_) | Action::AuthorizeRedelivery(_) | Action::SettleDelivery(_) => {
             ("delivery", "reconciler")
         }
+        Action::AuthorizeRoute(_) => ("route", "publisher"),
         Action::RetireObject(_) => ("object", "retention-processor"),
     })
 }

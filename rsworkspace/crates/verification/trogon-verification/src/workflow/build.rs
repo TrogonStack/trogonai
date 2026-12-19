@@ -10,17 +10,17 @@ use std::{io::Write, process::Stdio};
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    build_key: String,
-    builder_key: String,
-    candidate_digest: String,
-    candidate_ref: String,
-    commit: String,
-    incarnation: String,
-    plan_ref: String,
-    policy: String,
-    project: String,
-    revision: String,
-    source: String,
+    pub(super) build_key: String,
+    pub(super) builder_key: String,
+    pub(super) candidate_digest: String,
+    pub(super) candidate_ref: String,
+    pub(super) commit: String,
+    pub(super) incarnation: String,
+    pub(super) plan_ref: String,
+    pub(super) policy: String,
+    pub(super) project: String,
+    pub(super) revision: String,
+    pub(super) source: String,
 }
 
 impl Request {
