@@ -50,6 +50,20 @@ class Implementation(unittest.TestCase):
                 implementation.regress(self.root / "unused", {}, base, refused)
             self.assertFalse((self.root / "unused").exists())
 
+    def test_prompt_is_bound_to_one_declaration_without_a_reference_solution(self):
+        source = candidate.SOURCE.read_bytes()
+        text = implementation.edit_prompt(source, implementation.TASK)
+        self.assertIn(implementation.TASK, text)
+        self.assertIn("#[derive(Debug, Clone)]", text)
+        self.assertIn("pub id: ScheduleId,", text)
+        self.assertNotIn("ResumeScheduleError", text)
+        self.assertNotIn("impl Decider", text)
+        self.assertNotIn("PartialEq, Eq", text)
+        for changed in (source + source, source.replace(b"pub struct ResumeSchedule", b"struct Other")):
+            with self.assertRaises(ValueError):
+                implementation.edit_prompt(changed, implementation.TASK)
+        self.assertNotEqual(implementation.contract(), implementation.original_contract())
+
     def test_signed_contract_cannot_change_command_fields(self):
         manifests = """kind: Command
 metadata:

@@ -30,7 +30,7 @@ class Recovery(unittest.TestCase):
         self.marker = self.state / "launch.json"
         self.report = self.state / REPORT
         self.launch = "resume-" + "1" * 64
-        self.base = b"#[derive(Debug, Clone)]\npub struct ResumeSchedule {\n}\n"
+        self.base = b"#[derive(Debug, Clone)]\npub struct ResumeSchedule {\n    pub id: ScheduleId,\n}\n"
         source = home / "input.rs"
         source.write_bytes(self.base)
         self.source = {"request": {"profile": {}, "task": "identity"}, "resume_digest": digest(self.base)}
