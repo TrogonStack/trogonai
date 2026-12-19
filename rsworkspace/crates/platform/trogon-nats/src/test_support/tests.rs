@@ -6,14 +6,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use testcontainers_modules::testcontainers::{
     bollard::{
         Docker, body_full,
-        errors::Error as DockerError,
-        models::ContainerCreateBody,
+        models::{ContainerCreateBody, NetworkSettings},
         query_parameters::{
             CreateContainerOptions, RemoveContainerOptionsBuilder, StartContainerOptions,
             UploadToContainerOptionsBuilder,
         },
     },
-    core::{WaitFor, client::docker_client_instance},
+    core::WaitFor,
 };
 
 use super::*;
@@ -37,6 +36,61 @@ fn a_startup_timeout_says_the_fixtures_budget_ran_out_not_that_the_broker_failed
     let other = start_failure("start NATS testcontainer", 3, &TestcontainersError::other("no id"));
     assert!(!other.contains("timed out"), "{other}");
     assert!(other.contains("attempts made: 3"), "{other}");
+}
+
+fn binding(host_ip: Option<&str>, host_port: &str) -> PortBinding {
+    PortBinding {
+        host_ip: host_ip.map(str::to_owned),
+        host_port: Some(host_port.to_owned()),
+    }
+}
+
+#[test]
+fn a_binding_with_an_empty_host_ip_publishes_the_port() {
+    // As rootless Podman 4.9.3 reports a port published without an address.
+    let inspected = ContainerInspectResponse {
+        network_settings: Some(NetworkSettings {
+            ports: Some(HashMap::from([(
+                "9999/tcp".to_owned(),
+                Some(vec![binding(Some(""), "39363")]),
+            )])),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert_eq!(host_port(&reported_bindings(inspected.clone(), 9999)), Some(39363));
+    assert_eq!(reported_bindings(inspected, 4222), []);
+}
+
+#[test]
+fn a_port_is_taken_from_a_binding_that_ipv4_clients_reach() {
+    assert_eq!(host_port(&[binding(None, "39363")]), Some(39363));
+    assert_eq!(
+        host_port(&[binding(Some("::"), "40000"), binding(Some("0.0.0.0"), "39363")]),
+        Some(39363)
+    );
+    assert_eq!(host_port(&[binding(Some("::"), "40000")]), None);
+    assert_eq!(host_port(&[binding(Some(""), "")]), None);
+}
+
+#[test]
+fn a_missing_port_blames_load_only_when_the_engine_reported_no_binding() {
+    let none = no_port_failure(9999, &Ok(Vec::new()));
+    assert!(none.contains("overloaded"), "{none}");
+
+    let unusable = no_port_failure(9999, &Ok(vec![binding(Some("::"), "40000")]));
+    assert!(!unusable.contains("overloaded"), "{unusable}");
+    assert!(unusable.contains("\"::\"") && unusable.contains("40000"), "{unusable}");
+
+    let failed = no_port_failure(
+        9999,
+        &Err(DockerError::DockerResponseServerError {
+            status_code: 404,
+            message: "no such container".to_owned(),
+        }),
+    );
+    assert!(!failed.contains("overloaded"), "{failed}");
+    assert!(failed.contains("no such container"), "{failed}");
 }
 
 #[tokio::test]
