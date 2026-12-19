@@ -16,12 +16,23 @@ use trogon_telemetry::{ServiceName, init_embedded, meter, shutdown_otel};
 
 const CHILD: &str = "TROGON_TELEMETRY_POST_QUANTUM_CHILD";
 
+/// Any of these inherited from the caller would send an export past the recorder.
+const ENDPOINTS: [&str; 4] = [
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+];
+
 /// Runs `scenario` in a child whose `variable` names a TLS collector, and asserts
 /// the group the child's first connection negotiated.
 fn assert_post_quantum_exporter(variable: &str, scenario: impl FnOnce()) {
     let mut collector = None;
     let child = rerun_as_child(CHILD, |command| {
         let server = KeyExchangeRecorder::start();
+        for inherited in ENDPOINTS {
+            command.env_remove(inherited);
+        }
         command.env(variable, format!("https://localhost:{}", server.address().port()));
         collector = Some(server);
         command
