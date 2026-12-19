@@ -16,6 +16,7 @@ import dashboard
 import repository_explain
 import repository_impact
 import repository_preflight
+import repository_reproduce
 import repository_service as service
 from repository_project import (
     Project,
@@ -52,7 +53,7 @@ def parse():
         "--example",
         nargs="?",
         const="lean",
-        choices=("lean", "tlc", "hydro"),
+        choices=tuple(repository_reproduce.STARTERS),
         help="Include Lean (default), TLA+ or local Hydro checks with mutation controls",
     )
     init.add_argument(
@@ -60,6 +61,10 @@ def parse():
         action="store_true",
         help="Add a read-only GitHub Actions check pinned to this tool revision",
     )
+    reproduce = command(
+        "reproduce", "Print a starter's setup, focused check and deliberate failure without running proofs"
+    )
+    reproduce.add_argument("--example", choices=tuple(repository_reproduce.STARTERS), required=True)
     preflight = command(
         "preflight", "Inspect local proof prerequisites without installing tools or running checks"
     )
@@ -255,10 +260,17 @@ def approval(session, args, instance):
 
 
 def dispatch(args):
+    if args.action == "reproduce":
+        return repository_reproduce.instructions(args.example)
     root, state = locate(args.repo or args.cwd)
     if args.action == "init":
         default = re.sub("[^a-z0-9]+", "-", root.name.lower())[:44].strip("-")
-        return initialize(root, args.project or default, args.profile, args.example, args.github)
+        result = initialize(root, args.project or default, args.profile, args.example, args.github)
+        if args.example:
+            result["next"] += (
+                f"\nFor setup and a deliberate failure run trogon verify reproduce --example {args.example}"
+            )
+        return result
     if args.action == "explain":
         return repository_explain.explain(Project.load(root, state), args.only, args.submission)
     if args.action == "graph":
@@ -353,6 +365,9 @@ def show(result, machine):
     ):
         if result.get(name) is not None:
             print(name.replace("_", " ").capitalize(), result[name])
+    if result.get("stage") == "instructions":
+        repository_reproduce.show(result)
+        return
     if result.get("stage") == "evidence":
         repository_explain.show(result)
         return
