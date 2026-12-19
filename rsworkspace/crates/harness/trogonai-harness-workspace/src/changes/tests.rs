@@ -246,6 +246,65 @@ fn a_deleted_file_comes_back_with_its_contents() {
 }
 
 #[test]
+fn a_deleted_file_comes_back_after_its_directory_was_removed() {
+    let files = MemoryFileSystem::new().with_directory("/w");
+    let mut tracker = ChangeTracker::new();
+    tracker.record(
+        at(1),
+        FileChange::Deleted {
+            path: PathBuf::from("/w/gone/deleted.txt"),
+            previous: Preimage::Contents(b"restored".to_vec()),
+        },
+    );
+
+    assert_eq!(
+        block_on(tracker.undo_last(&files)).expect("a restore"),
+        Undone::Restored(PathBuf::from("/w/gone/deleted.txt"))
+    );
+    assert_eq!(contents(&files, "/w/gone/deleted.txt").as_deref(), Some("restored"));
+}
+
+#[test]
+fn a_written_file_comes_back_after_its_directory_was_removed() {
+    let files = MemoryFileSystem::new().with_directory("/w");
+    let mut tracker = ChangeTracker::new();
+    tracker.record(
+        at(1),
+        FileChange::Written {
+            path: PathBuf::from("/w/gone/written.txt"),
+            previous: Preimage::Contents(b"original".to_vec()),
+        },
+    );
+
+    assert_eq!(
+        block_on(tracker.undo_last(&files)).expect("a restore"),
+        Undone::Restored(PathBuf::from("/w/gone/written.txt"))
+    );
+    assert_eq!(contents(&files, "/w/gone/written.txt").as_deref(), Some("original"));
+}
+
+#[test]
+fn a_moved_file_goes_back_after_the_directory_it_came_from_was_removed() {
+    let files = MemoryFileSystem::new().with_file("/w/new.txt", "moved");
+    let mut tracker = ChangeTracker::new();
+    tracker.record(
+        at(1),
+        FileChange::Renamed {
+            from: PathBuf::from("/w/gone/old.txt"),
+            to: PathBuf::from("/w/new.txt"),
+            overwritten: Preimage::Absent,
+        },
+    );
+
+    assert_eq!(
+        block_on(tracker.undo_last(&files)).expect("a restore"),
+        Undone::Restored(PathBuf::from("/w/gone/old.txt"))
+    );
+    assert_eq!(contents(&files, "/w/gone/old.txt").as_deref(), Some("moved"));
+    assert_eq!(contents(&files, "/w/new.txt"), None);
+}
+
+#[test]
 fn a_deletion_of_something_that_was_not_there_undoes_to_nothing() {
     let files = MemoryFileSystem::new();
     let mut tracker = ChangeTracker::new();

@@ -196,7 +196,8 @@ impl ChangeTracker {
         self.stack.is_empty()
     }
 
-    /// Takes back the most recent change.
+    /// Takes back the most recent change, making the directory a restored file sat in again
+    /// if it has been removed.
     ///
     /// The change leaves the stack whether or not the host cooperates, so a failing undo is
     /// never retried into the same failure.
@@ -212,6 +213,7 @@ impl ChangeTracker {
         match recorded.change {
             FileChange::Written { path, previous } | FileChange::Edited { path, previous } => match previous {
                 Preimage::Contents(bytes) => {
+                    restore_parent(files, &path).await?;
                     files.write(&path, &bytes).await?;
                     Ok(Undone::Restored(path))
                 }
@@ -223,6 +225,7 @@ impl ChangeTracker {
             },
             FileChange::Deleted { path, previous } => match previous {
                 Preimage::Contents(bytes) => {
+                    restore_parent(files, &path).await?;
                     files.write(&path, &bytes).await?;
                     Ok(Undone::Restored(path))
                 }
@@ -230,6 +233,7 @@ impl ChangeTracker {
                 Preimage::Uncaptured => Err(UndoError::NotCaptured(path)),
             },
             FileChange::Renamed { from, to, overwritten } => {
+                restore_parent(files, &from).await?;
                 files.rename(&to, &from).await?;
                 match overwritten {
                     Preimage::Contents(bytes) => {
@@ -241,6 +245,13 @@ impl ChangeTracker {
                 }
             }
         }
+    }
+}
+
+async fn restore_parent(files: &dyn FileSystem, path: &Path) -> Result<(), FsError> {
+    match path.parent() {
+        Some(parent) => files.create_dir_all(parent).await,
+        None => Ok(()),
     }
 }
 
