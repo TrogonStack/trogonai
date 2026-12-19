@@ -10473,6 +10473,13 @@ fn a_json_run_reports_no_save_with_resume_as_json_when_a_flag_value_is_dashdash(
     assert_eq!(document["error"], "InvalidAskArgs");
 }
 
+#[test]
+fn a_json_run_reports_a_refused_flag_as_json_when_a_flag_value_is_dashdash() {
+    let document = refused_json_error(&["--system", "--", "--json", "--bogus"]);
+
+    assert_eq!(document["error"], "InvalidAskArgs");
+}
+
 /// What one run writes to stderr when its only tool call opens a "Reading note.txt" row,
 /// drawn by the same provisional-row code a streamed `read_file` call goes through.
 fn stderr_of_a_reading_row(output_mode: OutputMode, stderr_is_tty: bool, color_enabled: bool) -> String {

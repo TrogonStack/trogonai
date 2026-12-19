@@ -254,19 +254,42 @@ fn conflicting_or_unknown_output_formats_are_refused() {
     }
 }
 
+/// The JSON format a refused command line is reported in.
+fn refused_format(words: &[&str]) -> Option<OutputFormat> {
+    parse_options_with_stdin(&args(words), StdinSource::Tty)
+        .unwrap_err()
+        .json_format
+}
+
 #[test]
-fn json_format_flag_reads_every_spelling_and_stops_at_dashdash() {
-    assert_eq!(json_format_flag(&args(&["--json"])), Some(OutputFormat::Json));
-    assert_eq!(
-        json_format_flag(&args(&["--output-format", "stream-json"])),
-        Some(OutputFormat::StreamJson)
-    );
-    assert_eq!(
-        json_format_flag(&args(&["--output-format=json"])),
-        Some(OutputFormat::Json)
-    );
-    assert_eq!(json_format_flag(&args(&["--output-format", "text"])), None);
-    assert_eq!(json_format_flag(&args(&["--", "--output-format", "stream-json"])), None);
+fn a_refused_flag_is_reported_in_the_format_every_spelling_asks_for() {
+    for (words, format) in [
+        (&["--json", "--bogus"][..], Some(OutputFormat::Json)),
+        (&["--bogus", "--json"][..], Some(OutputFormat::Json)),
+        (
+            &["--bogus", "--output-format", "stream-json"][..],
+            Some(OutputFormat::StreamJson),
+        ),
+        (&["--bogus", "--output-format=json"][..], Some(OutputFormat::Json)),
+        (&["--output-format", "text", "--json"][..], Some(OutputFormat::Json)),
+        (&["--json", "--output-format", "text"][..], None),
+        (&["--bogus", "--", "--json"][..], None),
+        (&["--bogus"][..], None),
+    ] {
+        assert_eq!(refused_format(words), format, "{words:?}");
+    }
+}
+
+#[test]
+fn a_refused_flag_is_reported_as_json_when_a_flag_value_is_dashdash() {
+    for words in [
+        &["--system", "--", "--json", "--bogus"][..],
+        &["--system", "--", "--bogus", "--json"][..],
+        &["--bogus", "--system", "--", "--json"][..],
+        &["--system", "--", "--json", "--timeout"][..],
+    ] {
+        assert_eq!(refused_format(words), Some(OutputFormat::Json), "{words:?}");
+    }
 }
 
 #[test]
@@ -395,12 +418,6 @@ fn rejects_text_that_is_not_model_safe() {
         .unwrap_err()
         .error;
     assert_eq!(err, AskOptionsError::InvalidPromptText);
-}
-
-#[test]
-fn has_json_flag_stops_at_a_literal_dashdash() {
-    assert!(has_json_flag(&args(&["--json"])));
-    assert!(!has_json_flag(&args(&["--", "--json"])));
 }
 
 #[test]
