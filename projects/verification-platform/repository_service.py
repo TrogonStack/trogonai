@@ -166,6 +166,19 @@ def active(state):
         return json.loads(read(state / "server.json"))
 
 
+def stopped_message(repo):
+    if repo.profile == "scheduler":
+        products = repo.session / "products"
+        if (products / "launch.json").exists() and not (products / "candidate.rs").exists():
+            return (
+                "Harness started but no candidate was recorded. Preserve the session and investigate "
+                "the Board assignment before starting a new project. Do not replay this launch."
+            )
+        if (repo.session / "candidate").exists() and not (repo.session / "source.receipt").exists():
+            return "The candidate has no source proof receipt. Inspect the retained checkout and proof controls."
+    return "The dashboard is stopped. Run trogon verify submit to resume the saved journal"
+
+
 def stop(state):
     info = active(state)
     if info:

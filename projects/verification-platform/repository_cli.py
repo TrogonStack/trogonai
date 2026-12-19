@@ -228,7 +228,8 @@ def dispatch(args):
         require(repo.session.is_dir(), "Run trogon verify submit for this revision first")
         settings = inspect_inputs(repo)
         current = service.start_service(repo, args.port) if args.action == "submit" else service.active(state)
-        require(current, "The dashboard is stopped. Run trogon verify submit to resume the saved journal")
+        if not current:
+            raise ValueError(service.stopped_message(repo))
         require(all(current[k] == v for k, v in settings.items()), "Service identity changed")
         instance = service.client(repo, current)
         if args.action in ("release", "approve", "build"):

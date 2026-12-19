@@ -160,6 +160,19 @@ class ProjectTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid Ed25519"):
             cli.trust_inputs(repo, self.home)
 
+    def test_interrupted_implementation_does_not_advise_replaying_an_unknown_launch(self):
+        repo = SimpleNamespace(profile="scheduler", session=self.home)
+        self.assertIn("resume", service.stopped_message(repo))
+        products = self.home / "products"
+        products.mkdir()
+        (products / "launch.json").touch()
+        self.assertIn("no candidate", service.stopped_message(repo))
+        (products / "candidate.rs").touch()
+        (self.home / "candidate").mkdir()
+        self.assertIn("no source proof", service.stopped_message(repo))
+        (self.home / "source.receipt").touch()
+        self.assertIn("resume", service.stopped_message(repo))
+
     def test_active_revision_and_reviewer_are_pinned(self):
         repo = self.example()
         project.private(repo.session)
