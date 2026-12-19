@@ -665,12 +665,20 @@ pub struct ObjectWaiter {
     pub expires_at: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompletedObjectWaiter {
+    pub token: String,
+    pub expires_at: i64,
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct ObjectTurns {
     pub last_token: u64,
     pub leases: HashMap<String, HashMap<String, ObjectTurn>>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub queues: HashMap<String, HashMap<String, Vec<ObjectWaiter>>>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub completed: HashMap<String, HashMap<String, HashMap<String, CompletedObjectWaiter>>>,
 }
 
 /// An actor message intent committed with an actor state revision. Delivery is
@@ -689,7 +697,10 @@ pub struct ActorMessageIntent {
 
 impl ObjectTurns {
     fn unused(&self) -> bool {
-        self.last_token == 0 && self.leases.is_empty() && self.queues.is_empty()
+        self.last_token == 0
+            && self.leases.is_empty()
+            && self.queues.is_empty()
+            && self.completed.is_empty()
     }
 }
 

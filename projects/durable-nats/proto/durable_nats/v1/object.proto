@@ -133,7 +133,8 @@ message ActorMessage {
 }
 
 message InvokeObjectResponse {
-  // idle for an empty claim, otherwise queued, running, succeeded, failed or cancelled.
+  // idle for an empty claim, otherwise queued, running, suspended, succeeded,
+  // failed or cancelled.
   string status = 1;
   optional string name = 2;
   optional string key = 3;

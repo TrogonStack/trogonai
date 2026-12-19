@@ -2,7 +2,9 @@ use crate::protocol::{
     response, ObjectCommitData, ObjectCommitResponse, ObjectGetData, ObjectGetResponse,
     ObjectReceipt, ObjectTurnData, ObjectTurnResponse, TurnAction, MAX_OBJECT_VERSION,
 };
-use crate::store::{ObjectTurn, ObjectTurns, ObjectWaiter, OriginState, StoredObject};
+use crate::store::{
+    CompletedObjectWaiter, ObjectTurn, ObjectTurns, ObjectWaiter, OriginState, StoredObject,
+};
 
 fn lookup<'a>(origin: &'a OriginState, name: &str, key: &str) -> Option<&'a StoredObject> {
     origin.objects.get(name)?.get(key)
@@ -19,6 +21,10 @@ pub(crate) fn get(origin: &OriginState, corr_id: &str, data: &ObjectGetData) -> 
 }
 
 const WAITER_TTL_MS: i64 = 5_000;
+/// Number of command receipts retained per object for idempotent retries.
+/// Keeping this bounded prevents command history from growing without limit
+/// inside an origin snapshot.
+pub(crate) const MAX_OBJECT_RECEIPTS: usize = 128;
 
 impl ObjectTurns {
     pub(crate) fn queue(&self, name: &str, key: &str) -> &[ObjectWaiter] {
@@ -56,6 +62,32 @@ impl ObjectTurns {
         }
     }
 
+    fn completed(&self, name: &str, key: &str, waiter_id: &str) -> Option<&CompletedObjectWaiter> {
+        self.completed.get(name)?.get(key)?.get(waiter_id)
+    }
+
+    fn remember_completed(
+        &mut self,
+        name: &str,
+        key: &str,
+        waiter_id: String,
+        token: String,
+        now: i64,
+    ) {
+        self.completed
+            .entry(name.to_owned())
+            .or_default()
+            .entry(key.to_owned())
+            .or_default()
+            .insert(
+                waiter_id,
+                CompletedObjectWaiter {
+                    token,
+                    expires_at: now.saturating_add(WAITER_TTL_MS),
+                },
+            );
+    }
+
     pub(crate) fn expire(&mut self, now: i64) {
         self.queues.retain(|_, keys| {
             keys.retain(|_, queue| {
@@ -66,6 +98,13 @@ impl ObjectTurns {
         });
         self.leases.retain(|_, keys| {
             keys.retain(|_, lease| lease.expires_at > now);
+            !keys.is_empty()
+        });
+        self.completed.retain(|_, keys| {
+            keys.retain(|_, waiters| {
+                waiters.retain(|_, marker| marker.expires_at > now);
+                !waiters.is_empty()
+            });
             !keys.is_empty()
         });
     }
@@ -125,6 +164,11 @@ pub(crate) fn turn(
                 }
                 return reply(index.is_some(), None, None);
             }
+            if matches!(data.action, TurnAction::Enqueue) {
+                if let Some(marker) = turns.completed(name, key, id) {
+                    return reply(true, Some(marker.token.clone()), None);
+                }
+            }
             if current.is_some_and(|owner| owner.waiter_id.as_ref() == Some(id)) {
                 // A grant may have succeeded even when its response was lost.
                 current
@@ -171,6 +215,7 @@ pub(crate) fn turn(
             }
         }
     };
+    let was_renewal = renewed.is_some();
     let (token, waiter_id) = if let Some(owner) = renewed {
         (owner.token.clone(), owner.waiter_id.clone())
     } else {
@@ -184,14 +229,19 @@ pub(crate) fn turn(
         (next.to_string(), data.waiter_id)
     };
     let duration = data.lease_ms.expect("validated acquisition or renewal");
-    turns.leases.entry(data.name).or_default().insert(
-        data.key,
+    turns.leases.entry(name.to_owned()).or_default().insert(
+        key.to_owned(),
         ObjectTurn {
             token: token.clone(),
-            waiter_id,
+            waiter_id: waiter_id.clone(),
             expires_at: now.saturating_add(i64::from(duration)),
         },
     );
+    if !was_renewal {
+        if let Some(waiter_id) = waiter_id.clone() {
+            turns.remember_completed(name, key, waiter_id, token.clone(), now);
+        }
+    }
     reply(true, Some(token), None)
 }
 
@@ -239,7 +289,7 @@ pub(crate) fn commit(
                 .iter()
                 .any(|w| w.expires_at > now) =>
         {
-            return conflict("turn_busy")
+            return conflict("turn_busy");
         }
         (None, None) => (),
     }
@@ -266,20 +316,33 @@ pub(crate) fn commit(
         .or_default();
     object.version = version + 1;
     object.state = data.state;
-    let receipt = data
-        .command_id
-        .zip(data.fingerprint)
-        .map(|(id, fingerprint)| {
-            &*object.receipts.entry(id).or_insert(ObjectReceipt {
-                version: object.version,
-                fingerprint,
-                result: data.result,
-            })
-        });
+    let receipt = match data.command_id.zip(data.fingerprint) {
+        Some((id, fingerprint)) => Some(
+            object
+                .receipts
+                .entry(id)
+                .or_insert(ObjectReceipt {
+                    version: object.version,
+                    fingerprint,
+                    result: data.result,
+                })
+                .clone(),
+        ),
+        None => None,
+    };
+    while object.receipts.len() > MAX_OBJECT_RECEIPTS {
+        let oldest = object
+            .receipts
+            .iter()
+            .min_by_key(|(_, receipt)| receipt.version)
+            .map(|(id, _)| id.clone())
+            .expect("receipt map is non-empty while over its bound");
+        object.receipts.remove(&oldest);
+    }
     reply(ObjectCommitResponse {
         version: object.version,
         committed: true,
         duplicate: false,
-        receipt,
+        receipt: receipt.as_ref(),
     })
 }

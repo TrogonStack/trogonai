@@ -8,6 +8,8 @@ use serde_json::{json, value::RawValue};
 use std::collections::{HashMap, VecDeque};
 
 const KIND: &str = "object.invoke";
+/// An actor wait that is never resumed must not block the keyed inbox forever.
+const SUSPENDED_INVOCATION_TTL_MS: i64 = 5 * 60 * 1_000;
 /// Messages committed by an actor are delivered as ordinary durable calls to
 /// this handler. Keeping one well-known method makes a message addressable by
 /// actor name and key while retaining the sender's opaque payload unchanged.
@@ -107,6 +109,36 @@ fn identifier(s: &str) -> bool {
 
 fn payload(value: &Value) -> bool {
     value.data.as_deref().is_some_and(identifier)
+}
+
+fn normalize_payload(mut value: Value) -> Value {
+    value.headers = value.headers.filter(|headers| !headers.is_empty());
+    value
+}
+
+fn payload_matches(left: &Value, right: &Value) -> bool {
+    left.data == right.data
+        && left.headers.as_ref().filter(|headers| !headers.is_empty())
+            == right.headers.as_ref().filter(|headers| !headers.is_empty())
+}
+
+fn intent_matches(left: &ActorMessageIntent, right: &ActorMessageIntent) -> bool {
+    left.source_name == right.source_name
+        && left.source_key == right.source_key
+        && left.target_name == right.target_name
+        && left.target_key == right.target_key
+        && payload_matches(&left.payload, &right.payload)
+}
+
+fn recipient_conflicts(origin: &OriginState, intent: &ActorMessageIntent) -> bool {
+    origin
+        .actor_inboxes
+        .get(&intent.target_name)
+        .and_then(|keys| keys.get(&intent.target_key))
+        .and_then(|inbox| inbox.records.get(&intent.message_id))
+        .is_some_and(|existing| {
+            existing.method != MESSAGE_METHOD || !payload_matches(&existing.input, &intent.payload)
+        })
 }
 
 fn message_valid(message: &ActorMessage) -> bool {
@@ -213,6 +245,8 @@ struct Invocation {
     steering: Option<Value>,
     #[serde(default)]
     resume_value: Option<Value>,
+    #[serde(default)]
+    wait_timeout_at: Option<i64>,
 }
 
 impl Invocation {
@@ -296,6 +330,18 @@ impl Inbox {
             return;
         };
         let head = self.records.get_mut(id).expect("retained head");
+        if head.task.state == "suspended"
+            && head.wait_timeout_at.is_some_and(|deadline| deadline <= now)
+        {
+            head.task.state = "failed".into();
+            head.task.timeout_at = None;
+            head.task.ttl = None;
+            head.task.pid = None;
+            head.wait_id = None;
+            head.wait_timeout_at = None;
+            self.pending.pop_front();
+            return;
+        }
         if head.task.timeout_at.is_some_and(|deadline| deadline <= now) {
             head.end_attempt(true);
             if head.terminal() {
@@ -341,8 +387,7 @@ pub(crate) fn dispatch_messages(origin: &mut OriginState, now: i64) -> usize {
             // so operators can inspect the collision instead of silently
             // delivering a different message.
             if existing.method == MESSAGE_METHOD
-                && existing.input.data == intent.payload.data
-                && existing.input.headers == intent.payload.headers
+                && payload_matches(&existing.input, &intent.payload)
             {
                 if let Some(stored) = origin.actor_messages.get_mut(&intent.message_id) {
                     stored.delivered = true;
@@ -372,6 +417,7 @@ pub(crate) fn dispatch_messages(origin: &mut OriginState, now: i64) -> usize {
                 wait_id: None,
                 steering: None,
                 resume_value: None,
+                wait_timeout_at: None,
             },
         );
         if let Some(stored) = origin.actor_messages.get_mut(&intent.message_id) {
@@ -449,7 +495,6 @@ fn claim(
         .map(|o| &o.state);
     let reply = head.reply(corr_id, name, &key, true, state);
     head.steering = None;
-    head.resume_value = None;
     reply
 }
 
@@ -480,6 +525,16 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
         max_attempts,
     } = action
     {
+        input = normalize_payload(input);
+        if let Some(intent) = origin.actor_messages.get(&id) {
+            let matches_recipient = intent.target_name == name
+                && intent.target_key == key
+                && method == MESSAGE_METHOD
+                && payload_matches(&intent.payload, &input);
+            if !matches_recipient {
+                return conflict(corr_id, "recipient_conflict");
+            }
+        }
         let inbox = origin
             .actor_inboxes
             .entry(name.clone())
@@ -488,7 +543,6 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             .or_default();
         inbox.expire(now);
         let max_attempts = max_attempts.unwrap_or(3);
-        input.headers = input.headers.filter(|headers| !headers.is_empty());
         if let Some(old) = inbox.records.get(&id) {
             if old.method != method
                 || old.input.data != input.data
@@ -517,8 +571,53 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             wait_id: None,
             steering: None,
             resume_value: None,
+            wait_timeout_at: None,
         });
         return entry.reply(corr_id, &name, &key, false, None);
+    }
+    // Recipient collisions must be rejected before borrowing the sender inbox
+    // and before any sender state can be acknowledged.
+    match &action {
+        Action::Send {
+            message_id,
+            target_name,
+            target_key,
+            payload,
+            ..
+        } => {
+            let intent = ActorMessageIntent {
+                message_id: message_id.clone(),
+                source_name: name.clone(),
+                source_key: key.clone(),
+                target_name: target_name.clone(),
+                target_key: target_key.clone(),
+                payload: normalize_payload(payload.clone()),
+                delivered: false,
+            };
+            if recipient_conflicts(origin, &intent) {
+                return conflict(corr_id, "recipient_conflict");
+            }
+        }
+        Action::Checkpoint { messages, .. } | Action::Complete { messages, .. } => {
+            for message in messages {
+                if !message_valid(message) {
+                    return response(KIND, corr_id, 400, "invalid actor message");
+                }
+                let intent = ActorMessageIntent {
+                    message_id: message.message_id.clone(),
+                    source_name: name.clone(),
+                    source_key: key.clone(),
+                    target_name: message.target_name.clone(),
+                    target_key: message.target_key.clone(),
+                    payload: normalize_payload(message.payload.clone()),
+                    delivered: false,
+                };
+                if recipient_conflicts(origin, &intent) {
+                    return conflict(corr_id, "recipient_conflict");
+                }
+            }
+        }
+        _ => {}
     }
     let Some(inbox) = origin
         .actor_inboxes
@@ -555,6 +654,8 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             entry.task.ttl = None;
             entry.task.pid = None;
             entry.wait_id = Some(wait_id);
+            entry.wait_timeout_at = Some(now.saturating_add(SUSPENDED_INVOCATION_TTL_MS));
+            entry.resume_value = None;
         }
         Action::Resume { wait_id, value } => {
             if entry.task.state != "suspended"
@@ -564,8 +665,14 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             {
                 return conflict(corr_id, "not_suspended");
             }
-            mark_pending(&mut entry.task);
+            // A resumed suspension continues the same attempt. `mark_pending`
+            // intentionally ends an attempt and would turn this into a retry.
+            entry.task.state = "pending".into();
+            entry.task.timeout_at = None;
+            entry.task.ttl = None;
+            entry.task.pid = None;
             entry.wait_id = None;
+            entry.wait_timeout_at = None;
             entry.resume_value = value;
         }
         Action::Steer {
@@ -602,14 +709,11 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
                 source_key: key.clone(),
                 target_name,
                 target_key,
-                payload,
+                payload: normalize_payload(payload),
                 delivered: false,
             };
             if let Some(existing) = origin.actor_messages.get(&message_id) {
-                if existing.target_name != intent.target_name
-                    || existing.target_key != intent.target_key
-                    || existing.payload.data != intent.payload.data
-                {
+                if !intent_matches(existing, &intent) {
                     return conflict(corr_id, "message_conflict");
                 }
             } else {
@@ -652,6 +756,38 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             if !entry.owns(turn_token) || checkpoint_index != entry.checkpoint_index {
                 return conflict(corr_id, "turn_lost");
             }
+            // Validate and preflight every message before creating an object or
+            // changing sender state. This keeps invalid batches and recipient
+            // collisions from being acknowledged as successful checkpoints.
+            for message in messages {
+                if !message_valid(message) {
+                    return response(KIND, corr_id, 400, "invalid actor message");
+                }
+            }
+            let intents: Vec<ActorMessageIntent> = messages
+                .iter()
+                .map(|message| ActorMessageIntent {
+                    message_id: message.message_id.clone(),
+                    source_name: name.clone(),
+                    source_key: key.clone(),
+                    target_name: message.target_name.clone(),
+                    target_key: message.target_key.clone(),
+                    payload: normalize_payload(message.payload.clone()),
+                    delivered: false,
+                })
+                .collect();
+            for (index, intent) in intents.iter().enumerate() {
+                if intents[..index].iter().any(|previous| {
+                    intent.message_id == previous.message_id && !intent_matches(intent, previous)
+                }) {
+                    return conflict(corr_id, "message_conflict");
+                }
+                if let Some(existing) = origin.actor_messages.get(&intent.message_id) {
+                    if !intent_matches(existing, intent) {
+                        return conflict(corr_id, "message_conflict");
+                    }
+                }
+            }
             let object = origin
                 .objects
                 .entry(name.clone())
@@ -661,43 +797,12 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             if object.version >= MAX_OBJECT_VERSION {
                 return conflict(corr_id, "version_exhausted");
             }
-            for message in messages {
-                if !message_valid(message) {
-                    return response(KIND, corr_id, 400, "invalid actor message");
-                }
-                let intent = ActorMessageIntent {
-                    message_id: message.message_id.clone(),
-                    source_name: name.clone(),
-                    source_key: key.clone(),
-                    target_name: message.target_name.clone(),
-                    target_key: message.target_key.clone(),
-                    payload: message.payload.clone(),
-                    delivered: false,
-                };
-                if let Some(existing) = origin.actor_messages.get(&message.message_id) {
-                    if existing.target_name != intent.target_name
-                        || existing.target_key != intent.target_key
-                        || existing.payload.data != intent.payload.data
-                    {
-                        return conflict(corr_id, "message_conflict");
-                    }
-                }
-            }
-            // Validate and compare every intent before changing origin state so a
-            // later conflict cannot leave an earlier intent partially committed.
-            for message in messages {
+            // Insert only after every validation and collision check succeeds.
+            for intent in intents {
                 origin
                     .actor_messages
-                    .entry(message.message_id.clone())
-                    .or_insert_with(|| ActorMessageIntent {
-                        message_id: message.message_id.clone(),
-                        source_name: name.clone(),
-                        source_key: key.clone(),
-                        target_name: message.target_name.clone(),
-                        target_key: message.target_key.clone(),
-                        payload: message.payload.clone(),
-                        delivered: false,
-                    });
+                    .entry(intent.message_id.clone())
+                    .or_insert(intent);
             }
             match action {
                 Action::Checkpoint { progress, .. } => {
@@ -796,10 +901,159 @@ mod tests {
                 wait_id: None,
                 steering: None,
                 resume_value: None,
+                wait_timeout_at: None,
             },
         );
 
         assert_eq!(dispatch_messages(&mut origin, 2), 0);
         assert!(!origin.actor_messages["m1"].delivered);
+    }
+
+    fn invoke(origin: &mut OriginState, request: serde_json::Value, now: i64) -> serde_json::Value {
+        let raw = RawValue::from_string(serde_json::to_string(&request).expect("request json"))
+            .expect("raw request");
+        let bytes = handle(origin, "test-correlation", &raw, now);
+        let response: serde_json::Value = serde_json::from_slice(&bytes).expect("response json");
+        response["data"].clone()
+    }
+
+    fn submit(id: &str) -> serde_json::Value {
+        json!({
+            "name":"accounts", "key":"alice", "invocationId":id,
+            "action":"submit", "method":"add", "input":{"data":"Mw"}
+        })
+    }
+
+    fn claim() -> serde_json::Value {
+        json!({"name":"accounts", "action":"claim", "method":"add", "leaseMs":1000})
+    }
+
+    fn action(id: &str, name: &str) -> serde_json::Value {
+        json!({"name":"accounts", "key":"alice", "invocationId":id, "action":name})
+    }
+
+    #[test]
+    fn resume_continues_the_attempt_and_keeps_the_value_for_reclaim() {
+        let mut origin = OriginState::new("origin");
+        invoke(&mut origin, submit("a"), 0);
+        let grant = invoke(&mut origin, claim(), 1);
+        let mut suspend = action("a", "suspend");
+        suspend["turnToken"] = grant["turnToken"].clone();
+        suspend["waitId"] = json!("approval-1");
+        assert_eq!(invoke(&mut origin, suspend, 2)["status"], "suspended");
+        let mut resume = action("a", "resume");
+        resume["waitId"] = json!("approval-1");
+        resume["value"] = json!({"data":"b2s"});
+        assert_eq!(invoke(&mut origin, resume, 3)["status"], "queued");
+        let first = invoke(&mut origin, claim(), 4);
+        assert_eq!(first["attempt"], 1);
+        assert_eq!(first["resumeValue"], json!({"data":"b2s"}));
+        let replacement = invoke(&mut origin, claim(), 1005);
+        assert_eq!(replacement["attempt"], 2);
+        assert_eq!(replacement["resumeValue"], json!({"data":"b2s"}));
+    }
+
+    #[test]
+    fn an_expired_suspension_is_failed_and_does_not_block_fifo() {
+        let mut origin = OriginState::new("origin");
+        invoke(&mut origin, submit("a"), 0);
+        invoke(&mut origin, submit("b"), 1);
+        let mut suspend = action("a", "suspend");
+        suspend["waitId"] = json!("approval-1");
+        assert_eq!(invoke(&mut origin, suspend, 2)["status"], "suspended");
+        let next = invoke(&mut origin, claim(), 300_003);
+        assert_eq!(next["invocationId"], "b");
+        let get = action("a", "get");
+        assert_eq!(invoke(&mut origin, get, 300_004)["status"], "failed");
+    }
+
+    #[test]
+    fn message_headers_and_batch_duplicates_are_fenced_before_commit() {
+        let mut origin = OriginState::new("origin");
+        invoke(&mut origin, submit("a"), 0);
+        let grant = invoke(&mut origin, claim(), 1);
+        let mut checkpoint = action("a", "checkpoint");
+        checkpoint["turnToken"] = grant["turnToken"].clone();
+        checkpoint["checkpointIndex"] = json!(0);
+        checkpoint["state"] = json!({"data":"Mw"});
+        checkpoint["progress"] = json!({"data":"Mw"});
+        checkpoint["messages"] = json!([
+            {"messageId":"m1", "targetName":"sink", "targetKey":"k", "payload":{"data":"b2s", "headers":{"x":"1"}}},
+            {"messageId":"m1", "targetName":"other", "targetKey":"k", "payload":{"data":"b2s", "headers":{"x":"1"}}}
+        ]);
+        let duplicate = invoke(&mut origin, checkpoint, 2);
+        assert_eq!(duplicate["code"], "message_conflict");
+        assert!(origin.objects.is_empty());
+
+        let mut first = action("a", "checkpoint");
+        first["turnToken"] = grant["turnToken"].clone();
+        first["checkpointIndex"] = json!(0);
+        first["state"] = json!({"data":"Mw"});
+        first["progress"] = json!({"data":"Mw"});
+        first["messages"] = json!([
+            {"messageId":"m1", "targetName":"sink", "targetKey":"k", "payload":{"data":"b2s", "headers":{"x":"1"}}}
+        ]);
+        assert_eq!(invoke(&mut origin, first, 3)["status"], "running");
+        let mut send = action("a", "send");
+        send["turnToken"] = grant["turnToken"].clone();
+        send["messageId"] = json!("m1");
+        send["targetName"] = json!("sink");
+        send["targetKey"] = json!("k");
+        send["payload"] = json!({"data":"b2s", "headers":{"x":"2"}});
+        assert_eq!(invoke(&mut origin, send, 4)["code"], "message_conflict");
+    }
+
+    #[test]
+    fn recipient_collision_is_rejected_before_sender_completion() {
+        let mut origin = OriginState::new("origin");
+        invoke(&mut origin, submit("a"), 0);
+        let grant = invoke(&mut origin, claim(), 1);
+        let inbox = origin
+            .actor_inboxes
+            .entry("sink".to_owned())
+            .or_default()
+            .entry("k".to_owned())
+            .or_default();
+        inbox.pending.push_back("m1".to_owned());
+        inbox.records.insert(
+            "m1".to_owned(),
+            Invocation {
+                sequence: 1,
+                accepted_at: 1,
+                method: "other".to_owned(),
+                input: Value {
+                    data: Some("different".to_owned()),
+                    headers: None,
+                },
+                max_attempts: 3,
+                task: StoredTask::pending("m1".to_owned(), None),
+                checkpoint_index: 0,
+                progress: None,
+                result: None,
+                wait_id: None,
+                steering: None,
+                resume_value: None,
+                wait_timeout_at: None,
+            },
+        );
+        let mut complete = action("a", "complete");
+        complete["turnToken"] = grant["turnToken"].clone();
+        complete["checkpointIndex"] = json!(0);
+        complete["state"] = json!({"data":"Mw"});
+        complete["result"] = json!({"data":"Mw"});
+        complete["messages"] = json!([
+            {"messageId":"m1", "targetName":"sink", "targetKey":"k", "payload":{"data":"b2s"}}
+        ]);
+        assert_eq!(
+            invoke(&mut origin, complete, 2)["code"],
+            "recipient_conflict"
+        );
+        assert_eq!(
+            origin.actor_inboxes["accounts"]["alice"].records["a"]
+                .task
+                .state,
+            "acquired"
+        );
+        assert!(origin.objects.is_empty());
     }
 }

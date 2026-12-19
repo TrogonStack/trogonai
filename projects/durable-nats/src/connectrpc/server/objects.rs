@@ -6,10 +6,9 @@ use crate::connectrpc::bridge::{
     proto_to_internal_value,
 };
 use crate::connectrpc::proto::durable_nats::v1::{
-    ObjectReceipt, ObjectService, CommitObjectRequest, CommitObjectResponse,
-    CommitObjectTurnRequest, CommitObjectTurnResponse, GetObjectRequest,
-    GetObjectResponse, InvokeObjectRequest, InvokeObjectResponse,
-    TurnObjectRequest, TurnObjectResponse,
+    CommitObjectRequest, CommitObjectResponse, CommitObjectTurnRequest, CommitObjectTurnResponse,
+    GetObjectRequest, GetObjectResponse, InvokeObjectRequest, InvokeObjectResponse, ObjectReceipt,
+    ObjectService, TurnObjectRequest, TurnObjectResponse,
 };
 use crate::protocol::{
     self, ObjectCommitData, ObjectCommitResponse, ObjectGetData, ObjectGetResponse,
@@ -87,8 +86,9 @@ impl ObjectService for ObjectServiceImpl {
     ) -> connectrpc::ServiceResult<InvokeObjectResponse> {
         let req = request.to_owned_message();
         let value = |v| proto_to_internal_value(Some(v));
+        let action = req.action.clone();
         let mut data = serde_json::json!({
-            "name": req.name, "action": req.action, "key": req.key, "method": req.method,
+            "name": req.name, "action": action, "key": req.key, "method": req.method,
             "invocationId": req.invocation_id, "leaseMs": req.lease_ms, "maxAttempts": req.max_attempts,
             "turnToken": req.turn_token, "checkpointIndex": req.checkpoint_index,
             "retryable": req.retryable, "input": req.input.into_option().map(value),
@@ -98,11 +98,22 @@ impl ObjectService for ObjectServiceImpl {
             "instruction": req.instruction.into_option().map(value),
             "messageId": req.message_id, "targetName": req.target_name, "targetKey": req.target_key,
             "payload": req.payload.into_option().map(value),
-            "messages": req.messages.into_iter().map(|m| serde_json::json!({
-                "messageId": m.message_id, "targetName": m.target_name,
-                "targetKey": m.target_key, "payload": m.payload.into_option().map(value)
-            })).collect::<Vec<_>>(),
         });
+        // Empty batches are omitted. Non-empty batches remain visible to the
+        // strict invocation parser, which rejects them on other actions.
+        if !req.messages.is_empty() {
+            data["messages"] = serde_json::Value::Array(
+                req.messages
+                    .into_iter()
+                    .map(|m| {
+                        serde_json::json!({
+                            "messageId": m.message_id, "targetName": m.target_name,
+                            "targetKey": m.target_key, "payload": m.payload.into_option().map(value)
+                        })
+                    })
+                    .collect(),
+            );
+        }
         data.as_object_mut()
             .expect("invocation object")
             .retain(|_, v| !v.is_null());
@@ -202,7 +213,8 @@ impl ObjectService for ObjectServiceImpl {
             result: req.result,
             ..Default::default()
         };
-        let response = self.commit_object(write, Some(req.turn_token)).await?;
+        let turn_token = (!req.turn_token.is_empty()).then_some(req.turn_token);
+        let response = self.commit_object(write, turn_token).await?;
         Response::ok(CommitObjectTurnResponse {
             version: Some(response.version),
             committed: Some(response.committed),

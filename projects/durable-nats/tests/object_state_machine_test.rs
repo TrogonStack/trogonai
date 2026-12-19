@@ -165,6 +165,37 @@ fn retry_after_reload_and_another_write_recovers_the_original_result() {
 }
 
 #[test]
+fn object_receipts_keep_only_the_latest_bounded_history() {
+    let mut state = OriginState::new("receipts");
+    for version in 0..130_u64 {
+        let mut request = write(version, "YQ");
+        request["commandId"] = json!(format!("command-{version}"));
+        request["fingerprint"] = json!(format!("{version:064x}"));
+        assert_eq!(
+            call(&mut state, "object.commit", request, 200)["committed"],
+            true
+        );
+    }
+
+    let object = &state.objects["accounts"]["alice"];
+    assert_eq!(object.receipts.len(), 128);
+
+    let mut evicted = address();
+    evicted["commandId"] = json!("command-1");
+    assert_eq!(
+        call(&mut state, "object.get", evicted, 200)["receipt"],
+        Value::Null
+    );
+
+    let mut retained = address();
+    retained["commandId"] = json!("command-2");
+    assert_eq!(
+        call(&mut state, "object.get", retained, 200)["receipt"]["version"],
+        3
+    );
+}
+
+#[test]
 fn malformed_identity_version_and_command_inputs_cannot_mutate_state() {
     let mut state = OriginState::new("a");
     for key in ["name", "key", "commandId"] {
@@ -566,6 +597,36 @@ fn abandoned_waiters_expire_without_reordering_or_requeueing_survivors() {
     );
     assert!(state.object_turns.queues.is_empty());
     assert!(state.object_turns.leases.is_empty());
+}
+
+#[test]
+fn replayed_completed_waiters_return_the_original_grant_without_reacquiring() {
+    let mut state = OriginState::new("replay");
+    let first = call(
+        &mut state,
+        "object.turn",
+        waiter("enqueue", "client-1"),
+        200,
+    );
+    assert_eq!(first["granted"], true);
+    let token = first["turnToken"].clone();
+    assert_eq!(
+        call(&mut state, "object.turn", release(&token), 200),
+        json!({"granted":true})
+    );
+
+    let replay = call(
+        &mut state,
+        "object.turn",
+        waiter("enqueue", "client-1"),
+        200,
+    );
+    assert_eq!(replay, json!({"granted":true,"turnToken":token}));
+    assert!(state.object_turns.leases.is_empty());
+
+    let fresh = call(&mut state, "object.turn", acquire(), 200);
+    assert_eq!(fresh["granted"], true);
+    assert_ne!(fresh["turnToken"], token);
 }
 
 #[test]

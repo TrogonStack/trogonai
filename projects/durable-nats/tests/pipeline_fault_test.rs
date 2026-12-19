@@ -702,10 +702,7 @@ async fn recovery_dispatches_a_persisted_actor_message_without_new_client_traffi
     assert!(stored.actor_messages["message-1"].delivered);
     let recipient = &stored.actor_inboxes["receiver"]["b"];
     let recipient_wire = serde_json::to_value(recipient).unwrap();
-    assert_eq!(
-        recipient_wire["pending"],
-        serde_json::json!(["message-1"])
-    );
+    assert_eq!(recipient_wire["pending"], serde_json::json!(["message-1"]));
     assert_eq!(recipient_wire["records"]["message-1"]["method"], "message");
 }
 
