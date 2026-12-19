@@ -13,6 +13,8 @@ use connectrpc::{
 
 use crate::store::Cache;
 
+mod objects;
+
 use super::bridge::{
     cancellation_notice_to_proto, cancellation_to_proto, compensation_to_proto, extract_cursor,
     extract_data, extract_error_message, extract_inventory_complete, extract_inventory_count,
@@ -22,6 +24,7 @@ use super::bridge::{
     signal_receipt_to_proto, stored_promise_to_proto, stored_schedule_to_proto,
     stored_task_to_proto,
 };
+use super::proto::durable_nats::v1::ObjectServiceExt;
 use super::proto::durable_nats::v1::{
     CancelService, CancelServiceAckRequest, CancelServiceAckResponse, CancelServiceExt,
     CancelServiceGetRequest, CancelServiceGetResponse, CancelServiceReconcileRequest,
@@ -1820,6 +1823,8 @@ pub fn build_router(state: ConnectState) -> axum::Router {
     })
     .register(Router::new());
     let connect_router = Arc::new(EngineServiceImpl).register(connect_router);
+    let connect_router =
+        Arc::new(objects::ObjectServiceImpl(state.clone())).register(connect_router);
     let connect_router = Arc::new(SignalServiceImpl {
         state: state.clone(),
     })
