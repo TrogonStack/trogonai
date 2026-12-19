@@ -2,6 +2,8 @@
 
 import os
 import re
+import shutil
+from pathlib import Path
 
 import diagnostics
 import evidence as ev
@@ -90,10 +92,100 @@ def _hydro(pin):
             )
 
 
+def _executable(path):
+    return path.is_absolute() and path.is_file() and os.access(path, os.X_OK)
+
+
+def _header(path, magic, size):
+    try:
+        if path.is_absolute() and path.is_file():
+            with path.open("rb") as stream:
+                data = stream.read(size)
+                return len(data) == size and data.startswith(magic)
+    except OSError:
+        pass
+    return False
+
+
+def scheduler_tools(root):
+    """Inspect the operator's inputs without launching a provider or loading the model."""
+
+    def check(name, required, ready, advice):
+        return _row(name, required, "present" if ready else "unavailable", ready, advice)
+
+    providers = os.environ.get("VERIFY_DASHBOARD_PROVIDERS") == "1"
+    if providers and os.environ.get("VERIFY_SHARED_INCARNATION"):
+        yield check("providers", "isolated", False, "Provider exercises require an isolated release")
+    atlas = Path(os.environ.get("ATLAS_CHECKOUT", ""))
+    proof = Path(os.environ.get("AENEAS_DIR", ""))
+    model = Path(os.environ.get("VERIFY_MODEL_FILE", ""))
+    prepare = 'Run mise run --skip-tools verification:prepare-dashboard "$ATLAS_CHECKOUT" --signed'
+    if providers:
+        prepare += " --providers"
+    yield check(
+        "ATLAS_CHECKOUT",
+        "trogon-atlas",
+        _executable(atlas / "rsworkspace/target/debug/trogon-atlas"),
+        "Set ATLAS_CHECKOUT to the absolute Atlas checkout path. " + prepare,
+    )
+    yield check(
+        "AENEAS_DIR",
+        "charon and charon-driver",
+        all(_executable(proof / name) for name in ("charon", "charon-driver")),
+        "Set AENEAS_DIR to the absolute path of the prepared Scheduler proof tools.",
+    )
+    yield check(
+        "VERIFY_MODEL_FILE",
+        "GGUF header",
+        _header(model, b"GGUF", 24),
+        "Set VERIFY_MODEL_FILE to the absolute path of a readable local GGUF model.",
+    )
+    commands = [
+        "git",
+        "mise",
+        "openssl",
+        "ssh-keygen",
+        "nats-server",
+        "llama-server",
+        "cargo",
+        "rustfmt",
+        "rustup",
+    ]
+    binaries = ["trogon-verification", "board-dev", "trogonai-agent"]
+    components = ["trogonai-edit-tool.wasm", "trogonai-workspace-read-tool.wasm"]
+    if providers:
+        commands.extend(["docker", "jq", "node", "python3", "curl", "wash", "kind", "kubectl"])
+        binaries.extend(
+            [
+                "t3code-scheduler",
+                "trogon-sandbox-broker",
+                "trogon-sandbox-wasmcloud-worker",
+                "trogon-sandbox-k8s-worker",
+            ]
+        )
+        components.extend(
+            f"sandbox-wasmcloud/trogon-sandbox-wasmcloud-{part}.wasm"
+            for part in ("guest-hello", "runner", "stdio")
+        )
+    for name in commands:
+        yield check(name, "executable", bool(shutil.which(name)), f"Install {name} on the operator PATH.")
+    target = root / "rsworkspace/target"
+    for name in binaries:
+        yield check(name, "executable", _executable(target / "debug" / name), prepare)
+    for name in components:
+        yield check(name, "WebAssembly", _header(target / "components" / name, b"\0asm", 8), prepare)
+
+
+def _report(tools):
+    return {"stage": "preflight", "ready": all(tool["ready"] for tool in tools), "tools": tools}
+
+
 def inspect(repo, only: str | None = None) -> dict:
     """Report readiness once per tool, scoped to a check ID or the full project."""
-    if repo.profile != "checks":
-        raise ValueError("Preflight requires the checks profile")
+    if repo.profile == "scheduler":
+        if only is not None:
+            raise ValueError("Selecting a check ID requires the checks profile")
+        return _report(list(scheduler_tools(repo.root)))
     methods = {check["method"] for check in repo.checks if only is None or only == check["id"]}
     if not methods or not methods <= {"lean", "tlc", "hydro"}:
         raise ValueError("Select an existing repository check ID")
@@ -134,4 +226,4 @@ def inspect(repo, only: str | None = None) -> dict:
         tools.extend(_docker(image))
     if "hydro" in methods:
         tools.extend(_hydro(pins["hydro-rust"]))
-    return {"stage": "preflight", "ready": all(tool["ready"] for tool in tools), "tools": tools}
+    return _report(tools)
