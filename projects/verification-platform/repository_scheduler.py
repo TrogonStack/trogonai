@@ -148,8 +148,8 @@ def qualify(checkout, store, request, tree):
     return {"merged": commit, "receipt": receipt}
 
 
-def check_scheduler_inputs():
-    for tool in scheduler_tools(release.ROOT):
+def check_scheduler_inputs(session, project):
+    for tool in scheduler_tools(release.ROOT, session, project):
         require(tool["ready"], f"{tool['name']} unavailable. {tool['advice']}")
 
 
@@ -163,7 +163,7 @@ class Scheduler:
 
     def serve(self):
         require(self.root.resolve() == release.ROOT, "Launch from the trusted Scheduler checkout")
-        check_scheduler_inputs()
+        check_scheduler_inputs(self.session, self.project)
         args = [
             sys.executable,
             "-Bu",

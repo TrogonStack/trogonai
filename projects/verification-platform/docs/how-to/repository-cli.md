@@ -275,7 +275,9 @@ mise run --skip-tools verification:prepare-dashboard "$ATLAS_CHECKOUT" --signed
 
 Use absolute paths for the Atlas checkout, Aeneas installation and local GGUF model file. For the optional [local provider checks](report-live.md), prepare with `--signed --providers` and set `VERIFY_DASHBOARD_PROVIDERS=1` before preflight. Use disposable local providers only.
 
-Preflight checks the local model header, Atlas and proof executables, Board and Harness tools, and any selected provider tools. It never starts the model or a provider. Use [release diagnostics](diagnostics.md) to inspect proof receipts and tool versions. Submission rechecks the prerequisites before saving the review policy.
+Preflight checks the local model header, Atlas and proof executables, Board and Harness tools, and any selected provider tools. It never starts the model or a provider. Use [release diagnostics](diagnostics.md) to inspect proof receipts and tool versions.
+
+A first submission requires the latest `scheduler-journal` receipt to match the current inputs. If preflight reports missing or stale evidence, repeat the preparation command. Submission rechecks the prerequisites before saving the review policy. When resuming a release, restore the original journal, its pinned receipt and the matching inputs. A newer receipt cannot replace the one selected for that release.
 
 Follow [the same signature procedure](#approve-one-decision) for each decision. The verifier signs the evidence checks. The reviewer handles the remaining review roles, including design, code and release. After design approval, Board assigns work and Harness proposes a change. The operator commits the candidate separately and checks it against the Scheduler proof and controls. Use `status` to follow processing. Review the actual change and source evidence before approving the build.
 
