@@ -14,6 +14,7 @@ from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
 import dashboard
+from integrations import harness_failure
 from repository_project import HERE, TOOL, encode, lock, private, read, require, save
 from repository_scheduler import Scheduler, environment, verify_signature
 
@@ -166,16 +167,39 @@ def active(state):
         return json.loads(read(state / "server.json"))
 
 
+def launch_problem(repo):
+    if repo.profile != "scheduler":
+        return None
+    products = repo.session / "products"
+    if not harness_failure.interrupted(products):
+        return None
+    reason = "Harness started but no candidate was recorded."
+    if (products / "candidate.rs").exists():
+        reason = "Harness left incomplete candidate receipts."
+    try:
+        launch = json.loads(read(products / "launch.json", 96))
+        report = read(products / harness_failure.REPORT, 256)
+        if isinstance(launch, str) and re.fullmatch(r"resume-[0-9a-f]{64}", launch):
+            for phase in harness_failure.Phase:
+                if report == encode(phase.record(launch)):
+                    reason = phase.value
+                    break
+    except (OSError, ValueError):
+        pass
+    return (
+        f"{reason} Preserve the session and investigate the Board assignment before starting a new project. "
+        "Do not replay this launch."
+    )
+
+
 def stopped_message(repo):
-    if repo.profile == "scheduler":
-        products = repo.session / "products"
-        if (products / "launch.json").exists() and not (products / "candidate.rs").exists():
+    if repo.profile == "scheduler" and (repo.session / "candidate").exists():
+        if not (repo.session / "source.receipt").exists():
             return (
-                "Harness started but no candidate was recorded. Preserve the session and investigate "
-                "the Board assignment before starting a new project. Do not replay this launch."
+                "The candidate has no source proof receipt. Inspect the retained checkout and proof controls."
             )
-        if (repo.session / "candidate").exists() and not (repo.session / "source.receipt").exists():
-            return "The candidate has no source proof receipt. Inspect the retained checkout and proof controls."
+    elif problem := launch_problem(repo):
+        return problem
     return "The dashboard is stopped. Run trogon verify submit to resume the saved journal"
 
 
@@ -283,6 +307,8 @@ def start_service(repo, port):
     current = check_service(repo, port)
     if current:
         return current
+    if problem := launch_problem(repo):
+        raise ValueError(problem)
     port = port or 9152
     metadata = repo.state / "server.json"
     metadata.unlink(missing_ok=True)
