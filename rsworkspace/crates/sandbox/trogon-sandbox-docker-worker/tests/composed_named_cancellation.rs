@@ -1,5 +1,7 @@
 //! Named command cancellation through the composed secure stack: a real SpiceDB, a real broker, the actual Docker
 //! worker, and the Rust client SDK, with an independent readonly observer witnessing the native process families.
+
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 #[path = "composed_named_support/native_support.rs"]

@@ -16,7 +16,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
-use trogon_sandbox_providers::{BollardEngine, DOCKER_LABEL_OWNER, DockerEngine, LocalDockerProvider};
+use trogon_sandbox_providers::{BollardEngine, BoundedDocker, DOCKER_LABEL_OWNER, DockerEngine, LocalDockerProvider};
 use trogon_sandbox_volumes::VolumeRegion;
 
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -38,12 +38,12 @@ pub async fn engine_has_checkpoint_endpoint() -> TestResult<bool> {
     };
     let container = engine
         .client()
-        .create_container(None::<CreateContainerOptions>, body)
+        .bounded_create_container(None::<CreateContainerOptions>, body)
         .await?
         .id;
     let listed = engine
         .client()
-        .list_checkpoints(&container, None::<ListCheckpointsOptions>)
+        .bounded_list_checkpoints(&container, None::<ListCheckpointsOptions>)
         .await;
     engine.remove(&container).await?;
     if let Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) = listed {

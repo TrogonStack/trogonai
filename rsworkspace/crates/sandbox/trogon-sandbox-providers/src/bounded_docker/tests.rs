@@ -30,17 +30,14 @@ async fn outcome<T>(operation: &'static str, call: impl Future<Output = Reply<T>
     (operation, stall)
 }
 
-fn assert_each_timed_out(outcomes: Vec<(&'static str, Stall)>) {
+fn assert_each_timed_out(outcomes: Vec<(&'static str, Stall)>, idle: Duration) {
     for (operation, stall) in outcomes {
-        assert_eq!(stall, Ok((operation, Duration::from_secs(2))));
+        assert_eq!(stall, Ok((operation, idle)));
     }
 }
 
-/// bollard reads an error body for every call, including those whose success reply has none.
-#[tokio::test]
-async fn every_call_fails_when_an_error_reply_stalls() -> Result<(), Box<dyn std::error::Error>> {
-    let daemon = SilentDaemon::start("500 Internal Server Error")?;
-    let docker = &daemon.docker;
+/// How every [`BoundedDocker`] call ends against `docker`.
+async fn every_call(docker: &Docker) -> Result<Vec<(&'static str, Stall)>, tokio::time::error::Elapsed> {
     let tar = Bytes::from_static(b"tar");
     let calls = vec![
         outcome(
@@ -61,6 +58,7 @@ async fn every_call_fails_when_an_error_reply_stalls() -> Result<(), Box<dyn std
         .boxed(),
         outcome("create exec", docker.bounded_create_exec("c1", ExecConfig::default())).boxed(),
         outcome("create volume", docker.bounded_create_volume(Default::default())).boxed(),
+        outcome("negotiate version", docker.bounded_negotiate_version()).boxed(),
         outcome("info", docker.bounded_info()).boxed(),
         outcome("inspect container", docker.bounded_inspect_container("c1", None)).boxed(),
         outcome("inspect exec", docker.bounded_inspect_exec("e1")).boxed(),
@@ -91,9 +89,41 @@ async fn every_call_fails_when_an_error_reply_stalls() -> Result<(), Box<dyn std
         outcome("one-shot stats", docker.bounded_one_shot_stats("c1")).boxed(),
     ];
 
-    let outcomes = tokio::time::timeout(Duration::from_secs(20), join_all(calls)).await?;
+    tokio::time::timeout(Duration::from_secs(20), join_all(calls)).await
+}
 
-    assert_each_timed_out(outcomes);
+/// bollard reads an error body for every call, including those whose success reply has none.
+#[tokio::test]
+async fn every_call_fails_when_an_error_reply_stalls() -> Result<(), Box<dyn std::error::Error>> {
+    let daemon = SilentDaemon::start("500 Internal Server Error")?;
+
+    let outcomes = every_call(&daemon.docker).await?;
+
+    assert_each_timed_out(outcomes, Duration::from_secs(2));
+    Ok(())
+}
+
+/// bollard gives up on the headers itself, and its error names neither the call nor the deadline.
+#[tokio::test]
+async fn every_call_names_itself_when_no_reply_comes() -> Result<(), Box<dyn std::error::Error>> {
+    let daemon = SilentDaemon::mute()?;
+
+    let outcomes = every_call(&daemon.docker).await?;
+
+    assert_each_timed_out(outcomes, Duration::from_secs(1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stalled_call_reads_as_the_call_and_its_deadline() -> Result<(), Box<dyn std::error::Error>> {
+    let daemon = SilentDaemon::mute()?;
+
+    let reply = daemon.docker.bounded_inspect_container("c1", None).await;
+
+    assert_eq!(
+        reply.map_err(|error| error.to_string()).map(|_| ()),
+        Err("inspect container sent no data for 1s".to_string())
+    );
     Ok(())
 }
 
@@ -109,6 +139,6 @@ async fn a_call_fails_when_a_successful_reply_stalls() -> Result<(), Box<dyn std
 
     let outcomes = tokio::time::timeout(Duration::from_secs(20), join_all(calls)).await?;
 
-    assert_each_timed_out(outcomes);
+    assert_each_timed_out(outcomes, Duration::from_secs(2));
     Ok(())
 }

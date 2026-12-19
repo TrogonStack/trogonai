@@ -1,5 +1,7 @@
 //! Docker, Kubernetes microVM and subprocess sandbox providers shared by the sandbox workers.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests drive the daemon directly"))]
+
 mod artifact_ref;
 mod artifact_sink;
 mod artifact_sink_error;

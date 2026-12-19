@@ -34,8 +34,7 @@ impl BollardEngine {
         }
         let client = self
             .client
-            .clone()
-            .negotiate_version()
+            .bounded_negotiate_version()
             .await
             .map_err(DockerError::api("negotiate_version"))?;
         let root = client

@@ -3,6 +3,8 @@
 //! Nothing in a killed tree can remove the containers its worker made, so they have to be tied to the test process
 //! lifeline instead: the worker puts them in the PID namespace of the lifeline container, and the kernel ends them
 //! with it.
+
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 mod image_support;

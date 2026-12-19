@@ -1,5 +1,10 @@
 //! Shared NATS infrastructure for integration tests.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test support drives the daemon directly, outside the sandbox's deadlines"
+)]
+
 mod configured_fixture;
 mod configured_fixture_startup_error;
 mod configured_fixture_startup_stage_error;
