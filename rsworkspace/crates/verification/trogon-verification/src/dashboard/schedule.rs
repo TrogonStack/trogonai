@@ -16,7 +16,7 @@ use trogon_decider_test::conformance::initial_event;
 use trogon_verification::{
     Journal, Project, Repository, Service, now,
     target::LocalTarget,
-    wire::{Decision, TargetReceipt, decision::Outcome, fact::Value, lifecycle_event::Fact},
+    wire::{AuthorizeRoute, Decision, TargetReceipt, decision::Outcome, fact::Value, lifecycle_event::Fact},
 };
 
 use super::{App, Mode, error};
@@ -55,7 +55,7 @@ fn eligible(project: &Project) -> Result<()> {
     Ok(())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RoutePin {
     project: String,
@@ -68,6 +68,18 @@ pub(super) struct RoutePin {
 }
 
 impl RoutePin {
+    pub(super) fn for_grant(app: &App, grant: &AuthorizeRoute) -> Self {
+        Self {
+            project: app.project.clone(),
+            incarnation: app.store.incarnation(),
+            position: grant.release_position,
+            generation: grant.generation,
+            deployment: grant.deployment.clone(),
+            artifact: grant.artifact.clone(),
+            expires_at: grant.expires_at,
+        }
+    }
+
     fn matches(&self, receipt: &TargetReceipt) -> bool {
         receipt.target_id == "scheduler"
             && receipt.phase == "routed"

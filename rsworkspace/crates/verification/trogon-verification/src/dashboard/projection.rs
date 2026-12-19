@@ -1,4 +1,4 @@
-use super::{App, Mode, error};
+use super::{App, Mode, error, schedule::RoutePin};
 use anyhow::{Result, ensure};
 use axum::{
     Json,
@@ -223,11 +223,7 @@ async fn runtime_status(app: &App, state: &Project, sampled_at: u64) -> Option<&
             None => "awaiting approval",
         });
     };
-    let expected = serde_json::json!({
-        "project": app.project, "incarnation": app.store.incarnation(),
-        "position": grant.release_position, "generation": grant.generation,
-        "deployment": grant.deployment, "artifact": grant.artifact, "expires_at": grant.expires_at,
-    });
+    let expected = RoutePin::for_grant(app, grant);
     let route = directory.join("route.json");
     let matches = tokio::fs::symlink_metadata(&route)
         .await
@@ -257,11 +253,16 @@ async fn runtime_status(app: &App, state: &Project, sampled_at: u64) -> Option<&
     Some("ready")
 }
 
-async fn pin_matches(path: &Path, expected: &serde_json::Value) -> bool {
+#[derive(Deserialize)]
+struct RuntimeRoute {
+    pin: RoutePin,
+}
+
+async fn pin_matches(path: &Path, expected: &RoutePin) -> bool {
     let Ok(bytes) = tokio::fs::read(path).await else {
         return false;
     };
-    serde_json::from_slice::<serde_json::Value>(&bytes).is_ok_and(|v| v.get("pin") == Some(expected))
+    serde_json::from_slice::<RuntimeRoute>(&bytes).is_ok_and(|route| &route.pin == expected)
 }
 
 async fn read(app: &App) -> Result<Response> {
