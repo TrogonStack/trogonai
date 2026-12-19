@@ -42,7 +42,7 @@ jobs:
       contents: read
     outputs:
       packages: ${{ steps.scope.outputs.packages }}
-      run-tests: ${{ steps.scope.outputs.run-tests }}
+      check-lockfile: ${{ steps.scope.outputs.check-lockfile }}
     steps:
       # The pull request checkout is a merge commit; its first parent is the base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,7 +109,7 @@ jobs:
       # The check reads only the lint library, its toolchain and the setup, and
       # every change to those selects the whole workspace.
       - name: Check repo Rust policy lint crate builds from its lockfile
-        if: ${{ needs.scope.outputs.run-tests == 'true' }}
+        if: ${{ needs.scope.outputs.check-lockfile == 'true' }}
         run: mise run github:workflows:ci-dylint:dylint-lockfile-check
 
       - name: Run repo Rust policy lints
