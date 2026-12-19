@@ -1,0 +1,113 @@
+[
+  {
+    "id": "tla-check",
+    "scopes": ["tlc-model"],
+    "sources": [
+      "tlaworkspace/decider-journal/JournalRecovery.tla",
+      "tlaworkspace/decider-journal/Guarded.cfg",
+      "tlaworkspace/decider-journal/RefreshGuard.cfg"
+    ],
+    "guide": "tlaworkspace/README.md",
+    "requires": "Docker and the pinned TLC jar, downloaded on first use.",
+    "controls": "Guarded must pass. RefreshGuard must violate AtMostOnce.",
+    "limits": "Bounded journal model only. The counterexample is expected for the changed guard."
+  },
+  {
+    "id": "decider-store",
+    "scopes": ["lean-model", "tlc-model", "rust-tests", "trace-conformance"],
+    "sources": [
+      "projects/decider-store-contract/StoreLaws.lean",
+      "tlaworkspace/decider-store/DeciderStore.tla",
+      "tlaworkspace/decider-recovery/AppendRecovery.tla",
+      "tlaworkspace/decider-recovery/RefreshGuard.cfg"
+    ],
+    "guide": "projects/decider-store-contract/README.md",
+    "requires": "mise, Rust, Python, Docker and everystate.",
+    "controls": "RefreshGuard must violate AtMostOnce. A trace missing the winning batch must fail conformance with exit 20.",
+    "limits": "Abstract retained-store laws, bounded protocols and adapter observations. External effects remain outside the contract."
+  },
+  {
+    "id": "scheduler-journal",
+    "scopes": ["lean-model", "tlc-model", "rust-tests"],
+    "sources": [
+      "projects/decider-store-contract/JournalLaws.lean",
+      "tlaworkspace/decider-journal/JournalRecovery.tla",
+      "tlaworkspace/decider-journal/ForgedConfirmation.cfg"
+    ],
+    "guide": "projects/decider-store-contract/JOURNAL.md",
+    "requires": "mise, Rust and Docker for TLC and JetStream.",
+    "controls": "ForgedConfirmation must violate ConfirmedExact. Crash witnesses must match their configured expectations.",
+    "limits": "RRULE wakeup protocol and storage tests. Use journal-source-proof for the implementation projection. Cluster failover remains outside this suite."
+  },
+  {
+    "id": "journal-source-proof",
+    "scopes": ["lean-source"],
+    "sources": [
+      "projects/scheduler-journal-proof/verify.py",
+      "projects/scheduler-journal-proof/Properties.lean",
+      "projects/scheduler-journal-proof/RecoveryProperties.lean",
+      "projects/scheduler-proof/SETUP.md"
+    ],
+    "guide": "projects/scheduler-journal-proof/README.md",
+    "requires": "Pinned Rust, Charon and Lean from the scheduler proof setup.",
+    "controls": "Changes to preflight, confirmation and resend guards must fail the intended projection or theorem. Compiler errors are insufficient.",
+    "limits": "Supported Rust projections and successful finite traces. Receipt validity remains a backend assumption. --check only checks freshness."
+  },
+  {
+    "id": "scheduler-proof",
+    "scopes": ["lean-source"],
+    "sources": [
+      "projects/scheduler-proof/verify.py",
+      "projects/scheduler-proof/Properties.lean",
+      "projects/scheduler-proof/SETUP.md",
+      "rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/resume_schedule.rs"
+    ],
+    "guide": "projects/scheduler-proof/README.md",
+    "requires": "Pinned Rust, Charon and Lean from the scheduler proof setup.",
+    "controls": "Reviving a removed schedule, rejecting every resume and changing the protobuf field must each break the corresponding obligation.",
+    "limits": "Selected Rust replay, resume and encoding paths. Storage, transport and concurrent writes require separate evidence. --check only checks freshness."
+  },
+  {
+    "id": "durable-nats-lean",
+    "scopes": ["lean-model"],
+    "sources": [
+      "projects/durable-nats/lean/Lease.lean",
+      "projects/durable-nats/lean/Settlement.lean",
+      "projects/durable-nats/lean/Clock.lean",
+      "projects/durable-nats/lean/verify.py"
+    ],
+    "guide": "projects/durable-nats/lean/README.md",
+    "requires": "mise with Python 3.14.5 and Lean 4.34.0.",
+    "controls": "Each mutation must fail its named theorem and falsify the corresponding example.",
+    "limits": "Hand-translated lifecycle transitions. Matching Rust source hashes do not prove equivalence."
+  },
+  {
+    "id": "durable-nats-tlc",
+    "scopes": ["tlc-model", "rust-tests"],
+    "sources": [
+      "tlaworkspace/durable-nats/Lifecycle.tla",
+      "tlaworkspace/durable-nats/ClientHistory.tla",
+      "tlaworkspace/durable-nats/Outbox.tla",
+      "tlaworkspace/durable-nats/Mutant_StaleRead.cfg",
+      "projects/durable-nats/tests/fixtures/tlc-stale-read.jsonl",
+      "projects/durable-nats/tests/tlc_history_test.rs"
+    ],
+    "guide": "tlaworkspace/durable-nats/README.md",
+    "requires": "Docker, Rust and mise with protoc 36.2.",
+    "controls": "Expect the named mutant violations and witnesses. Compare the stale-read trace with its fixture before the Rust history test.",
+    "limits": "Bounded lifecycle, client history and outbox models plus selected Rust replay. No unbounded implementation proof."
+  },
+  {
+    "id": "hydro",
+    "scopes": ["hydro-scenarios"],
+    "sources": [
+      "projects/hydro-verification/.config/mise/lib/verify",
+      "projects/hydro-verification/tests/decisions.rs",
+      "projects/hydro-verification/Cargo.lock"
+    ],
+    "guide": "docs/how-to/verify-scheduler-with-hydro.md",
+    "requires": "Local only. The launcher rejects CI and GITHUB_ACTIONS. Uses the isolated Rust 1.98.1 toolchain.",
+    "controls": "Check typed rejections for missing schedules and duplicate creation, terminal removal, emitted events and replay.",
+    "limits": "Finite serialized client orderings on one schedule. No broker, concurrency retry or crash coverage."
+  }
+]
