@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import dashboard
 import repository_impact
+import repository_preflight
 import repository_service as service
 from repository_project import (
     Project,
@@ -52,6 +53,10 @@ def parse():
         action="store_true",
         help="Add a read-only GitHub Actions check pinned to this tool revision",
     )
+    preflight = command(
+        "preflight", "Inspect local proof prerequisites without installing tools or running checks"
+    )
+    preflight.add_argument("--only", metavar="ID", help="Inspect tools for one configured check")
     check = command("check", "Run the committed checks without starting a journal or requesting approvals")
     check.add_argument("--affected-since", metavar="SHA", help="Run only affected checks for local feedback")
     impact = command(
@@ -211,6 +216,8 @@ def dispatch(args):
     if args.action == "init":
         default = re.sub("[^a-z0-9]+", "-", root.name.lower())[:44].strip("-")
         return initialize(root, args.project or default, args.profile, args.example, args.github)
+    if args.action == "preflight":
+        return repository_preflight.inspect(Project.load(root, state), args.only)
     private(state)
     if args.action in ("_serve", "_operator"):
         signal.signal(signal.SIGTERM, dashboard.stop)
@@ -296,6 +303,16 @@ def show(result, machine):
     ):
         if result.get(name) is not None:
             print(name.replace("_", " ").capitalize(), result[name])
+    for tool in result.get("tools", []):
+        print(
+            "Ready" if tool["ready"] else "Blocked",
+            tool["name"],
+            tool["actual"],
+            "required",
+            tool["required"],
+        )
+        if tool["advice"]:
+            print(" ", tool["advice"])
     if result.get("advisory"):
         print("Advisory comparison with", result["base"])
         for name in result["affected"]:
@@ -330,6 +347,8 @@ if __name__ == "__main__":
         output = dispatch(options)
         if output is not None:
             show(output, options.json)
+            if output.get("stage") == "preflight" and not output["ready"]:
+                sys.exit(1)
     except KeyboardInterrupt:
         sys.exit(130)
     except (json.JSONDecodeError, UnicodeError, KeyError, TypeError, AttributeError):
