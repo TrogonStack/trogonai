@@ -2,6 +2,7 @@
 //! fails before any effect, and a Python image without `nc` still earns the check against an owned listener that
 //! witnesses independent connections before and after.
 
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 mod egress_probe_support;

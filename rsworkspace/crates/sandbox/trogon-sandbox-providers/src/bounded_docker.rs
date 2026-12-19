@@ -3,8 +3,9 @@
 //! bollard's client timeout ends when the response headers arrive, and it then collects the reply, or an error body,
 //! with no deadline. It does so inside the crate, and its custom transport has to return hyper's own `Incoming`
 //! body, so the deadline cannot be set on the client and is set on each call here instead. Call these in place of
-//! the `Docker` method of the same name. A call that runs out of time fails with a `TimedOut`
-//! [`bollard::errors::Error::IOError`] that carries [`crate::DockerError::StreamStalled`].
+//! the `Docker` method of the same name. A call that runs out of time, waiting for either the headers or the body,
+//! fails with a `TimedOut` [`bollard::errors::Error::IOError`] that carries [`crate::DockerError::StreamStalled`],
+//! which names the call and its deadline.
 
 use std::future::Future;
 
@@ -26,17 +27,25 @@ use bollard::{Docker, body_full};
 use bytes::Bytes;
 use futures::StreamExt;
 
+use crate::DockerError;
 use crate::idle_deadline::within_idle;
 
 type Reply<T> = Result<T, Error>;
 
 /// One idle period for the response headers, which bollard enforces itself, and one for the body.
 async fn reply<T>(docker: &Docker, operation: &'static str, call: impl Future<Output = Reply<T>>) -> Reply<T> {
-    within_idle(call, operation, docker.timeout() * 2)
-        .await
-        .map_err(|stalled| Error::IOError {
-            err: std::io::Error::new(std::io::ErrorKind::TimedOut, stalled),
-        })?
+    let stalled = match within_idle(call, operation, docker.timeout() * 2).await {
+        // bollard's own timeout on the headers names neither the call nor the deadline.
+        Ok(Err(Error::RequestTimeoutError)) => DockerError::StreamStalled {
+            operation,
+            idle: docker.timeout(),
+        },
+        Ok(reply) => return reply,
+        Err(stalled) => stalled,
+    };
+    Err(Error::IOError {
+        err: std::io::Error::new(std::io::ErrorKind::TimedOut, stalled),
+    })
 }
 
 /// See the [module](self) docs.
@@ -97,6 +106,7 @@ pub trait BoundedDocker {
         &self,
         options: Option<ListVolumesOptions>,
     ) -> impl Future<Output = Reply<VolumeListResponse>> + Send;
+    fn bounded_negotiate_version(&self) -> impl Future<Output = Reply<Docker>> + Send;
     fn bounded_pause_container(&self, container: &str) -> impl Future<Output = Reply<()>> + Send;
     fn bounded_remove_container(
         &self,
@@ -143,6 +153,7 @@ pub trait BoundedDocker {
     ) -> impl Future<Output = Reply<Option<ContainerStatsResponse>>> + Send;
 }
 
+#[allow(clippy::disallowed_methods, reason = "each call here runs under a deadline")]
 impl BoundedDocker for Docker {
     fn bounded_commit_container(
         &self,
@@ -246,6 +257,10 @@ impl BoundedDocker for Docker {
         options: Option<ListVolumesOptions>,
     ) -> impl Future<Output = Reply<VolumeListResponse>> + Send {
         reply(self, "list volumes", self.list_volumes(options))
+    }
+
+    fn bounded_negotiate_version(&self) -> impl Future<Output = Reply<Docker>> + Send {
+        reply(self, "negotiate version", self.clone().negotiate_version())
     }
 
     fn bounded_pause_container(&self, container: &str) -> impl Future<Output = Reply<()>> + Send {

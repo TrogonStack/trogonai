@@ -1,4 +1,4 @@
-//! A fake Docker API whose replies never finish.
+//! A fake Docker API that accepts requests and never finishes replying.
 
 use std::time::Duration;
 
@@ -16,6 +16,15 @@ pub(super) struct SilentDaemon {
 
 impl SilentDaemon {
     pub(super) fn start(status: &'static str) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::replying(Some(status))
+    }
+
+    /// A daemon that reads every request and sends nothing back.
+    pub(super) fn mute() -> Result<Self, Box<dyn std::error::Error>> {
+        Self::replying(None)
+    }
+
+    fn replying(status: Option<&'static str>) -> Result<Self, Box<dyn std::error::Error>> {
         let socket_dir = tempfile::tempdir()?;
         let socket = socket_dir.path().join("docker.sock");
         let listener = UnixListener::bind(&socket)?;
@@ -34,8 +43,8 @@ impl SilentDaemon {
     }
 }
 
-/// Reads the request head, starts a reply and holds the connection open.
-async fn stall(mut stream: UnixStream, status: &str) -> std::io::Result<()> {
+/// Reads the request head, starts a reply if given a status, and holds the connection open.
+async fn stall(mut stream: UnixStream, status: Option<&str>) -> std::io::Result<()> {
     let mut request = Vec::new();
     let mut chunk = [0; 1024];
     while !request.windows(4).any(|window| window == b"\r\n\r\n") {
@@ -45,8 +54,11 @@ async fn stall(mut stream: UnixStream, status: &str) -> std::io::Result<()> {
         }
         request.extend_from_slice(chunk.get(..read).unwrap_or_default());
     }
-    let reply =
-        format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n{{\r\n");
-    stream.write_all(reply.as_bytes()).await?;
+    if let Some(status) = status {
+        let reply = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n{{\r\n"
+        );
+        stream.write_all(reply.as_bytes()).await?;
+    }
     std::future::pending().await
 }

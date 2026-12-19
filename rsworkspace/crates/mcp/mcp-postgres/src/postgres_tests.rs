@@ -1,3 +1,7 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test support drives the daemon directly, outside the sandbox's deadlines"
+)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::{QueryResult, decode, verify_bindings};

@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 #[path = "targeted_process_support/authority.rs"]
