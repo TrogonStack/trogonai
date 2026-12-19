@@ -84,3 +84,34 @@ fn permission_and_live_run_events_decode() {
         Some(TaskEventCase::LiveRunCleared(_))
     ));
 }
+
+#[test]
+fn permission_epoch_accepts_native_string_encoding() {
+    let permission = v1::TaskPermission {
+        epoch: 4,
+        session: "session-1".into(),
+        tool_call: "call-1".into(),
+        options: vec![v1::TaskPermissionOption {
+            option_id: "allow".into(),
+            label: "Allow once".into(),
+            kind: "allow_once".into(),
+        }],
+        ..Default::default()
+    };
+    let encoded = serde_json::to_value(&permission).unwrap();
+    let decoded = task_permission_from_legacy(&encoded).unwrap();
+    assert_eq!(decoded.epoch, 4);
+    assert_eq!(
+        task_event_from_legacy(&serde_json::json!({
+            "event": "permission_requested",
+            "permission": encoded,
+        }))
+        .unwrap()
+        .event
+        .and_then(|event| match event {
+            TaskEventCase::PermissionRequested(event) => Some(event.permission.epoch),
+            _ => None,
+        }),
+        Some(4)
+    );
+}

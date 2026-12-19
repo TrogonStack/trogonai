@@ -51,13 +51,12 @@ impl BoardPermissionResponder {
         format!("{prefix}-{}", hex::encode(digest.finalize()))
     }
 
-    async fn clear(&self, identity: &PermissionIdentity) {
-        let Ok(task_id) = self.task_id() else { return };
+    async fn clear(&self, task_id: &str, identity: &PermissionIdentity) -> bool {
         let result = tokio::time::timeout(
             self.timeout,
             self.board.change_task(api::ChangeTaskRequest {
                 board_id: self.board_id.clone(),
-                thread_id: task_id,
+                thread_id: task_id.to_owned(),
                 idempotency_key: Some(Self::idempotency_key("permission-clear", identity)),
                 action: Some(api::change_task_request::Action::ClearPermission(Box::new(
                     api::ClearPermission {
@@ -72,19 +71,24 @@ impl BoardPermissionResponder {
         )
         .await;
         match result {
-            Ok(Ok(_)) => {}
-            Ok(Err(error)) => tracing::warn!(%error, "Could not clear Board permission request"),
-            Err(_) => tracing::warn!("Timed out clearing Board permission request"),
+            Ok(Ok(_)) => true,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "Could not clear Board permission request");
+                false
+            }
+            Err(_) => {
+                tracing::warn!("Timed out clearing Board permission request");
+                false
+            }
         }
     }
 
-    async fn cancel_request(&self, identity: &PermissionIdentity) {
-        let Ok(task_id) = self.task_id() else { return };
+    async fn cancel_request(&self, task_id: &str, identity: &PermissionIdentity) -> bool {
         let result = tokio::time::timeout(
             self.timeout,
             self.board.change_task(api::ChangeTaskRequest {
                 board_id: self.board_id.clone(),
-                thread_id: task_id,
+                thread_id: task_id.to_owned(),
                 idempotency_key: Some(Self::idempotency_key("permission-cancel", identity)),
                 action: Some(api::change_task_request::Action::AnswerPermission(Box::new(
                     api::AnswerPermission {
@@ -101,9 +105,15 @@ impl BoardPermissionResponder {
         )
         .await;
         match result {
-            Ok(Ok(_)) => {}
-            Ok(Err(error)) => tracing::warn!(%error, "Could not cancel Board permission request"),
-            Err(_) => tracing::warn!("Timed out cancelling Board permission request"),
+            Ok(Ok(_)) => true,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "Could not cancel Board permission request");
+                false
+            }
+            Err(_) => {
+                tracing::warn!("Timed out cancelling Board permission request");
+                false
+            }
         }
     }
 }
@@ -157,10 +167,21 @@ impl PermissionResponder for BoardPermissionResponder {
             ))),
             ..Default::default()
         };
-        tokio::time::timeout(self.timeout, self.board.change_task(request))
-            .await
-            .map_err(|_| PermissionError::Stale)?
-            .map_err(|_| PermissionError::Stale)?;
+        match tokio::time::timeout(self.timeout, self.board.change_task(request)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "Could not submit Board permission request");
+                self.cancel_request(&task_id, &identity).await;
+                self.clear(&task_id, &identity).await;
+                return Err(PermissionError::Stale);
+            }
+            Err(_) => {
+                tracing::warn!("Timed out submitting Board permission request");
+                self.cancel_request(&task_id, &identity).await;
+                self.clear(&task_id, &identity).await;
+                return Err(PermissionError::Stale);
+            }
+        }
         let result = tokio::time::timeout(self.timeout, async {
             loop {
                 let thread = match self
@@ -174,7 +195,10 @@ impl PermissionResponder for BoardPermissionResponder {
                 {
                     Ok(thread) => thread.into_owned(),
                     Err(_) => {
-                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        tokio::select! {
+                            () = tokio::time::sleep(Duration::from_millis(200)) => {}
+                            () = cancelled.cancelled() => return Err(PermissionError::Cancelled),
+                        }
                         continue;
                     }
                 };
@@ -209,9 +233,13 @@ impl PermissionResponder for BoardPermissionResponder {
         .await
         .unwrap_or(Err(PermissionError::TimedOut));
         if matches!(result, Err(PermissionError::TimedOut | PermissionError::Cancelled)) {
-            self.cancel_request(&identity).await;
+            // Persist cancellation before clearing the request so a late
+            // reviewer answer cannot settle an abandoned callback.
+            if !self.cancel_request(&task_id, &identity).await {
+                tracing::warn!("Cancellation was not persisted before clearing Board permission request");
+            }
         }
-        self.clear(&identity).await;
+        self.clear(&task_id, &identity).await;
         result
     }
 

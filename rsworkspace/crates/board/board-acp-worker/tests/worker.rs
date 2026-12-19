@@ -462,6 +462,7 @@ async fn a_truncated_turn_keeps_its_partial_reply_and_fails_the_task() {
             assert!(matches!(turn, Turn::Failed { ref task, .. } if *task == id), "{turn:?}");
             let state = thread(&fixture, &id).await;
             assert_eq!(state.task.as_option().unwrap().state, "failed");
+            assert!(state.task.as_option().unwrap().live_run.as_option().is_none());
             assert_eq!(state.messages.len(), 2);
             assert_eq!(
                 state.messages[1].content.as_option().unwrap().markdown,
@@ -489,7 +490,9 @@ async fn a_turn_without_an_answer_fails_the_task() {
         .await
         .unwrap();
         assert!(matches!(turn, Turn::Failed { ref task, .. } if *task == id), "{turn:?}");
-        assert_eq!(thread(&fixture, &id).await.task.as_option().unwrap().state, "failed");
+        let state = thread(&fixture, &id).await;
+        assert_eq!(state.task.as_option().unwrap().state, "failed");
+        assert!(state.task.as_option().unwrap().live_run.as_option().is_none());
     })
     .await;
     let outcome = seen.permission.lock().unwrap().take().unwrap();

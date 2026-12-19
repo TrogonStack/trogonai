@@ -9,6 +9,16 @@ fn string(value: &Value) -> Result<String, String> {
         .ok_or_else(|| "expected string".into())
 }
 
+fn uint64(value: Option<&Value>) -> u64 {
+    value
+        .and_then(|value| {
+            value
+                .as_u64()
+                .or_else(|| value.as_str().and_then(|value| value.parse().ok()))
+        })
+        .unwrap_or_default()
+}
+
 fn labels_from_legacy(value: &Value) -> Result<v1::Labels, String> {
     let entries = value
         .as_object()
@@ -332,7 +342,7 @@ fn work_completion_from_legacy(value: &Value) -> Result<v1::WorkCompletion, Stri
     Ok(v1::WorkCompletion {
         actor: value.get("actor").map(string).transpose()?.unwrap_or_default(),
         workload: value.get("workload").and_then(Value::as_bool).unwrap_or_default(),
-        epoch: value.get("epoch").and_then(Value::as_u64).unwrap_or_default(),
+        epoch: uint64(value.get("epoch")),
         disposition: work_disposition_from_legacy(value.get("disposition").unwrap_or(&Value::Null)).into(),
     })
 }
@@ -376,7 +386,7 @@ fn task_permission_from_legacy(value: &Value) -> Result<v1::TaskPermission, Stri
         .transpose()?
         .unwrap_or_default();
     Ok(v1::TaskPermission {
-        epoch: value.get("epoch").and_then(Value::as_u64).unwrap_or_default(),
+        epoch: uint64(value.get("epoch")),
         session: value.get("session").map(string).transpose()?.unwrap_or_default(),
         tool_call: value
             .get("tool_call")
@@ -551,7 +561,7 @@ fn task_event_from_legacy(value: &Value) -> Result<v1::TaskEvent, String> {
             }))
         }
         Some("permission_answered") => TaskEventCase::PermissionAnswered(Box::new(v1::TaskPermissionAnsweredEvent {
-            epoch: value.get("epoch").and_then(Value::as_u64).unwrap_or_default(),
+            epoch: uint64(value.get("epoch")),
             session: value.get("session").map(string).transpose()?.unwrap_or_default(),
             tool_call: value
                 .get("tool_call")

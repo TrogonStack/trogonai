@@ -147,6 +147,33 @@ pub(crate) struct Claimed {
     pub(crate) thread: api::Thread,
 }
 
+const LIVE_RUN_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Clear live-run metadata without allowing cleanup to strand the worker.
+/// Terminal task transitions also clear this projection, but doing it here
+/// keeps the lifecycle explicit for stopped turns and future transitions.
+async fn clear_live_run_best_effort(
+    board: &BoardClient,
+    settings: &WorkerSettings,
+    task: &HeldTask,
+    session: &str,
+    recorded: bool,
+) {
+    if !recorded {
+        return;
+    }
+    match tokio::time::timeout(
+        LIVE_RUN_CLEANUP_TIMEOUT,
+        tasks::clear_live_run(board, &settings.board, task, session),
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => warn!(task = %task.id, %error, "Could not clear live-run metadata"),
+        Err(_) => warn!(task = %task.id, "Timed out clearing live-run metadata"),
+    }
+}
+
 struct PermissionBinding<'a> {
     client: &'a TaskClient,
 }
@@ -203,7 +230,7 @@ pub(crate) async fn work(
     if recorded_session(&thread) != Some(&*session.0) {
         tasks::record_session(board, &settings.board, &task, &session.0).await?;
     }
-    tasks::record_live_run(
+    let live_run_recorded = match tasks::record_live_run(
         board,
         &settings.board,
         &task,
@@ -219,7 +246,16 @@ pub(crate) async fn work(
             ..Default::default()
         },
     )
-    .await?;
+    .await
+    {
+        Ok(()) => true,
+        Err(error) => {
+            // Live-run metadata is observational. A transient projection
+            // failure must not prevent the agent from doing the task.
+            warn!(task = %task.id, %error, "Could not record live-run metadata");
+            false
+        }
+    };
     info!(task = %task.id, session = %session, cwd = %cwd.display(), "Opened an agent session");
     let request = PromptRequest::new(
         session.clone(),
@@ -243,13 +279,16 @@ pub(crate) async fn work(
         Err(error) => {
             if !resumable(board, settings, &task.id).await {
                 cancel(agent, &session).await;
+                clear_live_run_best_effort(board, settings, &task, &session.0, live_run_recorded).await;
             }
             return Err(error.context(format!("task {}", task.id)));
         }
     };
     let stop_reason = match ended {
         Ok(response) => response.stop_reason,
-        Err(error) => return fail(board, settings, &task, format!("the agent session failed: {error}")).await,
+        Err(error) => {
+            return fail(board, settings, &task, format!("the agent session failed: {error}")).await;
+        }
     };
     let answered = !text.trim().is_empty();
     let reason = match stop_reason {

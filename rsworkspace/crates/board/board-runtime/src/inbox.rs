@@ -663,6 +663,12 @@ impl Store {
             TaskEventCase::PermissionRequested(_)
                 | TaskEventCase::PermissionAnswered(_)
                 | TaskEventCase::PermissionCleared(_)
+                | TaskEventCase::Released(_)
+                | TaskEventCase::Expired(_)
+                | TaskEventCase::Completed(_)
+                | TaskEventCase::Failed(_)
+                | TaskEventCase::Blocked(_)
+                | TaskEventCase::Canceled(_)
         ) {
             return Ok(());
         }
@@ -756,7 +762,14 @@ impl Store {
             let Some(reminder) = &item.reminder else {
                 continue;
             };
-            if self.inbox_issue(board, caller, &item.issue_id).await?.is_none() {
+            let issue = self.inbox_issue(board, caller, &item.issue_id).await?;
+            if issue.is_none()
+                && match self.read_thread(board, caller, &item.issue_id).await {
+                    Ok(_) => false,
+                    Err(error) if authoritatively_unavailable(&error) => true,
+                    Err(error) => return Err(error),
+                }
+            {
                 match self
                     .run_inbox(
                         board,
@@ -888,7 +901,9 @@ impl Store {
                 if let Some(content) = message.content.as_option() {
                     reason.preview = preview(&content.markdown);
                 }
-            } else if reason.kind != InboxReasonKind::Reminder {
+            } else if reason.kind != InboxReasonKind::Reminder
+                && !reason.source_id.starts_with(PERMISSION_REVIEW_SOURCE_PREFIX)
+            {
                 reason.preview = preview(&body);
             }
             reasons.push(InboxReasonView {

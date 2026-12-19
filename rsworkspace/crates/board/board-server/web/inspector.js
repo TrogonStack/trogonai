@@ -30,6 +30,7 @@ const pendingSchedules = new WeakMap();
 const taskLeaseRecords = new Map();
 const taskEditDrafts = new Map();
 const taskStatusDrafts = new Map();
+const permissionWriteOwners = new Map();
 const reactionChoices = new Map(reactionCatalog);
 const renderedReactions = new WeakMap();
 const notifiedMessages = new Set();
@@ -693,19 +694,19 @@ function renderTaskPermission() {
   for (const option of permission.options || []) {
     const button = node("button", option.label || option.optionId);
     button.type = "button";
-    button.disabled = !access.canAnswerPermission || Boolean(operation);
+    button.disabled = !access.canAnswerPermission;
     button.addEventListener("click", () => operate(() => answerTaskPermission(option.optionId, false)));
     options.append(button);
   }
   const cancel = byId("task-permission-cancel");
-  cancel.disabled = !access.canAnswerPermission || Boolean(operation);
+  cancel.disabled = !access.canAnswerPermission;
 }
 
 async function answerTaskPermission(optionId = "", cancelled = false) {
   const thread = currentThread;
   const permission = pendingPermission(thread?.task);
   if (!thread || !permission || !thread.taskAccess?.canAnswerPermission) return;
-  await write({}, "/threads/" + encodeURIComponent(thread.threadId) + "/task:change", {
+  const action = {
     answerPermission: {
       epoch: permission.epoch,
       session: permission.session,
@@ -713,7 +714,15 @@ async function answerTaskPermission(optionId = "", cancelled = false) {
       optionId,
       cancelled,
     },
-  });
+  };
+  const ownerKey = JSON.stringify([thread.threadId, action.answerPermission]);
+  let owner = permissionWriteOwners.get(ownerKey);
+  if (!owner) {
+    owner = {};
+    permissionWriteOwners.set(ownerKey, owner);
+  }
+  await write(owner, "/threads/" + encodeURIComponent(thread.threadId) + "/task:change", action);
+  permissionWriteOwners.delete(ownerKey);
   await refreshTaskDetails(workspaceFeed.signal);
   notice(cancelled ? "Permission request canceled." : "Permission answer sent.");
 }

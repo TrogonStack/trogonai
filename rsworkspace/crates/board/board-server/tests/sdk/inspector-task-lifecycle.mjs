@@ -156,7 +156,7 @@ async function verify() {
     await observer.getByRole("button", {name: "Allow once", exact: true}).click();
     await observer.getByRole("status").filter({hasText: "Permission answer sent."}).waitFor();
     const answeredInbox = await request("/inbox", undefined, observerToken);
-    assert.equal(answeredInbox.unreadCount, "0");
+    assert.equal(answeredInbox.unreadCount ?? "0", "0");
     const stale = await requestRaw(mutation, {answerPermission: {
       epoch: secondLease.epoch,
       session: "session-inspector-fixture",
@@ -185,7 +185,7 @@ async function verify() {
     await reconnectedObserver.getByRole("button", {name: "Cancel request", exact: true}).click();
     await reconnectedObserver.getByRole("status").filter({hasText: "Permission request canceled."}).waitFor();
     const canceledInbox = await request("/inbox", undefined, observerToken);
-    assert.equal(canceledInbox.unreadCount, "0");
+    assert.equal(canceledInbox.unreadCount ?? "0", "0");
     const afterCancel = await request(path);
     assert.equal(afterCancel.task.permission.responseCancelled, true);
     await button(owner, "Fail task").click();
@@ -219,8 +219,8 @@ async function verify() {
     await change(owner, "Confirm cancellation", "cancel", "Canceled");
     await state(reconnectedObserver, "Canceled");
     assert.equal((await request(path)).task.state, "canceled");
-    await reconnectedObserver.close();
     assert.equal(await button(reconnectedObserver, "Reopen task").isVisible(), false);
+    await reconnectedObserver.close();
   } catch (error) {
     error.message = "Inspector task lifecycle (" + phase + "): " + error.message;
     throw error;
