@@ -1,5 +1,6 @@
 //! Revalidate a signed Scheduler release from the journal, without an operator checkout.
 mod attest;
+mod constants;
 mod promotion;
 mod serve;
 

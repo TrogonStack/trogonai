@@ -1,3 +1,4 @@
+use super::constants::{COMMIT, PROJECT};
 use std::{fs, path::Path};
 
 use serde_json::{Value, json};
@@ -9,9 +10,6 @@ use crate::{
     review::tests::{approve, signing_key},
     wire::{WithdrawEvidence, command::Action},
 };
-
-const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-const PROJECT: &str = "sample-0123456789abcdef0123456789abcdef01234567";
 
 fn report(dir: &Path) -> Result<Options> {
     let evidence = dir.join("evidence");

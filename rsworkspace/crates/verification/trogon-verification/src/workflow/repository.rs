@@ -1,5 +1,6 @@
 //! Bind a repository run to one immutable report. Only the independent grant
 //! writers may append the review decisions this command returns.
+mod constants;
 mod report;
 mod steps;
 #[cfg(test)]
@@ -18,8 +19,9 @@ use crate::{
     now, owner, review,
     wire::{Command, Decision, ObjectPin, decision::Outcome},
 };
+use constants::VERIFIER;
 use report::{Inputs, Keys};
-use steps::{Step, VERIFIER};
+use steps::Step;
 
 #[derive(clap::Args, Clone)]
 pub struct Options {

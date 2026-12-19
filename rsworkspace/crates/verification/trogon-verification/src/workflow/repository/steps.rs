@@ -1,8 +1,6 @@
+use super::constants::{SLOT, VERIFIER};
 use super::{digest, report::Check};
 use crate::wire::{command::Action, proof_command::Action as Proof, *};
-
-const SLOT: &str = "independent-inspection";
-pub(super) const VERIFIER: &str = "workflow-verifier";
 
 pub(super) struct Step {
     pub stage: &'static str,
