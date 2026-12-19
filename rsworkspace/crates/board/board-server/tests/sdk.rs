@@ -4,6 +4,8 @@ use board_client::tasks::{RunTarget, create_plan, run};
 use buffa::Message;
 use futures_util::StreamExt;
 use std::time::Duration;
+#[path = "sdk/browser_auth.rs"]
+mod browser_auth_tests;
 #[path = "sdk/browser_session.rs"]
 mod browser_session_tests;
 #[path = "sdk/browser_sign_in.rs"]
