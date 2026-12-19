@@ -254,10 +254,8 @@ pub struct HttpsListenerConfig {
 impl HttpsListenerConfig {
     #[must_use]
     pub fn new(origin: TrustedHttpsOrigin, owner_fence: OwnerFence, limits: IngressLimits) -> Self {
-        let drain_timeout = limits
-            .total_deadline()
-            .checked_add(DEFAULT_HANDSHAKE_TIMEOUT)
-            .unwrap_or_else(|| limits.total_deadline());
+        let longest = limits.total_deadline().max(limits.transport().stream_deadline());
+        let drain_timeout = longest.saturating_add(DEFAULT_HANDSHAKE_TIMEOUT);
         Self {
             origin,
             owner_fence,
@@ -528,12 +526,13 @@ async fn serve_connection<F>(
                 // The signed request and the pinned profile are checked in the effect.
                 // The header alone can only allocate a bounded return channel.
                 let (sender, receiver) = tokio::sync::mpsc::channel(1);
+                let stream_deadline = admission.stream_deadline();
                 let handle = service.handle(admission, request.with_stream_sender(sender), config.owner_fence);
                 let result = streaming::forward(
                     &mut tls,
                     receiver,
                     handle,
-                    deadline,
+                    stream_deadline,
                     config.limits.transport().max_response_header_section,
                 )
                 .await;

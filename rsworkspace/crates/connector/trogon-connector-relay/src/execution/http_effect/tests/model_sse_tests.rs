@@ -530,6 +530,51 @@ async fn rejects_wrong_status_media_coding_empty_or_oversized_streams() {
 }
 
 #[tokio::test]
+async fn responses_can_complete_after_the_buffered_http_deadline() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut effect = streaming_effect(port, TransportLimits::platform());
+    effect.enable_native_responses();
+    let binding = streaming_binding(port);
+    let headers = signed_headers(BODY, &ACCEPT[..1]);
+    let (sender, mut receiver) = channel(2);
+    let req = request("POST", "/v1/responses", &headers, BODY).with_stream_sender(&sender);
+    let credential = credential(CredentialMaterial::AccessCredential(Zeroizing::new(
+        uuid::Uuid::new_v4().simple().to_string().into_bytes(),
+    )));
+    let first = b"data: {\"type\":\"response.created\"}\n\n";
+    let last = b"data: {\"type\":\"response.completed\"}\n\n";
+    let serve = async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut data = Vec::new();
+        while !data.ends_with(BODY) {
+            assert!(socket.read_buf(&mut data).await.unwrap() > 0);
+        }
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n",
+            first.len() + last.len()
+        );
+        socket.write_all(head.as_bytes()).await.unwrap();
+        socket.write_all(first).await.unwrap();
+        expect_event(&mut receiver, first).await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(32)).await;
+        tokio::time::resume();
+        // A premature relay timeout can close the socket before this write.
+        let _ = socket.write_all(last).await;
+    };
+    let (_, result) = tokio::join!(serve, effect.dispatch(&binding, req, &credential));
+    assert!(
+        result.is_ok(),
+        "model stream cut short at the finite HTTP deadline: {:?}",
+        result.err()
+    );
+    assert_eq!(result.unwrap().streamed_bytes, Some((first.len() + last.len()) as u64));
+    drop(sender);
+    expect_event(&mut receiver, last).await;
+}
+
+#[tokio::test]
 async fn listener_backpressure_cannot_outlive_the_transport_deadline() {
     let (port, _captured, server) = serve_capture(
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 9\r\n\r\n:ping123\n".to_vec(),
