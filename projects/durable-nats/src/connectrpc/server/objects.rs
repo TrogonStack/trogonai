@@ -79,7 +79,7 @@ struct InvocationReply {
 
 #[allow(refining_impl_trait, clippy::needless_lifetimes)]
 impl ObjectService for ObjectServiceImpl {
-    async fn invoke<'a>(
+    async fn invoke_object<'a>(
         &'a self,
         _ctx: RequestContext,
         request: ServiceRequest<'_, InvokeObjectRequest>,
@@ -140,7 +140,7 @@ impl ObjectService for ObjectServiceImpl {
         })
     }
 
-    async fn get<'a>(
+    async fn get_object<'a>(
         &'a self,
         _ctx: RequestContext,
         request: ServiceRequest<'_, GetObjectRequest>,
@@ -160,7 +160,7 @@ impl ObjectService for ObjectServiceImpl {
         })
     }
 
-    async fn turn<'a>(
+    async fn turn_object<'a>(
         &'a self,
         _ctx: RequestContext,
         request: ServiceRequest<'_, TurnObjectRequest>,
@@ -180,7 +180,7 @@ impl ObjectService for ObjectServiceImpl {
         })
     }
 
-    async fn commit<'a>(
+    async fn commit_object<'a>(
         &'a self,
         _ctx: RequestContext,
         request: ServiceRequest<'_, CommitObjectRequest>,
@@ -196,7 +196,7 @@ impl ObjectService for ObjectServiceImpl {
         })
     }
 
-    async fn commit_turn<'a>(
+    async fn commit_object_turn<'a>(
         &'a self,
         _ctx: RequestContext,
         request: ServiceRequest<'_, CommitObjectTurnRequest>,

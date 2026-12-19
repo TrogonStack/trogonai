@@ -6,11 +6,11 @@ import "durable_nats/v1/common.proto";
 
 // Each origin, name and key identifies one object independently of workflow runs.
 service ObjectService {
-  rpc Invoke(InvokeObjectRequest) returns (InvokeObjectResponse);
-  rpc Get(GetObjectRequest) returns (GetObjectResponse);
-  rpc Commit(CommitObjectRequest) returns (CommitObjectResponse);
-  rpc Turn(TurnObjectRequest) returns (TurnObjectResponse);
-  rpc CommitTurn(CommitObjectTurnRequest) returns (CommitObjectTurnResponse);
+  rpc InvokeObject(InvokeObjectRequest) returns (InvokeObjectResponse);
+  rpc GetObject(GetObjectRequest) returns (GetObjectResponse);
+  rpc CommitObject(CommitObjectRequest) returns (CommitObjectResponse);
+  rpc TurnObject(TurnObjectRequest) returns (TurnObjectResponse);
+  rpc CommitObjectTurn(CommitObjectTurnRequest) returns (CommitObjectTurnResponse);
 }
 
 message ObjectReceipt {
