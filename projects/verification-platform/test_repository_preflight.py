@@ -1,0 +1,156 @@
+import json
+import os
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import repository_preflight as preflight
+from test_repository_checks import HYDRO, LEAN, TLC
+
+
+class RepositoryPreflightTest(unittest.TestCase):
+    def setUp(self):
+        self.repo = SimpleNamespace(profile="checks", checks=[LEAN, TLC, HYDRO, dict(LEAN, id="second")])
+        self.pins = preflight.diagnostics.pins()
+        self.cache = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    "CI": "",
+                    "GITHUB_ACTIONS": "",
+                    "DOCKER_HOST": "",
+                    "XDG_CACHE_HOME": str(self.cache),
+                },
+            )
+        )
+        self.launch = self.enterContext(patch.object(preflight.ev, "run_bounded", side_effect=self.probe))
+
+    def probe(self, args, timeout, env):
+        self.assertEqual(timeout, 3)
+        self.assertEqual(env["MISE_OFFLINE"], "1")
+        for name in ("MISE_AUTO_INSTALL", "MISE_EXEC_AUTO_INSTALL", "RUSTUP_AUTO_INSTALL"):
+            self.assertEqual(env[name], "0")
+        self.assertTrue({"SSH_AUTH_SOCK", "GITHUB_TOKEN", "DOCKER_HOST"}.isdisjoint(env))
+        if args == ("mise", "--version"):
+            return b"2026.12.6 macos-arm64\n"
+        if args == ("mise", "exec", preflight.ev.TOOLCHAIN, "--", "lean", "--version"):
+            return f"Lean (version {self.pins['lean']}, private build details)".encode()
+        if args[:-2] == ("mise", "-C", str(preflight.HYDRO), "exec", "--"):
+            self.assertIn(args[-2], ("rustc", "cargo"))
+            self.assertEqual(args[-1], "--version")
+            return f"{args[-2]} {self.pins['hydro-rust']} (private build details)".encode()
+        if args == ("docker", "--version"):
+            return b"Docker version 28.1.0, build private"
+        if args == ("docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"):
+            return b"unix:///private/socket"
+        if args[:3] == ("docker", "--host", "unix:///private/socket"):
+            if args[3:] == ("version", "--format", "{{.Server.Version}}"):
+                return b"28.1.0"
+            if args[3:-1] == ("image", "inspect", "--format", "{{.Id}}"):
+                self.assertRegex(args[-1], r"^eclipse-temurin@sha256:[0-9a-f]{64}$")
+                return b"sha256:" + b"1" * 64
+        self.fail("Unexpected probe")
+
+    def inspect(self, only=None, ready=False):
+        result = preflight.inspect(self.repo, only)
+        self.assertEqual(result["stage"], "preflight")
+        self.assertIs(result["ready"], ready)
+        self.assertNotIn("private", json.dumps(result))
+        self.assertNotIn(str(self.cache), json.dumps(result))
+        rows = {}
+        for row in result["tools"]:
+            self.assertEqual(row.keys(), {"name", "required", "actual", "ready", "advice"})
+            self.assertIsInstance(row["ready"], bool)
+            self.assertTrue(all(isinstance(v, str) for k, v in row.items() if k != "ready"))
+            self.assertEqual(bool(row["advice"]), not row["ready"])
+            self.assertNotIn(row["name"], rows)
+            rows[row["name"]] = row
+        return rows
+
+    def test_selection_is_by_id_and_never_launches_other_producers(self):
+        rows = self.inspect("removal", ready=True)
+        self.assertEqual(set(rows), {"mise", "lean"})
+        self.assertEqual(rows["lean"]["actual"], self.pins["lean"])
+        self.assertEqual(self.launch.call_count, 2)
+        for invalid in ("lean", "", "unknown"):
+            with self.assertRaisesRegex(ValueError, "check ID"):
+                preflight.inspect(self.repo, invalid)
+        self.repo.profile = "scheduler"
+        with self.assertRaisesRegex(ValueError, "checks profile"):
+            preflight.inspect(self.repo)
+        self.assertEqual(self.launch.call_count, 2)
+
+    def test_cold_or_wrong_tlc_cache_stays_untouched(self):
+        rows = self.inspect()
+        self.assertEqual(rows["tlc"]["actual"], "uncached")
+        self.assertFalse(list(self.cache.iterdir()))
+        self.assertTrue(rows["java-image"]["ready"])
+        self.assertEqual(rows["rustc"]["required"], self.pins["hydro-rust"])
+        jar = self.cache / "trogonai/tla" / self.pins["tlc"] / "tla2tools.jar"
+        jar.parent.mkdir(parents=True)
+        jar.write_bytes(b"wrong")
+        self.assertEqual(self.inspect("journal")["tlc"]["actual"], "mismatch")
+        self.assertEqual(jar.read_bytes(), b"wrong")
+
+    def test_missing_or_remote_docker_never_inspects_an_image(self):
+        with patch.dict(os.environ, {"DOCKER_HOST": "tcp://private"}):
+            self.assertEqual(self.inspect("journal")["docker-engine"]["actual"], "remote-skipped")
+        self.assertEqual(self.launch.call_count, 2)
+        self.launch.side_effect = [
+            b"2026.12.6",
+            b"Docker version 29.0.1",
+            b"unix:///private",
+            OSError("private"),
+        ]
+        rows = self.inspect("journal")
+        self.assertTrue(rows["docker"]["ready"])
+        self.assertEqual(rows["docker-engine"]["actual"], "unavailable")
+        self.assertEqual(rows["java-image"]["actual"], "skipped")
+
+    def test_ci_skips_hydro_probes_but_reports_required_versions(self):
+        for variable in ("CI", "GITHUB_ACTIONS"):
+            with patch.dict(os.environ, {variable: "true"}):
+                rows = self.inspect("interleavings")
+            self.assertEqual(rows["hydro"]["actual"], "CI")
+            self.assertEqual(rows["cargo"]["actual"], "skipped")
+            self.assertEqual(rows["rustc"]["required"], self.pins["hydro-rust"])
+        self.assertEqual(self.launch.call_count, 2)
+
+    def test_absent_image_is_distinct_from_an_unavailable_engine(self):
+        def missing_image(args, timeout, env):
+            if "image" in args:
+                raise ValueError("private")
+            return self.probe(args, timeout, env)
+
+        self.launch.side_effect = missing_image
+        rows = self.inspect("journal")
+        self.assertTrue(rows["docker-engine"]["ready"])
+        self.assertEqual(rows["java-image"]["actual"], "uncached")
+        self.assertFalse(rows["java-image"]["ready"])
+
+    def test_invalid_tool_pins_cannot_become_output_or_process_arguments(self):
+        with (
+            patch.object(preflight.diagnostics, "pins", return_value={**self.pins, "lean": "/private"}),
+            self.assertRaisesRegex(
+                ValueError, "^Restore the verification tool pins in the trusted installation$"
+            ),
+        ):
+            preflight.inspect(self.repo, "removal")
+        self.launch.assert_not_called()
+
+    def test_local_missing_compiler_and_wrong_version_are_distinct(self):
+        self.launch.side_effect = [b"2026.12.6", FileNotFoundError("private"), b"cargo 1.0.0 (private)"]
+        rows = self.inspect("interleavings")
+        self.assertTrue(rows["hydro"]["ready"])
+        self.assertEqual(rows["rustc"]["actual"], "unavailable")
+        self.assertEqual(rows["cargo"]["actual"], "1.0.0")
+        self.assertFalse(rows["cargo"]["ready"])
+
+    def test_failed_or_malformed_probes_never_surface_raw_output(self):
+        self.launch.side_effect = [ValueError("private"), b"private"]
+        rows = self.inspect("second")
+        self.assertEqual(rows["lean"]["actual"], "unavailable")
+        self.assertFalse(rows["mise"]["ready"])

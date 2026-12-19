@@ -4,4 +4,11 @@ set -euo pipefail
 # Load tooling from the trusted installation, even when the caller is in another checkout.
 original="$PWD"
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
+# A tool inventory must also leave the bootstrap environment unchanged.
+for argument in "$@"; do
+  if [[ "$argument" == preflight ]]; then
+    export MISE_AUTO_INSTALL=0 MISE_EXEC_AUTO_INSTALL=0 MISE_OFFLINE=1
+    break
+  fi
+done
 exec mise exec -- python3 -IB projects/verification-platform/repository_cli.py "$original" "$@"

@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-impact https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-preflight https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -41,6 +41,17 @@ git commit -s -m "test: check that a removed schedule stays removed"
 The example proves that a deleted schedule cannot resume in a small model. The broken version allows it to resume. Its proof must fail for that precise reason. Replace the example with your own claims before relying on the results for your application. Omit `--example` to start with an empty list of checks.
 
 `check` runs the committed inputs without starting a service. It returns a nonzero exit code on a failed proof, missing control or dirty checkout. Use `check --json` to compare the commit, tree, configuration digest and check digests on a second machine. The CLI reads regular Git blobs from the current SHA-1 commit. Symlinks, submodule contents and ignored files cannot supply inputs.
+
+### Check prerequisites
+
+```sh
+"$TROGON" verify preflight
+"$TROGON" verify preflight --only removal --json
+```
+
+Use a check ID from the committed configuration. Preflight reports the required version, installed version and corrective action for each tool. A blocked check returns a nonzero exit status. Preflight reads the local tool cache and Docker engine without installing tools, downloading images, running proofs or creating a journal.
+
+For TLC, start a local Docker engine. A cold cache can report a missing jar or Java image. Running the trusted check once can populate these caches. Hydro requires the pinned Rust tools and a local checkout outside CI. For a Scheduler release, use the [release diagnostics](diagnostics.md) instead.
 
 ### Find affected checks before a full run
 
