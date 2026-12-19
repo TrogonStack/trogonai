@@ -16,7 +16,9 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
-use trogon_sandbox_providers::{BollardEngine, BoundedDocker, DOCKER_LABEL_OWNER, DockerEngine, LocalDockerProvider};
+use trogon_sandbox_providers::{
+    BollardEngine, BoundedDocker, DOCKER_LABEL_OWNER, DockerEngine, LifelineTie, LocalDockerProvider,
+};
 use trogon_sandbox_volumes::VolumeRegion;
 
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -58,7 +60,7 @@ pub async fn engine_has_checkpoint_endpoint() -> TestResult<bool> {
 /// keep their own PID namespaces, which restore targets and warm-pool recycling need.
 pub async fn engine() -> TestResult<BollardEngine> {
     let lifeline = trogon_nats::test_support::process_lifeline().await;
-    Ok(BollardEngine::connect()?.with_test_lifeline(lifeline.to_owned(), false))
+    Ok(BollardEngine::connect()?.with_test_lifeline(lifeline.to_owned(), LifelineTie::LabelOnly))
 }
 
 /// A provider on [`engine`].

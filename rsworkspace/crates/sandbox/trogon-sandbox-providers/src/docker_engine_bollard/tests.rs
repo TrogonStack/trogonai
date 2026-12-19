@@ -9,7 +9,7 @@ use tokio::net::{UnixListener, UnixStream};
 use trogon_sandbox_contract::{GuestArchitecture, GuestRuntime};
 
 use super::{BollardEngine, TestLifeline, collect_stream, container_cpus, host_cpus, non_empty};
-use crate::{ContainerHardening, ContainerRunSpec, DockerEngine, DockerError};
+use crate::{ContainerHardening, ContainerRunSpec, DockerEngine, DockerError, LifelineTie};
 
 fn spec() -> ContainerRunSpec {
     ContainerRunSpec {
@@ -328,7 +328,7 @@ fn a_tied_container_joins_the_pid_namespace_of_its_lifeline() {
         config.host_config.as_ref().and_then(|host| host.pid_mode.as_deref()),
         None
     );
-    lifeline(true).tie(&mut config, true);
+    lifeline(LifelineTie::SharedPidNamespace).tie(&mut config, LifelineTie::SharedPidNamespace);
     let host = config.host_config.clone().unwrap_or_default();
     assert_eq!(host.pid_mode.as_deref(), Some("container:lifeline-1"));
     assert_eq!(host.auto_remove, Some(true));
@@ -339,9 +339,12 @@ fn a_tied_container_joins_the_pid_namespace_of_its_lifeline() {
 /// only the label, so the next test process removes it once the lifeline ends.
 #[test]
 fn a_container_that_cannot_share_the_namespace_carries_only_the_lifeline_label() {
-    for (engine_shares, container_shares) in [(true, false), (false, true)] {
+    for (engine, container) in [
+        (LifelineTie::SharedPidNamespace, LifelineTie::LabelOnly),
+        (LifelineTie::LabelOnly, LifelineTie::SharedPidNamespace),
+    ] {
         let mut config = BollardEngine::container_config(&spec(), true);
-        lifeline(engine_shares).tie(&mut config, container_shares);
+        lifeline(engine).tie(&mut config, container);
         assert_eq!(
             config.host_config.as_ref().and_then(|host| host.pid_mode.as_deref()),
             None
@@ -350,16 +353,11 @@ fn a_container_that_cannot_share_the_namespace_carries_only_the_lifeline_label()
     }
 }
 
-fn lifeline(share_pid_namespace: bool) -> TestLifeline {
+fn lifeline(tie: LifelineTie) -> TestLifeline {
     TestLifeline {
         container: "lifeline-1".to_owned(),
-        share_pid_namespace,
+        tie,
     }
-}
-
-#[test]
-fn the_lifeline_label_is_the_one_the_test_lifeline_reclaims() {
-    assert_eq!(crate::TEST_LIFELINE_LABEL, trogon_nats::test_support::LIFELINE_LABEL);
 }
 
 fn assert_lifeline_label(config: &bollard::models::ContainerCreateBody) {
@@ -367,7 +365,7 @@ fn assert_lifeline_label(config: &bollard::models::ContainerCreateBody) {
         config
             .labels
             .as_ref()
-            .and_then(|labels| labels.get(crate::TEST_LIFELINE_LABEL))
+            .and_then(|labels| labels.get(trogon_std::docker::TEST_LIFELINE_LABEL))
             .map(String::as_str),
         Some("lifeline-1")
     );

@@ -15,7 +15,7 @@ use hyperlocal::UnixConnector;
 use super::BollardEngine;
 use crate::BoundedDocker;
 use crate::docker::constants::REQUEST_TIMEOUT_SECS;
-use crate::{CheckpointRestoreSpec, ContainerRunSpec, DockerEngine, DockerError};
+use crate::{CheckpointRestoreSpec, ContainerRunSpec, DockerEngine, DockerError, LifelineTie};
 
 impl BollardEngine {
     /// Docker accepts a custom capture directory, but starts only by name from the
@@ -168,7 +168,7 @@ impl BollardEngine {
         }
         // A restored process needs a PID namespace of its own, so a restore target never joins the test lifeline's.
         if spec.network_mode != "none" {
-            return self.create_stopped(spec, false).await;
+            return self.create_stopped(spec, LifelineTie::LabelOnly).await;
         }
         let dir = offline_network_files(&self.checkpoint_mount_root).map_err(DockerError::CheckpointNetworkFiles)?;
         let base = dir.path().to_str().ok_or_else(|| DockerError::NonUtf8Path {
@@ -184,7 +184,7 @@ impl BollardEngine {
         // namespace attachment, preserving the runtime's private network namespace.
         config.network_disabled = Some(true);
         if let Some(lifeline) = &self.test_lifeline {
-            lifeline.tie(&mut config, false);
+            lifeline.tie(&mut config, LifelineTie::LabelOnly);
         }
         let id = self
             .client

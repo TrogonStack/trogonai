@@ -54,19 +54,6 @@ const ROLE_LABEL: &str = "sandbox.trogon.live/role";
 const PROBE_ROLE: &str = "checkpoint-probe";
 
 /// A fresh identifier in the ULID shape.
-/// Removes a fixture container at once. Node as PID 1 ignores SIGTERM, and Podman's forced removal waits out the 10 s
-/// stop timeout before it kills, so this kills first. A container that already stopped refuses the kill; the removal
-/// reports any real failure.
-pub async fn kill_then_remove(docker: &bollard::Docker, id: &str) -> Result<(), bollard::errors::Error> {
-    let _ = docker.kill_container(id, None).await;
-    docker
-        .remove_container(
-            id,
-            Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-        )
-        .await
-}
-
 pub fn fresh_id() -> String {
     const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let mut bits = uuid::Uuid::now_v7().as_u128();
@@ -414,7 +401,7 @@ fn configured_worker(
     let child = command
         .env("SANDBOX_NATS_URL", &nats.url)
         .env("SANDBOX_DOCKER_WORKER_OWNER", owner)
-        .env("SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER", nats.lifeline)
+        .env(trogon_sandbox_providers::TEST_LIFELINE_CONTAINER_ENV, nats.lifeline)
         .env("SANDBOX_DOCKER_STATE_DIR", state)
         .env("SANDBOX_IMAGE", IMAGE)
         .env("SANDBOX_EGRESS_PROXY_IMAGE", IMAGE)

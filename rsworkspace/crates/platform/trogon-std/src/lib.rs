@@ -38,6 +38,8 @@
 
 pub mod args;
 pub mod dirs;
+#[cfg(feature = "docker")]
+pub mod docker;
 pub mod duration;
 pub mod env;
 pub mod fs;
