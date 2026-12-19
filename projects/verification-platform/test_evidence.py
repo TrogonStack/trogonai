@@ -31,9 +31,16 @@ class EvidenceTest(unittest.TestCase):
             f"ok    {ev.MODEL}/{case}.cfg: {result} (16 distinct states found)"
             for case, result in ev.TLC.items()
         )
-        self.assertEqual(ev.observe("tlc", output)["inventory"], ["ProjectGuard"])
+        observed = ev.observe("tlc", output)
+        self.assertEqual(observed["inventory"], ["ProjectGuard", "WorkGuard"])
+        self.assertIn("WitnessTakeover", observed["controls"])
+        self.assertNotIn("WorkGuard", observed["controls"])
+        self.assertIn(f"{ev.MODEL}/VerificationWork.tla", ev.programs()["journal-tlc"].inputs)
         for bad in (
             output.replace("NoStaleApproval", "Unrelated"),
+            output.replace("WithinAllowance", "ExclusiveLease"),
+            output.replace("WorkGuard.cfg: pass", "WorkGuard.cfg: violation WithinAllowance"),
+            output.replace("NoRecoveredTakeover", "NoRecoveredApproval"),
             output.replace("16 distinct", "0 distinct"),
             output.splitlines()[0],
         ):
