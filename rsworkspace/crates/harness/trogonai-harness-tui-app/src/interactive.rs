@@ -9551,6 +9551,31 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         handlers.finish().await
     }
 
+    /// Refuses a prompt for a configured provider that has no key, before it
+    /// is shown as started, and says which key is missing.
+    ///
+    /// A credential still loading in the background is not a missing one, so
+    /// the prompt goes ahead while that read is pending.
+    async fn ensure_prompt_credential(&self) -> Result<bool, String> {
+        let Some(startup) = self.startup() else {
+            return Ok(true);
+        };
+        let configured = matches!(startup.active_provider, ProviderId::Configured(_));
+        if !configured || startup.credential.is_some() || self.credential_resolution_pending() {
+            return Ok(true);
+        }
+        let body = trogonai_harness_auth::configured_credentials::missing_credential_help(
+            startup.active_provider,
+            &startup.configured_providers,
+        );
+        <Self as trogonai_harness_core::app::AppRuntimeComposition>::write_domain_notice(
+            self,
+            SemanticNotice::new("auth", trogonai_harness_types::NoticeTone::Warning, body),
+            true,
+        )?;
+        Ok(false)
+    }
+
     async fn open_setup_hub(&self) -> Result<(), String> {
         self.native_setup_hub().await
     }
