@@ -47,10 +47,14 @@ def validate(checks: list) -> None:
     for check in checks:
         _require(isinstance(check, dict), "each check must be an object")
         method = check.get("method")
+        optional = (
+            {"statements"} if method == "lean" and "statements" in check else set()
+        )
         _require(
             isinstance(method, str)
             and method in _FIELDS
-            and check.keys() == {"id", "objective", "method"} | _FIELDS[method],
+            and check.keys()
+            == {"id", "objective", "method"} | _FIELDS[method] | optional,
             "expected exact fields for a lean, tlc or hydro check",
         )
         label = check["id"]
@@ -95,6 +99,20 @@ def validate(checks: list) -> None:
         )
         if method == "lean":
             _names(check["theorems"], rf"{_NAME}(?:\.{_NAME})*")
+            if "statements" in check:
+                statements = check["statements"]
+                _require(
+                    isinstance(statements, dict)
+                    and statements.keys() == set(check["theorems"])
+                    and all(
+                        isinstance(value, str)
+                        and value.isprintable()
+                        and value.strip() == value
+                        and 1 <= len(value.encode()) <= 4096
+                        for value in statements.values()
+                    ),
+                    f"{label}: pin one complete Lean statement for each theorem",
+                )
             _require(
                 check["control"] not in check["theorems"], f"{label}: repeated control"
             )
@@ -158,6 +176,14 @@ def _lean(spec, inputs):
             and data.get(line + 2 * i + 1) == f"'{name}' does not depend on any axioms",
             f"missing axiom-free theorem {name}",
         )
+        if "statements" in spec:
+            # Treat the rendered statement as data, never insert repository text into Lean commands.
+            statement = spec["statements"][name]
+            header = data[line + 2 * i].split(" :=\n", 1)[0]
+            _require(
+                header == f"theorem {name} : {statement}",
+                f"statement or hypotheses changed for {name}",
+            )
     # Only a false proposition at the same named theorem is a useful control.
     expected = data[line].rsplit(" :=\n", 1)[0]
     pos, messages, errors = _lean_messages(inputs[spec["control"]], names[:1], True)

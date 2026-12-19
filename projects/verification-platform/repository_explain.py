@@ -52,6 +52,7 @@ def explain(repo: Project, only: str | None, submission: bool) -> dict:
                 "control_result": control,
                 "scope": _LIMIT[row["method"]],
                 "toolchain": packet["tools"]["toolchain"],
+                "statements": packet["check"].get("statements", {}),
                 "inputs": packet["inputs"],
                 "observation": packet["observation"],
                 "artifact": str((folder / "evidence" / row["digest"]).relative_to(repo.state.parent)),
@@ -80,6 +81,8 @@ def show(report: dict):
         print(" ", fact["control_result"])
         print(" ", fact["scope"])
         print("  Toolchain", fact["toolchain"])
+        for theorem, statement in fact["statements"].items():
+            print("  Statement", theorem, statement)
         for path, key in sorted(fact["inputs"].items()):
             print("  Input", path, key)
         print("  Evidence relative to the Git directory", fact["artifact"])

@@ -7,3 +7,7 @@ def canResume : Schedule → Bool
   | .deleted => false
 
 theorem removalPreventsResume : canResume .deleted = false := by decide
+
+theorem pausedAllowsResume (s : Schedule) (paused : s = .paused) : canResume s = true := by
+  cases paused
+  rfl
