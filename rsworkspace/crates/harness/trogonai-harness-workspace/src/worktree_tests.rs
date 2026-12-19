@@ -545,7 +545,7 @@ fn a_git_without_a_nul_worktree_list_is_asked_for_its_newline_listing_instead() 
     let plan = plan();
     let listed = format!(
         "worktree /work/repo\nHEAD {BASE}\nbranch refs/heads/main\n\n\
-         worktree /home/agent/worktrees/{}/c1\nHEAD {BASE}\n\
+         worktree /private/home/agent/worktrees/{}/c1\nHEAD {BASE}\n\
          branch refs/heads/trogonai/agent-c1\n\n",
         plan.project_key
     );
@@ -557,50 +557,26 @@ fn a_git_without_a_nul_worktree_list_is_asked_for_its_newline_listing_instead() 
 
     let found = block_on(provision(&process, &plan, &home, &child("c1"))).expect("a worktree");
 
+    // Git printed the path with a symbolic link resolved.
     assert_eq!(
         found.path,
-        Path::new("/home/agent/worktrees")
+        Path::new("/private/home/agent/worktrees")
             .join(plan.project_key.as_str())
             .join("c1")
     );
     let subcommands = process.subcommands();
     assert_eq!(subcommands[0], GitSubcommand::WorktreeList.hardened());
+    let commands = process.commands();
+    let nul_listing = commands
+        .iter()
+        .find(|command| command.args.ends_with(&["-z".to_owned()]))
+        .expect("the NUL listing");
+    assert_eq!(nul_listing.env.get("LC_ALL").map(String::as_str), Some("C"));
     assert_eq!(subcommands[1], GitSubcommand::WorktreeListLines.hardened());
     assert!(
         subcommands
             .iter()
             .all(|args| args.get(1).map(String::as_str) != Some("add"))
-    );
-}
-
-#[test]
-fn an_old_git_listing_the_child_somewhere_else_is_refused_rather_than_followed() {
-    // What git 2.34.1 prints for a worktree on another branch whose path is
-    // "/elsewhere/a\nbare\n\nworktree /evil/<key>/c1\nHEAD ..\nbranch <child>\n\nworktree /elsewhere/b":
-    // every record is well formed, and one claims the child's branch.
-    let plan = plan();
-    let listed = format!(
-        "worktree /work/repo\nHEAD {BASE}\nbranch refs/heads/main\n\n\
-         worktree /elsewhere/a\nbare\n\n\
-         worktree /evil/{}/c1\nHEAD {BASE}\nbranch refs/heads/trogonai/agent-c1\n\n\
-         worktree /elsewhere/b\nHEAD {BASE}\nbranch refs/heads/other\n\n",
-        plan.project_key
-    );
-    let process = Scripted::new(vec![
-        exited(129, b"", GIT_2_34_NO_NUL_SWITCH),
-        exited(0, listed.as_bytes(), b""),
-    ]);
-    let home = AgentHome::new("/home/agent").expect("an absolute home");
-
-    let refused = block_on(provision(&process, &plan, &home, &child("c1"))).expect_err("refused");
-
-    assert!(
-        matches!(
-            &refused,
-            IsolationUnavailableError::GitFailed { step: GitStep::ListWorktrees, stderr }
-                if stderr.as_str().contains("older than 2.36")
-        ),
-        "{refused:?}"
     );
 }
 

@@ -26,7 +26,10 @@ use trogonai_harness_types::{hex, path::is_absolute, path::resolve_against};
 use crate::safe_git::{GitSubcommand, SafeGit, SafeGitRefusalError};
 
 mod constants;
-use constants::{ADD_ATTEMPTS, CHECKOUT_TIMEOUT, GIT_TIMEOUT, MAX_CHILD_ID_BYTES, MAX_PROJECT_NAME_BYTES};
+use constants::{
+    ADD_ATTEMPTS, CHECKOUT_TIMEOUT, GIT_TIMEOUT, MAX_CHILD_ID_BYTES, MAX_PROJECT_NAME_BYTES, OLD_GIT_NEWLINE_PATH,
+    OLD_GIT_UNREADABLE_LIST,
+};
 pub use constants::{BRANCH_PREFIX, MAX_GIT_STDERR_BYTES, MAX_REPORTED_PATHS};
 
 /// A child id that cannot name a worktree directory and branch.
@@ -853,6 +856,11 @@ async fn run(
     // A prompt for credentials or an editor would wait for a keyboard no
     // one is at.
     command.env.insert("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned());
+    if subcommand == GitSubcommand::WorktreeList {
+        // An older git's refusal of `-z` is told apart by its words, which
+        // git translates in any other locale.
+        command.env.insert("LC_ALL".to_owned(), "C".to_owned());
+    }
     process
         .run(command)
         .await
@@ -986,28 +994,13 @@ async fn listed_worktree(
         step: GitStep::ListWorktrees,
         stderr: GitStderr::from_bytes(OLD_GIT_UNREADABLE_LIST.as_bytes()),
     })?;
-    // A newline-separated listing can still be split into whole records by
-    // a path crafted to hold them, so the one found must be exactly where the
-    // runtime put it, not merely end in the same two components.
-    match find_worktree(&records, branch, &tail) {
-        Some(listed) if listed.path != path => Err(StepFailed {
-            step: GitStep::ListWorktrees,
-            stderr: GitStderr::from_bytes(OLD_GIT_UNREADABLE_LIST.as_bytes()),
-        }),
-        listed => Ok(listed),
-    }
+    // Matched by the same two trailing components as a NUL listing, since
+    // git prints the path with symbolic links resolved. A path crafted to
+    // hold whole records is not guarded against here: making one takes
+    // write access to the repository's `.git`, which can already point any
+    // worktree entry anywhere, NUL listing or not.
+    Ok(find_worktree(&records, branch, &tail))
 }
-
-/// Why a git older than 2.36 cannot list the worktree the runtime looks for.
-const OLD_GIT_NEWLINE_PATH: &str = "this git is older than 2.36 and has no `worktree list -z`, so it cannot list \
-                                    a worktree whose path holds a newline; use git 2.36 or later, or an agent \
-                                    home whose path has none";
-
-/// Why the listing of a git older than 2.36 was not read.
-const OLD_GIT_UNREADABLE_LIST: &str = "this git is older than 2.36 and has no `worktree list -z`, and its \
-                                       newline-separated listing could not be read safely (a worktree path may \
-                                       hold a newline, or the child's worktree is listed under a path other than \
-                                       the one it was made at); use git 2.36 or later";
 
 /// Whether git refused `worktree list -z` as a switch it does not know,
 /// as every git before 2.36 does.
