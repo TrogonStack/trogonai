@@ -977,6 +977,28 @@ message Lease {
   uint64 epoch = 2;
   uint64 expires_at_ms = 3;
 }
+message TaskPermissionOption {
+  string option_id = 1;
+  string label = 2;
+  string kind = 3;
+}
+message TaskPermission {
+  uint64 epoch = 1;
+  string session = 2;
+  string tool_call = 3;
+  repeated TaskPermissionOption options = 4;
+  string response_option_id = 5;
+  bool response_cancelled = 6;
+}
+message TaskLiveRun {
+  string checkout = 1;
+  string machine = 2;
+  string agent = 3;
+  string liveness = 4;
+  string terminal = 5;
+  string diff = 6;
+  string result = 7;
+}
 message Task {
   string state = 1;
   uint64 attempts = 2;
@@ -988,6 +1010,8 @@ message Task {
   // `record_session`. It outlives a claim that expires, so the next claimant can
   // continue it; releasing, reopening or unblocking the task clears it.
   optional string session = 7;
+  optional TaskPermission permission = 8;
+  optional TaskLiveRun live_run = 9;
 }
 message GetThreadRequest {
   string board_id = 1;
@@ -1005,6 +1029,7 @@ message TaskLeaseAccess {
   bool can_unblock = 7;
   bool can_reopen = 8;
   bool can_cancel = 9;
+  bool can_answer_permission = 10;
 }
 message Thread {
   string thread_id = 1;
@@ -1046,6 +1071,33 @@ message RecordSession {
   uint64 epoch = 1;
   string session = 2;
 }
+message RequestPermission {
+  uint64 epoch = 1;
+  string session = 2;
+  string tool_call = 3;
+  repeated TaskPermissionOption options = 4;
+}
+message AnswerPermission {
+  uint64 epoch = 1;
+  string session = 2;
+  string tool_call = 3;
+  string option_id = 4;
+  bool cancelled = 5;
+}
+message ClearPermission {
+  uint64 epoch = 1;
+  string session = 2;
+  string tool_call = 3;
+}
+message RecordLiveRun {
+  uint64 epoch = 1;
+  string session = 2;
+  TaskLiveRun live_run = 3;
+}
+message ClearLiveRun {
+  uint64 epoch = 1;
+  string session = 2;
+}
 message Fail {
   // The lease epoch returned by the claim.
   uint64 epoch = 1;
@@ -1083,6 +1135,11 @@ message ChangeTaskRequest {
     LeaseEpoch close_review = 17;
     CompleteWithReply complete_with_reply = 18;
     RecordSession record_session = 19;
+    RequestPermission request_permission = 20;
+    AnswerPermission answer_permission = 21;
+    ClearPermission clear_permission = 22;
+    RecordLiveRun record_live_run = 23;
+    ClearLiveRun clear_live_run = 24;
   }
 }
 message TaskArtifactOutput {

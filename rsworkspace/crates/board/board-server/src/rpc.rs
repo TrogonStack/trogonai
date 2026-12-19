@@ -7,6 +7,7 @@ use board_domain::gateway_ingress::GatewayIngressError;
 use board_domain::issue::IssueError;
 use board_domain::schedule::ScheduleError;
 use board_domain::schedule::{ScheduleSpec, ScheduleStatus, ScheduleTarget};
+use board_domain::task::TaskExt;
 use board_domain::triage::TriageError;
 use board_domain::watcher::{Target, Watcher};
 use board_domain::workflow::WorkflowError;
@@ -118,6 +119,7 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 | t::TaskError::InvalidActor
                 | t::TaskError::InvalidReason
                 | t::TaskError::InvalidSession
+                | t::TaskError::InvalidPermission
                 | t::TaskError::InvalidDependencies => ErrorCode::InvalidArgument,
                 t::TaskError::InvalidState
                 | t::TaskError::StaleLease
@@ -126,6 +128,9 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 | t::TaskError::ClaimWaiting
                 | t::TaskError::ClaimBlocked
                 | t::TaskError::ClaimFinished
+                | t::TaskError::PermissionPending
+                | t::TaskError::PermissionMismatch
+                | t::TaskError::PermissionOption
                 | t::TaskError::TooManyAttempts => ErrorCode::FailedPrecondition,
             };
             return ConnectError::new(code, e.to_string());
@@ -492,6 +497,53 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
             epoch: c.epoch,
             session: c.session,
         },
+        ChangeTaskAction::RequestPermission(c) => Cmd::RequestPermission {
+            epoch: c.epoch,
+            session: c.session,
+            tool_call: c.tool_call,
+            options: c
+                .options
+                .into_iter()
+                .map(|option| t::v1::TaskPermissionOption {
+                    option_id: option.option_id,
+                    label: option.label,
+                    kind: option.kind,
+                })
+                .collect(),
+        },
+        ChangeTaskAction::AnswerPermission(c) => Cmd::AnswerPermission {
+            epoch: c.epoch,
+            session: c.session,
+            tool_call: c.tool_call,
+            option_id: c.option_id,
+            cancelled: c.cancelled,
+        },
+        ChangeTaskAction::ClearPermission(c) => Cmd::ClearPermission {
+            epoch: c.epoch,
+            session: c.session,
+            tool_call: c.tool_call,
+        },
+        ChangeTaskAction::RecordLiveRun(c) => Cmd::RecordLiveRun {
+            epoch: c.epoch,
+            session: c.session,
+            live_run: c
+                .live_run
+                .into_option()
+                .ok_or_else(|| invalid("live_run is required"))
+                .map(|live_run| t::v1::TaskLiveRun {
+                    checkout: Some(live_run.checkout),
+                    machine: Some(live_run.machine),
+                    agent: Some(live_run.agent),
+                    liveness: Some(live_run.liveness),
+                    terminal: Some(live_run.terminal),
+                    diff: Some(live_run.diff),
+                    result: Some(live_run.result),
+                })?,
+        },
+        ChangeTaskAction::ClearLiveRun(c) => Cmd::ClearLiveRun {
+            epoch: c.epoch,
+            session: c.session,
+        },
         ChangeTaskAction::Release(c) => Cmd::Release { epoch: c.epoch },
         ChangeTaskAction::Block(c) => Cmd::Block {
             epoch: c.epoch,
@@ -689,6 +741,40 @@ fn task_out(task: &t::Task) -> api::Task {
         lease: lease.into(),
         reason,
         session: task.session.clone(),
+        permission: task.permission.as_option().map(task_permission_out).into(),
+        live_run: task.live_run().map(task_live_run_out).into(),
+        ..Default::default()
+    }
+}
+fn task_permission_out(permission: &t::v1::TaskPermission) -> api::TaskPermission {
+    api::TaskPermission {
+        epoch: permission.epoch,
+        session: permission.session.clone(),
+        tool_call: permission.tool_call.clone(),
+        options: permission
+            .options
+            .iter()
+            .map(|option| api::TaskPermissionOption {
+                option_id: option.option_id.clone(),
+                label: option.label.clone(),
+                kind: option.kind.clone(),
+                ..Default::default()
+            })
+            .collect(),
+        response_option_id: permission.response_option_id.clone().unwrap_or_default(),
+        response_cancelled: permission.response_cancelled.unwrap_or(false),
+        ..Default::default()
+    }
+}
+fn task_live_run_out(live_run: &t::v1::TaskLiveRun) -> api::TaskLiveRun {
+    api::TaskLiveRun {
+        checkout: live_run.checkout.clone().unwrap_or_default(),
+        machine: live_run.machine.clone().unwrap_or_default(),
+        agent: live_run.agent.clone().unwrap_or_default(),
+        liveness: live_run.liveness.clone().unwrap_or_default(),
+        terminal: live_run.terminal.clone().unwrap_or_default(),
+        diff: live_run.diff.clone().unwrap_or_default(),
+        result: live_run.result.clone().unwrap_or_default(),
         ..Default::default()
     }
 }
@@ -1502,6 +1588,7 @@ impl Gateway {
                     can_unblock: access.can_unblock,
                     can_reopen: access.can_reopen,
                     can_cancel: access.can_cancel,
+                    can_answer_permission: access.can_answer_permission,
                     ..Default::default()
                 })
         } else {

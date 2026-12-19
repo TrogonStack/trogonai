@@ -300,11 +300,11 @@ async fn worker_loss_after_first_result_write_leaves_one_answer_after_expiry() {
                 let (signal, writes) = (signal.clone(), writes.clone());
                 async move {
                     let path = request.uri().path();
-                    let write = path.ends_with("/WriteMessage") || path.ends_with("/ChangeTask");
+                    let write = path.ends_with("/ChangeTask");
                     let response = next.run(request).await;
                     let result = write
                         && response.status().is_success()
-                        && writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0;
+                        && writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2;
                     if result {
                         let first = signal.lock().unwrap().take();
                         if let Some(signal) = first {
@@ -356,8 +356,8 @@ async fn a_turn_that_ended_before_the_worker_was_lost_is_answered_from_the_histo
                 let (signal, writes) = (signal.clone(), writes.clone());
                 async move {
                     let path = request.uri().path();
-                    let write = path.ends_with("/WriteMessage") || path.ends_with("/ChangeTask");
-                    if write && writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+                    let write = path.ends_with("/ChangeTask");
+                    if write && writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
                         let first = signal.lock().unwrap().take();
                         if let Some(signal) = first {
                             signal.send(()).unwrap();

@@ -67,10 +67,11 @@ lifetimes. Each client answers a different part of the reviewer's question.
 | [Sandbox dashboard][dashboard] | Which leases and workers are active. A lease can contain several terminals. |
 | [Agent teams](../../product/agent-teams.md) | How a handoff could look. The [Console preview][preview] uses sample data. |
 
-The Board worker [records the session][record-session] and the [task API][task-api]
-returns it. The [inspector][inspector] omits that field. A first step is to
-show the linked session there and confirm its current state before offering
-to join it. A recorded ID can outlive the worker's claim.
+The Board worker [records the session][record-session], the [task API][task-api]
+returns it and the [inspector][inspector] shows the recorded ID. The inspector
+also shows the supervised permission request and the live-run links when they
+are present. A recorded ID can outlive the worker's claim, so the view labels
+saved history separately from a currently live process.
 
 The missing view would connect a project and [checkout](../../adr/0067-session-checkout-not-workspace.md)
 to a machine, task, active agent, terminal, diff and results. A reviewer
@@ -89,9 +90,12 @@ Suppose the agent asks to run a command. Which action lets it proceed?
 
 Board already [routes pending triage reviews][inbox-sync] to the reviewer.
 Its [Agent Client Protocol (ACP) worker][board-worker] claims tasks, renews
-the lease and posts the agent's answer. When the agent asks permission,
-the worker immediately [selects an option by policy][policy]. It
-[defaults to deny][default-deny].
+the lease and posts the agent's answer. In its default unattended mode, when
+the agent asks permission, the worker immediately [selects an option by
+policy][policy] and [defaults to deny][default-deny]. Opt-in supervised mode
+records the exact lease epoch, ACP session and tool-call identity on the task,
+then waits for one authorized reviewer answer. Inbox attention points to the
+request, while the task action remains the source of truth for the response.
 The [sandboxed worker][sandbox-policy] uses the same policy. The separate
 [channel client][channel] cancels the request.
 

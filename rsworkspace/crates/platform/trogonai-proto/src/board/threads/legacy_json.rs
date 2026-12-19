@@ -388,6 +388,8 @@ fn task_from_legacy(value: &Value) -> Result<v1::Task, String> {
         cancel_reason: value.get("cancel_reason").and_then(Value::as_str).map(str::to_owned),
         block_kind: value.get("block_kind").and_then(Value::as_str).map(str::to_owned),
         session: value.get("session").and_then(Value::as_str).map(str::to_owned),
+        permission: Default::default(),
+        live_run: Default::default(),
         status: value
             .get("status")
             .map(task_status_from_legacy)

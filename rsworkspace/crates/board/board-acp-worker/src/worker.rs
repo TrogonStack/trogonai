@@ -173,7 +173,11 @@ pub(crate) async fn work(
     stop: &CancellationToken,
 ) -> Result<Turn> {
     let Claimed { task, thread } = claimed;
+    client.bind_permission_epoch(task.epoch());
+    client.bind_permission_task(&task.id);
     if stop.is_cancelled() {
+        client.cancel_permissions();
+        client.clear_permission_epoch();
         tasks::release(board, &settings.board, &task).await?;
         return Ok(Turn::Stopped);
     }
@@ -182,12 +186,30 @@ pub(crate) async fn work(
         Ok(opened) => opened,
         Err(error) => {
             let reason = format!("could not open an agent session: {error}");
+            client.clear_permission_epoch();
             return fail(board, settings, &task, reason).await;
         }
     };
     if recorded_session(&thread) != Some(&*session.0) {
         tasks::record_session(board, &settings.board, &task, &session.0).await?;
     }
+    tasks::record_live_run(
+        board,
+        &settings.board,
+        &task,
+        &session.0,
+        board_client::trogonai::board::v1::TaskLiveRun {
+            checkout: cwd.display().to_string(),
+            machine: std::env::var("HOSTNAME").unwrap_or_else(|_| "unknown".into()),
+            agent: "acp-agent".into(),
+            liveness: "running".into(),
+            terminal: session.0.to_string(),
+            diff: String::new(),
+            result: String::new(),
+            ..Default::default()
+        },
+    )
+    .await?;
     info!(task = %task.id, session = %session, cwd = %cwd.display(), "Opened an agent session");
     let request = PromptRequest::new(
         session.clone(),
@@ -204,11 +226,15 @@ pub(crate) async fn work(
     let ended = match held {
         Ok(Some(ended)) => ended,
         Ok(None) => {
+            client.cancel_permissions();
+            client.clear_permission_epoch();
             cancel(agent, &session).await;
             tasks::release(board, &settings.board, &task).await?;
             return Ok(Turn::Stopped);
         }
         Err(error) => {
+            client.cancel_permissions();
+            client.clear_permission_epoch();
             if !resumable(board, settings, &task.id).await {
                 cancel(agent, &session).await;
             }
@@ -222,6 +248,7 @@ pub(crate) async fn work(
     let answered = !text.trim().is_empty();
     let reason = match stop_reason {
         StopReason::EndTurn if answered => {
+            client.clear_permission_epoch();
             tasks::complete_with_reply(board, &settings.board, &task, &text).await?;
             info!(task = %task.id, "Completed a task");
             return Ok(Turn::Completed { task: task.id });
@@ -232,6 +259,7 @@ pub(crate) async fn work(
     if answered {
         tasks::reply(board, &settings.board, &task, &text).await?;
     }
+    client.clear_permission_epoch();
     fail(board, settings, &task, reason).await
 }
 

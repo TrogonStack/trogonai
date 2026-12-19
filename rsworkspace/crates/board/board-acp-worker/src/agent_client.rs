@@ -2,6 +2,7 @@
 mod tests;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::{Mutex, PoisonError};
 
 use acp_nats::ClientHandler;
@@ -10,6 +11,8 @@ use agent_client_protocol::v1::schema::{
     RequestPermissionResponse, SelectedPermissionOutcome, SessionNotification, SessionUpdate,
 };
 use tracing::info;
+
+use crate::{PermissionError, PermissionIdentity, PermissionResponder};
 
 /// How the worker answers an agent's permission request. Nobody watches a
 /// worker's session, so the answer is decided up front.
@@ -48,6 +51,8 @@ impl PermissionPolicy {
 pub struct TaskClient {
     policy: PermissionPolicy,
     texts: Mutex<HashMap<String, TurnText>>,
+    broker: Option<Arc<dyn PermissionResponder>>,
+    permission_epoch: Mutex<Option<u64>>,
 }
 
 /// The text of a session's latest turn: the user's message and the agent's
@@ -63,6 +68,37 @@ impl TaskClient {
         Self {
             policy,
             texts: Mutex::new(HashMap::new()),
+            broker: None,
+            permission_epoch: Mutex::new(None),
+        }
+    }
+
+    pub fn with_broker(policy: PermissionPolicy, broker: Arc<dyn PermissionResponder>) -> Self {
+        Self {
+            policy,
+            texts: Mutex::new(HashMap::new()),
+            broker: Some(broker),
+            permission_epoch: Mutex::new(None),
+        }
+    }
+
+    pub fn bind_permission_epoch(&self, epoch: u64) {
+        *self.permission_epoch.lock().unwrap_or_else(PoisonError::into_inner) = Some(epoch);
+    }
+
+    pub fn bind_permission_task(&self, task_id: &str) {
+        if let Some(broker) = &self.broker {
+            broker.bind_task(task_id);
+        }
+    }
+
+    pub fn clear_permission_epoch(&self) {
+        *self.permission_epoch.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    pub fn cancel_permissions(&self) {
+        if let Some(broker) = &self.broker {
+            broker.cancel();
         }
     }
 
@@ -97,6 +133,28 @@ impl ClientHandler for TaskClient {
         &self,
         args: RequestPermissionRequest,
     ) -> agent_client_protocol::Result<RequestPermissionResponse> {
+        let permission_epoch = *self.permission_epoch.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(broker) = &self.broker
+            && let Some(epoch) = permission_epoch
+        {
+            let identity = PermissionIdentity {
+                epoch,
+                session: args.session_id.to_string(),
+                tool_call: args.tool_call.tool_call_id.to_string(),
+            };
+            let options = args.options.iter().map(|option| option.option_id.to_string()).collect();
+            let choice = broker
+                .request(identity, options)
+                .await
+                .map_err(permission_error)?;
+            let outcome = if choice.cancelled {
+                RequestPermissionOutcome::Cancelled
+            } else {
+                RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(choice.option_id))
+            };
+            info!(session_id = %args.session_id, epoch, outcome = ?outcome, "Answered a supervised agent permission request");
+            return Ok(RequestPermissionResponse::new(outcome));
+        }
         let outcome = self.policy.choose(&args.options);
         info!(session_id = %args.session_id, policy = ?self.policy, outcome = ?outcome, "Answered an agent permission request");
         Ok(RequestPermissionResponse::new(outcome))
@@ -125,5 +183,14 @@ impl ClientHandler for TaskClient {
             turn.agent.push_str(&text.text);
         }
         Ok(())
+    }
+}
+
+fn permission_error(error: PermissionError) -> agent_client_protocol::Error {
+    match error {
+        PermissionError::TimedOut | PermissionError::Cancelled | PermissionError::Replaced | PermissionError::Stale => {
+            agent_client_protocol::Error::internal_error()
+        }
+        PermissionError::InvalidOption => agent_client_protocol::Error::invalid_params(),
     }
 }
