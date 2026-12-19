@@ -1372,6 +1372,65 @@ fn compact_prompt_replaces_model_context_without_erasing_the_canonical_history()
 }
 
 #[test]
+fn compact_prompt_overrides_automatic_retention_for_short_history() {
+    let store = IntentStore::new(false);
+    let model = Model::new((0..3).map(|_| Some(Vec::new())));
+    let runtime = production_runtime(model.clone(), Effect::new(store.clone()));
+    {
+        let mut state = block_on(runtime.state.lock());
+        Rc::get_mut(&mut state.cfg).unwrap().history_strategy =
+            trogonai_harness_agent::runtime_config::HistoryStrategy::Summarize {
+                reserve: 16_384,
+                keep_recent: 20_000,
+            };
+    }
+    block_on(runtime.attach_journal(store, journal_id())).unwrap();
+    for id in ["old", "recent"] {
+        let (_, task) = block_on(runtime.prompt(id, id, &[]));
+        block_on(task.unwrap());
+    }
+    let handles = block_on(runtime.state.lock()).prompt_handles().unwrap();
+    assert!(block_on(crate::prompt::context_compaction::summarize(&handles)).is_err());
+    assert_eq!(model.requests.lock().unwrap().len(), 2);
+
+    let (_, task) = block_on(runtime.prompt("compact", "/compact", &[]));
+    block_on(task.unwrap());
+    assert_eq!(runtime.result("compact").disposition, Disposition::Accepted);
+    let state = runtime.active.runtime.borrow();
+    let visible = &state.history()[state.context_history_start()..];
+    assert_eq!(visible.len(), 2);
+    assert!(matches!(
+        visible[0],
+        trogonai_harness_types::HistoryTurn::CompactedSummary(_)
+    ));
+    assert_eq!(visible[1], state.history()[1]);
+}
+
+#[test]
+fn compact_open_turn_excludes_the_active_request_and_retained_history() {
+    let store = IntentStore::new(false);
+    let model = Model::new([Some(Vec::new()), Some(Vec::new()), Some(vec![effect_call()]), None]);
+    let runtime = production_runtime(model.clone(), Effect::new(store.clone()));
+    block_on(runtime.attach_journal(store, journal_id())).unwrap();
+    for (id, text) in [("old", "OLD_CONTEXT_SENTINEL"), ("recent", "RECENT_CONTEXT_SENTINEL")] {
+        let (_, task) = block_on(runtime.prompt(id, text, &[]));
+        block_on(task.unwrap());
+    }
+    let handles = block_on(runtime.state.lock()).prompt_handles().unwrap();
+    let (_, task) = block_on(runtime.prompt("active", "OPEN_TASK_SENTINEL", &[]));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    assert_eq!(model.requests.lock().unwrap().len(), 4);
+
+    block_on(crate::prompt::context_compaction::summarize_open_turn(&handles)).unwrap();
+    let requests = model.requests.lock().unwrap();
+    let summary = format!("{:?}", requests.last().unwrap().messages);
+    assert!(summary.contains("OLD_CONTEXT_SENTINEL"), "{summary}");
+    assert!(!summary.contains("OPEN_TASK_SENTINEL"), "{summary}");
+    assert!(!summary.contains("RECENT_CONTEXT_SENTINEL"), "{summary}");
+}
+
+#[test]
 fn compact_prompt_repeats_the_last_turn_request_so_the_provider_can_read_it_from_cache() {
     let store = IntentStore::new(false);
     let effect = Effect::new(store.clone());

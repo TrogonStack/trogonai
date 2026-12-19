@@ -1358,6 +1358,11 @@ impl DynamicToolCaller for KeyRecording {
 
 /// Runs the MCP call `c1` as turn `turn` of the session and returns the key its server saw.
 fn mcp_key_in_turn(fixtures: &Fixtures, keys: &KeyRecording, turn: u64) -> String {
+    mcp_key_on(&fixtures.machine(), keys, turn)
+}
+
+/// Runs the MCP call `c1` on `machine` as turn `turn` and returns the key its server saw.
+fn mcp_key_on(machine: &ToolMachine<'_>, keys: &KeyRecording, turn: u64) -> String {
     let advertised = ["mcp_fs_read".to_owned()];
     let call = call("mcp_fs_read", "{}");
     let mut request = ToolExecutionRequest::new(
@@ -1368,7 +1373,7 @@ fn mcp_key_in_turn(fixtures: &Fixtures, keys: &KeyRecording, turn: u64) -> Strin
         8_000,
     );
     request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(turn), call.id));
-    let result = block_on(execute_authorized(&fixtures.machine(), request)).expect("a result");
+    let result = block_on(execute_authorized(machine, request)).expect("a result");
     assert_eq!(result.model_output, "mcp ok");
     keys.0
         .lock()
@@ -1393,4 +1398,42 @@ fn an_mcp_call_in_a_later_turn_with_the_same_call_id_gets_another_idempotency_ke
         first_turn, second_turn,
         "the same call id in the next turn is another call"
     );
+}
+
+/// The key the MCP call `c1` of child `child`'s turn for `work` reaches its server with.
+///
+/// Every child turn runs as [`crate::subagent_adapter::CHILD_TURN_ID`] on its parent's tool
+/// context, in this one process.
+fn child_mcp_key(fixtures: &Fixtures, keys: &KeyRecording, child: &str, work: &str) -> String {
+    let turn = trogonai_harness_tooling::mcp_registry::ChildTurn::new(
+        SessionId::new(child).expect("child id"),
+        trogonai_harness_types::WorkId::new(work).expect("work id"),
+    );
+    let machine = ToolMachine {
+        turn_source: crate::subagent_adapter::CHILD_TURN_SOURCE,
+        subagent: Some(ChildCalls {
+            ordinal: std::num::NonZeroU64::MIN,
+            turn: Some(&turn),
+        }),
+        ..fixtures.machine()
+    };
+    mcp_key_on(&machine, keys, crate::subagent_adapter::CHILD_TURN_ID.get())
+}
+
+#[test]
+fn two_child_turns_that_reuse_a_call_id_in_one_run_get_distinct_mcp_keys() {
+    let mut fixtures = Fixtures::new();
+    let keys = Arc::new(KeyRecording::default());
+    fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
+
+    let first = child_mcp_key(&fixtures, &keys, "child-a", "work-1");
+    let rerun = child_mcp_key(&fixtures, &keys, "child-a", "work-1");
+    let next_turn = child_mcp_key(&fixtures, &keys, "child-a", "work-2");
+    let other_child = child_mcp_key(&fixtures, &keys, "child-b", "work-1");
+    let parent = mcp_key_in_turn(&fixtures, &keys, crate::subagent_adapter::CHILD_TURN_ID.get());
+
+    assert_eq!(first, rerun, "a rerun of one child call keeps its key");
+    assert_ne!(first, next_turn, "the child's next turn is another call");
+    assert_ne!(first, other_child, "another child's turn is another call");
+    assert_ne!(first, parent, "the parent's turn with the same number is another call");
 }

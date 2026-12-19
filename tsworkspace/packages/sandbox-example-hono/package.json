@@ -7,12 +7,12 @@
   "author": "TrogonAI",
   "type": "module",
   "scripts": {
-    "dev": "node run-typescript.mjs --env-file-if-exists=.env --watch index.ts",
-    "start": "node run-typescript.mjs --env-file-if-exists=.env index.ts",
+    "dev": "node --env-file-if-exists=.env --watch index.ts",
+    "start": "node --env-file-if-exists=.env index.ts",
     "typecheck": "tsc --noEmit",
-    "smoke": "SANDBOX_PROVIDER=memory node run-typescript.mjs smoke.ts",
-    "test": "node run-typescript.mjs --test app.test.ts server/*.test.ts",
-    "test:gateway": "node run-typescript.mjs --env-file-if-exists=.env --test gateway-smoke.ts",
+    "smoke": "SANDBOX_PROVIDER=memory node smoke.ts",
+    "test": "node --test app.test.ts server/*.test.ts",
+    "test:gateway": "node --env-file-if-exists=.env --test gateway-smoke.ts",
     "lint": "oxlint --deny-warnings ."
   },
   "dependencies": {
@@ -26,6 +26,6 @@
     "typescript": "6.0.3"
   },
   "engines": {
-    "node": ">=22.7"
+    "node": ">=26.15.1"
   }
 }

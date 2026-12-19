@@ -19,7 +19,7 @@ const newChannelEvents = ["message.posted", "task.created", "channel.created"];
 const taskEvents = [
   "task.created", "task.attached", "task.ready", "task.claimed", "task.renewed", "task.released", "task.completed",
   "task.failed", "task.blocked", "task.unblocked", "task.canceled", "task.reopened", "task.assigned",
-  "task.needs_changed", "task.expired",
+  "task.needs_changed", "task.expired", "task.session_recorded",
 ];
 const workspaceFilter = {kinds: [...new Set([...activityFilter.kinds, ...newChannelEvents, "labels.changed", ...taskEvents])], includeBookkeeping: true};
 const destination = new URLSearchParams(location.search);
@@ -626,6 +626,7 @@ function renderTaskDetails(task) {
     ["Dependencies", task.needs?.join(", ")],
     ["Lease holder", task.lease?.holder],
     ["Lease expires", task.lease?.expiresAtMs && new Date(Number(task.lease.expiresAtMs)).toLocaleString()],
+    ["Recorded agent session", task.session],
     ["Reason", task.reason],
   ];
   for (const [name, value] of fields) {

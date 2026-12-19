@@ -95,6 +95,37 @@ fn first_party_requires_pinned_worker_before_startup() {
 }
 
 #[test]
+fn managed_prelude_keeps_sixty_cpu_seconds_for_public_and_authentication_callers() {
+    assert_eq!(super::managed_prelude_cpu_seconds(None), 60);
+    for probe in [
+        "darwin-worker.mjs",
+        "/tmp/acceptance/darwin-worker.mjs",
+        "darwin-preview.mjs",
+        "/tmp/acceptance/darwin-preview.mjs",
+        "darwin-disconnect.mjs",
+        "darwin-restart.mjs",
+        "/opt/probes/not-darwin-cold.mjs",
+    ] {
+        assert_eq!(
+            super::managed_prelude_cpu_seconds(Some(std::ffi::OsStr::new(probe))),
+            60,
+            "public or authentication probe {probe} changed the prelude CPU budget"
+        );
+    }
+}
+
+#[test]
+fn managed_snapshot_prelude_uses_the_selected_cold_profile() {
+    for probe in ["darwin-cold.mjs", "/tmp/acceptance/darwin-cold.mjs"] {
+        assert_eq!(
+            super::managed_prelude_cpu_seconds(Some(std::ffi::OsStr::new(probe))),
+            120,
+            "snapshot probe {probe} did not select the 120 CPU-second prelude"
+        );
+    }
+}
+
+#[test]
 fn empty_pinned_worker_directory_is_rejected_before_startup() -> anyhow::Result<()> {
     for (first_party, host_mounts) in [(true, false), (false, true), (false, false)] {
         assert!(matches!(

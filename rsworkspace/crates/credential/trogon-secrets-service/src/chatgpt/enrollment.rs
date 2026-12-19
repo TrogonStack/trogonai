@@ -11,6 +11,7 @@ use axum::{
 };
 use std::sync::Arc;
 use tokio::{net::TcpListener, sync::Mutex, task::JoinHandle};
+use trogon_semconv::span::{FINISH_ENROLLMENT, START_ENROLLMENT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Intent {
@@ -155,7 +156,7 @@ impl Account {
         }
     }
 
-    #[tracing::instrument(name = "start enrollment", skip_all, fields(oauth.intent = ?intent))]
+    #[tracing::instrument(name = START_ENROLLMENT, skip_all, fields(oauth.intent = ?intent))]
     pub async fn begin(&self, binding: [u8; 32], intent: Intent) -> Result<String, Error> {
         let result = self.start(binding, intent).await;
         trace(&result, "started");
@@ -232,7 +233,7 @@ impl Account {
         true
     }
 
-    #[tracing::instrument(name = "finish enrollment", skip_all)]
+    #[tracing::instrument(name = FINISH_ENROLLMENT, skip_all)]
     pub async fn finish(&self, binding: [u8; 32], receipt: &str) -> Result<Grant, Error> {
         let result = self.complete(binding, receipt).await;
         trace(&result, "authorized");

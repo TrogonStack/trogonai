@@ -50,7 +50,7 @@ fn context() -> ToolContext {
 
 fn registered(answer: Result<Option<CallResult>, RuntimeError>) -> super::DynamicMcpTool {
     match resolve(&["mcp_fs_read"], Some(&caller(answer)), "mcp_fs_read") {
-        Resolution::Registered(tool) => tool,
+        Resolution::Registered(tool) => *tool,
         other => panic!("expected a registered tool, got {other:?}"),
     }
 }
@@ -334,7 +334,7 @@ fn tool_for(shared: &Arc<dyn DynamicToolCaller>) -> super::DynamicMcpTool {
     let Resolution::Registered(tool) = resolve(&["mcp_fs_read"], Some(shared), "mcp_fs_read") else {
         panic!("a registered tool");
     };
-    tool
+    *tool
 }
 
 #[test]

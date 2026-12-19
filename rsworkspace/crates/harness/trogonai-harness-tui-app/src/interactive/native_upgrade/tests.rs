@@ -83,7 +83,7 @@ fn published_release() -> (String, String) {
 pub fn release_host(reported_version: &'static str) -> (OwnedHost, MemoryFileSystem, Arc<ScriptedTransport>) {
     let clock = Arc::new(FixedClock::new());
     let timer = Arc::new(FixedTimer::on((*clock).clone()));
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/installed");
     futures_executor::block_on(files.write(Path::new("/installed/trogonai"), b"old binary"))
         .expect("the installed binary exists");
     let (tags, release) = published_release();
@@ -137,7 +137,7 @@ pub fn release_host_with_stalled_download(
 ) -> (OwnedHost, MemoryFileSystem, Arc<ScriptedTransport>) {
     let clock = Arc::new(FixedClock::new());
     let timer = Arc::new(FixedTimer::on((*clock).clone()));
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/installed");
     futures_executor::block_on(files.write(Path::new("/installed/trogonai"), b"old binary"))
         .expect("the installed binary exists");
     let (tags, release) = published_release();

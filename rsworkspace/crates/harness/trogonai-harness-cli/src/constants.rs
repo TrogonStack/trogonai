@@ -49,19 +49,9 @@ pub(crate) const EMBED_PRECOMPILED_TOOLS_VARIABLE: &str = "TROGONAI_AGENT_EMBED_
 /// The `run_check` component, embedded beside the file tools.
 pub(crate) const CHECK_TOOL_COMPONENT: &str = "trogonai-check-tool.wasm";
 
-/// The components a tool-component directory must hold, and a release embeds.
-///
-/// `build.rs` embeds them into a release and `tool_component_selection` loads
-/// them, both from this one list, so the two can never name different sets.
-pub(crate) const TOOL_COMPONENTS: [&str; 10] = [
-    "trogonai-workspace-read-tool.wasm",
-    "trogonai-list-files-tool.wasm",
-    "trogonai-grep-tool.wasm",
-    "trogonai-glob-tool.wasm",
-    "trogonai-write-tool.wasm",
-    "trogonai-edit-tool.wasm",
-    "trogonai-create-folder-tool.wasm",
-    "trogonai-delete-tool.wasm",
-    "trogonai-rename-tool.wasm",
-    "trogonai-copy-tool.wasm",
-];
+// The components a tool-component directory must hold, and a release embeds.
+//
+// `build.rs` embeds them into a release and `tool_component_selection` loads
+// them, both from this one list, which the agent's and the terminal app's build
+// scripts read too, so none of them can name a different set.
+include!("../tool_components/constants.rs");

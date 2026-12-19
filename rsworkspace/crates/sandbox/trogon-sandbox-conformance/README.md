@@ -20,7 +20,10 @@ A check only runs when the target declares the capability it exercises: `support
 
 - `Target` holds the connection, the declarations, and the lease request every check starts from.
   `for_worker` directs the requests at the worker that sent a heartbeat, using the dispatch
-  protocol it declares.
+  protocol it declares. Shell checks use [`CommandProfile`]: the default keeps the historical
+  `echo`, `false`, `pwd`, `printenv`, `cat` and `sleep` argv. A fixture may upload a replacement
+  executable with [`Target::with_uploaded_utils`] or by setting `command_profile` and `lease_files`.
+  `lease_files` are written after grant and verified by readback before any check command runs.
 - Signing: set `Target::signer`, or call `signed_from_env(&env)`, and the suite signs every dispatch and
   per-lease request the way the broker does, for a worker that runs with verification required.
   `signer_from_env(&env)` reads the same key variables as the broker from any `trogon_std::env::ReadEnv`.

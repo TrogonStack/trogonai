@@ -1214,6 +1214,17 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
         *self.observed.listener.borrow_mut() = Some(observer);
     }
 
+    /// Model identifier and provider label selected for the opening prompt.
+    /// A closed session has no active route.
+    #[must_use]
+    pub fn opening_model(&self) -> Option<(String, String)> {
+        if self.closed.get() {
+            return None;
+        }
+        let settings = self.active.settings();
+        Some((settings.model.as_str().to_owned(), settings.provider.label().to_owned()))
+    }
+
     /// The directory this session keeps its files in, on a host that stores
     /// sessions on disk. It does not change for the life of the session.
     #[must_use]

@@ -246,10 +246,10 @@ pub(super) async fn snapshot_command_control(
     marker: &str,
 ) -> anyhow::Result<()> {
     let script = format!(
-        "if(require('fs').readFileSync('/tmp/rollback-snapshot-control','utf8')!=={marker:?})process.exit(7);process.stdout.write('valid-snapshot-control')"
+        "import fs from 'node:fs';if(fs.readFileSync('/tmp/rollback-snapshot-control','utf8')!=={marker:?})process.exit(7);process.stdout.write('valid-snapshot-control')"
     );
     let request: trogon_sandbox_contract::RunCommandRequest = serde_json::from_value(serde_json::json!({
-        "lease_id": assigned.lease_id, "command": ["node", "-e", script],
+        "lease_id": assigned.lease_id, "command": ["node", "--input-type=module", "-e", script],
         "timeout_seconds": 5, "max_output_bytes": 4096
     }))?;
     let response: trogon_sandbox_contract::RunCommandResponse = rollback_rpc(

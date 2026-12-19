@@ -3,6 +3,16 @@
 #MISE depends=["harness:component-workspace-read-tool", "harness:component-search-tool", "harness:component-mutation-tool"]
 set -euo pipefail
 
-# The same ten artifacts `trogonai_harness_tool_roles::test_components` loads and
-# the harness agent's build script checks for; `harness:components` builds them
-# with everything else. Keep this list to what those two read.
+# The ten artifacts named in rsworkspace/crates/harness/trogonai-harness-cli/tool_components/constants.rs, which
+# the CLI, the agent and the terminal app build scripts all read. The dependencies above
+# build them; this fails when one of the names there was not built, so adding a name
+# without its build step cannot pass.
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+missing=()
+while IFS= read -r name; do
+  [[ -f "$ROOT/rsworkspace/target/components/$name" ]] || missing+=("$name")
+done < <(grep -o '"trogonai-[a-z-]*\.wasm"' "$ROOT/rsworkspace/crates/harness/trogonai-harness-cli/tool_components/constants.rs" | tr -d '"')
+if ((${#missing[@]})); then
+  echo "harness:file-tool-components did not build: ${missing[*]}" >&2
+  exit 1
+fi

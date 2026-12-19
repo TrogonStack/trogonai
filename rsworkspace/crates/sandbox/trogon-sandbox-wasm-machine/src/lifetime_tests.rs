@@ -1,3 +1,4 @@
+use clap::Parser as _;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -61,4 +62,37 @@ fn eof_malformed_and_overlong_inputs_retire_the_host_within_a_bound() -> Result<
         drop(pipe);
     }
     Ok(())
+}
+
+#[test]
+fn template_preparation_excludes_lease_inputs_and_restore_requires_a_pin() {
+    let parse = |extra: &[&str]| {
+        super::Args::try_parse_from(
+            [
+                "machine",
+                "--module",
+                "core",
+                "--kernel",
+                "loader",
+                "--initrd",
+                "initrd",
+                "--disk",
+                "disk",
+                "--disk-sha256",
+                "digest",
+            ]
+            .into_iter()
+            .chain(extra.iter().copied()),
+        )
+    };
+    assert!(parse(&["--prepare-ram-template", "out"]).is_ok());
+    for flag in ["--control-disk", "--state-dir", "--disk-snapshot", "--snapshot-dir"] {
+        assert!(parse(&["--prepare-ram-template", "out", flag, "input"]).is_err());
+    }
+    assert!(parse(&["--doctor", "--ram-template", "input"]).is_err());
+    assert!(parse(&["--doctor", "--ram-template-sha256", "digest"]).is_err());
+    let mut restore = vec!["--doctor", "--ram-template", "input", "--ram-template-sha256", "digest"];
+    assert!(parse(&restore).is_ok());
+    restore.extend(["--disk-snapshot", "overlay"]);
+    assert!(parse(&restore).is_err());
 }

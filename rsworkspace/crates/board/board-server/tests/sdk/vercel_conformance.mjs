@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [packagePath, url, project, repository, viewer, app] = process.argv.slice(2);
-const require = createRequire(join(packagePath, "package.json"));
-assert.equal(require("@vercel/board/package.json").version, "0.57.0");
+const resolve = createRequire(join(packagePath, "package.json")).resolve;
+assert.equal(JSON.parse(readFileSync(resolve("@vercel/board/package.json"), "utf8")).version, "0.57.0");
 
-const { board } = await import(pathToFileURL(require.resolve("@vercel/board")));
+const { board } = await import(pathToFileURL(resolve("@vercel/board")));
 const { conformance } = await import(
-  pathToFileURL(require.resolve("@vercel/board/conformance"))
+  pathToFileURL(resolve("@vercel/board/conformance"))
 );
 // The Node default ignores board({ fetch }) when BOARD_URL selects HTTP.
 // Use the same HTTP backend bundled with the pinned CLI to forward per-check headers.

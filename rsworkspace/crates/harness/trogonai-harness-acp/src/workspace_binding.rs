@@ -16,7 +16,7 @@ use trogonai_harness_agent::startup_skills::{LoadedSkills, load_skills};
 use trogonai_harness_config::loader::SettingsLoader;
 use trogonai_harness_config::{ConfigPaths, OpenMode, Store, StoreHost};
 use trogonai_harness_host::trace_log;
-use trogonai_harness_skills::{ROOT_POLICY, trace_diagnostics};
+use trogonai_harness_skills::{ROOT_POLICY, SkillHost, trace_diagnostics};
 use trogonai_harness_workspace::access::{DirectoryIdentities, WorkspaceAccess};
 use trogonai_harness_workspace::commands::CommittedDirectories;
 use trogonai_harness_workspace::root::WorkspaceRoot;
@@ -136,7 +136,7 @@ pub async fn prepare<Transport>(
     let access = load_access(state, &root).await?;
     let skills = load_skills(
         state.host.environment.as_ref(),
-        files,
+        SkillHost::new(files, state.host.platform.directories()),
         root.as_path(),
         &ROOT_POLICY,
         &state.cfg.skill_symlink_authorities().current(),

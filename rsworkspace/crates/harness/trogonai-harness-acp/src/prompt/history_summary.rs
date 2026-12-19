@@ -23,7 +23,11 @@ pub(crate) async fn summarize_if_due<T: HttpTransport + Clone + 'static>(
     ending: &TerminalOutcome,
 ) {
     let strategy = handles.cfg.history_strategy;
-    if !matches!(strategy, HistoryStrategy::Summarize { .. }) || !ended_whole(ending) {
+    if !matches!(
+        strategy,
+        HistoryStrategy::Summarize { .. } | HistoryStrategy::Fallback { .. }
+    ) || !ended_whole(ending)
+    {
         return;
     }
     let Some(input) = handles.session.context_used.get().input() else {

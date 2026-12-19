@@ -88,3 +88,13 @@ fn a_root_longer_than_a_path_may_be_is_refused() {
     assert_eq!(WorkspaceRoot::new(&long), None);
     assert!(WorkspaceRoot::new(&long[..MAX_PATH_BYTES]).is_some());
 }
+
+#[test]
+fn a_recovered_session_name_is_worked_out_again_from_its_source_and_attempt() {
+    let source = id("torn-source");
+    let first = recovered_session_id(&source, 0);
+    assert_eq!(first, recovered_session_id(&source, 0));
+    assert_eq!(first.as_str().len(), 12, "the same shape a minted name has");
+    assert_ne!(first, recovered_session_id(&source, 1));
+    assert_ne!(first, recovered_session_id(&id("other-source"), 0));
+}

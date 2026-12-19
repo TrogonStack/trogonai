@@ -52,7 +52,7 @@ impl ProcessSpawn for ScriptedTar {
 
 #[test]
 fn a_download_lands_in_the_file_it_was_aimed_at() {
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/tmp/trogonai-upgrade-aa");
     let http =
         ScriptedTransport::new().answering(ScriptedReply::new(200).header("content-length", "7").body(b"archive"));
     let progress = Counted::default();

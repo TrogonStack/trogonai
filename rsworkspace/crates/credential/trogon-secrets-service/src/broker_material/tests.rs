@@ -18,6 +18,7 @@ use trogonai_proto::connections::types::v1alpha1::{
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::broker::custody::v1alpha1::{CredentialRefreshRef, CustodyOperationRef};
+use trogonai_proto::secrets::broker::v1alpha1::ReplaceRejectedAccess;
 use trogonai_proto::secrets::broker::v1alpha1::{
     AcquisitionEvidence, AcquisitionPurpose, AcquisitionRecipient, AcquisitionRef, CredentialReply,
     SealedCredentialReply, acquisition_purpose, credential_reply,
@@ -1247,7 +1248,6 @@ impl ReplySealer for FakeReplySealer {
 
 #[tokio::test]
 async fn rejected_access_uses_a_newer_generation_without_refresh_and_never_releases_the_old_one() {
-    use trogonai_proto::secrets::broker::v1alpha1::ReplaceRejectedAccess;
     let key = recipient_key();
     let mut access = request(recipient(&key.public_key()));
     access.credential_generation = 2;

@@ -1,7 +1,7 @@
 /**
  * Typed workflow definitions shared by a worker, a client, and a child call.
  * Type-check with: pnpm run typecheck:samples
- * Run with a live engine: DURABLE_NATS_E2E=1 node --experimental-transform-types docs/samples/typed-workflow.ts
+ * Run with a live engine: DURABLE_NATS_E2E=1 node docs/samples/typed-workflow.ts
  */
 import assert from "node:assert/strict";
 import { Client, Worker, defineWorkflow } from "@durable-nats/sdk";
