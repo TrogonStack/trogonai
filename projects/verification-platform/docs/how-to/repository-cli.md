@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-actions-summary https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/test-verification-mixed-publication https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:bytecodealliance/wasm-tools github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -128,6 +128,28 @@ The starter pins both counts in `expected_executions`. Set this field for your o
 Include each test and control exactly once. Each value is the total number of executions, including orderings that keep the property intact. The control above checks six orderings and detects a violation in five. Older configurations without this field require at least two executions per scenario.
 
 Hydro explores a finite set of executions. The [JetStream race](evidence.md#race-a-resume-against-removal) separately checks what happens between deciding and appending. Keep Hydro local. The CLI rejects `--github` for this starter and refuses to run Hydro in CI.
+
+### Review Lean, TLA+ and Hydro together
+
+Start in a fresh trusted repository after preparing Lean, Docker and the [local Hydro toolchain](../../../hydro-verification/README.md). Select each example once. Initialization stops before writing anything if a destination already exists.
+
+```sh
+"$TROGON" verify init --project orders --example lean --example tlc --example hydro
+git add .config/trogon/verify.json verification/Removal.lean verification/BrokenRemoval.lean verification/tlc verification/hydro
+git commit -s -m "test: check removal and retries on the same revision"
+"$TROGON" verify check
+"$TROGON" verify explain
+```
+
+Expect the Lean control to refute `removalPreventsResume`, the TLC control to violate `AtMostOnce` and Hydro to report six executions each for the scenario and control. These are independent claims. To generate an Actions workflow for a new project, select Lean and TLC with `--github` and omit Hydro.
+
+Follow [the submission instructions](#open-the-dashboard-for-a-commit) with the reviewer and verifier enrolled from the start. The dashboard shows all claims for the same commit. Inspect each request in turn. Publication of one claim leaves the rest pending. The CLI exports a receipt only after every claim has its own published guarantee.
+
+To test this path with disposable identities, run the following from the trusted TrogonAI checkout after building the native service and installing the locked TypeScript dependencies. This test creates a temporary Git repository and accesses the local Docker engine. It grants no authority in your project.
+
+```sh
+VERIFY_REPOSITORY_MIXED=1 mise exec -- python3 -B projects/verification-platform/integrations/test_repository.py -v MixedRepositoryTest
+```
 
 ### Check prerequisites
 

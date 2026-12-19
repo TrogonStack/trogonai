@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { JSDOM } from 'jsdom';
-const [port, commit] = process.argv.slice(2);
+const [port, commit, profile] = process.argv.slice(2);
 assert.match(port, /^\d+$/);
 const base = 'http://127.0.0.1:' + port;
 const { window } = new JSDOM(await (await fetch(base)).text(), {
@@ -43,6 +43,18 @@ try {
   assert.ok(find('#content').textContent.includes(commit));
   assert.match(find('#content').textContent, /trogon verify release/);
   assert.equal(find('.node, [data-action], [href="#runtime"], [href="#releases"]'), null);
+  if (profile === 'mixed') {
+    for (const [id, control] of [
+      ['journal', 'RefreshGuard.cfg'],
+      ['scheduler-interleavings', 'resurrection_is_detected'],
+    ]) {
+      const claim = await waitFor('[data-row="' + id + '"]');
+      claim.click();
+      assert.ok(find('dialog').open);
+      assert.ok(find('dialog').textContent.includes(control));
+      find('[data-close]').click();
+    }
+  }
   row.click();
   assert.ok(find('dialog').open);
   assert.match(find('dialog').textContent, /removalPreventsResume/);
