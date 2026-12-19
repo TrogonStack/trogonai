@@ -1381,3 +1381,91 @@ fn a_plain_mcp_calls_key_names_the_run_only_when_the_turn_is_numbered_by_the_pro
         "a durable rerun keeps its key"
     );
 }
+
+/// The keys the server sees for each call of a program that makes `calls`, run as `c1` in a
+/// durable turn 1 that holds `messages`.
+fn script_mcp_keys(calls: &[(&str, &str)], messages: &[Message]) -> Vec<String> {
+    let mut actions: Vec<_> = calls
+        .iter()
+        .map(|(name, arguments)| call_mcp_with(name, arguments))
+        .collect();
+    actions.push(ScriptedAction::ReturnAnswers);
+    let mut fixtures = scripting(actions).listing();
+    let keys = Arc::new(KeyRecording::default());
+    fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
+    run_durable_script(&fixtures, messages);
+    let keys = keys.0.lock().expect("not poisoned").clone();
+    assert_eq!(keys.len(), calls.len(), "every call reached the server");
+    keys
+}
+
+/// Runs the script call `c1` in a durable turn 1 that holds `messages`.
+fn run_durable_script(fixtures: &Fixtures, messages: &[Message]) -> ToolExecutionResult {
+    let call = call("mcp_run_script", r#"{"code":"return 1"}"#);
+    let mut request = ToolExecutionRequest::new(
+        call.clone(),
+        ToolExecutionAuthority::Ordinary,
+        &NOTHING_GRANTED,
+        &[],
+        8_000,
+    );
+    request.lifecycle_id = Some(ToolLifecycleId::new(TurnId::new(1), call.id));
+    request.current_turn_messages = messages;
+    let mut machine = fixtures.machine();
+    machine.turn_source = trogonai_harness_types::TurnSource::Durable;
+    block_on(execute_authorized(&machine, request)).expect("a result")
+}
+
+/// A turn whose script call `c0`, the same script as `c1`, was interrupted.
+fn interrupted_script() -> Vec<Message> {
+    let mut interrupted = call("mcp_run_script", r#"{"code":"return 1"}"#);
+    interrupted.id = ToolCallId::new("c0").expect("a call id");
+    vec![
+        Message::assistant(None, vec![interrupted.clone()]),
+        Message::tool_result(
+            interrupted.id,
+            interrupted.name,
+            trogonai_harness_session::INTERRUPTED_TOOL_OUTPUT,
+            ToolStatus::Error,
+        ),
+    ]
+}
+
+#[test]
+fn a_programs_keys_name_every_call_up_to_theirs() {
+    let (a, b, x) = (
+        ("mcp__docs__list", r#"{"id":"a"}"#),
+        ("mcp__docs__list", r#"{"id":"b"}"#),
+        ("mcp__docs__list", r#"{"id":"x"}"#),
+    );
+    let first = script_mcp_keys(&[a, b, a], &[]);
+    assert_eq!(first, script_mcp_keys(&[a, b, a], &[]), "a rerun keeps its keys");
+    assert_ne!(first[0], first[2], "asking twice is two actions");
+
+    for other in [[a, x, a], [x, b, a], [b, a, a]] {
+        let keys = script_mcp_keys(&other, &[]);
+        let same = other.iter().zip([a, b, a]).take_while(|(new, old)| **new == *old).count();
+        assert_eq!(keys[..same], first[..same], "{other:?}");
+        assert!(
+            keys[same..].iter().all(|key| !first.contains(key)),
+            "a program that left the first one's path sends none of its keys: {other:?}"
+        );
+    }
+}
+
+#[test]
+fn a_repeated_script_draws_the_interrupted_scripts_random_values() {
+    let fixtures = scripting(vec![ScriptedAction::ReturnInputs]);
+    let seed = |messages: &[Message]| {
+        let result = run_durable_script(&fixtures, messages);
+        let inputs: serde_json::Value =
+            serde_json::from_str(result.model_output.split("\n\n").next().expect("a result")).expect("JSON inputs");
+        inputs["seed"].clone()
+    };
+    let derived = |id: &str| {
+        let now = fixtures.context.host.clock().now();
+        serde_json::json!(trogonai_harness_host::ScriptInputs::derived(now, id).seed().to_string())
+    };
+    assert_eq!(seed(&[]), derived("c1"));
+    assert_eq!(seed(&interrupted_script()), derived("c0"));
+}
