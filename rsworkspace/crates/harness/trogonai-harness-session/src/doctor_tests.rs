@@ -12,7 +12,10 @@ use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Clock, Entropy, Mode as FileMode, Timer};
 use trogonai_harness_types::config::ReasoningEffort;
 use trogonai_harness_types::execution::{ExecutionMemory, UserTurn};
-use trogonai_harness_types::{ModelId, ModelRecoveryAction, ModelRecoveryCause, Profile, ProviderId, UnixMillis};
+use trogonai_harness_types::history::{AssistantHistoryTurn, HistoryTurn};
+use trogonai_harness_types::{
+    ContentHash, ImageAttachment, ModelId, ModelRecoveryAction, ModelRecoveryCause, Profile, ProviderId, UnixMillis,
+};
 
 use crate::conversation_event::{ConversationCheckpoint, ConversationEvent, ConversationUser};
 use crate::conversation_storage::write_conversation_recovery_state;
@@ -20,7 +23,7 @@ use crate::durable::DurableBytes;
 use crate::turn_authority::TurnAuthority;
 
 use crate::durable_state::{
-    DurableSessionPreferences, DurableSessionState, ProviderAttempts, RecoveryCheckpoint,
+    DurableHistory, DurableSessionPreferences, DurableSessionState, ProviderAttempts, RecoveryCheckpoint,
     RecoveryCheckpointDisposition, RecoveryToolState,
 };
 use crate::latest_publish::HeldCommitWait;
@@ -30,6 +33,7 @@ use crate::log_markers::AUTHORITY_INTENT_FILE;
 use crate::migration::MigrationSettings;
 use crate::root::SessionsRoot;
 use crate::start::start_event_log_session;
+use crate::store::SnapshotLeaf;
 
 use super::*;
 
@@ -990,14 +994,28 @@ impl crate::recover_copy::RecoveredReplay for NoReplay {
 /// A conversation session whose log was cut off mid-frame, so a recovery has something to copy.
 fn torn_conversation(store: &SessionStore, sessions: &MemoryPrivateDir, harness: &Harness, id: &str) {
     started_conversation(store, harness, id);
-    let dir = sessions.dir(id).expect("the session directory");
-    let mut torn = dir.read(EVENTS_FILE).expect("the log");
+    tear_log(&sessions.dir(id).expect("the session directory"));
+}
+
+/// Cuts the log off mid-frame.
+fn tear_log(session: &MemoryPrivateDir) {
+    let mut torn = session.read(EVENTS_FILE).expect("the log");
     torn.extend_from_slice(b"{\"torn");
-    dir.put_file(EVENTS_FILE, torn, FileMode::PRIVATE_FILE);
+    session.put_file(EVENTS_FILE, torn, FileMode::PRIVATE_FILE);
 }
 
 /// Recovers `id`, stopping before the latest pointer is written when `stop_before_pointer`.
 fn recover(store: &SessionStore, harness: &Harness, id: &str, stop_before_pointer: bool) {
+    recover_with(store, harness, id, stop_before_pointer, &NoSnapshots);
+}
+
+fn recover_with(
+    store: &SessionStore,
+    harness: &Harness,
+    id: &str,
+    stop_before_pointer: bool,
+    snapshots: &dyn crate::recover_copy::RecoveredSnapshots,
+) {
     let options = if stop_before_pointer {
         Options {
             crash_points: Arc::new(StopsAt(Boundary::BeforeRecoveryLatestPublication)),
@@ -1007,7 +1025,7 @@ fn recover(store: &SessionStore, harness: &Harness, id: &str, stop_before_pointe
         Options::default()
     };
     let support = crate::recover_copy::RecoverySupport {
-        snapshots: &NoSnapshots,
+        snapshots,
         replay: &NoReplay,
     };
     let result =
@@ -1136,4 +1154,140 @@ fn the_source_of_a_copy_nothing_names_is_read_again_only_as_a_recovery_of_it_rea
 
     // The state load a recovery makes: the metadata-and-boundary read, then the log's text once.
     assert_eq!(passes(true), passes(false) + 2);
+}
+
+#[test]
+fn a_recovered_copy_of_a_schema_v3_session_no_pointer_names_is_reported() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started(&store, &harness, "s1");
+    let dir = sessions.dir("s1").expect("the session directory");
+    let watermark = dir
+        .names()
+        .into_iter()
+        .find(|name| name.starts_with("commit.") && name.ends_with(".json"))
+        .expect("a watermark");
+    dir.put_file(&watermark, b"{".to_vec(), FileMode::PRIVATE_FILE);
+    recover(&store, &harness, "s1", true);
+    let before = names_of(&sessions);
+
+    assert_eq!(
+        unreferenced(&store, &harness),
+        [crate::layout::recovered_session_id(&session_id("s1"), 0)]
+    );
+    assert!(findings(&store, &harness).contains(&DoctorIssueKind::CommitWatermarkInvalid));
+    assert_eq!(names_of(&sessions), before, "a report removes and adds nothing");
+}
+
+const PIXELS: &[u8] = b"\x89PNG\r\n\x1a\nthe pixels";
+
+fn image_of(bytes: &[u8]) -> ImageAttachment {
+    let mut image = ImageAttachment {
+        id: 1,
+        path: "/pictures/moon.png".to_owned(),
+        media_type: "image/png".to_owned(),
+        snapshot_path: None,
+        snapshot_sha256: Some(ContentHash::of(bytes).to_string()),
+    };
+    let leaf = SnapshotLeaf::of(&image).expect("a name for the image");
+    image.snapshot_path = Some(format!("images/{}", leaf.as_str()));
+    image
+}
+
+fn looked_at(image: ImageAttachment) -> HistoryTurn {
+    HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+        UserTurn::new("look").with_images(vec![image]),
+        "looked",
+    )))
+}
+
+/// Points an image at the recovered session's directory and leaves filing its bytes to the test.
+struct Repointed;
+
+impl crate::recover_copy::RecoveredSnapshots for Repointed {
+    fn copy(
+        &self,
+        images_dir: &std::path::Path,
+        image: &ImageAttachment,
+    ) -> Result<ImageAttachment, trogonai_harness_images::SnapshotUnavailableError> {
+        let leaf = SnapshotLeaf::of(image).expect("a name for the image");
+        let mut copied = image.clone();
+        copied.snapshot_path = Some(images_dir.join(leaf.as_str()).to_string_lossy().into_owned());
+        Ok(copied)
+    }
+}
+
+#[test]
+fn a_recovered_copy_whose_image_bytes_changed_under_the_same_name_is_not_reported() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    let image = image_of(PIXELS);
+    let leaf = SnapshotLeaf::of(&image).expect("a name for the image");
+    let dir = sessions.dir("c1").expect("the session directory");
+    block_on(async {
+        let private = PrivateStore::new(dir.clone());
+        let file = crate::log::open_managed_file(private.handle().as_ref(), EVENTS_FILE, OpenMode::Writable)
+            .await
+            .expect("the log opens for writing");
+        crate::conversation_writer::ConversationWriter::open_with_replay_scan(file, None, &private)
+            .await
+            .expect("the log is a whole one")
+            .append_history_turn(1, &looked_at(image))
+            .await
+            .expect("the turn is written");
+    });
+    tear_log(&dir);
+    recover_with(&store, &harness, "c1", true, &Repointed);
+    let copy = crate::layout::recovered_session_id(&session_id("c1"), 0);
+    let images = sessions
+        .dir(copy.as_str())
+        .expect("the copy")
+        .put_dir("images", FileMode::PRIVATE_DIR);
+    images.put_file(leaf.as_str(), PIXELS.to_vec(), FileMode::PRIVATE_FILE);
+    assert_eq!(unreferenced(&store, &harness), std::slice::from_ref(&copy));
+
+    images.put_file(
+        leaf.as_str(),
+        b"\x89PNG\r\n\x1a\nother pixels".to_vec(),
+        FileMode::PRIVATE_FILE,
+    );
+
+    assert_eq!(unreferenced(&store, &harness), Vec::<SessionId>::new());
+}
+
+#[test]
+fn a_copy_that_files_the_same_image_bytes_under_another_name_is_a_recovery() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let name = session_id("copy");
+    sessions
+        .put_dir(name.as_str(), FileMode::PRIVATE_DIR)
+        .put_dir("images", FileMode::PRIVATE_DIR)
+        .put_file("another.bin", PIXELS.to_vec(), FileMode::PRIVATE_FILE);
+    let sessions_dir = store.root().display_root();
+    let with_image_at = |id: &str, path: std::path::PathBuf| {
+        let mut image = image_of(PIXELS);
+        image.snapshot_path = Some(path.to_string_lossy().into_owned());
+        let mut state = state(id);
+        state.history = DurableHistory::new(vec![looked_at(image)]);
+        state
+    };
+    let recovered = with_image_at("source", "/elsewhere/images/one.bin".into());
+    let copy = with_image_at(
+        "copy",
+        crate::layout::session_dir(sessions_dir, &name).join("images/another.bin"),
+    );
+
+    let is_one = block_on(crate::doctor_recovered_copies::is_recovery_of(
+        &recovered,
+        &name,
+        &copy,
+        store.root().sessions().expect("the sessions directory"),
+        sessions_dir,
+    ));
+
+    assert!(is_one);
 }
