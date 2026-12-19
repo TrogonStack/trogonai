@@ -17,3 +17,9 @@ pub(super) const MUTATION_LOCK: LeafName = LeafName::from_static(".trogonai-priv
 
 /// How the link walk spells a step up, so it can be applied where the walk has reached.
 pub(super) const PARENT_NAME: &str = "..";
+
+/// How the link walk spells "what has been reached must be a directory".
+///
+/// [`std::path::Component`] never reports it inside a name, so no path or link
+/// target can put one on the walk.
+pub(super) const DIRECTORY_CHECK: &str = ".";

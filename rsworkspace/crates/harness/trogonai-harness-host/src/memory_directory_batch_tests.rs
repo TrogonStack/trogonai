@@ -138,6 +138,8 @@ fn explicit_directories_survive_descendants_and_repeated_creation_without_extra_
         files.remove(Path::new("/w/new/deep/file")).await.unwrap();
         complete(&files, "/w/new/deep", &[]).await;
         files.remove_dir(Path::new("/w/new/deep")).await.unwrap();
+        complete(&files, "/w", &["/w/new"]).await;
+        files.remove_dir(Path::new("/w/new")).await.unwrap();
         complete(&files, "/w", &[]).await;
     });
 }

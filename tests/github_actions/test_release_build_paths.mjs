@@ -30,7 +30,7 @@ function fixture(t) {
     + "if (process.argv.slice(2).join(' ') !== '--print sysroot') process.exit(2);\n"
     + `process.stdout.write(${JSON.stringify(sysroot)} + '\\n');\n`);
   fs.writeFileSync(path.join(bin, 'cargo'), `#!${process.execPath}\n`
-    + "const fs = require('node:fs'); const { spawnSync } = require('node:child_process');\n"
+    + "import fs from 'node:fs'; import { spawnSync } from 'node:child_process';\n"
     + "const keys = ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CFLAGS', 'CXXFLAGS', 'HOST_CFLAGS', 'TARGET_CFLAGS', 'CFLAGS_aarch64_apple_darwin', 'CC_SHELL_ESCAPED_FLAGS', 'CARGO_TARGET_DIR'];\n"
     + "const flags = Object.fromEntries(keys.map(k => [k, process.env[k] ?? null]));\n"
     + "const response = flags.CFLAGS?.match(/(?:^|\\s)@(\\S+)$/)?.[1];\n"

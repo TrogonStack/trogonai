@@ -255,7 +255,7 @@ async fn board_project_in_chromium() -> anyhow::Result<()> {
             fixture.restart().await?;
         }
         let status = std::process::Command::new("node")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/projects-browser.cjs"))
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/projects-browser.mjs"))
             .arg(phase)
             .env("BOARD_ENDPOINT", &fixture.endpoint)
             .env("BOARD_ID", &fixture.home)

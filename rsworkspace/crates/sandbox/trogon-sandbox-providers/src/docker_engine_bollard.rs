@@ -21,7 +21,7 @@ use crate::docker::constants::{
 };
 use crate::{
     CheckpointCreateSpec, CheckpointRestoreSpec, ContainerRunSpec, ContainerStartResult, DockerEngine, DockerError,
-    InspectStatus, is_missing_container,
+    InspectStatus, is_missing_container, next_within_idle,
 };
 
 /// Whether the daemon failed an image import because a concurrent import of the same name got there first.
@@ -48,9 +48,6 @@ where
 }
 
 /// Collects a streamed response body, failing once `idle` passes without a chunk.
-///
-/// bollard's client timeout ends when the response headers arrive, so without this a daemon that stalls mid-body
-/// would hang the caller forever.
 async fn collect_stream(
     stream: impl futures::Stream<Item = Result<Bytes, bollard::errors::Error>>,
     operation: &'static str,
@@ -58,13 +55,10 @@ async fn collect_stream(
 ) -> Result<Vec<u8>, DockerError> {
     let mut stream = std::pin::pin!(stream);
     let mut out = Vec::new();
-    loop {
-        match tokio::time::timeout(idle, stream.next()).await {
-            Ok(Some(chunk)) => out.extend_from_slice(&chunk.map_err(DockerError::api(operation))?),
-            Ok(None) => return Ok(out),
-            Err(_) => return Err(DockerError::StreamStalled { operation, idle }),
-        }
+    while let Some(chunk) = next_within_idle(&mut stream, operation, idle).await? {
+        out.extend_from_slice(&chunk.map_err(DockerError::api(operation))?);
     }
+    Ok(out)
 }
 
 /// The test process lifeline an engine ties its containers to; see [`BollardEngine::with_test_lifeline`].
@@ -360,8 +354,9 @@ impl DockerEngine for BollardEngine {
                 // The Engine API, unlike `docker run`, never pulls on its own. The daemon pulls through
                 // its own registry mirror and credentials.
                 let options = CreateImageOptionsBuilder::default().from_image(image).build();
-                let mut stream = self.client.create_image(Some(options), None, None);
-                while let Some(progress) = stream.next().await {
+                let mut stream = std::pin::pin!(self.client.create_image(Some(options), None, None));
+                let idle = self.client.timeout();
+                while let Some(progress) = next_within_idle(&mut stream, "create_image pull", idle).await? {
                     progress.map_err(DockerError::api("create_image pull"))?;
                 }
                 Ok(())
@@ -477,13 +472,16 @@ impl DockerEngine for BollardEngine {
             .repo(repo)
             .tag(tag)
             .build();
-        let mut import_stream =
-            self.client
-                .create_image(Some(options), Some(body_full(Bytes::copy_from_slice(tar))), None);
+        let mut import_stream = std::pin::pin!(self.client.create_image(
+            Some(options),
+            Some(body_full(Bytes::copy_from_slice(tar))),
+            None
+        ));
+        let idle = self.client.timeout();
 
         let reference = format!("{repo}:{tag}");
         let mut image_id = reference.clone();
-        while let Some(info) = import_stream.next().await {
+        while let Some(info) = next_within_idle(&mut import_stream, "create_image import stream", idle).await? {
             match info {
                 Ok(info) => {
                     if let Some(id) = info.id {

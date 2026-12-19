@@ -70,7 +70,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const oracle = createOracle({
+  const oracle = await createOracle({
     boltPath: path.resolve(boltPath),
     sdkPath: path.resolve(sdkPath),
     boltCommit: requireCommit(values['bolt-commit'] ?? readHeadCommit(boltPath), 'bolt commit'),

@@ -98,6 +98,7 @@ impl FixtureDiagnostics {
         request: ContainerRequest<Nats>,
     ) -> Result<ContainerAsync<Nats>, TestcontainersError> {
         let consumer = self.clone();
+        let startup_timeout = request.startup_timeout();
         let request = request
             .with_container_name(&self.name)
             .with_label(constants::LABEL, &self.name)
@@ -112,7 +113,7 @@ impl FixtureDiagnostics {
         };
         let result = tokio::select! {
             result = request.start() => result,
-            () = self.observe_startup(&docker_client_instance) => unreachable!("observer remains pending"),
+            () = self.observe_startup(startup_timeout, &docker_client_instance) => unreachable!("observer remains pending"),
         };
         match result {
             Ok(container) => {
@@ -131,15 +132,29 @@ impl FixtureDiagnostics {
         }
     }
 
-    fn observe_startup<F>(&self, connect: &impl Fn() -> F) -> impl Future<Output = ()>
+    fn observe_startup<F>(
+        &self,
+        startup_timeout: Option<Duration>,
+        connect: &impl Fn() -> F,
+    ) -> impl Future<Output = ()>
     where
         F: Future<Output = Result<Docker, ClientError>>,
     {
+        let budget = startup_timeout.unwrap_or(constants::DEFAULT_STARTUP_TIMEOUT);
+        // The last snapshot starts early enough to use its whole collection budget before the start is cancelled.
+        let offsets = [
+            Duration::from_secs(1),
+            budget / 8,
+            budget / 2,
+            budget.saturating_sub(constants::COLLECTION_BUDGET),
+        ];
+        // The start budget runs from here, not from `self.started`: tying the request to the lifeline comes between.
+        let began = Instant::now();
         // Snapshots race alongside the original runner future, so collection cannot
-        // defer polling its timeout. These are request-relative observations, not phase timings.
-        async {
-            for seconds in [1, 30, 55] {
-                tokio::time::sleep_until(self.started + Duration::from_secs(seconds)).await;
+        // defer polling its timeout. These are time-based observations, not phase timings.
+        async move {
+            for offset in offsets {
+                tokio::time::sleep_until(began + offset).await;
                 if timeout(constants::COLLECTION_BUDGET, self.snapshot(connect()))
                     .await
                     .is_err()

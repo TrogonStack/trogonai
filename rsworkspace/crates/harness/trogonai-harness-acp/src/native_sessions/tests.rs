@@ -483,7 +483,7 @@ fn an_unrepresented_startup_permission_rejects_activation_without_mutation() {
 }
 
 #[test]
-fn the_session_just_created_is_listed_and_can_be_loaded_again() {
+fn a_session_just_created_is_left_out_of_the_list_until_something_is_said_and_still_loads_by_id() {
     let sink = Collected::default();
     let mut state = initialized_state(sink.clone(), Some(home()));
     let backend = backend();
@@ -496,9 +496,7 @@ fn the_session_just_created_is_listed_and_can_be_loaded_again() {
 
     block_on(backend.list_sessions(&mut state, &request(2, "session/list", json!({}))))
         .expect("the answer reaches the client");
-    let listed = response_with_id(&sink, 2);
-    assert_eq!(listed["result"]["sessions"][0]["sessionId"], session_id);
-    assert_eq!(listed["result"]["sessions"][0]["cwd"], "/work/project");
+    assert_eq!(response_with_id(&sink, 2)["result"]["sessions"], json!([]));
 
     block_on(backend.load_session(
         &mut state,
@@ -508,6 +506,13 @@ fn the_session_just_created_is_listed_and_can_be_loaded_again() {
     let loaded = response_with_id(&sink, 3);
     assert_eq!(loaded["result"]["modes"]["currentModeId"], "inspect");
     assert!(loaded["result"]["configOptions"].is_array());
+
+    finish_turn(&state, "first");
+    block_on(backend.list_sessions(&mut state, &request(4, "session/list", json!({}))))
+        .expect("the answer reaches the client");
+    let listed = response_with_id(&sink, 4);
+    assert_eq!(listed["result"]["sessions"][0]["sessionId"], session_id);
+    assert_eq!(listed["result"]["sessions"][0]["cwd"], "/work/project");
 }
 
 #[test]
@@ -1334,6 +1339,7 @@ fn a_client_cwd_rebinds_the_new_session_root_access_and_skills() {
         );
     }
 
+    finish_turn(&state, "first");
     block_on(backend.list_sessions(&mut state, &request(2, "session/list", json!({}))))
         .expect("the answer reaches the client");
     let listed = response_with_id(&sink, 2);
@@ -1922,15 +1928,17 @@ fn a_journal_that_cannot_open_keeps_the_active_session_and_leaves_no_new_one() {
             .map(|active| active.session_id.as_str().to_owned()),
         Some(kept.clone())
     );
-    block_on(journaled.list_sessions(&mut state, &request(3, "session/list", json!({})))).unwrap();
-    let listed = response_with_id(&sink, 3)["result"]["sessions"].clone();
-    let ids: Vec<_> = listed
-        .as_array()
-        .expect("a session list")
-        .iter()
-        .map(|session| session["sessionId"].clone())
-        .collect();
-    assert_eq!(ids, vec![json!(kept)]);
+    let workspace_root = state
+        .connection
+        .borrow()
+        .workspace_root
+        .clone()
+        .expect("a bound workspace");
+    let store = block_on(journaled.open_store(&state.host, &workspace_root, OpenMode::ReadOnly))
+        .expect("the session store opens");
+    let stored = block_on(listing::list_for_workspace(&store, &state.host.session_host()));
+    let ids: Vec<&str> = stored.iter().map(|summary| summary.id.as_str()).collect();
+    assert_eq!(ids, [kept.as_str()]);
 }
 
 #[test]

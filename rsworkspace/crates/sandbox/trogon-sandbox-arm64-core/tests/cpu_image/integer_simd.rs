@@ -698,3 +698,66 @@ fn vector_byte_population_count_rejects_invalid_sizes() -> Result<(), Fault> {
     }
     Ok(())
 }
+
+#[test]
+fn scalar_pairwise_add_decodes_the_faulting_kernel_instruction() -> Result<(), Fault> {
+    let mut input = [0; 16];
+    input[..8].copy_from_slice(&2u64.to_le_bytes());
+    input[8..].copy_from_slice(&3u64.to_le_bytes());
+    let mut expected = [0; 16];
+    expected[..8].copy_from_slice(&5u64.to_le_bytes());
+    assert_eq!(vector_instruction(0x5ef1_b800, input)?, expected);
+    Ok(())
+}
+
+#[test]
+fn vector_unsigned_pairwise_long_accumulate_decodes_the_faulting_kernel_instruction() -> Result<(), Fault> {
+    let input = [1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0];
+    assert_eq!(
+        vector_instruction(0x6ea0_6880, input)?,
+        [3, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0]
+    );
+    assert!(matches!(
+        vector_instruction(0x6ee0_6880, input),
+        Err(Fault::Instruction { op, .. }) if op == 0x6ee0_6880
+    ));
+    Ok(())
+}
+
+#[test]
+fn vector_reverse_32_byte_swaps_each_word_and_clears_the_unused_half() -> Result<(), Fault> {
+    let input = [
+        0xfd, 0xec, 0xf8, 0xa2, 0x11, 0x05, 0x49, 0xa6, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+    ];
+    let mut narrow = [0; 16];
+    narrow[..8].copy_from_slice(&[0xa2, 0xf8, 0xec, 0xfd, 0xa6, 0x49, 0x05, 0x11]);
+    assert_eq!(vector_instruction(0x2e20_0800, input)?, narrow);
+    assert_eq!(
+        vector_instruction(0x6e20_0800, input)?,
+        [
+            0xa2, 0xf8, 0xec, 0xfd, 0xa6, 0x49, 0x05, 0x11, 0xbb, 0xaa, 0x99, 0x88, 0xff, 0xee, 0xdd, 0xcc,
+        ]
+    );
+    assert_eq!(
+        vector_instruction(0x6e60_0800, input)?,
+        [
+            0xf8, 0xa2, 0xfd, 0xec, 0x49, 0xa6, 0x11, 0x05, 0xaa, 0xbb, 0x88, 0x99, 0xee, 0xff, 0xcc, 0xdd,
+        ]
+    );
+    for op in [0x2ea0_0800, 0x6ea0_0800] {
+        assert!(matches!(vector_instruction(op, input), Err(Fault::Instruction { op: fault, .. }) if fault == op));
+    }
+    Ok(())
+}
+
+#[test]
+fn vector_bitwise_not_inverts_bytes_and_clears_the_unused_half() -> Result<(), Fault> {
+    let input = [
+        0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+    ];
+    let mut narrow = input.map(|byte| !byte);
+    narrow[8..].fill(0);
+    assert_eq!(vector_instruction(0x2e20_5800, input)?, narrow);
+    assert_eq!(vector_instruction(0x6e20_5800, input)?, input.map(|byte| !byte));
+    Ok(())
+}

@@ -2,7 +2,7 @@ mod constants;
 
 use constants::{FIFO_DEPTH, RX_IRQ, TIMEOUT_IRQ, TX_IRQ};
 
-use crate::{Fault, Machine, UART};
+use crate::{Fault, Machine, UART, board_clock::BoardClockSource};
 
 pub(crate) struct Uart {
     integer_divisor: u16,
@@ -39,11 +39,11 @@ impl Uart {
         self.control & 0x101 == 0x101
     }
 
-    pub(crate) fn reset_timeout(&mut self, now: u64, bytes: usize) {
+    pub(crate) fn reset_timeout(&mut self, now: u64, bytes: usize, clock: BoardClockSource) {
         let divisor = u64::from(self.integer_divisor) * 64 + u64::from(self.fractional_divisor);
-        // 32 bit times at UARTCLK=24 MHz, expressed in 1 MHz counter ticks.
-        self.rx_deadline =
-            (self.receiver() && bytes != 0 && divisor != 0).then(|| now.saturating_add(divisor.div_ceil(3)));
+        // 32 bit times at UARTCLK=24 MHz, expressed in board counter ticks.
+        self.rx_deadline = (self.receiver() && bytes != 0 && divisor != 0)
+            .then(|| now.saturating_add((divisor * clock.hertz()).div_ceil(3_000_000)));
     }
 
     pub(crate) fn deadline(&self) -> Option<u64> {
@@ -122,7 +122,7 @@ impl Machine {
         let value = match offset {
             0 if self.uart.receiver() => {
                 let byte = self.input.pop_front().unwrap_or_default();
-                self.uart.reset_timeout(now, self.input.len());
+                self.uart.reset_timeout(now, self.input.len(), self.board_clock);
                 u64::from(byte)
             }
             0x18 => {
@@ -159,7 +159,7 @@ impl Machine {
                     self.output.push(value as u8);
                 } else if self.uart.receiver() {
                     self.input.push_back(value as u8);
-                    self.uart.reset_timeout(now, self.input.len());
+                    self.uart.reset_timeout(now, self.input.len(), self.board_clock);
                 }
                 self.uart.tx_interrupt = true;
             }
@@ -168,7 +168,7 @@ impl Machine {
             0x2c => self.uart.line_control = value as u8,
             0x30 => {
                 self.uart.control = (value & 0xff87) as u16;
-                self.uart.reset_timeout(now, self.input.len());
+                self.uart.reset_timeout(now, self.input.len(), self.board_clock);
             }
             0x34 => self.uart.fifo_levels = (value & 63) as u8,
             0x38 => self.uart.interrupt_mask = (value & 0x7ff) as u16,
@@ -177,7 +177,7 @@ impl Machine {
                     self.uart.tx_interrupt = false;
                 }
                 if value & u64::from(TIMEOUT_IRQ) != 0 {
-                    self.uart.reset_timeout(now, self.input.len());
+                    self.uart.reset_timeout(now, self.input.len(), self.board_clock);
                 }
             }
             _ => {}

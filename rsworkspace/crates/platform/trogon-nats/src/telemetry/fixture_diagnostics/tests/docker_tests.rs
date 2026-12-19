@@ -1,6 +1,7 @@
 use std::future::{pending, ready};
 
 use super::*;
+use crate::test_support::START_TIMEOUT;
 use testcontainers_modules::testcontainers::bollard::API_DEFAULT_VERSION;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -389,30 +390,54 @@ async fn a_size_inspect_slower_than_a_second_still_reaches_the_failure_evidence(
 }
 
 #[tokio::test(start_paused = true)]
-async fn observer_uses_request_relative_times_and_a_finite_budget_without_completing() {
-    let diagnostics = FixtureDiagnostics::for_request(&plain()).unwrap();
-    let calls = std::cell::RefCell::new(Vec::new());
-    let connect = || {
-        calls.borrow_mut().push(diagnostics.started.elapsed());
-        pending::<Result<Docker, ClientError>>()
-    };
-    let observer = diagnostics.observe_startup(&connect);
-    tokio::pin!(observer);
-    for seconds in [1, 30, 55] {
-        tokio::time::advance(diagnostics.started + Duration::from_secs(seconds) - Instant::now()).await;
+async fn observer_spreads_snapshots_over_the_start_budget_without_completing() {
+    let shared = plain().with_startup_timeout(START_TIMEOUT).startup_timeout();
+    for (startup_timeout, expected) in [
+        (shared, [1_000, 30_000, 120_000, 230_000]),
+        // testcontainers' own default.
+        (None, [1_000, 7_500, 30_000, 50_000]),
+    ] {
+        let diagnostics = FixtureDiagnostics::for_request(&plain()).unwrap();
+        // Tying the request to the lifeline can hold the start back; the budget runs from the start.
+        tokio::time::advance(Duration::from_secs(100)).await;
+        let began = Instant::now();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let connect = || {
+            calls.borrow_mut().push(began.elapsed());
+            ready(Err(ClientError::InvalidDockerHost(String::new())))
+        };
+        let observer = diagnostics.observe_startup(startup_timeout, &connect);
+        tokio::pin!(observer);
+        let expected = expected.map(Duration::from_millis);
+        for offset in expected {
+            assert!(futures::poll!(&mut observer).is_pending());
+            tokio::time::advance(began + offset - Instant::now()).await;
+            // The paused timer fires on the millisecond after a deadline it has not yet passed.
+            tokio::time::advance(Duration::from_millis(1)).await;
+            assert!(futures::poll!(&mut observer).is_pending());
+        }
+        tokio::time::advance(START_TIMEOUT).await;
         assert!(futures::poll!(&mut observer).is_pending());
-        tokio::time::advance(constants::COLLECTION_BUDGET).await;
+        let millisecond = Duration::from_millis(1);
+        assert_eq!(*calls.borrow(), expected.map(|offset| offset + millisecond));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_snapshot_is_cancelled_so_the_later_ones_still_run() {
+    let diagnostics = FixtureDiagnostics::for_request(&plain()).unwrap();
+    let began = Instant::now();
+    let observer = diagnostics.observe_startup(Some(START_TIMEOUT), &pending::<Result<Docker, ClientError>>);
+    tokio::pin!(observer);
+    for seconds in [1, 30, 120, 230] {
+        assert!(futures::poll!(&mut observer).is_pending());
+        tokio::time::advance(began + Duration::from_secs(seconds) - Instant::now()).await;
+        assert!(futures::poll!(&mut observer).is_pending());
+        tokio::time::advance(constants::COLLECTION_BUDGET + Duration::from_millis(1)).await;
         assert!(futures::poll!(&mut observer).is_pending());
     }
     assert_eq!(
-        *calls.borrow(),
-        vec![Duration::from_secs(1), Duration::from_secs(30), Duration::from_secs(55)]
-    );
-    assert_eq!(
         observations(&diagnostics.report()),
-        vec![json!({"kind":"collection", "operation":"startup_snapshot", "outcome":"collection_timeout"}); 3]
+        vec![json!({"kind":"collection", "operation":"startup_snapshot", "outcome":"collection_timeout"}); 4]
     );
-    tokio::time::advance(Duration::from_secs(60)).await;
-    assert!(futures::poll!(&mut observer).is_pending());
-    assert_eq!(calls.borrow().len(), 3);
 }

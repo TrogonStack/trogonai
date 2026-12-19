@@ -28,7 +28,8 @@ enum Seed {
 /// `link` leads to a directory whose parent is not the link's own, so `link/..`
 /// and the name above `link` are different directories. `hop` is a link whose
 /// target steps up after another link, and `abs` leads there by an absolute
-/// target.
+/// target. `dangling` and `orphan` lead to nothing, `orphan` through a
+/// directory that is not there either, and `loop` leads to itself.
 const TREE: &[Seed] = &[
     Seed::Dir("real"),
     Seed::Dir("real/deep"),
@@ -45,6 +46,8 @@ const TREE: &[Seed] = &[
     Seed::Link("abs", "ROOT/real/deep"),
     Seed::Link("lnk", "real/x"),
     Seed::Link("dangling", "real/new"),
+    Seed::Link("orphan", "missing/new"),
+    Seed::Link("loop", "loop"),
     Seed::Link("binlink", "real/bin"),
     Seed::Link("copylink", "real/copy"),
 ];
@@ -347,4 +350,50 @@ fn a_step_up_out_of_a_file_is_the_wrong_kind() {
 #[test]
 fn creating_directories_creates_the_ones_the_name_steps_back_out_of() {
     Twins::seeded("dotdot-create-dir-all").agree(&Op::CreateDirAll("missing/../real/made"), "ok", &[]);
+}
+
+#[test]
+fn creating_directories_refuses_a_dangling_link_without_creating_its_target() {
+    for name in ["dangling", "dangling/sub", "dangling/../made", "orphan", "orphan/sub"] {
+        Twins::seeded("create-dir-dangling").agree(&Op::CreateDirAll(name), "AlreadyExists", &[]);
+    }
+}
+
+#[test]
+fn creating_directories_answers_for_a_name_that_is_taken() {
+    for (name, outcome) in [
+        ("real", "ok"),
+        ("alias", "ok"),
+        ("link/..", "ok"),
+        ("link/../made", "ok"),
+        ("x", "AlreadyExists"),
+        ("lnk", "AlreadyExists"),
+        ("loop", "AlreadyExists"),
+        ("x/sub", "WrongKind"),
+        ("lnk/sub", "WrongKind"),
+        ("loop/sub", "Other"),
+        // What was created before the refusal stays.
+        ("missing/../dangling", "AlreadyExists"),
+    ] {
+        Twins::seeded("create-dir-taken").agree(&Op::CreateDirAll(name), outcome, &[]);
+    }
+}
+
+#[test]
+fn nothing_is_created_through_a_link_that_leads_nowhere() {
+    for (op, outcome) in [
+        (Op::Write("dangling/sub", "new"), "NotFound"),
+        (Op::Write("orphan", "new"), "NotFound"),
+        (Op::Rename("x", "dangling/moved"), "NotFound"),
+        (Op::Write("lnk/sub", "new"), "WrongKind"),
+    ] {
+        Twins::seeded("through-dangling").agree(&op, outcome, &[]);
+    }
+}
+
+#[test]
+fn a_parent_made_on_the_way_stays_when_its_child_is_removed() {
+    let twins = Twins::seeded("create-dir-parents");
+    twins.agree(&Op::CreateDirAll("made/deep"), "ok", &[]);
+    twins.agree(&Op::RemoveDir("made/deep"), "ok", &[]);
 }
