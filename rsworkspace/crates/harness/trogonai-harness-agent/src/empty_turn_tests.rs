@@ -473,6 +473,7 @@ fn a_real_local_read_can_complete_without_assistant_prose() {
         mutations: None,
         journal: None,
         script_replay: None,
+        turn_source: trogonai_harness_types::TurnSource::Process,
         subagent: None,
     });
     let provider = Scripted::new(vec![

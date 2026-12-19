@@ -158,7 +158,7 @@ async fn exercise(scenario: &'static str, failure: Option<CommandFailure>) -> Re
     let server = CoreTestServer::start().await;
     let client = async_nats::connect(server.address()).await?;
     let mut messages = client.subscribe("sandbox.provider.>").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let recorded = Arc::new(Mutex::new(Recorded::default()));
     let serving = Worker {
         client: client.clone(),

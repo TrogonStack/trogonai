@@ -3,7 +3,7 @@ use trogon_sandbox_contract::{
 };
 #[cfg(windows)]
 use trogon_sandbox_contract::{IsolationTier, ResourceLimitMechanism};
-use trogon_sandbox_subprocess_worker::profile_satisfaction::ProfileSatisfies;
+use trogon_sandbox_protocol::ProfileSatisfies;
 use trogon_sandbox_subprocess_worker::{IsolationBackendKind, PROFILE, profile_for_backend};
 
 fn support(supported: bool) -> CapabilitySupport {

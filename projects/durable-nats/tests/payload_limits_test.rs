@@ -26,10 +26,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use testcontainers::{
     core::{IntoContainerPort, Mount, WaitFor},
-    runners::AsyncRunner,
     ContainerAsync, GenericImage, ImageExt,
 };
 use tokio::process::{Child, Command};
+use trogon_nats::test_support::StartTied;
 
 const DEFAULT_MAX_PAYLOAD: usize = 1024 * 1024;
 const SMALL_MAX_PAYLOAD: usize = 32 * 1024;
@@ -1224,7 +1224,7 @@ impl LiveHarness {
                 std::process::id(),
                 NEXT_PROBE.fetch_add(1, Ordering::Relaxed)
             ))
-            .start()
+            .start_tied()
             .await?;
         let port = container.get_host_port_ipv4(4222).await?;
         let nats_url = format!("nats://127.0.0.1:{port}");

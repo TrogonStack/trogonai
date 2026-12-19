@@ -28,6 +28,8 @@ mod issues;
 mod projects;
 mod task_lists;
 mod tenant_definitions;
+#[cfg(test)]
+mod tests;
 mod views;
 mod workflow;
 use std::{
@@ -50,6 +52,19 @@ type RpcResult<T> = Result<T, ConnectError>;
 
 fn invalid(message: impl ToString) -> ConnectError {
     ConnectError::new(ErrorCode::InvalidArgument, message.to_string())
+}
+fn can_read_board_itself(board: &b::Board, access: &b::AccessContext) -> bool {
+    board.resolve_board(access).permissions.contains(&b::Permission::Read)
+}
+/// The channels the caller can read.
+fn readable_channels<'a>(
+    board: &'a b::Board,
+    access: &'a b::AccessContext,
+) -> impl Iterator<Item = &'a b::ChannelPath> + 'a {
+    board
+        .channels()
+        .iter()
+        .filter(move |path| board.resolve(access, path).permissions.contains(&b::Permission::Read))
 }
 fn missing(message: &'static str) -> ConnectError {
     ConnectError::new(ErrorCode::NotFound, message)
@@ -94,6 +109,24 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 IssueError::RevisionConflict | IssueError::AdmissionCancelled => ErrorCode::Aborted,
                 IssueError::KeyConflict => ErrorCode::AlreadyExists,
                 IssueError::DuplicateCycle => ErrorCode::FailedPrecondition,
+            };
+            return ConnectError::new(code, e.to_string());
+        }
+        if let Some(e) = cause.downcast_ref::<t::TaskError>() {
+            let code = match e {
+                t::TaskError::InvalidDuration
+                | t::TaskError::InvalidActor
+                | t::TaskError::InvalidReason
+                | t::TaskError::InvalidSession
+                | t::TaskError::InvalidDependencies => ErrorCode::InvalidArgument,
+                t::TaskError::InvalidState
+                | t::TaskError::StaleLease
+                | t::TaskError::ClaimHeld
+                | t::TaskError::ClaimAssigned
+                | t::TaskError::ClaimWaiting
+                | t::TaskError::ClaimBlocked
+                | t::TaskError::ClaimFinished
+                | t::TaskError::TooManyAttempts => ErrorCode::FailedPrecondition,
             };
             return ConnectError::new(code, e.to_string());
         }
@@ -1217,6 +1250,46 @@ impl Gateway {
             ..Default::default()
         })
     }
+    async fn handle_list_boards(
+        &self,
+        ctx: RequestContext,
+        _: ServiceRequest<'_, api::ListBoardsRequest>,
+    ) -> ServiceResult<api::ListBoardsResponse> {
+        // Authenticate before the board IDs are looked up, as the other tenant-wide reads do.
+        self.caller(&ctx, "").await?;
+        let mut boards = Vec::new();
+        for id in self.store.tenant_board_ids().await.map_err(service_error)? {
+            // A board the caller has no role on is left out, not an error.
+            let caller = match self.caller(&ctx, &id).await {
+                Ok(caller) => caller,
+                Err(e)
+                    if matches!(
+                        e.code,
+                        ErrorCode::PermissionDenied | ErrorCode::Unauthenticated | ErrorCode::NotFound
+                    ) =>
+                {
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let board = self.store.board_state(&id).await.map_err(service_error)?;
+            let Some(name) = board.name() else { continue };
+            if readable_channels(&board, &caller.access).next().is_some()
+                || can_read_board_itself(&board, &caller.access)
+            {
+                boards.push(api::BoardSummary {
+                    name: name.into(),
+                    id,
+                    ..Default::default()
+                });
+            }
+        }
+        boards.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        Response::ok(api::ListBoardsResponse {
+            boards,
+            ..Default::default()
+        })
+    }
     async fn handle_get_board(
         &self,
         ctx: RequestContext,
@@ -1226,23 +1299,10 @@ impl Gateway {
         let id = request.board_id;
         let caller = self.caller(&ctx, &id).await?;
         let board = self.store.board_state(&id).await.map_err(service_error)?;
-        let channels: Vec<_> = board
-            .channels()
-            .iter()
-            .filter(|path| {
-                board
-                    .resolve(&caller.access, path)
-                    .permissions
-                    .contains(&b::Permission::Read)
-            })
+        let channels: Vec<_> = readable_channels(&board, &caller.access)
             .map(|s| s.as_str().to_owned())
             .collect();
-        if channels.is_empty()
-            && !board
-                .resolve_board(&caller.access)
-                .permissions
-                .contains(&b::Permission::Read)
-        {
+        if channels.is_empty() && !can_read_board_itself(&board, &caller.access) {
             return Err(denied());
         }
         let mut response = api::Board {
@@ -1523,6 +1583,12 @@ impl Gateway {
     ) -> ServiceResult<api::ClaimNextResponse> {
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
+        p.channel.parse::<b::ChannelPath>().map_err(invalid)?;
+        if p.lease_ms == 0 {
+            return Err(invalid(
+                "leaseMs is required: how long the claim's lease lasts, in milliseconds",
+            ));
+        }
         let req = ClaimNext {
             actor: caller.actor(),
             channel: p.channel,

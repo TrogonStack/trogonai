@@ -136,7 +136,8 @@ impl DockerWorkerProvider {
     /// one owned by another lease) returns [`KillCommandResponse::NotFound`],
     /// and a running one is signaled, returning
     /// [`KillCommandResponse::Signaled`] once the kill exec itself has run
-    /// (regardless of the signaled process's own exit code). This method
+    /// (regardless of the signaled process's own exit code); for SIGKILL,
+    /// only once the engine also reports the exec exited. This method
     /// does not write `ExecutionState::Completed` itself; the original
     /// detached task's `Self::wait_exec_exit_code` polling loop is
     /// expected to observe the process exiting and record completion on its
@@ -213,6 +214,8 @@ impl DockerWorkerProvider {
 
     /// Ends a detached command gracefully: SIGTERM, then SIGKILL when it is
     /// still running after `grace`. The reply names the signal that ended it.
+    /// After SIGKILL the reply waits for the engine to confirm the exit, not
+    /// for the collector to record it, so a poll may still say running.
     /// A completed execution is [`StopCommandResponse::AlreadyCompleted`]; an
     /// unknown one, or one owned by another lease, is
     /// [`StopCommandResponse::NotFound`].
@@ -240,25 +243,19 @@ impl DockerWorkerProvider {
             .kill_command_for_lease(lease_id, execution_id, UnixSignal::Kill)
             .await
         {
-            KillCommandResponse::Signaled => {}
+            // The kill confirmed the command ended: the engine reported its exec exited, or the
+            // supervisor of a controlled command reported its processes gone. The record of its
+            // output may land later; on a loaded engine its collector lags by seconds (#3170).
+            KillCommandResponse::Signaled => StopCommandResponse::Stopped {
+                signal: StopSignal::Kill,
+            },
             // It exited between the two signals, which still counts as ended
             // by the grace-period SIGTERM.
-            KillCommandResponse::AlreadyCompleted => {
-                return StopCommandResponse::Stopped {
-                    signal: StopSignal::Term,
-                };
-            }
-            KillCommandResponse::NotFound => return StopCommandResponse::NotFound,
-            KillCommandResponse::Denied(e) => return StopCommandResponse::Denied(e),
-        }
-        if self.wait_completed(execution_id, STOP_KILL_SETTLE).await {
-            StopCommandResponse::Stopped {
-                signal: StopSignal::Kill,
-            }
-        } else {
-            StopCommandResponse::Denied(LeaseError::Backend {
-                message: "command still running after SIGKILL".to_string(),
-            })
+            KillCommandResponse::AlreadyCompleted => StopCommandResponse::Stopped {
+                signal: StopSignal::Term,
+            },
+            KillCommandResponse::NotFound => StopCommandResponse::NotFound,
+            KillCommandResponse::Denied(e) => StopCommandResponse::Denied(e),
         }
     }
 
@@ -326,12 +323,24 @@ impl DockerWorkerProvider {
     /// Kills the process tree of an execution whose deadline passed. Used by
     /// both the synchronous and detached paths so a timeout never leaves the
     /// exec running.
-    pub(super) async fn kill_timed_out_exec(
+    ///
+    /// `command` is the execution's own future, which creates and starts the
+    /// exec and records its id. A deadline can fire before that happens, so
+    /// this keeps polling `command` until the id is recorded; waiting without
+    /// polling it would never see the id.
+    pub(super) async fn kill_timed_out_exec<F>(
         docker: &Docker,
         container_id: &str,
         executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
         execution_id: &ExecutionId,
-    ) -> anyhow::Result<TimeoutCleanup> {
+        command: std::pin::Pin<&mut F>,
+    ) -> anyhow::Result<TimeoutCleanup>
+    where
+        F: std::future::Future<Output = anyhow::Result<CommandOutput>>,
+    {
+        if let Some(output) = Self::drive_until_exec_started(command, executions, execution_id).await {
+            return Ok(TimeoutCleanup::Finished(output));
+        }
         let exec_id = Self::wait_for_exec_id(executions, execution_id)
             .await
             .ok_or_else(|| anyhow::anyhow!("Docker exec identity is unconfirmed"))?;
@@ -344,24 +353,54 @@ impl DockerWorkerProvider {
         }
     }
 
+    /// Polls `command` until its exec has recorded an id or the execution is no
+    /// longer running. `Some` when `command` finished first. Bounded by the
+    /// engine's own request timeouts on creating and starting the exec.
+    async fn drive_until_exec_started<F>(
+        mut command: std::pin::Pin<&mut F>,
+        executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
+        execution_id: &ExecutionId,
+    ) -> Option<anyhow::Result<CommandOutput>>
+    where
+        F: std::future::Future<Output = anyhow::Result<CommandOutput>>,
+    {
+        loop {
+            if !matches!(
+                executions.lock().await.get(execution_id),
+                Some(ExecutionState::Running { exec_id: None, .. })
+            ) {
+                return None;
+            }
+            tokio::select! {
+                output = command.as_mut() => return Some(output),
+                () = tokio::time::sleep(EXEC_ID_POLL_INTERVAL) => {}
+            }
+        }
+    }
+
     /// Polls for the exec id of a running execution that has not recorded
-    /// one yet. `None` when the execution finished, vanished, or still has no
-    /// id after [`EXEC_ID_WAIT`].
+    /// one yet, for as long as its launch task is still starting the exec.
+    /// That start is bounded by the command deadline and the engine's own
+    /// request timeouts, so a slow engine delays the answer instead of
+    /// losing a live command. `None` when the execution finished or vanished,
+    /// or its launch task ended without recording an id.
     pub(super) async fn wait_for_exec_id(
         executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
         execution_id: &ExecutionId,
     ) -> Option<String> {
-        let deadline = tokio::time::Instant::now() + EXEC_ID_WAIT;
         loop {
             match executions.lock().await.get(execution_id) {
                 Some(ExecutionState::Running {
                     exec_id: Some(exec_id), ..
                 }) => return Some(exec_id.clone()),
-                Some(ExecutionState::Running { exec_id: None, .. }) => {}
+                Some(ExecutionState::Running {
+                    exec_id: None, task, ..
+                }) => {
+                    if task.as_ref().is_some_and(|task| task.is_finished()) {
+                        return None;
+                    }
+                }
                 _ => return None,
-            }
-            if tokio::time::Instant::now() >= deadline {
-                return None;
             }
             tokio::time::sleep(EXEC_ID_POLL_INTERVAL).await;
         }

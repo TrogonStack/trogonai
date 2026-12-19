@@ -428,7 +428,7 @@ impl Harness {
             .subscribe(subjects::worker_dispatch(PROVIDER, worker))
             .await?;
         let mut legacy = self.client.subscribe(subjects::provider_dispatch(PROVIDER)).await?;
-        self.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&self.client).await?;
         let answer = self.answer.lock().await.take();
         let mut readiness = if answer.is_some() {
             Some(
@@ -439,7 +439,7 @@ impl Harness {
         } else {
             None
         };
-        self.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&self.client).await?;
         let request: LeaseRequest = serde_json::from_value(json!({
             "tenant":"readiness-tenant", "provider_pref":["local_docker"],
             "spec":spec()?,
@@ -750,12 +750,12 @@ async fn retained_cancellation_does_not_wait_for_a_new_readiness_query_after_wit
         .client
         .subscribe(subjects::worker_command_readiness_filter(PROVIDER, &worker))
         .await?;
-    harness.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&harness.client).await?;
     let mut runs = harness
         .client
         .subscribe(subjects::provider_run_command(PROVIDER, &record.lease_id))
         .await?;
-    harness.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&harness.client).await?;
     let task = {
         let core = harness.core.clone();
         let request: RunCommandRequest = serde_json::from_value(json!({
@@ -815,13 +815,13 @@ async fn retained_cancellation_does_not_wait_for_a_new_readiness_query_after_wit
         .client
         .subscribe(subjects::worker_command_readiness_filter(PROVIDER, &worker))
         .await?;
-    harness.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&harness.client).await?;
     harness.heartbeat(&worker, false).await?;
     let mut cancels = harness
         .client
         .subscribe(subjects::provider_cancel_command_launch(PROVIDER, &record.lease_id))
         .await?;
-    harness.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&harness.client).await?;
     let cancel_task = harness.core.handle_cancel_command_launch(CancelCommandLaunchRequest {
         lease_id: record.lease_id.clone(),
         launch_key: LaunchKey::new("retained-key")?,

@@ -8,6 +8,8 @@ struct StrongReadinessBus {
     commands: Arc<CountingWorkerBus>,
     verifier: trogon_sandbox_protocol::DispatchVerifier,
     binding: Option<trogon_sandbox_contract::CommandReadinessRequest>,
+    /// Answers every readiness probe with a `dispatch_auth` refusal, as a worker that cannot verify it does.
+    refuse_readiness: bool,
 }
 
 impl StrongReadinessBus {
@@ -54,6 +56,7 @@ impl StrongReadinessBus {
             commands,
             verifier,
             binding,
+            refuse_readiness: false,
         })
     }
 }
@@ -84,6 +87,9 @@ impl crate::bus::BrokerBus for StrongReadinessBus {
         timeout: Option<Duration>,
     ) -> anyhow::Result<Bytes> {
         if subject.contains(".command_readiness.") {
+            if self.refuse_readiness {
+                return Ok(Bytes::from_static(DISPATCH_AUTH_REFUSAL.as_bytes()));
+            }
             let binding = self
                 .binding
                 .as_ref()
@@ -145,6 +151,14 @@ async fn strong_launch_fixture(
     assigned: Option<&str>,
     profiles: &[(&str, bool, bool)],
 ) -> anyhow::Result<(BrokerCore, Arc<CountingWorkerBus>, LeaseId)> {
+    strong_launch_fixture_with(assigned, profiles, false).await
+}
+
+async fn strong_launch_fixture_with(
+    assigned: Option<&str>,
+    profiles: &[(&str, bool, bool)],
+    refuse_readiness: bool,
+) -> anyhow::Result<(BrokerCore, Arc<CountingWorkerBus>, LeaseId)> {
     let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
     for (worker, command, launch) in profiles {
         let mut profile = default_capability_profile();
@@ -172,8 +186,11 @@ async fn strong_launch_fixture(
         "strong-readiness-fixture",
         [53; 32],
     ));
-    let mut core = make_core_with_bus(Arc::new(StrongReadinessBus::new(bus.clone(), &signer, &record)?))?
-        .with_dispatch_signer(signer);
+    let readiness_bus = StrongReadinessBus {
+        refuse_readiness,
+        ..StrongReadinessBus::new(bus.clone(), &signer, &record)?
+    };
+    let mut core = make_core_with_bus(Arc::new(readiness_bus))?.with_dispatch_signer(signer);
     core.worker_registry = registry;
     core.config.enforce_worker_registry = false;
     core.active_leases.put(&record).await?;
@@ -200,6 +217,25 @@ async fn a_full_exact_assigned_worker_can_serve_its_existing_leases_strong_comma
         bus.dispatches(),
         1,
         "the exact assigned worker must receive the authorized command once"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_readiness_probe_reports_the_workers_reason_and_dispatches_nothing() -> TestResult {
+    let (core, bus, lease) = strong_launch_fixture_with(Some("assigned"), &[("assigned", true, true)], true).await?;
+    let response = core.handle_run_command(strong_command(&lease, Some("owned"))?).await;
+    assert_eq!(
+        response,
+        RunCommandResponse::Denied(LeaseError::Backend {
+            message: "worker refused command_readiness (dispatch_auth): request is not signed".into(),
+        }),
+        "the worker's refusal must reach the caller instead of a generic readiness denial"
+    );
+    assert_eq!(
+        bus.dispatches(),
+        0,
+        "a refused readiness probe must stop the launch before dispatch"
     );
     Ok(())
 }

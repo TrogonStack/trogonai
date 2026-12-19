@@ -186,16 +186,84 @@ fn a_handle_the_store_does_not_hold_is_reported_as_missing() {
 }
 
 #[test]
-fn the_store_makes_the_directories_it_needs_and_keeps_them_to_itself() {
+fn opening_the_store_of_a_session_that_fetches_nothing_makes_nothing() {
     let (dir, session_dir) = session();
     let store = opened(&session_dir);
+
+    assert!(
+        dir.names().is_empty(),
+        "no fetch yet, so no directory: {:?}",
+        dir.names()
+    );
+    assert_eq!(dir.faults().dir_syncs(), 0);
+    assert_eq!(store.quota().file_count(), 0);
+    let handle = ArtifactHandle::parse("artifact-0-ab07ab07ab07ab07.pdf").expect("a handle the store hands out");
+    assert!(!block_on(store.contains(&handle)).expect("a store that can be asked"));
+    assert!(matches!(block_on(store.read(&handle, 16)), Err(StoreError::NotFound)));
+    assert!(dir.names().is_empty(), "asking for what is not there makes nothing");
+}
+
+#[test]
+fn the_first_fetch_makes_the_directories_and_syncs_each_into_its_parent() {
+    let (dir, session_dir) = session();
+    let mut store = opened(&session_dir);
+    let clock = FixedClock::new();
+    let entropy = FixedEntropy::repeating([0xab, 0x07]);
+
+    block_on(store.write(&clock, &entropy, "application/pdf", b"bytes")).expect("a write");
 
     assert_eq!(dir.names(), vec!["artifacts".to_owned()]);
     let artifacts = block_on(dir.stat_child(&leaf("artifacts")))
         .expect("a directory that can be asked")
-        .expect("the store made it");
+        .expect("the first write made it");
     assert!(artifacts.is_private_dir());
+    assert_eq!(
+        dir.dir("artifacts").expect("the directory").names(),
+        vec!["web-fetch".to_owned()]
+    );
+    let after_first = dir.faults().dir_syncs();
+    assert!(
+        after_first >= 3,
+        "the session directory, the artifacts directory and the file's own directory are each synced: {after_first}"
+    );
+
+    block_on(store.write(&clock, &entropy, "application/pdf", b"more")).expect("a second write");
+    assert_eq!(
+        dir.faults().dir_syncs(),
+        after_first + 1,
+        "the second fetch only syncs the file it adds"
+    );
+}
+
+#[test]
+fn a_session_that_already_fetched_opens_onto_what_it_holds() {
+    let (dir, session_dir) = session();
+    seeded(&dir).put_file("artifact-1-aa.pdf", b"four".to_vec(), Mode::PRIVATE_FILE);
+
+    let store = opened(&session_dir);
+
+    assert_eq!(store.quota().file_count(), 1);
+    assert_eq!(dir.faults().dir_syncs(), 0, "nothing is made, so nothing is synced");
+}
+
+#[test]
+fn a_fetch_whose_directory_could_not_be_synced_gives_its_room_back_and_is_retried_durably() {
+    let (dir, session_dir) = session();
+    let mut store = opened(&session_dir);
+    let clock = FixedClock::new();
+    let entropy = FixedEntropy::repeating([0xab, 0x07]);
+
+    dir.faults().fail_dir_sync_at(1);
+    assert!(block_on(store.write(&clock, &entropy, "application/pdf", b"bytes")).is_err());
     assert_eq!(store.quota().file_count(), 0);
+    assert_eq!(store.quota().used_bytes(), 0);
+
+    let before_retry = dir.faults().dir_syncs();
+    block_on(store.write(&clock, &entropy, "application/pdf", b"bytes")).expect("the retry goes through");
+    assert!(
+        dir.faults().dir_syncs() >= before_retry + 3,
+        "the retry syncs both directories the failed creation left, and the file's own"
+    );
 }
 
 #[test]

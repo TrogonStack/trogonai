@@ -85,16 +85,10 @@ pub enum Boundary {
     AfterCompactionLiveConfirmation,
     /// The compaction intent is gone.
     AfterCompactionIntentRemove,
-    /// The cache of the latest session has a pending entry.
-    AfterLatestCachePending,
-    /// The cache of the latest session is about to be made current.
-    BeforeLatestCacheReady,
     /// The position being recovered to has not been checked yet.
     BeforeRecoveryProposedValidation,
     /// The position being recovered from has not been checked yet.
     BeforeRecoveryPriorValidation,
-    /// Recovery has taken its snapshot of the latest pointer.
-    AfterRecoveryLatestSnapshot,
     /// Recovery is about to publish the latest pointer.
     BeforeRecoveryLatestPublication,
     /// Two runs reached the latest-pointer barrier at once.
@@ -105,6 +99,8 @@ pub enum Boundary {
     /// hidden staging name; the exclusive rename that gives it its real name has not happened
     /// yet.
     BeforeStagedSessionPublish,
+    /// A session's staging directory has been made; its own lock has not been taken yet.
+    BeforeStagedSessionLock,
 }
 
 impl Boundary {
@@ -129,15 +125,13 @@ impl Boundary {
             Self::AfterCompactionNamespaceSync => "after_compaction_namespace_sync",
             Self::AfterCompactionLiveConfirmation => "after_compaction_live_confirmation",
             Self::AfterCompactionIntentRemove => "after_compaction_intent_remove",
-            Self::AfterLatestCachePending => "after_latest_cache_pending",
-            Self::BeforeLatestCacheReady => "before_latest_cache_ready",
             Self::BeforeRecoveryProposedValidation => "before_recovery_proposed_validation",
             Self::BeforeRecoveryPriorValidation => "before_recovery_prior_validation",
-            Self::AfterRecoveryLatestSnapshot => "after_recovery_latest_snapshot",
             Self::BeforeRecoveryLatestPublication => "before_recovery_latest_publication",
             Self::LatestBarrierContended => "latest_barrier_contended",
             Self::LatestBarrierCompleted => "latest_barrier_completed",
             Self::BeforeStagedSessionPublish => "before_staged_session_publish",
+            Self::BeforeStagedSessionLock => "before_staged_session_lock",
         }
     }
 }

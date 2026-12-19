@@ -8,15 +8,16 @@ use buffa::MessageField;
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
 use trogonai_proto::secrets::broker::state::v1alpha1::{
-    Acquisition, SuccessfulAcquisition, acquisition::Phase, successful_acquisition::Reply,
+    SuccessfulAcquisition, acquisition::Phase, successful_acquisition::Reply,
 };
 use trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailureReason;
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquiredAccessMetadata, AcquisitionAccepted, AcquisitionDispatched, AcquisitionFailed, AcquisitionFailure,
-    AcquisitionFailureRecord, AcquisitionOutcomeUnknown, AcquisitionRef, AcquisitionReplyOutcomeUnknown,
-    AcquisitionReplyPublished, AcquisitionReplyReserved, AcquisitionReplyStatus, AcquisitionReplyWithheld,
-    AcquisitionStatus, AcquisitionSucceeded, CompletedAcquisition, ReplyWithholdingReason, acquisition_event,
-    acquisition_failure_record, acquisition_reply_status, acquisition_status,
+    AcquiredAccessMetadata, AcquisitionAcceptance, AcquisitionAccepted, AcquisitionDispatched, AcquisitionEvidence,
+    AcquisitionFailed, AcquisitionFailure, AcquisitionFailureRecord, AcquisitionOutcomeUnknown, AcquisitionRef,
+    AcquisitionReplyOutcomeUnknown, AcquisitionReplyPublished, AcquisitionReplyReserved, AcquisitionReplyStatus,
+    AcquisitionReplyWithheld, AcquisitionStatus, AcquisitionSucceeded, CompletedAcquisition, ModelAcquisitionAccepted,
+    ReplyWithholdingReason, acquisition_event, acquisition_failure_record, acquisition_reply_status,
+    acquisition_status,
 };
 
 use super::codec::AcquisitionEvent;
@@ -43,6 +44,15 @@ pub(super) async fn read_acquisition<S: StreamRead<str>>(
         state = state.evolve(&event).map_err(|_| invalid_event())?;
     }
     Ok(state.present().is_some().then_some(state))
+}
+
+/// Both accepted event types fold into the same phase machine. This
+/// in-memory state is rebuilt from events, never used as a wire snapshot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Acquisition {
+    pub acquisition_ref: MessageField<AcquisitionRef>,
+    pub acceptance: MessageField<AcquisitionEvidence>,
+    pub phase: Option<Phase>,
 }
 
 /// The folded state of one acquisition stream.
@@ -147,7 +157,23 @@ impl Evolve<AcquisitionEvent> for AcquisitionState {
         let event = event.0.event.as_ref().ok_or(AcquisitionEvolveError::MissingEvent)?;
         match self {
             Self::Missing => match event {
-                acquisition_event::Event::Accepted(accepted) => accept(accepted),
+                acquisition_event::Event::Accepted(accepted) => {
+                    let session = accepted
+                        .acceptance
+                        .as_option()
+                        .ok_or(AcquisitionEvolveError::MissingField)?;
+                    accept(accepted.acquisition_ref.as_option(), session_evidence(session))
+                }
+                acquisition_event::Event::ModelAccepted(accepted) => {
+                    let evidence = accepted
+                        .acceptance
+                        .as_option()
+                        .ok_or(AcquisitionEvolveError::MissingField)?;
+                    if evidence.workload_use.is_unset() || evidence.granted_use.is_set() {
+                        return Err(AcquisitionEvolveError::AcceptanceScopeMismatch);
+                    }
+                    accept(accepted.acquisition_ref.as_option(), evidence.clone())
+                }
                 _ => Err(AcquisitionEvolveError::MissingGenesis),
             },
             Self::Present(mut acquisition) => {
@@ -167,15 +193,54 @@ impl Evolve<AcquisitionEvent> for AcquisitionState {
     }
 }
 
-fn accept(accepted: &AcquisitionAccepted) -> Result<AcquisitionState, AcquisitionEvolveError> {
-    let acquisition_ref = accepted
-        .acquisition_ref
-        .as_option()
-        .ok_or(AcquisitionEvolveError::MissingField)?;
-    let acceptance = accepted
-        .acceptance
-        .as_option()
-        .ok_or(AcquisitionEvolveError::MissingField)?;
+fn session_evidence(session: &AcquisitionAcceptance) -> AcquisitionEvidence {
+    AcquisitionEvidence {
+        r#use: session.r#use.clone(),
+        granted_use: session.granted_use.clone(),
+        delegated_use: session.delegated_use.clone(),
+        connection_ref: session.connection_ref.clone(),
+        authorization_generation: session.authorization_generation,
+        credential_role: session.credential_role.clone(),
+        destination: session.destination.clone(),
+        method: session.method.clone(),
+        recipient: session.recipient.clone(),
+        correlation_id: session.correlation_id.clone(),
+        invocation_id: session.invocation_id.clone(),
+        request_digest: session.request_digest.clone(),
+        deadline: session.deadline.clone(),
+        purpose: session.purpose.clone(),
+        permit_ref: session.permit_ref.clone(),
+        egress_policy_ref: session.egress_policy_ref.clone(),
+        workload_use: MessageField::none(),
+    }
+}
+
+fn session_acceptance(evidence: &AcquisitionEvidence) -> AcquisitionAcceptance {
+    AcquisitionAcceptance {
+        r#use: evidence.r#use.clone(),
+        granted_use: evidence.granted_use.clone(),
+        delegated_use: evidence.delegated_use.clone(),
+        connection_ref: evidence.connection_ref.clone(),
+        authorization_generation: evidence.authorization_generation,
+        credential_role: evidence.credential_role.clone(),
+        destination: evidence.destination.clone(),
+        method: evidence.method.clone(),
+        recipient: evidence.recipient.clone(),
+        correlation_id: evidence.correlation_id.clone(),
+        invocation_id: evidence.invocation_id.clone(),
+        request_digest: evidence.request_digest.clone(),
+        deadline: evidence.deadline.clone(),
+        purpose: evidence.purpose.clone(),
+        permit_ref: evidence.permit_ref.clone(),
+        egress_policy_ref: evidence.egress_policy_ref.clone(),
+    }
+}
+
+fn accept(
+    acquisition_ref: Option<&AcquisitionRef>,
+    acceptance: AcquisitionEvidence,
+) -> Result<AcquisitionState, AcquisitionEvolveError> {
+    let acquisition_ref = acquisition_ref.ok_or(AcquisitionEvolveError::MissingField)?;
     if acquisition_ref.tenant_id.as_option().is_none()
         || acquisition_ref.resource_parent.as_option().is_none()
         || acquisition_ref
@@ -196,10 +261,6 @@ fn accept(accepted: &AcquisitionAccepted) -> Result<AcquisitionState, Acquisitio
     {
         return Err(AcquisitionEvolveError::MissingField);
     }
-    let granted_use = acceptance
-        .granted_use
-        .as_option()
-        .ok_or(AcquisitionEvolveError::MissingField)?;
     let use_grant = match acceptance
         .r#use
         .as_option()
@@ -213,9 +274,7 @@ fn accept(accepted: &AcquisitionAccepted) -> Result<AcquisitionState, Acquisitio
             binding.grant_ref.as_option()
         }
     };
-    let granted_grant = granted_use
-        .grant_ref
-        .as_option()
+    let granted_grant = super::admission::accepted_grant(&acceptance, acquisition_ref.tenant_id.as_option())
         .ok_or(AcquisitionEvolveError::MissingField)?;
     if use_grant != Some(granted_grant) {
         return Err(AcquisitionEvolveError::AcceptanceScopeMismatch);
@@ -246,7 +305,7 @@ fn accept(accepted: &AcquisitionAccepted) -> Result<AcquisitionState, Acquisitio
     }
     Ok(AcquisitionState::Present(Box::new(Acquisition {
         acquisition_ref: MessageField::some(acquisition_ref.clone()),
-        acceptance: MessageField::some(acceptance.clone()),
+        acceptance: MessageField::some(acceptance),
         phase: Some(Phase::Accepted(Box::default())),
     })))
 }
@@ -254,6 +313,7 @@ fn accept(accepted: &AcquisitionAccepted) -> Result<AcquisitionState, Acquisitio
 fn event_ref(event: &acquisition_event::Event) -> Option<&AcquisitionRef> {
     match event {
         acquisition_event::Event::Accepted(event) => event.acquisition_ref.as_option(),
+        acquisition_event::Event::ModelAccepted(event) => event.acquisition_ref.as_option(),
         acquisition_event::Event::Dispatched(event) => event.acquisition_ref.as_option(),
         acquisition_event::Event::OutcomeUnknown(event) => event.acquisition_ref.as_option(),
         acquisition_event::Event::Succeeded(event) => event.acquisition_ref.as_option(),
@@ -435,7 +495,7 @@ fn require_ref(state: &AcquisitionState, acquisition_ref: &AcquisitionRef) -> Re
 pub struct AcceptAcquisition {
     pub stream_id: String,
     pub acquisition_ref: AcquisitionRef,
-    pub acceptance: trogonai_proto::secrets::broker::v1alpha1::AcquisitionAcceptance,
+    pub acceptance: AcquisitionEvidence,
 }
 
 impl Decider for AcceptAcquisition {
@@ -454,12 +514,22 @@ impl Decider for AcceptAcquisition {
         if state.present().is_some() {
             return Err(AcquisitionCommandError::AlreadyExists);
         }
-        Ok(Decision::event(AcquisitionEvent::from_event(
-            acquisition_event::Event::Accepted(Box::new(AcquisitionAccepted {
-                acquisition_ref: MessageField::some(command.acquisition_ref.clone()),
+        let acquisition_ref = MessageField::some(command.acquisition_ref.clone());
+        let event = match (
+            command.acceptance.granted_use.is_set(),
+            command.acceptance.workload_use.is_set(),
+        ) {
+            (true, false) => acquisition_event::Event::Accepted(Box::new(AcquisitionAccepted {
+                acquisition_ref,
+                acceptance: MessageField::some(session_acceptance(&command.acceptance)),
+            })),
+            (false, true) => acquisition_event::Event::ModelAccepted(Box::new(ModelAcquisitionAccepted {
+                acquisition_ref,
                 acceptance: MessageField::some(command.acceptance.clone()),
             })),
-        )))
+            _ => return Err(AcquisitionCommandError::MissingField),
+        };
+        Ok(Decision::event(AcquisitionEvent::from_event(event)))
     }
 }
 

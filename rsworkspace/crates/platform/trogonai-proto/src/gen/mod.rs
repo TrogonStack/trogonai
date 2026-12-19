@@ -1135,6 +1135,49 @@ pub mod trogonai {
             clippy::doc_lazy_continuation,
             clippy::module_inception
         )]
+        pub mod sign_in {
+            use super::*;
+            #[allow(
+                non_camel_case_types,
+                dead_code,
+                unused_imports,
+                unused_qualifications,
+                clippy::derivable_impls,
+                clippy::match_single_binding,
+                clippy::uninlined_format_args,
+                clippy::doc_lazy_continuation,
+                clippy::module_inception
+            )]
+            pub mod state {
+                use super::*;
+                #[allow(
+                    non_camel_case_types,
+                    dead_code,
+                    unused_imports,
+                    unused_qualifications,
+                    clippy::derivable_impls,
+                    clippy::match_single_binding,
+                    clippy::uninlined_format_args,
+                    clippy::doc_lazy_continuation,
+                    clippy::module_inception
+                )]
+                pub mod v1 {
+                    use super::*;
+                    include!("trogonai.board.sign_in.state.v1.mod.rs");
+                }
+            }
+        }
+        #[allow(
+            non_camel_case_types,
+            dead_code,
+            unused_imports,
+            unused_qualifications,
+            clippy::derivable_impls,
+            clippy::match_single_binding,
+            clippy::uninlined_format_args,
+            clippy::doc_lazy_continuation,
+            clippy::module_inception
+        )]
         pub mod subscriptions {
             use super::*;
             #[allow(
@@ -2670,6 +2713,35 @@ pub mod trogonai {
             pub mod v1alpha1 {
                 use super::*;
                 include!("trogonai.model_access.provider_connections.v1alpha1.mod.rs");
+            }
+        }
+        #[allow(
+            non_camel_case_types,
+            dead_code,
+            unused_imports,
+            unused_qualifications,
+            clippy::derivable_impls,
+            clippy::match_single_binding,
+            clippy::uninlined_format_args,
+            clippy::doc_lazy_continuation,
+            clippy::module_inception
+        )]
+        pub mod provider_credentials {
+            use super::*;
+            #[allow(
+                non_camel_case_types,
+                dead_code,
+                unused_imports,
+                unused_qualifications,
+                clippy::derivable_impls,
+                clippy::match_single_binding,
+                clippy::uninlined_format_args,
+                clippy::doc_lazy_continuation,
+                clippy::module_inception
+            )]
+            pub mod v1alpha1 {
+                use super::*;
+                include!("trogonai.model_access.provider_credentials.v1alpha1.mod.rs");
             }
         }
         #[allow(

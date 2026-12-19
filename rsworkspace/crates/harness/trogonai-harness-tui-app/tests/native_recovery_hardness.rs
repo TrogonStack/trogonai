@@ -84,6 +84,10 @@ fn until_large_output(terminal: &pty_harness::AcceptancePty, needle: &str) -> Ve
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn an_eighteen_mebibyte_listing_cannot_poison_later_native_turns_or_resume() {
     const TEST: &str = "an_eighteen_mebibyte_listing_cannot_poison_later_native_turns_or_resume";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -210,6 +214,10 @@ pathlib.Path("listing-produced.bytes").write_text(str(total))'"#
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn rejected_input_is_not_reflushed_by_reopen_or_explicit_pending_queue_resume() {
     const TEST: &str = "rejected_input_is_not_reflushed_by_reopen_or_explicit_pending_queue_resume";
     const POISON: &str = "PERMANENTLY_REJECTED_FIXTURE_INPUT";
@@ -364,6 +372,10 @@ fn seed_large_conversation(profile: &Profile, session: &str) -> String {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn a_native_resume_from_a_ten_mebibyte_log_accepts_a_new_turn() {
     const TEST: &str = "a_native_resume_from_a_ten_mebibyte_log_accepts_a_new_turn";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -435,4 +447,56 @@ fn a_native_resume_from_a_ten_mebibyte_log_accepts_a_new_turn() {
             .contains("LARGE_REPLAY_SAVED_ANSWER_3")
     );
     terminal_acceptance::persist_requests(&profile, &provider);
+}
+
+#[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
+fn a_resume_refused_for_a_recovery_record_from_a_newer_log_says_so_and_leaves_the_session() {
+    const TEST: &str = "a_resume_refused_for_a_recovery_record_from_a_newer_log_says_so_and_leaves_the_session";
+    if pty_harness::acceptance_child_or_skip(TEST) {
+        return;
+    }
+    let provider = Provider::new(vec![Reply::Text("STALE_RECOVERY_SEED")]);
+    let profile = Profile::new("stale-recovery-record", Some(provider.url()), false);
+    provider.retain_requests(&profile);
+    let first = pty_harness::AcceptancePty::start_with_watchdog(TEST, &profile, &["tui"], &[], Duration::from_secs(45));
+    first.submit("Seed the real native session before replacing its log.");
+    first.until("STALE_RECOVERY_SEED");
+    committed(&profile, 1, &first);
+    let session = profile.only_session_id();
+    first.finish();
+    let directory = profile.home().join(".trogonai-agent/sessions").join(&session);
+    let record = std::fs::read(directory.join("recovery.json")).expect("the seeded session has a recovery record");
+    // A restore from an older copy: a log that never saw the publication the record was written for.
+    let session = seed_large_conversation(&profile, &session);
+    std::fs::write(directory.join("recovery.json"), &record).unwrap();
+    let log_before = std::fs::read(directory.join("events.jsonl")).unwrap();
+    let resumed = pty_harness::AcceptancePty::start_with_watchdog(
+        TEST,
+        &profile,
+        &["resume", "--id", &session],
+        &[],
+        Duration::from_secs(45),
+    );
+    let mut terminal_bytes = resumed.startup.clone();
+    let notice = b"Could not resume the session";
+    if !pty_harness::contains(&terminal_bytes, notice) {
+        terminal_bytes.extend(pty_harness::read_master_until(
+            &resumed.master,
+            Duration::from_secs(20),
+            |bytes| pty_harness::contains(bytes, notice),
+        ));
+    }
+    assert!(
+        pty_harness::contains(&terminal_bytes, notice),
+        "a refused resume must not open a silent blank screen: {}",
+        String::from_utf8_lossy(&terminal_bytes)
+    );
+    assert!(pty_harness::contains(&terminal_bytes, b"recovery.json"));
+    resumed.finish();
+    assert_eq!(std::fs::read(directory.join("recovery.json")).unwrap(), record);
+    assert_eq!(std::fs::read(directory.join("events.jsonl")).unwrap(), log_before);
 }

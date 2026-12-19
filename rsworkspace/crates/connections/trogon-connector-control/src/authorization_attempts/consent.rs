@@ -22,6 +22,8 @@ use super::decider::{AttemptTransition, AuthorizationAttemptState, BeginAuthoriz
 use super::store::AttemptStore;
 
 mod reconnect;
+#[cfg(test)]
+mod tests;
 pub use reconnect::ResolvedReconnect;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -209,6 +211,28 @@ impl ConsentMutationKey {
                 .unwrap_or_default(),
             request_id: request_id.to_owned(),
         }
+    }
+
+    fn stable_id(&self, domain: &[u8]) -> String {
+        let mut digest = Sha256::new();
+        digest.update(domain);
+        digest.update((self.storage_key().len() as u64).to_be_bytes());
+        digest.update(self.storage_key().as_bytes());
+        hex::encode(digest.finalize())
+    }
+
+    /// The browser initiator binding and the Decider must use the same attempt.
+    pub fn attempt_id(&self) -> types::AuthorizationAttemptId {
+        types::AuthorizationAttemptId {
+            value: self.stable_id(b"connector.authorization_attempt.v1"),
+        }
+    }
+
+    /// Only StartConnect allocates a connection. Reconnect preserves the existing id.
+    pub fn new_connection_id(&self) -> Option<types::ConnectionId> {
+        (self.action == ConsentAction::StartConnect).then(|| types::ConnectionId {
+            value: self.stable_id(b"connector.connection.v1"),
+        })
     }
 
     pub fn storage_key(&self) -> String {
@@ -554,6 +578,19 @@ impl StartConnectPrerequisites {
         attempt_id: types::AuthorizationAttemptId,
         expires_at: buffa_types::google::protobuf::Timestamp,
     ) -> Result<Self, ConsentError> {
+        Self::for_principal(request, resolved, connection_id, attempt_id, expires_at, None)
+    }
+
+    // Only the service can supply the principal, after authenticating and
+    // authorizing this request. Unbound callers retain project-only OAuth.
+    fn for_principal(
+        request: &control_v1::StartConnectRequest,
+        resolved: ResolvedStartConnect,
+        connection_id: types::ConnectionId,
+        attempt_id: types::AuthorizationAttemptId,
+        expires_at: buffa_types::google::protobuf::Timestamp,
+        principal: Option<&str>,
+    ) -> Result<Self, ConsentError> {
         let parent = request
             .parent
             .as_option()
@@ -602,8 +639,15 @@ impl StartConnectPrerequisites {
         if method == "own_grant_exchange" && !matches!(&owner.owner, Some(types::connection_owner::Owner::Person(_))) {
             return Err(ConsentError::OwnerKindNotEnabled);
         }
-        if method != "own_grant_exchange" && matches!(&owner.owner, Some(types::connection_owner::Owner::Person(_))) {
-            return Err(ConsentError::OwnerKindNotEnabled);
+        if let Some(types::connection_owner::Owner::Person(person)) = owner.owner.as_ref() {
+            match method {
+                "own_grant_exchange" => {}
+                "oauth"
+                    if principal.is_some_and(|principal| {
+                        !principal.is_empty() && person.principal_id.as_option().is_some_and(|id| id.value == principal)
+                    }) => {}
+                _ => return Err(ConsentError::OwnerKindNotEnabled),
+            }
         }
         if method != "own_grant_exchange" && resolved.own_grant.is_some() {
             return Err(ConsentError::InvalidArgument(
@@ -903,14 +947,6 @@ where
         Ok(CommandId::derive(&request.as_uuid(), key.storage_key().as_bytes()))
     }
 
-    fn stable_id(key: &ConsentMutationKey, domain: &[u8]) -> String {
-        let mut digest = Sha256::new();
-        digest.update(domain);
-        digest.update((key.storage_key().len() as u64).to_be_bytes());
-        digest.update(key.storage_key().as_bytes());
-        hex::encode(digest.finalize())
-    }
-
     fn intent_digest<T: serde::Serialize>(value: &T) -> Result<[u8; 32], ConsentError> {
         let value = serde_json::to_value(value).map_err(|error| ConsentError::Internal(error.to_string()))?;
         Ok(Sha256::digest(canonical_json(&value).as_bytes()).into())
@@ -1140,24 +1176,21 @@ where
         let (request_id, issued_at, _) = self.mutation_parts(&mutation)?;
         let key = ConsentMutationKey::new(context, ConsentAction::StartConnect, &parent, &request_id);
         let command_id = self.command_id(&key, &request_id)?;
-        let attempt_id = types::AuthorizationAttemptId {
-            value: Self::stable_id(&key, b"connector.authorization_attempt.v1"),
-        };
-        let connection_id = types::ConnectionId {
-            value: Self::stable_id(&key, b"connector.connection.v1"),
-        };
+        let attempt_id = key.attempt_id();
+        let connection_id = key.new_connection_id().ok_or(ConsentError::PermissionDenied)?;
         let digest = Self::intent_digest(&request)?;
         let expires_at = buffa_types::google::protobuf::Timestamp {
             seconds: self.now().saturating_add(600),
             nanos: 0,
             ..Default::default()
         };
-        let prerequisites = StartConnectPrerequisites::new(
+        let prerequisites = StartConnectPrerequisites::for_principal(
             &request,
             resolved,
             connection_id.clone(),
             attempt_id.clone(),
             expires_at,
+            Some(&context.principal),
         )?;
         let parent_key = key.parent.clone();
         let permit = match self

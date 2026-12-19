@@ -82,6 +82,20 @@ message WorkloadUse {
   trogonai.connections.types.v1alpha1.ProviderAccountRef provider_account = 5;
 }
 
+// A managed model request is authorized by a gateway replica. Files
+// attribution and Session evidence belong to different authorization arms.
+message ModelInferenceUse {
+  option (buf.validate.message).cel = {
+    id: "model_inference_use.gateway"
+    message: "model inference requires the LLM Gateway role and purpose"
+    expression: "this.purpose == trogonai.policy.connection_permissions.v1alpha1.WorkloadPurpose.WORKLOAD_PURPOSE_MODEL_INFERENCE && this.principal.role == trogonai.platform.workload_identity.v1alpha1.WorkloadRole.WORKLOAD_ROLE_LLM_GATEWAY"
+  };
+
+  trogonai.connections.types.v1alpha1.ConnectionGrantRef grant_ref = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.platform.workload_identity.v1alpha1.WorkloadPrincipal principal = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.policy.connection_permissions.v1alpha1.WorkloadPurpose purpose = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
 // The attribution of a delegated call: the owner of a person-owned connection
 // and the delegating permit, so the call is attributed to both the Agent and
 // the person (ADR#0093 Decision 4, ADR#0096 Decision 9). The permit is the
@@ -128,12 +142,12 @@ message ConnectionAuditFact {
   option (buf.validate.message).cel = {
     id: "connection_audit_fact.granted_mode"
     message: "mode and generation are present exactly for grant-authorized use"
-    expression: "has(this.mode) == (has(this.granted) || has(this.workload)) && has(this.authorization_generation) == (has(this.granted) || has(this.workload))"
+    expression: "has(this.mode) == (has(this.granted) || has(this.workload) || has(this.model_inference)) && has(this.authorization_generation) == (has(this.granted) || has(this.workload) || has(this.model_inference))"
   };
   option (buf.validate.message).cel = {
     id: "connection_audit_fact.proxy_binding"
     message: "workload use requires HTTP_PROXY and all HTTP_PROXY grants require a proxy binding id"
-    expression: "has(this.workload) ? (this.mode == 3 && has(this.proxy_binding_id)) : (has(this.proxy_binding_id) == (has(this.granted) && this.mode == 3))"
+    expression: "(has(this.workload) || has(this.model_inference)) ? (this.mode == 3 && has(this.proxy_binding_id)) : (has(this.proxy_binding_id) == (has(this.granted) && this.mode == 3))"
   };
   option (buf.validate.message).cel = {
     id: "connection_audit_fact.mcp_tool_mode"
@@ -175,6 +189,7 @@ message ConnectionAuditFact {
     GrantedUse granted = 6;
     // A grant held by one attested workload for its declared purpose.
     WorkloadUse workload = 19;
+    ModelInferenceUse model_inference = 20;
     // The identity probe of an authorization attempt, run by the trusted
     // executor under attempt-scoped authorization against the staged bundle
     // (ADR#0094 Decision 5). No Session, plan or grant exists yet.

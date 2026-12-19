@@ -216,7 +216,7 @@ impl AssignedWorker {
         let mut dispatch = client.subscribe(worker_dispatch(KIND, &worker_id)).await?;
         let mut controls = client.subscribe("sandbox.provider.mock.*.*").await?;
         let mut cleanup = client.subscribe(worker_cleanup(KIND, &worker_id)).await?;
-        client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&client).await?;
         let observed = Arc::new(Mutex::new(Observed::default()));
         let serving = Serving {
             client: client.clone(),
@@ -246,7 +246,7 @@ impl AssignedWorker {
 
     async fn observe_heartbeat(&self) -> Result<WorkerHeartbeat, Box<dyn Error>> {
         let mut heartbeats = self.client.subscribe(worker_heartbeat_filter(KIND)).await?;
-        self.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&self.client).await?;
         let message = wire::local(wire::next(&mut heartbeats).await)?;
         let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
         assert_eq!(heartbeat.dispatch_protocol, WorkerDispatchProtocol::TargetedV1);

@@ -8,13 +8,24 @@ use crate::TenantAccount;
 use crate::account_identity::{
     AccountIdentityAuthority, AccountIdentityKeys, AccountIdentityProbeSealer, RegistryScope,
 };
+use crate::broker_material::KvLiveTokenSetOwnerStore;
 use crate::capsule::StaticCapsuleRegistry;
 use crate::custody_startup::{NativeCustody, NativeCustodyPorts};
+use crate::stage_custody::material_adapter::StagePromotionAuthority;
 use crate::stage_custody::{StageAuthority, StageMaterial};
 
 use super::{ConnectorAuthoritiesError, NativeConnectorStartup};
 
 impl NativeConnectorStartup {
+    pub(crate) async fn open_promotion_authority<P>(
+        &self,
+        js: &jetstream::Context,
+        promotion: P,
+    ) -> Result<StagePromotionAuthority<P, KvLiveTokenSetOwnerStore>, ConnectorAuthoritiesError> {
+        let owners = self.config.open_promotion_owners(js).await?;
+        Ok(StagePromotionAuthority::new(promotion, owners))
+    }
+
     /// Assembles the stage and account-identity routes over the same protected project history.
     pub async fn open_native_custody<M, X>(
         &self,
@@ -26,7 +37,7 @@ impl NativeConnectorStartup {
         fs: &(dyn ReadFile + Sync),
     ) -> Result<
         NativeCustody<
-            impl StageAuthority + use<M, X>,
+            impl StageAuthority + Clone + use<M, X>,
             M,
             impl AccountIdentityAuthority + use<M, X>,
             impl AccountIdentityKeys + use<M, X>,

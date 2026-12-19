@@ -16,7 +16,7 @@ use trogon_sandbox_docker_worker::snapshot::{gzip_tar, push_rootfs_artifact};
 use trogon_sandbox_docker_worker::warm_pool::WarmPoolConfig;
 use trogon_sandbox_docker_worker::{CheckpointKey, CheckpointKeys, CheckpointPolicy};
 use trogon_sandbox_oci::{OciClient, OciClientConfig, RegistryHost};
-use trogon_sandbox_providers::{BollardEngine, ContainerRunSpec, DockerEngine, LocalDockerProvider};
+use trogon_sandbox_providers::{ContainerRunSpec, DockerEngine, LocalDockerProvider};
 use trogon_sandbox_volumes::VolumeRegion;
 
 use crate::docker_support::{ALPINE_IMAGE, Rig, TestResult, free_port, fresh_id};
@@ -35,8 +35,18 @@ impl Zot {
             arch => return Err(format!("no Zot fixture configured for {arch}").into()),
         };
         let port = free_port()?;
+        let lifeline_label = trogon_nats::test_support::process_lifeline_label().await;
         let output = tokio::process::Command::new("docker")
-            .args(["run", "-d", "--rm", "-p", &format!("{port}:5000"), image])
+            .args([
+                "run",
+                "-d",
+                "--rm",
+                "--label",
+                &lifeline_label,
+                "-p",
+                &format!("{port}:5000"),
+                image,
+            ])
             .output()
             .await?;
         if !output.status.success() {
@@ -107,10 +117,10 @@ pub fn sleeper_spec(name: &str, env: Vec<String>) -> ContainerRunSpec {
 
 /// Exports a running alpine container's rootfs and pushes it as a snapshot artifact.
 pub async fn push_test_snapshot(zot: &Zot, repository: &str) -> TestResult<OciArtifactRef> {
-    let engine = Arc::new(BollardEngine::connect()?);
+    let engine = Arc::new(crate::docker_support::engine().await?);
     let provider = LocalDockerProvider::new(
         Arc::clone(&engine) as Arc<dyn DockerEngine>,
-        "sandbox-egress-proxyd:dev".to_string(),
+        crate::docker_support::EGRESS_PROXY_IMAGE.to_string(),
     );
     // The Engine API never pulls on its own, and a fresh daemon starts without the image.
     engine.ensure_image(ALPINE_IMAGE).await?;
@@ -187,7 +197,8 @@ pub fn snapshot_lease_with_parent(
 pub async fn build_registry_provider(zot: &Zot, warm_pool_config: WarmPoolConfig) -> TestResult<Rig> {
     let server = JetStreamTestServer::start().await;
     let nats_url = server.address().to_string();
-    let inner = LocalDockerProvider::with_default_engine("sandbox-egress-proxyd:dev".to_string())?
+    let inner = crate::docker_support::local_provider(crate::docker_support::EGRESS_PROXY_IMAGE.to_string())
+        .await?
         .with_owner(format!("zot-test-{}", fresh_id()));
     let mut provider = DockerWorkerProvider::new(
         inner,

@@ -2,6 +2,9 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use serde_json::{Value, json};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -43,7 +46,7 @@ fn echo(id: &'static str) -> Reply {
     }
 }
 fn ask(profile: &Profile, resume: Option<&str>) -> Value {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"));
+    let mut command = Command::new(tui_binary::path());
     command.args(["ask", "--json"]);
     if let Some(session) = resume {
         command.args(["--resume", session]);
@@ -103,6 +106,10 @@ fn a_resumed_ask_executes_a_remembered_mcp_tool_without_another_selection() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn native_turns_recover_an_mcp_definition_before_permissions_and_count_mcp_calls() {
     let name = "native_turns_recover_an_mcp_definition_before_permissions_and_count_mcp_calls";
     if pty_harness::acceptance_child_or_skip(name) {

@@ -305,6 +305,21 @@ pub async fn connect(config: &NatsConfig, connection_timeout: Duration) -> Resul
     connected(config, result)
 }
 
+/// Dials each server once and fails when none answers, so a process that
+/// cannot reach NATS at startup stops with the reason. Once connected it
+/// reconnects in the background for good, as [`connect`] does.
+#[instrument(name = NATS_CONNECT, skip(config), fields(servers = ?servers_for_logging(&config.servers), auth = %config.auth.description(), timeout_secs = ?connection_timeout.as_secs()))]
+pub async fn connect_or_fail(config: &NatsConfig, connection_timeout: Duration) -> Result<Client, ConnectError> {
+    let opts = prepare(config).await?;
+    let result = opts
+        .connection_timeout(connection_timeout)
+        .reconnect_delay_callback(reconnect_delay)
+        .event_callback(|event| async move { handle_event(event).await })
+        .connect(&config.servers)
+        .await;
+    connected(config, result)
+}
+
 pub async fn connect_with_inbox_prefix(
     config: &NatsConfig,
     connection_timeout: Duration,

@@ -15,11 +15,11 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use futures::StreamExt;
 use serde_json::{json, Value};
 use testcontainers::core::{IntoContainerPort, WaitFor};
-use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 use tokio::process::Command;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use trogon_nats::test_support::StartTied;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_durable-nats");
 const WORKER_SUBJECT: &str = "workers.parked";
@@ -112,7 +112,7 @@ async fn broker(max_deliver: Option<i64>, retry_ttl: i64) -> anyhow::Result<Test
             .with_exposed_port(4222.tcp())
             .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
             .with_cmd(["-js"])
-            .start()
+            .start_tied()
             .await?;
         let port = container.get_host_port_ipv4(4222).await?;
         (format!("nats://127.0.0.1:{port}"), Some(container))

@@ -29,7 +29,7 @@ async fn run_strong_query(harness: &Harness, record: &LeaseRecord) -> TestResult
         .client
         .subscribe(subjects::provider_run_command(PROVIDER, &record.lease_id))
         .await?;
-    harness.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&harness.client).await?;
     let request: RunCommandRequest = serde_json::from_value(json!({
         "lease_id":record.lease_id,"command":["synthetic"],"cwd":"/tmp",
         "run_as_user":"root","detached":true,"stdin":"closed",
@@ -114,7 +114,7 @@ async fn fresh_launch_refuses_when_assignment_changes_while_readiness_is_in_flig
         .client
         .subscribe(subjects::provider_run_command(PROVIDER, &record.lease_id))
         .await?;
-    harness.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&harness.client).await?;
     let request: RunCommandRequest = serde_json::from_value(json!({
         "lease_id":record.lease_id,"command":["synthetic"],"run_as_user":"root","detached":true,
         "stdin":"closed","require_launch_cancellation":true,"launch_key":"reassign-readiness-key"
@@ -200,7 +200,7 @@ async fn undispatched_readiness_refusal_allows_same_key_retry_but_started_replay
         .client
         .subscribe(subjects::provider_run_command(PROVIDER, &record.lease_id))
         .await?;
-    harness.client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&harness.client).await?;
     let request: RunCommandRequest = serde_json::from_value(json!({
         "lease_id":record.lease_id,"command":["synthetic-refusal-replay"],"run_as_user":"root",
         "detached":true,"stdin":"closed","require_launch_cancellation":true,

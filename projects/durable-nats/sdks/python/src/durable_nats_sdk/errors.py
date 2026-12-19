@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from durable_nats_sdk.journal import CallIdentity, DivergenceKind
 
@@ -41,6 +43,14 @@ SIGNAL_ERROR_CODE_STATUS = {
     SIGNAL_WORKFLOW_FINISHED_CODE: 409,
     SIGNAL_GENERATION_CLOSED_CODE: 409,
     SIGNAL_EXPIRED_CODE: 410,
+    SIGNAL_INBOX_FULL_CODE: 429,
+}
+
+SIGNAL_ERROR_CODE_CONNECT_HTTP = {
+    SIGNAL_CONFLICT_CODE: 409,
+    SIGNAL_WORKFLOW_FINISHED_CODE: 409,
+    SIGNAL_GENERATION_CLOSED_CODE: 409,
+    SIGNAL_EXPIRED_CODE: 400,
     SIGNAL_INBOX_FULL_CODE: 429,
 }
 
@@ -111,9 +121,301 @@ def signal_error_code(error: BaseException) -> str | None:
     return signal_error_code_from_message(str(error))
 
 
+def task_error_data_from_message(
+    kind: str, status: int, message: object
+) -> dict[str, str] | None:
+    """Restore only the Connect bridge's exact version-admission refusal."""
+    if status != 409 or kind not in ("task.acquire", "task.create"):
+        return None
+    if not isinstance(message, str) or not message.startswith(
+        f"{kind} failed: version_mismatch: "
+    ):
+        return None
+    return {"code": "version_mismatch", "reason": "version_mismatch", "message": message}
+
+
 def signal_error_code_status(code: str) -> int | None:
     """Return the engine status for a known signal refusal code."""
     return SIGNAL_ERROR_CODE_STATUS.get(code)
+
+
+SIGNAL_ERROR_DETAIL_TYPE = "durable_nats.v1.SignalErrorDetail"
+
+
+def signal_error_data_from_details(
+    details: object, fallback_message: object = None
+) -> dict[str, Any] | None:
+    """Read the structured signal detail attached to a Connect error.
+
+    New engines include the detail in both protobuf (`value`) and JSON
+    (`debug`) form. The JSON form keeps the SDK independent of a protobuf
+    runtime; `value` is the canonical Connect representation and is decoded
+    when no JSON representation is present.
+    """
+    if not isinstance(details, list):
+        return None
+    for entry in details:
+        if not isinstance(entry, dict):
+            continue
+        type_url = entry.get("type")
+        if type_url not in (
+            SIGNAL_ERROR_DETAIL_TYPE,
+            f"type.googleapis.com/{SIGNAL_ERROR_DETAIL_TYPE}",
+        ):
+            continue
+        debug = entry.get("debug")
+        if (
+            isinstance(debug, dict)
+            and isinstance(debug.get("code"), str)
+            and debug["code"] in SIGNAL_ERROR_CODES
+        ):
+            return dict(debug)
+        value = entry.get("value")
+        if isinstance(value, str):
+            decoded = _decode_signal_error_detail(value, fallback_message)
+            if decoded is not None:
+                return decoded
+    return None
+
+
+def _decode_signal_error_detail(
+    value: str, fallback_message: object
+) -> dict[str, Any] | None:
+    try:
+        padded = value + "=" * (-len(value) % 4)
+        data = base64.b64decode(padded, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+
+    pos = 0
+    code: str | None = None
+    message: str | None = None
+    receipt: dict[str, Any] | None = None
+    retryable: bool | None = None
+    active_generation: int | None = None
+    task_id: str | None = None
+
+    while pos < len(data):
+        field_result = _proto_field(data, pos)
+        if field_result is None:
+            return None
+        field, wire, pos = field_result
+        if field == 1 and wire == 2:
+            result = _proto_string(data, pos)
+            if result is None:
+                return None
+            code, pos = result
+        elif field == 2 and wire == 2:
+            result = _proto_string(data, pos)
+            if result is None:
+                return None
+            message, pos = result
+        elif field == 3 and wire == 2:
+            result = _proto_bytes(data, pos)
+            if result is None:
+                return None
+            raw_receipt, pos = result
+            receipt = _decode_signal_receipt(raw_receipt)
+        elif field == 4 and wire == 0:
+            result = _proto_varint(data, pos)
+            if result is None:
+                return None
+            raw_retryable, pos = result
+            retryable = raw_retryable != 0
+        elif field == 5 and wire == 0:
+            result = _proto_varint(data, pos)
+            if result is None:
+                return None
+            active_generation, pos = result
+        elif field == 6 and wire == 2:
+            result = _proto_string(data, pos)
+            if result is None:
+                return None
+            task_id, pos = result
+        else:
+            pos = _proto_skip(data, pos, wire)
+            if pos is None:
+                return None
+
+    if code not in SIGNAL_ERROR_CODES:
+        return None
+    decoded: dict[str, Any] = {"code": code}
+    if message is None and isinstance(fallback_message, str):
+        message = fallback_message
+    if message is not None:
+        decoded["message"] = message
+    if receipt is not None:
+        decoded["receipt"] = receipt
+    if retryable is not None:
+        decoded["retryable"] = retryable
+    if active_generation is not None:
+        decoded["activeGeneration"] = active_generation
+    if task_id:
+        decoded["taskId"] = task_id
+    return decoded
+
+
+def _decode_signal_receipt(data: bytes) -> dict[str, Any] | None:
+    pos = 0
+    inbox: str | None = None
+    signal: str | None = None
+    message_id: str | None = None
+    sequence: int | None = None
+    state: str | None = None
+    payload_hash: str | None = None
+    timeout_at: int | None = None
+    accepted_at: int | None = None
+    delivered_at: int | None = None
+    delivery_count: int | None = None
+    generation: int | None = None
+
+    while pos < len(data):
+        field_result = _proto_field(data, pos)
+        if field_result is None:
+            return None
+        field, wire, pos = field_result
+        if field == 1 and wire == 2:
+            result = _proto_string(data, pos)
+            if result is None:
+                return None
+            inbox, pos = result
+        elif field == 2 and wire == 2:
+            result = _proto_string(data, pos)
+            if result is None:
+                return None
+            signal, pos = result
+        elif field == 3 and wire == 2:
+            result = _proto_string(data, pos)
+            if result is None:
+                return None
+            message_id, pos = result
+        elif field == 4 and wire == 0:
+            result = _proto_varint(data, pos)
+            if result is None:
+                return None
+            sequence, pos = result
+        elif field == 5 and wire == 2:
+            result = _proto_string(data, pos)
+            if result is None:
+                return None
+            state, pos = result
+        elif field == 6 and wire == 2:
+            result = _proto_string(data, pos)
+            if result is None:
+                return None
+            payload_hash, pos = result
+        elif field == 7 and wire == 0:
+            result = _proto_varint(data, pos)
+            if result is None:
+                return None
+            timeout_at, pos = result
+        elif field == 8 and wire == 0:
+            result = _proto_varint(data, pos)
+            if result is None:
+                return None
+            accepted_at, pos = result
+        elif field == 9 and wire == 0:
+            result = _proto_varint(data, pos)
+            if result is None:
+                return None
+            delivered_at, pos = result
+        elif field == 10 and wire == 0:
+            result = _proto_varint(data, pos)
+            if result is None:
+                return None
+            delivery_count, pos = result
+        elif field == 11 and wire == 0:
+            result = _proto_varint(data, pos)
+            if result is None:
+                return None
+            generation, pos = result
+        else:
+            pos = _proto_skip(data, pos, wire)
+            if pos is None:
+                return None
+
+    if not all(isinstance(value, str) for value in (inbox, signal, message_id, state, payload_hash)):
+        return None
+    receipt: dict[str, Any] = {
+        "inbox": inbox,
+        "signal": signal,
+        "messageId": message_id,
+        "sequence": sequence or 0,
+        "state": state,
+        "payloadHash": payload_hash,
+        "acceptedAt": accepted_at or 0,
+        "deliveryCount": delivery_count or 0,
+        "generation": generation or 0,
+    }
+    if timeout_at is not None:
+        receipt["timeoutAt"] = timeout_at
+    if delivered_at is not None:
+        receipt["deliveredAt"] = delivered_at
+    return receipt
+
+
+def _proto_varint(data: bytes, pos: int) -> tuple[int, int] | None:
+    value = 0
+    for index in range(10):
+        if pos >= len(data):
+            return None
+        byte = data[pos]
+        pos += 1
+        if index == 9 and byte > 1:
+            return None
+        value |= (byte & 0x7F) << (index * 7)
+        if byte & 0x80 == 0:
+            return value, pos
+    return None
+
+
+def _proto_bytes(data: bytes, pos: int) -> tuple[bytes, int] | None:
+    result = _proto_varint(data, pos)
+    if result is None:
+        return None
+    length, pos = result
+    end = pos + length
+    if end > len(data):
+        return None
+    return data[pos:end], end
+
+
+def _proto_string(data: bytes, pos: int) -> tuple[str, int] | None:
+    result = _proto_bytes(data, pos)
+    if result is None:
+        return None
+    raw, pos = result
+    try:
+        return raw.decode("utf-8"), pos
+    except UnicodeDecodeError:
+        return None
+
+
+def _proto_field(data: bytes, pos: int) -> tuple[int, int, int] | None:
+    result = _proto_varint(data, pos)
+    if result is None:
+        return None
+    tag, pos = result
+    field = tag >> 3
+    if field == 0:
+        return None
+    return field, tag & 0x07, pos
+
+
+def _proto_skip(data: bytes, pos: int, wire: int) -> int | None:
+    if wire == 0:
+        result = _proto_varint(data, pos)
+        return None if result is None else result[1]
+    if wire == 1:
+        end = pos + 8
+        return end if end <= len(data) else None
+    if wire == 2:
+        result = _proto_bytes(data, pos)
+        return None if result is None else result[1]
+    if wire == 5:
+        end = pos + 4
+        return end if end <= len(data) else None
+    return None
 
 
 class ServerError(Exception):

@@ -40,6 +40,9 @@ pub mod resolve_for_release_response {
     pub enum Result {
         Access(::buffa::alloc::boxed::Box<super::super::super::SealedAccess>),
         Failure(::buffa::alloc::boxed::Box<super::super::super::ResolveFailure>),
+        VersionedStaticAccess(
+            ::buffa::alloc::boxed::Box<super::super::super::VersionedStaticAccess>,
+        ),
     }
     impl ::buffa::Oneof for Result {}
     impl From<super::super::super::SealedAccess> for Result {
@@ -62,6 +65,17 @@ pub mod resolve_for_release_response {
             Self::Some(Result::from(v))
         }
     }
+    impl From<super::super::super::VersionedStaticAccess> for Result {
+        fn from(v: super::super::super::VersionedStaticAccess) -> Self {
+            Self::VersionedStaticAccess(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::VersionedStaticAccess>
+    for ::core::option::Option<Result> {
+        fn from(v: super::super::super::VersionedStaticAccess) -> Self {
+            Self::Some(Result::from(v))
+        }
+    }
     impl ::serde::Serialize for Result {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -75,6 +89,9 @@ pub mod resolve_for_release_response {
                 }
                 Self::Failure(v) => {
                     map.serialize_entry("failure", &**v)?;
+                }
+                Self::VersionedStaticAccess(v) => {
+                    map.serialize_entry("versionedStaticAccess", &**v)?;
                 }
             }
             map.end()

@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use crate::app_input_runtime::{ResumeFailureCause, classify_resume_failure};
 use crate::app_mcp_menu_runtime::McpConfirmationKey;
 pub use crate::constants::{
     ACTIVE_POLL_TIMEOUT, FOOTER_ROWS, INPUT_ESCAPE_TIMEOUT, MAX_PROMPT_HISTORY, MAX_TRANSCRIPT_BYTES,
@@ -72,6 +73,7 @@ use trogonai_harness_session::RecoveryCheckpoint;
 use trogonai_harness_session::SessionListScope;
 use trogonai_harness_session::child_store::SessionChildCapability;
 use trogonai_harness_session::log::Options as SessionLogOptions;
+use trogonai_harness_session::resume::WritableResumeError;
 use trogonai_harness_skills::Provider as SkillsCommandProvider;
 use trogonai_harness_text::diff::{DiffEntryPayload, FormatStyles, format_persisted_change_payload};
 use trogonai_harness_text::markdown_payload::{CodeBlockPayload, TablePayload};
@@ -129,6 +131,73 @@ pub enum AppError {
     /// An injected application runtime operation failed.
     #[error("application runtime failed: {0}")]
     Runtime(String),
+    /// A requested session resume did not open a session.
+    #[error(transparent)]
+    Resume(#[from] SessionResumeError),
+}
+
+/// Why a requested session resume did not open a session.
+///
+/// A launch that asked to go back to a session and found none saved ends in a fresh session
+/// without comment; a session that exists but was refused is something the person must be told.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum SessionResumeError {
+    /// The project has no session to go back to, so a fresh one is the ordinary answer.
+    #[error("{0}")]
+    NothingSaved(String),
+    /// A session was requested and could not be opened.
+    #[error("{0}")]
+    Failed(String),
+    /// A session was requested and refused for a reason the session picker can name.
+    #[error("{message}")]
+    Refused {
+        /// Why the session was refused.
+        cause: ResumeFailureCause,
+        /// What the refusal said.
+        message: String,
+    },
+}
+
+impl SessionResumeError {
+    /// Whether the resume found no saved session at all, as opposed to being refused.
+    #[must_use]
+    pub const fn is_nothing_saved(&self) -> bool {
+        matches!(self, Self::NothingSaved(_))
+    }
+
+    /// Why the resume failed, in the categories the session picker names.
+    #[must_use]
+    pub const fn failure_cause(&self) -> ResumeFailureCause {
+        match self {
+            Self::Refused { cause, .. } => *cause,
+            Self::NothingSaved(_) | Self::Failed(_) => ResumeFailureCause::Other,
+        }
+    }
+}
+
+impl From<String> for SessionResumeError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl From<WritableResumeError> for SessionResumeError {
+    fn from(error: WritableResumeError) -> Self {
+        let message = error.to_string();
+        let cause = match error {
+            WritableResumeError::NoSavedSessions => return Self::NothingSaved(message),
+            WritableResumeError::Resume(trogonai_harness_session::writable::SessionResumeError::Lock(
+                trogonai_harness_session::log::SessionLockError::Busy,
+            ))
+            | WritableResumeError::Barrier(trogonai_harness_session::log::SessionLockError::Busy) => {
+                ResumeFailureCause::SessionBusy
+            }
+            WritableResumeError::AuthorityBoundaryUnavailable => ResumeFailureCause::AuthorityBoundaryUnavailable,
+            WritableResumeError::CommitBoundaryUnavailable => ResumeFailureCause::CommitBoundaryUnavailable,
+            _ => return Self::Failed(message),
+        };
+        Self::Refused { cause, message }
+    }
 }
 
 /// An owned reference to one published MCP runtime generation.
@@ -680,9 +749,23 @@ pub trait AppRuntimeComposition {
     }
     /// Starts reconciliation for a session selected during startup.
     fn start_resumed_session_warmup(&self) {}
-    /// Resumes the session selected by the picker.
-    async fn resume_selected_session(&self) -> Result<bool, String> {
+    /// Resumes the session the launch or the picker selected.
+    ///
+    /// `Ok(false)` means nothing was requested; a request that could not be honoured is an error,
+    /// and [`SessionResumeError::NothingSaved`] is the one a caller may treat as ordinary.
+    async fn resume_selected_session(&self) -> Result<bool, SessionResumeError> {
         Ok(false)
+    }
+    /// Starts resuming the session chosen in the session picker.
+    ///
+    /// `None` means the session opens in the background and
+    /// [`Self::take_session_menu_choice`] hands back how it went; the default opens it in place.
+    fn start_session_menu_choice(&self) -> Option<Result<bool, SessionResumeError>> {
+        Some(futures_executor::block_on(self.resume_selected_session()))
+    }
+    /// Takes how a session-picker choice opening in the background went, once it has.
+    fn take_session_menu_choice(&self) -> Option<Result<bool, SessionResumeError>> {
+        None
     }
     /// Loads another page into the session picker.
     async fn load_more_session_picker(&self) -> Result<bool, String> {
@@ -702,6 +785,12 @@ pub trait AppRuntimeComposition {
     }
     /// Closes the footer session-resume menu.
     fn close_session_menu(&self) {}
+    /// Whether the footer session-resume menu owns the footer.
+    fn session_menu_active(&self) -> bool {
+        false
+    }
+    /// Shows beside the chosen session why it could not be resumed.
+    fn refuse_session_menu_choice(&self, _failure: trogonai_harness_session::ResumeFailure) {}
     /// Opens the footer settings menu for a query.
     fn open_settings_menu(&self, _query: &str) -> Result<(), String> {
         Err("settings menu is unavailable".to_owned())
@@ -2447,13 +2536,13 @@ impl<'host> App<'host> {
         self.providers.runtime.start_resumed_session_warmup();
     }
 
-    /// Resumes the session selected by the picker.
+    /// Resumes the session the launch or the picker selected.
     pub async fn resume_selected_session(&self) -> Result<bool, AppError> {
         self.providers
             .runtime
             .resume_selected_session()
             .await
-            .map_err(AppError::Runtime)
+            .map_err(AppError::Resume)
     }
 
     /// Loads another page into the session picker.
@@ -3871,6 +3960,9 @@ impl<'host> App<'host> {
         if self.route_skills_menu_action(decoded.action) {
             return Ok(());
         }
+        if self.route_session_menu_action(decoded.action) {
+            return Ok(());
+        }
         if self.route_file_picker_action(decoded.action)? {
             return Ok(());
         }
@@ -4283,6 +4375,9 @@ impl<'host> App<'host> {
                 if self.accept_skills_menu_selection()? {
                     return Ok(());
                 }
+                if byte != b'\t' && self.providers.runtime.session_menu_active() {
+                    return self.accept_session_menu_choice();
+                }
                 if !self.accept_file_picker_selection()? && byte != b'\t' {
                     self.submit()?;
                 }
@@ -4323,6 +4418,71 @@ impl<'host> App<'host> {
             self.providers.runtime.move_skills_menu(step);
         }
         true
+    }
+
+    /// Arrows move the session-resume menu and Escape closes it; typed text
+    /// still reaches the composer, where it searches the menu.
+    fn route_session_menu_action(&self, action: InputAction) -> bool {
+        let step = match action {
+            InputAction::HistoryUp | InputAction::CursorUp => Some(MenuStep::Previous),
+            InputAction::HistoryDown | InputAction::CursorDown => Some(MenuStep::Next),
+            InputAction::Escape => None,
+            _ => return false,
+        };
+        // Checked only for the keys the menu owns, so typing takes no lock.
+        if !self.providers.runtime.session_menu_active() {
+            return false;
+        }
+        match step {
+            Some(step) => {
+                self.providers.runtime.move_session_menu(step);
+            }
+            None => self.providers.runtime.close_session_menu(),
+        }
+        true
+    }
+
+    /// Resumes the session chosen in the session-resume menu.
+    ///
+    /// A refusal stays in the menu, beside the chosen session, so the person
+    /// sees why and can pick another; the draft that searched the menu is kept.
+    /// While a turn runs the choice waits, as the menu's movement does. A session the
+    /// runtime opens in the background is finished by [`Self::poll_session_menu_choice`].
+    fn accept_session_menu_choice(&mut self) -> Result<(), AppError> {
+        if self.providers.runtime.has_active_turn() {
+            return Ok(());
+        }
+        match self.providers.runtime.start_session_menu_choice() {
+            None => Ok(()),
+            // Not a session: Enter on the "load more" row loads the next page instead.
+            Some(Ok(false)) => futures_executor::block_on(self.load_more_session_picker()).map(|_| ()),
+            Some(outcome) => self.finish_session_menu_choice(outcome),
+        }
+    }
+
+    /// Finishes a session-picker choice that opened in the background, if one has.
+    pub fn poll_session_menu_choice(&mut self) -> Result<(), AppError> {
+        match self.providers.runtime.take_session_menu_choice() {
+            Some(outcome) => self.finish_session_menu_choice(outcome),
+            None => Ok(()),
+        }
+    }
+
+    fn finish_session_menu_choice(&mut self, outcome: Result<bool, SessionResumeError>) -> Result<(), AppError> {
+        match outcome {
+            Ok(false) => Ok(()),
+            Ok(true) => {
+                self.close_session_menu();
+                self.input_editor.rewrite(self.tracer, "");
+                self.publish_input_editor()
+            }
+            Err(refused) => {
+                self.providers
+                    .runtime
+                    .refuse_session_menu_choice(classify_resume_failure(refused.failure_cause()));
+                Ok(())
+            }
+        }
     }
 
     fn accept_skills_menu_selection(&mut self) -> Result<bool, AppError> {
@@ -4987,6 +5147,7 @@ impl<'host> App<'host> {
             .collect_worker_events(self.providers.notifications)
             .map_err(AppError::Runtime)?;
         self.providers.runtime.collect_loop_facts().map_err(AppError::Runtime)?;
+        self.poll_session_menu_choice()?;
         if self.terminal_input_runtime.native_clear_probe.active()
             || self.terminal_input_runtime.native_clear_probe.awaiting_late_response()
         {

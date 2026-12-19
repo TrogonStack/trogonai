@@ -98,12 +98,12 @@ pub struct InvalidRequestError(pub &'static str);
 pub use InvalidRequestError as InvalidRequest;
 
 pub fn board_id(value: &str) -> Result<()> {
-    ensure!(valid_id(value, "brd-"), InvalidRequest("invalid board id"));
+    ensure!(valid_id(value, "brd-"), InvalidRequest(constants::INVALID_BOARD_ID));
     Ok(())
 }
 
 pub(crate) fn thread_id(value: &str) -> Result<()> {
-    ensure!(valid_id(value, "thr-"), InvalidRequest("invalid thread id"));
+    ensure!(valid_id(value, "thr-"), InvalidRequest(constants::INVALID_THREAD_ID));
     Ok(())
 }
 

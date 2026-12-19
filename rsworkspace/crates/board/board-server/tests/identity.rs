@@ -30,6 +30,7 @@ use board_runtime::Store;
 use board_server::{
     Gateway,
     auth::{Authority, TenantAuthority},
+    sign_in::{BrowserSessions, SessionIdentity},
 };
 use connectrpc::{ErrorCode, Protocol};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
@@ -1338,6 +1339,24 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
             .code,
         ErrorCode::Unauthenticated | ErrorCode::PermissionDenied
     ));
+    // The tenant-wide board list is as closed to a one-board credential as issue discovery.
+    assert!(
+        sdk.list_boards(api::ListBoardsRequest::default())
+            .await?
+            .into_owned()
+            .boards
+            .iter()
+            .any(|listed| listed.id == board),
+        "the full credential lists the board"
+    );
+    assert!(matches!(
+        scoped
+            .list_boards(api::ListBoardsRequest::default())
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::Unauthenticated | ErrorCode::PermissionDenied
+    ));
     assert_eq!(scoped.get_board(get.clone()).await?.into_owned().name, "Access");
     let explicit = board_client::connect(
         &endpoint,
@@ -1526,5 +1545,74 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
         ErrorCode::Unauthenticated
     );
     server.abort();
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn browser_session_resolves_to_the_same_caller_and_graph_checks_as_its_bearer() -> Result<()> {
+    let graph = SpiceDb::start().await?;
+    let broker = common::Server::start().await;
+    let js = broker.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    let (verifier, token) = signed_identity()?;
+    let verified = verifier
+        .verify(&BearerToken::new(&token), &AudienceAccount::new(ACCOUNT))
+        .await?;
+    let caller_id = verified.claims().caller_id.as_str().to_owned();
+    let sessions = BrowserSessions::open(&js, ISSUER, ACCOUNT).await?;
+    let now_ms = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+    let session = sessions
+        .create(&SessionIdentity {
+            issuer: ISSUER.into(),
+            subject: "board-user".into(),
+            caller_id: caller_id.clone(),
+            display_name: None,
+            expires_at_ms: now_ms + 600_000,
+        })
+        .await?;
+    let auth = TenantAuthority::with_verifier(verifier, ACCOUNT, &graph.endpoint, graph.token.clone())?
+        .with_browser_sessions(sessions);
+    let board = format!("brd-{}", Ulid::generate().to_string().to_lowercase());
+
+    let bearer = auth.caller(&store, &board, &token, None).await.unwrap_err();
+    let cookie = auth.session_caller(&store, &board, &session, None).await.unwrap_err();
+    assert_eq!(bearer.code, ErrorCode::PermissionDenied);
+    assert_eq!(cookie.code, bearer.code);
+
+    graph
+        .membership(
+            &caller_id,
+            &[("OPERATION_TOUCH", "person"), ("OPERATION_TOUCH", "administrator")],
+        )
+        .await?;
+    let bearer = auth.caller(&store, &board, &token, None).await?;
+    let cookie = auth.session_caller(&store, &board, &session, None).await?;
+    assert_eq!(
+        format!("{:?}", bearer.access.principal),
+        format!("{:?}", cookie.access.principal)
+    );
+    assert!(format!("{:?}", cookie.access.principal).contains(&caller_id));
+    assert_eq!(bearer.access.groups, cookie.access.groups);
+    assert_eq!(
+        format!("{:?}", bearer.access.role_cap),
+        format!("{:?}", cookie.access.role_cap)
+    );
+    assert_eq!(
+        format!("{:?}", bearer.access.delegated_cap),
+        format!("{:?}", cookie.access.delegated_cap)
+    );
+    assert_eq!(bearer.can_create_board, cookie.can_create_board);
+    assert!(cookie.can_create_board);
+
+    graph
+        .membership(
+            &caller_id,
+            &[("OPERATION_DELETE", "person"), ("OPERATION_DELETE", "administrator")],
+        )
+        .await?;
+    let bearer = auth.caller(&store, &board, &token, None).await.unwrap_err();
+    let cookie = auth.session_caller(&store, &board, &session, None).await.unwrap_err();
+    assert_eq!(bearer.code, ErrorCode::PermissionDenied);
+    assert_eq!(cookie.code, bearer.code);
     Ok(())
 }

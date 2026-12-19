@@ -50,6 +50,7 @@ export const LEASE_ERROR_KINDS = [
   'snapshots_disabled',
   'lease_not_found',
   'lease_not_running',
+  'idempotency_key_lease_ended',
   'invalid_tags',
   'would_exceed_max_lifetime',
   'provider_launch_failed',
@@ -109,6 +110,9 @@ export const LEASE_ERROR_CLASSES: Record<LeaseErrorKind, ErrorClass> = {
   snapshots_disabled: permanent('the lease was created with snapshots off; no disk capture of it is allowed'),
   lease_not_found: permanent('the lease does not exist or already ended'),
   lease_not_running: permanent('the lease is not running; resume or recreate it'),
+  idempotency_key_lease_ended: permanent(
+    'the idempotency key already created a lease that has ended; lease again with a new key',
+  ),
   invalid_tags: permanent('the tags are invalid; fix keys and values'),
   would_exceed_max_lifetime: permanent('the extension would pass the maximum lease lifetime; ask for less'),
   provider_launch_failed: transient('the provider failed to start the sandbox; retry, possibly on another provider'),

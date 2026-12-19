@@ -14,7 +14,7 @@ use testcontainers_modules::testcontainers::{
 };
 use uuid::Uuid;
 
-use super::super::{NATS_CLIENT_PORT, NATS_IMAGE_TAG, TestServer, image};
+use super::super::{ClientCertificates, NATS_CLIENT_PORT, NATS_IMAGE_TAG, TestServer, TlsTestServer, image};
 use super::start_or_remove;
 
 /// Marks the containers one test asked for, since an unnamed server has nothing else to find them by.
@@ -133,4 +133,22 @@ async fn a_network_another_start_has_joined_survives_a_failed_start() {
     }
     assert!(started.is_err());
     assert!(survived, "network {owner} was removed from under another start");
+}
+
+#[tokio::test]
+async fn the_tls_server_retries_a_failed_start() {
+    let (_listener, port) = taken_port();
+    let attempts = AtomicU32::new(0);
+
+    let server = TlsTestServer::start_shaped(ClientCertificates::NotRequested, &[], None, |request| {
+        // The first attempt publishes on a host port that is taken, which Docker refuses with a server error.
+        match attempts.fetch_add(1, Ordering::Relaxed) {
+            0 => request.with_mapped_port(port, NATS_CLIENT_PORT.tcp()),
+            _ => request,
+        }
+    })
+    .await;
+
+    assert_eq!(attempts.load(Ordering::Relaxed), 2);
+    drop(server);
 }

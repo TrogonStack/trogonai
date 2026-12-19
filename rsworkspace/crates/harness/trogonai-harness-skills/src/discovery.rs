@@ -347,16 +347,44 @@ async fn candidate_directory(
     let Some(authority) = root.read_authority.as_ref() else {
         return Err(CandidateDirectoryError::Absent);
     };
-    let canonical = files
-        .canonicalize(candidate_path)
+    linked_candidate_directory(files, authorities, authority, candidate_path)
         .await
-        .map_err(|_| CandidateDirectoryError::LinkedUnavailable)?;
-    if !canonical_path_has_read_authority(authorities, authority, &canonical) {
-        return Err(CandidateDirectoryError::LinkedUnavailable);
+        .ok_or(CandidateDirectoryError::LinkedUnavailable)
+}
+
+/// The directory a linked candidate resolves to, when it stays within
+/// `read_authority` and opens as a directory.
+async fn linked_candidate_directory(
+    files: &dyn FileSystem,
+    authorities: &SymlinkAuthorities,
+    read_authority: &Path,
+    candidate_path: &Path,
+) -> Option<PathBuf> {
+    let canonical = files.canonicalize(candidate_path).await.ok()?;
+    if !canonical_path_has_read_authority(authorities, read_authority, &canonical) {
+        return None;
     }
-    directory_at(files, &canonical)
-        .await
-        .map_err(|_| CandidateDirectoryError::LinkedUnavailable)
+    directory_at(files, &canonical).await.ok()
+}
+
+/// Why discovery would skip the skill directory at `candidate_path`, reached
+/// through a link under a root whose read authority is `read_authority`, or
+/// `None` when it would open it.
+///
+/// This is the verdict discovery reaches for a linked candidate before it
+/// looks at the `SKILL.md` inside, which [`skill_file_refusal`] judges, so a
+/// checker that reports skipped skills agrees with the loader about the
+/// directory too.
+pub async fn linked_candidate_refusal(
+    files: &dyn FileSystem,
+    authorities: &SymlinkAuthorities,
+    read_authority: &Path,
+    candidate_path: &Path,
+) -> Option<SkillDiagnosticCause> {
+    match linked_candidate_directory(files, authorities, read_authority, candidate_path).await {
+        Some(_) => None,
+        None => Some(SkillDiagnosticCause::LinkedCandidateUnavailable),
+    }
 }
 
 /// What one `SKILL.md` turned out to say.
@@ -382,8 +410,8 @@ enum Inspection {
 ///
 /// This is the verdict discovery itself reaches for one `SKILL.md` once its
 /// candidate directory is open, so a checker that reports skipped skills
-/// agrees with the loader about that file. It does not judge the directory
-/// (a linked candidate outside its read authority). `fallback_name` is the
+/// agrees with the loader about that file. It does not judge the directory:
+/// [`linked_candidate_refusal`] does that for a linked candidate. `fallback_name` is the
 /// candidate directory's own name.
 pub async fn skill_file_refusal(
     files: &dyn FileSystem,

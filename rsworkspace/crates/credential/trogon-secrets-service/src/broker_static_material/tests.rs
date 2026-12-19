@@ -18,7 +18,7 @@ use trogonai_proto::connections::types::v1alpha1::{
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationRef;
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquisitionAcceptance, AcquisitionFailureReason, AcquisitionMethod, AcquisitionPurpose, AcquisitionRecipient,
+    AcquisitionEvidence, AcquisitionFailureReason, AcquisitionMethod, AcquisitionPurpose, AcquisitionRecipient,
     AcquisitionRef, CredentialReply, SealedCredentialReply, StaticCredentialAcquisition, StaticCredentialKind,
     acquisition_method, acquisition_purpose, credential_reply,
 };
@@ -87,8 +87,8 @@ fn recipient(public_key: &str) -> AcquisitionRecipient {
     }
 }
 
-fn acceptance(recipient: AcquisitionRecipient, kind: StaticCredentialKind) -> AcquisitionAcceptance {
-    AcquisitionAcceptance {
+fn acceptance(recipient: AcquisitionRecipient, kind: StaticCredentialKind) -> AcquisitionEvidence {
+    AcquisitionEvidence {
         connection_ref: MessageField::some(connection_ref()),
         credential_role: MessageField::some(role()),
         method: MessageField::some(AcquisitionMethod {

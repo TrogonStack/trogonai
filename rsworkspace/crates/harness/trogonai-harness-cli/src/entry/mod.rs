@@ -1738,10 +1738,18 @@ impl EntryDeps {
             .iter()
             .map(|path| self.machine.working_directory.join(path))
             .collect();
+        // The directories a run lets linked skills resolve into, from the same
+        // settings and environment, so lint checks the skills a run loads.
+        let authorities = block_on(trogonai_harness_skills::SymlinkAuthorities::resolve(
+            self.machine.files.as_ref(),
+            detailed.settings.skill_symlink_authorities.as_ref(),
+            environment,
+        ));
         Ok(block_on(trogonai_harness_guidance::lint_workspace(
             self.machine.files.as_ref(),
             config.workspace_root(),
             &explicit,
+            &authorities,
             options,
             trogonai_harness_guidance::GatherLimits::default(),
         ))?)

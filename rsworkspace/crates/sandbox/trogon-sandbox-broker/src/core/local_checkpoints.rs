@@ -22,7 +22,7 @@ impl BrokerCore {
             Err(error) => return CheckpointLeaseResponse::Denied(error),
         };
         let subject = subjects::worker_checkpoint(provider, &worker, &req.lease_id);
-        self.request_checkpoint_operation(&subject, req)
+        self.request_checkpoint_operation("checkpoint", &subject, req)
             .await
             .unwrap_or_else(CheckpointLeaseResponse::Denied)
     }
@@ -41,7 +41,7 @@ impl BrokerCore {
             Err(error) => return ResetLeaseResponse::Denied(error),
         };
         let subject = subjects::worker_reset(provider, &worker, &req.lease_id);
-        self.request_checkpoint_operation(&subject, req)
+        self.request_checkpoint_operation("reset", &subject, req)
             .await
             .unwrap_or_else(ResetLeaseResponse::Denied)
     }
@@ -76,11 +76,12 @@ impl BrokerCore {
 
     async fn request_checkpoint_operation<Req: Serialize, Resp: DeserializeOwned>(
         &self,
+        operation: &str,
         subject: &str,
         request: Req,
     ) -> Result<Resp, LeaseError> {
         let body = serde_json::to_vec(&request).map_err(backend)?;
         let reply = self.bus.request(subject, body.into()).await.map_err(backend)?;
-        serde_json::from_slice(&reply).map_err(backend)
+        decode_worker_reply(operation, &reply)
     }
 }

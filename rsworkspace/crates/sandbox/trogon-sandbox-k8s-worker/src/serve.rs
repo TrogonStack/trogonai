@@ -17,12 +17,13 @@ use crate::{
 
 /// Connects to NATS and the cluster and serves leases as one worker replica until `cancel` fires.
 pub async fn serve(args: &WorkerArgs, cancel: CancellationToken) -> Result<(), ServeError> {
-    let nats = async_nats::connect(&args.nats_url)
-        .await
-        .map_err(|source| ServeError::Connect {
-            url: args.nats_url.clone(),
-            source,
-        })?;
+    let nats =
+        trogon_sandbox_protocol::nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref())
+            .await
+            .map_err(|source| ServeError::Connect {
+                url: trogon_sandbox_protocol::nats_connect::redact_server_userinfo(&args.nats_url),
+                source,
+            })?;
     let js = jetstream::new(nats.clone());
     let identity = args.worker_identity.clone().unwrap_or_else(WorkerIdentity::generate);
     let worker = WorkerId::new(identity.as_str())?;

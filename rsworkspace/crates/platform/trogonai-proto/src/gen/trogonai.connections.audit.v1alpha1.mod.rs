@@ -26,6 +26,7 @@ pub mod __buffa {
         reg.register_json_any(super::__CONNECTION_BUDGET_DECISION_JSON_ANY);
         reg.register_json_any(super::__GRANTED_USE_JSON_ANY);
         reg.register_json_any(super::__WORKLOAD_USE_JSON_ANY);
+        reg.register_json_any(super::__MODEL_INFERENCE_USE_JSON_ANY);
         reg.register_json_any(super::__DELEGATED_USE_JSON_ANY);
         reg.register_json_any(super::__CONNECTION_AUDIT_FACT_JSON_ANY);
         reg.register_json_any(super::__CONNECTION_USE_ACCEPTED_JSON_ANY);

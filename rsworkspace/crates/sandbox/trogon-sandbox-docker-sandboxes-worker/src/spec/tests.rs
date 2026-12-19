@@ -1,8 +1,9 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 use trogon_sandbox_contract::{BootMode, CapabilityRequirements, IsolationTier, LeaseRequest};
+use trogon_sandbox_protocol::SizedResource;
 
-use crate::ProviderError;
+use crate::{ProviderError, capability_profile};
 
 use super::prepare_create;
 
@@ -30,14 +31,17 @@ fn lease_request(boot_mode: BootMode, env: Value) -> Result<LeaseRequest> {
 #[test]
 fn entrypoint_boot_rejects_an_environment_it_cannot_deliver() -> Result<()> {
     let request = lease_request(BootMode::EntrypointDefault, json!({"APP_MODE": "worker"}))?;
-    assert!(matches!(prepare_create(&request), Err(ProviderError::Unsupported(_))));
+    assert!(matches!(
+        prepare_create(&request, &capability_profile(1)),
+        Err(ProviderError::Unsupported(_))
+    ));
     Ok(())
 }
 
 #[test]
 fn bare_boot_keeps_lease_environment_out_of_create_metadata() -> Result<()> {
     let request = lease_request(BootMode::Bare, json!({"APP_MODE": "worker"}))?;
-    assert!(prepare_create(&request)?.environment.is_empty());
+    assert!(prepare_create(&request, &capability_profile(1))?.environment.is_empty());
     Ok(())
 }
 
@@ -54,17 +58,62 @@ fn minimum_isolation_uses_the_broker_order_and_exact_isolation_still_matches() -
             min_isolation_tier: Some(min),
             ..CapabilityRequirements::default()
         });
-        assert!(prepare_create(&request).is_ok(), "minimum tier {min:?}");
+        assert!(
+            prepare_create(&request, &capability_profile(1)).is_ok(),
+            "minimum tier {min:?}"
+        );
     }
 
     request.required_capabilities = Some(CapabilityRequirements {
         min_isolation_tier: Some(IsolationTier::FullVm),
         ..CapabilityRequirements::default()
     });
-    assert!(matches!(prepare_create(&request), Err(ProviderError::Unsupported(_))));
+    assert!(matches!(
+        prepare_create(&request, &capability_profile(1)),
+        Err(ProviderError::Unsupported(_))
+    ));
 
     request.isolation_tier = Some(IsolationTier::Container);
     request.required_capabilities = None;
-    assert!(matches!(prepare_create(&request), Err(ProviderError::Unsupported(_))));
+    assert!(matches!(
+        prepare_create(&request, &capability_profile(1)),
+        Err(ProviderError::Unsupported(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn sizes_and_privilege_the_profile_does_not_advertise_are_refused_by_the_shared_checks() -> Result<()> {
+    let profile = capability_profile(1);
+    for (field, value, resource) in [
+        ("vcpu_millis", json!(32_000), SizedResource::VcpuMillis),
+        ("disk_mib", json!(2048), SizedResource::DiskMib),
+    ] {
+        let mut request = lease_request(BootMode::EntrypointDefault, json!({}))?;
+        let mut wire = serde_json::to_value(&request)?;
+        wire["spec"][field] = value;
+        request = serde_json::from_value(wire)?;
+        assert!(
+            matches!(prepare_create(&request, &profile), Err(ProviderError::ResourceUnsupported(refusal)) if refusal.resource() == resource),
+            "{field}"
+        );
+    }
+    let mut wire = serde_json::to_value(lease_request(BootMode::EntrypointDefault, json!({}))?)?;
+    wire["spec"]["privileged"] = json!(true);
+    let request: LeaseRequest = serde_json::from_value(wire)?;
+    assert!(matches!(
+        prepare_create(&request, &profile),
+        Err(ProviderError::PrivilegedUnsupported(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_request_below_one_core_is_rounded_up_to_the_smallest_compute() -> Result<()> {
+    let mut wire = serde_json::to_value(lease_request(BootMode::EntrypointDefault, json!({}))?)?;
+    wire["spec"]["vcpu_millis"] = json!(500);
+    wire["spec"]["memory_mib"] = json!(512);
+    let request: LeaseRequest = serde_json::from_value(wire)?;
+    assert_eq!(prepare_create(&request, &capability_profile(1))?.cpus, 1);
     Ok(())
 }

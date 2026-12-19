@@ -13,6 +13,8 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::board::{AccessContext, Grantee, Permission, Principal, PrincipalId, vercel_projects_group};
 use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode};
+
+use crate::sign_in::{BrowserSessions, SessionId, SignInReadiness};
 use serde::Deserialize;
 
 mod github;
@@ -34,6 +36,19 @@ pub trait Authority: Send + Sync {
         bearer: &str,
         profile: Option<&str>,
     ) -> Result<Caller, ConnectError>;
+    /// The caller behind a browser session cookie. Authorities without browser sign-in reject every session.
+    async fn session_caller(
+        &self,
+        _store: &Store,
+        _board: &str,
+        _session: &SessionId,
+        _profile: Option<&str>,
+    ) -> Result<Caller, ConnectError> {
+        Err(ConnectError::new(
+            ErrorCode::Unauthenticated,
+            "bearer credential required",
+        ))
+    }
     async fn assignment_ids(&self) -> Result<BTreeSet<String>, ConnectError>;
     async fn assignment_identity(&self, store: &Store, board: &str, id: &str) -> Result<Option<Caller>, ConnectError>;
     async fn is_vercel_project_member(&self, caller: &Caller, team: &str, environment: &str) -> Result<bool> {
@@ -58,6 +73,31 @@ struct CheckPermission<'a> {
     subject: SubjectReference<'a>,
 }
 
+/// Certificates that verify the SpiceDB endpoint in addition to the bundled public roots.
+pub struct SpiceDbRoots(Vec<reqwest::Certificate>);
+
+impl SpiceDbRoots {
+    pub fn from_pem(pem: &[u8]) -> Result<Self> {
+        let certificates = reqwest::Certificate::from_pem_bundle(pem)?;
+        ensure!(
+            !certificates.is_empty(),
+            "the SpiceDB CA bundle holds no PEM certificates"
+        );
+        Ok(Self(certificates))
+    }
+}
+
+fn graph_client(roots: SpiceDbRoots) -> Result<reqwest::Client> {
+    let builder = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none());
+    Ok(roots
+        .0
+        .into_iter()
+        .fold(builder, reqwest::ClientBuilder::add_root_certificate)
+        .build()?)
+}
+
 pub struct TenantAuthority {
     verifier: Arc<dyn OidcVerifier>,
     github_verifier: Option<Arc<JwksOidcVerifier>>,
@@ -65,6 +105,14 @@ pub struct TenantAuthority {
     graph: reqwest::Client,
     check_url: reqwest::Url,
     graph_token: String,
+    sessions: Option<SessionSource>,
+}
+
+/// Where browser session cookies resolve. Sign-in that is still pending refuses every cookie as unavailable rather
+/// than letting it through or reading it as a missing credential.
+enum SessionSource {
+    Ready(Box<BrowserSessions>),
+    SignIn(SignInReadiness),
 }
 
 #[derive(Deserialize)]
@@ -103,10 +151,7 @@ impl TenantAuthority {
             check_url.scheme() == "https" || (check_url.scheme() == "http" && local),
             "SpiceDB requires HTTPS or a loopback endpoint"
         );
-        let graph = reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        let graph = graph_client(SpiceDbRoots(Vec::new()))?;
         Ok(Self {
             verifier,
             github_verifier: None,
@@ -114,6 +159,30 @@ impl TenantAuthority {
             graph,
             check_url,
             graph_token,
+            sessions: None,
+        })
+    }
+
+    /// Accept browser session cookies minted by sign-in.
+    pub fn with_browser_sessions(self, sessions: BrowserSessions) -> Self {
+        Self {
+            sessions: Some(SessionSource::Ready(Box::new(sessions))),
+            ..self
+        }
+    }
+
+    /// Accept browser session cookies once `sign_in` is ready; until then refuse them as unavailable.
+    pub fn with_browser_sign_in(self, sign_in: SignInReadiness) -> Self {
+        Self {
+            sessions: Some(SessionSource::SignIn(sign_in)),
+            ..self
+        }
+    }
+
+    pub fn with_spicedb_roots(self, roots: SpiceDbRoots) -> Result<Self> {
+        Ok(Self {
+            graph: graph_client(roots)?,
+            ..self
         })
     }
 
@@ -225,6 +294,37 @@ impl Authority for TenantAuthority {
                 .try_into()
                 .map_err(|_| ConnectError::new(ErrorCode::Unauthenticated, "invalid credential deadline"))?,
         );
+        Ok(caller)
+    }
+
+    async fn session_caller(
+        &self,
+        store: &Store,
+        board: &str,
+        session: &SessionId,
+        profile: Option<&str>,
+    ) -> Result<Caller, ConnectError> {
+        if profile.is_some_and(|p| !valid_profile(p)) {
+            return Err(ConnectError::new(
+                ErrorCode::InvalidArgument,
+                "invalid principal-scoped profile",
+            ));
+        }
+        let unauthenticated = || ConnectError::new(ErrorCode::Unauthenticated, "browser session expired or unknown");
+        let sessions = match &self.sessions {
+            None => return Err(unauthenticated()),
+            Some(SessionSource::Ready(sessions)) => sessions,
+            Some(SessionSource::SignIn(sign_in)) => sign_in
+                .sessions()
+                .ok_or_else(|| ConnectError::new(ErrorCode::Unavailable, "browser sign-in unavailable"))?,
+        };
+        let identity = sessions
+            .resolve(session)
+            .await
+            .map_err(|_| ConnectError::new(ErrorCode::Unavailable, "session store unavailable"))?
+            .ok_or_else(unauthenticated)?;
+        let mut caller = self.membership(store, board, &identity.caller_id, profile).await?;
+        caller.credential_until = Some(identity.expires_at_ms / 1000);
         Ok(caller)
     }
 

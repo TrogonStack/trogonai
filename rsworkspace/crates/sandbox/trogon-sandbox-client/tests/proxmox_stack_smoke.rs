@@ -92,7 +92,7 @@ where
 {
     let nats = tokio::time::timeout(Duration::from_secs(10), async_nats::connect(stack_support::nats_url())).await??;
     let released = nats.subscribe(RELEASED_FILTER).await?;
-    nats.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&nats).await?;
     let client = client_for(&nats);
     let cleanup_client = client_for(&nats);
     let granted = client.lease(&request, Duration::from_secs(180)).await?;

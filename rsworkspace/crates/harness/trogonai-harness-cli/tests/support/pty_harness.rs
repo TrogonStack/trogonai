@@ -123,6 +123,7 @@ pub fn spawn_shepherd_with_environment(
     let exe = std::env::current_exe().expect("a test binary always knows its own path");
     let mut command = std::process::Command::new(exe);
     if let Some(args) = cli_args {
+        super::terminal_acceptance::require_tool_components();
         command.env_clear();
         command.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
         command.env("SHELL", "/bin/bash");

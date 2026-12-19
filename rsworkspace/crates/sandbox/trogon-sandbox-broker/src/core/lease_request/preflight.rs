@@ -124,6 +124,9 @@ impl BrokerCore {
             .await
             .map_err(|error| LeaseResponse::Denied(backend(error)))?
             .ok_or_else(denied)?;
+        if lease_ended(&current, SystemTime::now()) {
+            return Err(key_lease_ended(current.lease_id));
+        }
         if !super::has_cpu_admission(&current)
             || !super::super::dispatch_transaction::same_assignment(record, &current)
             || current.spec != record.spec
@@ -153,6 +156,14 @@ impl BrokerCore {
         req: &LeaseRequest,
         record: LeaseRecord,
     ) -> LeaseResponse {
+        // A stopped attempt answers that its key is spent before any check on
+        // the request, so every retry of an ended lease gets the same answer.
+        if record.is_stopped() {
+            return key_lease_ended(record.lease_id);
+        }
+        if let Err(denied) = self.check_existing_guest(req, &record).await {
+            return denied;
+        }
         let Some(requirements) = req
             .required_capabilities
             .as_ref()
@@ -204,7 +215,6 @@ impl BrokerCore {
         let request_key = req.idempotency_key.clone();
         match self.idempotency.get_attempt(&req.tenant, &request_key).await {
             Ok(Some(record)) => {
-                self.check_existing_guest(req, &record).await?;
                 return Err(self.reuse_attempt_response(req, record).await);
             }
             Ok(None) => (),
@@ -426,12 +436,10 @@ impl BrokerCore {
                     tenant = %req.tenant,
                     idempotency_key = %request_key_for_log(req),
                     lease_id = %cached.lease_id,
-                    "idempotent lease request: returning cached grant"
+                    "idempotent lease request: replaying the cached grant"
                 );
-                return Err(LeaseResponse::Granted(LeaseGranted {
-                    created: LeaseCreation::Existing,
-                    ..cached
-                }));
+                let response = self.replay_cached_grant(cached, &mut ctx.replayed).await;
+                return Err(response);
             }
             Ok(None) => {}
             Err(e) => {

@@ -9,8 +9,8 @@ use async_trait::async_trait;
 use trogonai_harness_agent::startup_skills::{LoadedSkills, load_skills};
 use trogonai_harness_agent::startup_state::StartupState;
 use trogonai_harness_auth::StoredKeyReadStatus;
-use trogonai_harness_core::app::LaunchResumeTarget;
 use trogonai_harness_core::app::{App as InteractiveApp, AppRuntimeComposition};
+use trogonai_harness_core::app::{LaunchResumeTarget, SessionResumeError};
 use trogonai_harness_core::app_bootstrap_runtime::{
     AppBootstrapRuntime, BootstrapApplication, BootstrapConfig, CapabilityProviders, PromptHistoryStartup,
     stored_key_unavailable_notice,
@@ -458,15 +458,24 @@ impl BootstrapApplication<Option<McpRuntime>> for NativeBootstrapApplication<'_,
             cancel: &self.runtime.cancel,
             tracer: &self.runtime.tracer,
         };
-        let Some(admission) = self
-            .runtime
-            .session_store
-            .admit_resume_view(&target, &host)
-            .await
-            .ok()
-            .flatten()
-        else {
-            return ResumeViewStage::None;
+        let admission = match self.runtime.session_store.admit_resume_view(&target, &host).await {
+            Ok(Some(admission)) => admission,
+            // The project has never had a session: nothing to paint, and nothing to report.
+            Ok(None) => return ResumeViewStage::None,
+            Err(error) => {
+                // No view is ordinary and the resume rebuilds one. A refusal or a read failure
+                // is not, so it is kept for that resume to return: it reports the outcome once,
+                // and admission is not asked a second time, where the answer could differ.
+                let failure = SessionResumeError::from(error);
+                if !failure.is_nothing_saved() {
+                    *self
+                        .runtime
+                        .resume_view_refusal
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(failure);
+                }
+                return ResumeViewStage::None;
+            }
         };
         let (rows, cols) = self
             .runtime

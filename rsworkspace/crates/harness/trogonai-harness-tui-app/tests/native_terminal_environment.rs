@@ -2,6 +2,9 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use trogonai_harness_host_native::pty;
@@ -15,7 +18,7 @@ use terminal_acceptance_tests as terminal_acceptance;
 
 fn help(no_color: Option<&str>) -> Vec<u8> {
     let pty = pty::open_pty().unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"));
+    let mut command = Command::new(tui_binary::path());
     command
         .arg("help")
         .env_clear()
@@ -60,7 +63,7 @@ fn empty_no_color_does_not_disable_help_color_but_nonempty_zero_does() {
 #[test]
 fn dumb_terminal_refuses_interactive_entry_before_terminal_output() {
     let profile = terminal_acceptance::Profile::new("native-dumb-terminal", None, false);
-    let output = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"))
+    let output = Command::new(tui_binary::path())
         .arg("tui")
         .env_clear()
         .env("HOME", profile.home())
@@ -82,6 +85,10 @@ fn dumb_terminal_refuses_interactive_entry_before_terminal_output() {
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 fn no_color_tui_commits_monochrome_cells_and_keeps_emphasis() {
     const TEST: &str = "no_color_tui_commits_monochrome_cells_and_keeps_emphasis";
     if pty_harness::acceptance_child_or_skip(TEST) {

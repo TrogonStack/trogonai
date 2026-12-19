@@ -29,7 +29,7 @@ async fn the_heartbeat_task_publishes_the_providers_live_lease_count() -> TestRe
             provider.worker_id(),
         ))
         .await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let cancel = CancellationToken::new();
     spawn_heartbeat_task(client.clone(), provider.clone(), cancel.clone());
     // `run` marks the provider ready once it serves every subject; until then nothing is published.

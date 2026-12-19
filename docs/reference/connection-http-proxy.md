@@ -125,7 +125,12 @@ alter routing, framing or relay controls. Query, cookie and body credential
 placement are unsupported. The proxy has no OpenBao client, refresh token,
 provider-app secret or app private key.
 
-Responses retain provider HTTP status, permitted headers and bounded body.
+The [model SSE profile](./connector-http-transport.md#model-sse-profile)
+returns provisional text events with fixed headers and confirms completion
+through chunked HTTP framing. The following response rules describe the
+finite profile.
+
+Finite responses retain provider HTTP status, permitted headers and bounded body.
 Redirects are not followed. Set-Cookie and credential-bearing Location fields
 are removed, as are all upstream relay-control fields. The bounded response is
 buffered before release; a detected credential echo fails closed. Arbitrarily

@@ -107,6 +107,27 @@ where
     C: EpochClock + 'static,
     R: CapsuleServiceRegistry + 'static,
 {
+    #[cfg(feature = "connector-authority")]
+    pub(crate) fn exchange_stage(
+        &self,
+    ) -> Option<impl crate::stage_custody::material_adapter::StageMetadata + use<A, M, I, K, X, C, R>>
+    where
+        A: Clone,
+        M: Clone,
+        R: Clone,
+    {
+        let NativeStageHistory::Opened(store) = &self.stage_history else {
+            return None;
+        };
+        let callers = RegisteredCallerPolicy::new(self.ports.caller_policy.clone());
+        let authority = RegisteredStageAuthority::new(self.ports.stage_authority.clone(), callers);
+        Some(StageCustodyService::new(
+            store.as_ref().clone(),
+            authority,
+            self.ports.stage_material.clone(),
+        ))
+    }
+
     /// Opens protected custody storage, binds both routes, and serves until
     /// `shutdown` or until either route stops.
     ///
@@ -178,7 +199,11 @@ where
             }
         };
 
-        ready();
+        tokio::select! {
+            biased;
+            () = shutdown.cancelled() => return Ok(()),
+            result = confirm_ready(&context, ready) => result?,
+        }
         let (stage, identity) = until_either_stops(&shutdown, |stop| stage.run(stop), |stop| identity.run(stop)).await;
         match (stage, identity) {
             (Err(error), _) => Err(NativeCustodyError::Stage(error)),
@@ -186,6 +211,15 @@ where
             (Ok(()), Ok(())) => Ok(()),
         }
     }
+}
+
+async fn confirm_ready(context: &jetstream::Context, ready: impl FnOnce()) -> Result<(), NativeCustodyError> {
+    // A client flush drains local writes. A reply on the same connection also
+    // orders readiness after the server has processed both sets of subscriptions.
+    // Recheck the existing registry so this requires no new NATS permissions.
+    JetStreamAccountIdentityStore::open(context).await?;
+    ready();
+    Ok(())
 }
 
 /// The live registry policy for the tenant's registered connections service.

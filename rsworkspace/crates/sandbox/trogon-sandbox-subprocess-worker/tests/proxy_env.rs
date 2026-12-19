@@ -38,7 +38,7 @@ with open("/workspace/env.txt", "w") as f:
 "#;
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
+    support::bwrap().is_some() && support::guest_visible_python().is_some()
 }
 
 fn allow_loopback_policy() -> Result<NetworkPolicy, Box<dyn Error>> {

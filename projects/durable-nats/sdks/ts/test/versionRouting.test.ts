@@ -362,6 +362,10 @@ describe("function version subscriptions and declaration", () => {
 describe("version mismatch is not mine", () => {
   it("only treats a 409 refusal as version_mismatch", () => {
     expect(isVersionMismatch(Object.assign(new Error("version_mismatch"), {
+      status: 409,
+      response: { data: "ownership lost during version_mismatch check" },
+    }))).toBe(false);
+    expect(isVersionMismatch(Object.assign(new Error("version_mismatch"), {
       status: 500,
     }))).toBe(false);
     expect(isVersionMismatch(Object.assign(new Error("conflict"), {

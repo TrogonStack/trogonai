@@ -1,5 +1,6 @@
 pub mod datadog;
 pub mod discord;
+pub mod enroute;
 pub mod github;
 pub mod gitlab;
 pub mod google_pubsub;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::adapter::CheckpointError;
 use crate::adapter::test_support::{lease_request, spec_parts};
 use crate::config::{BaseRootfs, FirecrackerBinary, KernelImage, StateDir};
 use trogon_sandbox_contract::WorkerCapabilities;
@@ -199,7 +200,7 @@ async fn an_untargeted_dispatch_is_refused_with_its_lifecycle_published() -> cra
     };
     let cancel = CancellationToken::new();
     let serving = trogon_sandbox_protocol::serve_targeted(&client, host, &cancel).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
 
     let payload = serde_json::json!({
         "lease_id": lease.as_str(),
@@ -243,7 +244,7 @@ async fn a_lost_lease_publishes_only_its_failed_lifecycle_event() -> anyhow::Res
     let lease = LeaseId::new("lost-lease");
     let mut lifecycle = client.subscribe(lifecycle_subject(&lease)).await?;
     let mut cancels = client.subscribe(subjects::lease_cancel(&lease)).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
 
     NatsLeaseLossEvents::new(jetstream::new(client.clone()))
         .lost(&lease, &LeaseLoss::WorkerStopped)
@@ -263,4 +264,43 @@ async fn a_lost_lease_publishes_only_its_failed_lifecycle_event() -> anyhow::Res
         "a lost lease is reported through the authority check, not a cancel"
     );
     Ok(())
+}
+
+/// A checkpoint that cannot succeed is reported as such, so a caller that retries `Transient` does not retry it
+/// (#2867). Each `CheckpointError` goes out with the class `to_wire` gives it.
+#[test]
+fn each_checkpoint_error_is_exported_with_its_own_class() {
+    let cases = [
+        (
+            CheckpointError::NotHeld,
+            SnapshotExportError::Permanent {
+                message: "this worker does not hold the lease".into(),
+            },
+        ),
+        (
+            CheckpointError::Failed("disk full".into()),
+            SnapshotExportError::Permanent {
+                message: "checkpointing the microVM failed: disk full".into(),
+            },
+        ),
+        (
+            CheckpointError::Unsupported("no store".into()),
+            SnapshotExportError::Unsupported {
+                message: "no store".into(),
+            },
+        ),
+    ];
+    for (error, expected) in cases {
+        assert_eq!(export_error(&anyhow::Error::from(error)), expected);
+    }
+}
+
+#[test]
+fn an_export_failure_with_no_class_stays_transient() {
+    assert_eq!(
+        export_error(&anyhow::anyhow!("nats timed out")),
+        SnapshotExportError::Transient {
+            message: "nats timed out".into()
+        }
+    );
 }

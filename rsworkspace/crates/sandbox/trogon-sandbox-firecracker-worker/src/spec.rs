@@ -11,9 +11,10 @@ use trogon_sandbox_contract::{
     OciArtifactRef, SandboxImage, SecretBinding, SecretMode, SecretTarget, WorkspaceSource,
 };
 
-use crate::capability_check::{PolicyRequirements, ProfileSatisfies};
+use crate::capability_check::PolicyRequirements;
 use crate::config::{FirecrackerConfig, MemoryMib};
 use crate::error::ProviderError;
+use trogon_sandbox_protocol::ProfileSatisfies;
 
 mod constants;
 pub use constants::DEFAULT_WORKING_DIR;
@@ -50,6 +51,8 @@ fn refuse(message: impl Into<String>) -> ProviderError {
 
 pub fn accept(config: &FirecrackerConfig, req: &LeaseRequest) -> Result<AcceptedSpec, ProviderError> {
     let spec = &req.spec;
+    trogon_sandbox_protocol::reject_unsupported_resources(spec, &crate::profile::PROFILE)
+        .map_err(|error| refuse(error.to_string()))?;
     if !crate::profile::PROFILE.satisfies(&secret_binding_requirements(spec.secret_bindings().bindings())) {
         return Err(refuse(
             "secret_bindings require features unavailable on the Firecracker worker",

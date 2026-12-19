@@ -88,9 +88,8 @@
               "properties": {
                 "name": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 253,
-                  "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+                  "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
                 },
                 "key": {
                   "type": "string",
@@ -128,6 +127,53 @@
             "audience"
           ]
         },
+        "signIn": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "publicUrl": {
+              "type": "string",
+              "pattern": "^$|^https://([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\])(:[0-9]{1,5})?/?$"
+            },
+            "clientId": {
+              "type": "string",
+              "pattern": "^[^\\s]*$"
+            },
+            "clientSecret": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": {
+                  "type": "string",
+                  "maxLength": 253,
+                  "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+                },
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$"
+                }
+              },
+              "required": [
+                "existingSecret",
+                "key"
+              ]
+            },
+            "sessionLifetimeSeconds": {
+              "type": "integer",
+              "minimum": 300,
+              "maximum": 604800
+            },
+            "tokenAuthMethod": {
+              "type": "string",
+              "enum": [
+                "",
+                "client_secret_basic",
+                "client_secret_post"
+              ]
+            }
+          }
+        },
         "spicedb": {
           "type": "object",
           "additionalProperties": false,
@@ -145,6 +191,26 @@
                   "minLength": 1,
                   "maxLength": 253,
                   "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+                },
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$"
+                }
+              },
+              "required": [
+                "name",
+                "key"
+              ]
+            },
+            "caSecret": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 253,
+                  "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
                 },
                 "key": {
                   "type": "string",
@@ -203,6 +269,76 @@
         "watcherPrivateHttpOrigins",
         "auditProject"
       ]
+    },
+    "natsTLS": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingSecret": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+        },
+        "mountPath": {
+          "type": "string",
+          "pattern": "^/[^\\s]*[^/\\s]$"
+        }
+      },
+      "required": [
+        "existingSecret",
+        "mountPath"
+      ]
+    },
+    "podAnnotations": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "podLabels": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "extraEnv": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "$comment": "The pasted-token browser path is for local development only (ADR 0018); a deployment cannot turn it on.",
+        "not": {
+          "required": ["name"],
+          "properties": {
+            "name": {
+              "const": "BOARD_BROWSER_TOKEN_ENTRY"
+            }
+          }
+        }
+      }
+    },
+    "extraEnvFrom": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "extraVolumes": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "extraVolumeMounts": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "extraContainers": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
     },
     "service": {
       "type": "object",
@@ -338,6 +474,14 @@
     "imagePullPolicy",
     "imagePullSecrets",
     "board",
+    "natsTLS",
+    "podAnnotations",
+    "podLabels",
+    "extraEnv",
+    "extraEnvFrom",
+    "extraVolumes",
+    "extraVolumeMounts",
+    "extraContainers",
     "service",
     "containerPort",
     "terminationGracePeriodSeconds",

@@ -100,10 +100,7 @@ impl Fixture {
             }],
             approved_root_sha256: vec![ca.root_sha256().to_vec()],
         };
-        store
-            .put(config.registration_key(), wire.encode_to_vec().into())
-            .await
-            .unwrap();
+        put_first(&store, &config.registration_key(), wire.encode_to_vec()).await;
         let relay = Relay::start(&context, &client, &config).await;
         let (identity, source) = IdentityStore::new(config.identity().clone(), Arc::new(Acknowledged));
         let driver = RegistrationDriver::open_with(
@@ -165,6 +162,29 @@ impl Fixture {
         self.task.await.unwrap();
         self.api.stop().await;
     }
+}
+
+/// Writes the first value into a stream the cluster has just created. The stream lives on one node, and the node the
+/// writer is connected to learns its subject interest over the routes some time after the create reply; a write sent
+/// before then finds no responders, which async-nats reports as `StreamNotFound`, and stores nothing, so it is sent
+/// again until the wait runs out.
+async fn put_first(store: &Store, key: &str, value: Vec<u8>) {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            match store.put(key, value.clone().into()).await {
+                Err(error) if is_no_responders(&error) => tokio::time::sleep(Duration::from_millis(20)).await,
+                written => return written.unwrap(),
+            }
+        }
+    })
+    .await
+    .expect("the new stream answers a write within the wait");
+}
+
+fn is_no_responders(error: &async_nats::jetstream::kv::PutError) -> bool {
+    std::error::Error::source(error)
+        .and_then(|source| source.downcast_ref::<async_nats::jetstream::context::PublishError>())
+        .is_some_and(|publish| publish.kind() == async_nats::jetstream::context::PublishErrorKind::StreamNotFound)
 }
 
 fn missing() -> serde_json::Value {

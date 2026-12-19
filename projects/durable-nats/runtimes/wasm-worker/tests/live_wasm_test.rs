@@ -16,7 +16,8 @@ use durable_nats_sdk::recorded::{NOW_FUNCTION, RANDOM_FUNCTION};
 use durable_nats_sdk::wire::{DurablePromise, Value};
 use durable_nats_sdk::worker::{Registry, Worker, WorkerConfig};
 use durable_nats_wasm_worker::{
-    Batch, BatchEntry, Capture, CaptureError, Outcome, WasmWorker, JOURNAL_HEADER, MODULE_TAG,
+    Batch, BatchCap, BatchEntry, ByteLimit, Capture, CaptureError, Fuel, HttpPolicy, Limits,
+    MemoryCap, Outcome, WasmWorker, JOURNAL_HEADER, MODULE_TAG,
 };
 
 const BATCHED: &str = r#"
@@ -164,7 +165,13 @@ async fn run_all_scenarios(path: Path) {
 
     let batched = guest(BATCHED, &transport);
     let sleeper = guest(SLEEPER, &transport);
-    let tailer = guest(TAILER, &transport);
+    let tailer = guest(TAILER, &transport)
+        .limits(Limits {
+            fuel: Fuel::new(1_000_000),
+            memory: MemoryCap::pages(2),
+            batch: BatchCap::new(3).unwrap(),
+        })
+        .http_policy(HttpPolicy::default().request_cap(ByteLimit::new(1024)));
 
     let mut registry = Registry::new();
     batched.register_effects(&mut registry);
@@ -183,14 +190,19 @@ async fn run_all_scenarios(path: Path) {
         ttl: 30_000,
         ..WorkerConfig::default()
     };
+    let (delivery, cid) =
+        common::subscriptions::delivery(&server.nats_url, transport.origin()).await;
     let worker = Worker::new(
         config,
         registry,
         transport.clone(),
         Arc::new(DependencyMap::new()),
-    );
-    let worker_loop = tokio::spawn(async move { worker.start().await });
-    server.wait_for_workers("wasm", 1).await;
+    )
+    .with_delivery_network(delivery);
+    let mut worker_loop = tokio::spawn(async move { worker.start().await });
+    server
+        .wait_for_worker_tasks("wasm", [("wasm-live-pid", cid, &mut worker_loop)])
+        .await;
 
     batched_values_are_stored_on_the_call_child(&promises, &batched).await;
     a_live_worker_cannot_replace_the_pinned_module(&transport, &promises).await;
@@ -212,6 +224,16 @@ async fn run_all_scenarios(path: Path) {
             .replay(&original, None)
             .await;
         assert_eq!(report.original.outcome, Outcome::Match);
+        assert!(report.recorded_runtime.is_some());
+        assert_eq!(report.recorded_runtime, report.original.runtime);
+        if guest == TAILER {
+            let runtime = report.original.runtime.unwrap();
+            assert_eq!(runtime.fuel, 1_000_000);
+            assert!((1..=runtime.fuel).contains(&report.original.fuel_used.unwrap()));
+            assert_eq!(runtime.memory_bytes, 131_072);
+            assert_eq!(runtime.batch_entries, 3);
+            assert_eq!(runtime.request_bytes, 1024);
+        }
     }
 }
 

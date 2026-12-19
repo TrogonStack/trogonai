@@ -40,6 +40,11 @@ pub(super) const CA_KEY_FILE_ENV_VAR: &str = "EGRESS_PROXY_CA_KEY_FILE";
 /// (see `UnconfiguredCredentialSource`).
 pub(super) const CREDENTIAL_BROKER_NATS_URL_ENV_VAR: &str = "EGRESS_PROXY_CREDENTIAL_BROKER_NATS_URL";
 
+/// Optional: NATS user credentials file for the credential broker connection, for a server that
+/// uses JWT accounts. Unset connects with whatever userinfo `CREDENTIAL_BROKER_NATS_URL_ENV_VAR`
+/// carries.
+pub(super) const CREDENTIAL_BROKER_NATS_CREDS_FILE_ENV_VAR: &str = "EGRESS_PROXY_CREDENTIAL_BROKER_NATS_CREDS_FILE";
+
 /// Required alongside `CREDENTIAL_BROKER_NATS_URL_ENV_VAR`: the tenant this
 /// sandbox belongs to, used to scope every credential-broker connection.
 pub(super) const CREDENTIAL_BROKER_TENANT_ID_ENV_VAR: &str = "EGRESS_PROXY_CREDENTIAL_BROKER_TENANT_ID";
@@ -83,6 +88,11 @@ pub(super) const OIDC_SIGNING_KEY_PEM_FILE_ENV_VAR: &str = "EGRESS_PROXY_OIDC_SI
 /// Optional: NATS URL egress violation events and egress records are published to. Requires
 /// `VIOLATION_LEASE_ID_ENV_VAR`.
 pub(super) const VIOLATION_NATS_URL_ENV_VAR: &str = "EGRESS_PROXY_VIOLATION_NATS_URL";
+
+/// Optional: NATS user credentials file for the violation events and decider connections, for a
+/// server that uses JWT accounts. Unset connects with whatever userinfo `VIOLATION_NATS_URL_ENV_VAR`
+/// carries.
+pub(super) const VIOLATION_NATS_CREDS_FILE_ENV_VAR: &str = "EGRESS_PROXY_VIOLATION_NATS_CREDS_FILE";
 
 /// Required alongside `VIOLATION_NATS_URL_ENV_VAR`: the lease every violation
 /// event is attributed to.

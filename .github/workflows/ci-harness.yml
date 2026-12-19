@@ -33,6 +33,9 @@ on:
       - '.config/mise/mise.lock'
       - '.config/mise/tasks/harness/bench-check'
       - '.config/mise/tasks/harness/component-workspace-read-tool'
+      - '.config/mise/tasks/harness/component-search-tool'
+      - '.config/mise/tasks/harness/component-mutation-tool'
+      - '.config/mise/tasks/harness/file-tool-components'
       - '.config/mise/tasks/harness/deny'
       - '.config/mise/tasks/harness/fuzz-check'
       - '.config/mise/tasks/harness/fuzz-minimize'
@@ -168,6 +171,43 @@ jobs:
 
       - name: Keep the OS, the std clock and async runtimes out of host-independent crates
         run: mise run --skip-tools github:workflows:ci-harness:wasm-host-guard
+
+  relay-agent-tests:
+    if: github.event_name != 'schedule'
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      os: linux
+
+  # Bazel skips the agent and CLI tests that load the file tool components, and
+  # the Cargo-only job waits for ci:full, so a change to a crate they depend on
+  # could merge with them unrun. This builds only the ten file
+  # tool components and fails, rather than skips, when one is missing.
+  agent-tests:
+    name: Harness agent and CLI tests on the file tool components
+    if: github.event_name != 'schedule'
+    needs: relay-agent-tests
+    runs-on: ${{ needs.relay-agent-tests.outputs.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          install-args: rust github:bytecodealliance/wasm-tools
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-harness
+          workspaces: rsworkspace -> target
+          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
+
+      - name: Run the agent and CLI tests against the file tool components
+        run: mise run --skip-tools github:workflows:ci-harness:agent-tests
 
   relay-fuzz-check:
     if: github.event_name != 'schedule'

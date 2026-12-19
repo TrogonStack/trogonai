@@ -2,6 +2,7 @@
 name = "trogon-sandbox-arm64-core"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 publish = false
 description = "AArch64 machine interpreter for the browser and managed sandbox hosts"
 

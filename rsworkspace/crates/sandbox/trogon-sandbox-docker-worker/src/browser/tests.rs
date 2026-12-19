@@ -306,7 +306,7 @@ fn browser_admission_refuses_privilege_and_hardening_mismatches() -> TestResult 
 
 #[test]
 fn browser_profile_is_earned_only_by_verified_runtime_support() -> TestResult {
-    let resources = crate::resources(4, None);
+    let resources = crate::resources(4, None, true);
     assert!(
         !profile_with_browser(resources, None)
             .isolation

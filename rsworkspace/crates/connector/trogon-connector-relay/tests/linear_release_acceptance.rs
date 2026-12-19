@@ -44,7 +44,7 @@ use trogonai_proto::secrets::broker::custody::v1alpha1::{
     CustodyOperationRef, CustodyRequestFailure, LiveCustodyResult,
 };
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionAcceptance, AcquisitionMethod, AcquisitionPurpose,
+    AcquireCredentialRequest, AcquiredAccessMetadata, AcquisitionEvidence, AcquisitionMethod, AcquisitionPurpose,
     AcquisitionRecipient, AcquisitionRef, CredentialReply, ReplaceRejectedAccess, SealedCredentialReply,
     StaticCredentialAcquisition, StaticCredentialKind, acquisition_method, acquisition_purpose,
     connector_credential_use, credential_reply,
@@ -226,13 +226,14 @@ impl BrokerAdmission for FixtureAdmission {
                 token: format!("linear-read-token-{generation}").into_bytes(),
             },
         );
-        let acceptance = AcquisitionAcceptance {
+        let acceptance = AcquisitionEvidence {
             r#use: request.r#use.clone(),
             granted_use: GrantedUse {
                 grant_ref: grant_ref().into(),
                 ..Default::default()
             }
             .into(),
+            workload_use: Default::default(),
             delegated_use: Default::default(),
             connection_ref: Default::default(),
             authorization_generation: 1,
@@ -294,7 +295,7 @@ impl BrokerAdmission for FixtureAdmission {
         &self,
         _context: &trogon_secrets_service::broker::ports::AdmissionContext,
         _lease: &Self::Lease,
-        _acceptance: &AcquisitionAcceptance,
+        _acceptance: &AcquisitionEvidence,
     ) -> Result<(), Self::Error> {
         Ok(())
     }

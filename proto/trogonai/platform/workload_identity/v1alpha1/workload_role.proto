@@ -10,4 +10,5 @@ enum WorkloadRole {
   // The Files platform workload, which may hold FILE_IMPORT connection grants
   // while its attested registration is live (ADR#0109).
   WORKLOAD_ROLE_FILES = 4;
+  WORKLOAD_ROLE_LLM_GATEWAY = 5;
 }

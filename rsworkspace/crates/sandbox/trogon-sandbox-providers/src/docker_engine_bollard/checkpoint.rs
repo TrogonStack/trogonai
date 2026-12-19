@@ -166,8 +166,9 @@ impl BollardEngine {
         if self.socket_path.is_none() {
             return Err(DockerError::CheckpointDaemonNotLocal);
         }
+        // A restored process needs a PID namespace of its own, so a restore target never joins the test lifeline's.
         if spec.network_mode != "none" {
-            return self.create_container_stopped(spec).await;
+            return self.create_stopped(spec, false).await;
         }
         let dir = offline_network_files(&self.checkpoint_mount_root).map_err(DockerError::CheckpointNetworkFiles)?;
         let base = dir.path().to_str().ok_or_else(|| DockerError::NonUtf8Path {
@@ -178,10 +179,13 @@ impl BollardEngine {
             spec.binds.push(format!("{base}/{name}:/etc/{name}:ro"));
         }
         let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
-        let mut config = Self::container_config(&spec);
+        let mut config = Self::container_config(&spec, self.enforces_cpu_limit().await?);
         // The restored task has PID zero before Start. Skip libnetwork's pre-start
         // namespace attachment, preserving the runtime's private network namespace.
         config.network_disabled = Some(true);
+        if let Some(lifeline) = &self.test_lifeline {
+            lifeline.tie(&mut config, false);
+        }
         let id = self
             .client
             .create_container(Some(options), config)

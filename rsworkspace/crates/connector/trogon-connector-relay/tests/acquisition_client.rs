@@ -841,6 +841,24 @@ fn the_scoped_route_uses_the_broker_domain_and_reply_namespace() {
 }
 
 #[test]
+fn broker_transport_account_and_acquisition_tenant_are_distinct() {
+    let route = BrokerRoute::for_account("tenant-node", "tenant-account", SERVICE).unwrap();
+    assert_eq!(route.tenant().as_str(), "tenant-node");
+    assert_eq!(
+        route.inbox_prefix().unwrap().as_str(),
+        "_INBOX.tenant-account.service.connection-relay"
+    );
+    assert!(
+        route
+            .endpoint(BrokerMethod::AcquireCredential)
+            .unwrap()
+            .subject()
+            .as_str()
+            .starts_with("tenant-account.secrets-broker.")
+    );
+}
+
+#[test]
 fn a_legacy_secrets_route_is_not_the_broker_route() {
     let route = BrokerRoute::new("tenant-example", SERVICE).unwrap();
     let subject = route

@@ -23,6 +23,10 @@ pub enum InvalidReleaseResponseError {
     RetryAfter(#[source] DurationError),
     #[error("sealed access carries no sealed value")]
     EmptySealedValue,
+    #[error("release response does not match the requested static version attestation")]
+    UnexpectedStaticVersionAttestation,
+    #[error("release response attests a different static credential version")]
+    StaticVersionMismatch,
     #[error("sealed access carries a delivery profile unsupported by credential release")]
     UnsupportedDeliveryProfile,
     #[error("sealed access carries no valid_until")]

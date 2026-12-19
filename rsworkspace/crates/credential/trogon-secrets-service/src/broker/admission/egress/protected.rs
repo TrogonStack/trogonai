@@ -60,23 +60,39 @@ impl<S> ProtectedSessionEgress<S> {
 
 impl<S: SessionEgressContextSource> EgressPolicyRecordSource for ProtectedSessionEgress<S> {
     async fn effective(&self, query: EgressQuery) -> Result<EgressPolicyRecord, AdmissionError> {
-        let session = session_query(&query)?;
-        let context = self.sessions.context(&session).await?;
-        validate_context(&session, &context)?;
-
-        let agent = PolicySubject {
-            subject: AgentId {
-                value: session.agent_revision.agent_id.clone(),
+        let scope = EgressScope::for_query(&query)?;
+        // Only Session attempts have an execution plan or inherit an Agent's policy.
+        let (subjects, session_context) = match &scope.holder {
+            super::EgressHolder::Workload(principal) => (
+                vec![PolicySubject {
+                    subject: Some(
+                        trogonai_proto::policy::subjects::v1alpha1::policy_subject::Subject::Workload(principal.role),
+                    ),
+                }],
+                None,
+            ),
+            super::EgressHolder::Session(_) => {
+                let session = session_query(&query)?;
+                let context = self.sessions.context(&session).await?;
+                validate_context(&session, &context)?;
+                let agent = PolicySubject {
+                    subject: AgentId {
+                        value: session.agent_revision.agent_id.clone(),
+                    }
+                    .into(),
+                };
+                let subjects = std::iter::once(agent)
+                    .chain(
+                        context
+                            .ancestors
+                            .iter()
+                            .cloned()
+                            .map(|node| PolicySubject { subject: node.into() }),
+                    )
+                    .collect();
+                (subjects, Some(context))
             }
-            .into(),
         };
-        let subjects = std::iter::once(agent).chain(
-            context
-                .ancestors
-                .iter()
-                .cloned()
-                .map(|node| PolicySubject { subject: node.into() }),
-        );
         // The effective set is a union. The receipt identifies the first
         // contributing rule for this exact destination and its live revision.
         for subject in subjects {
@@ -96,7 +112,9 @@ impl<S: SessionEgressContextSource> EgressPolicyRecordSource for ProtectedSessio
             }) {
                 continue;
             }
-            if self.sessions.context(&session).await? != context {
+            if let Some(context) = &session_context
+                && &self.sessions.context(&context.query).await? != context
+            {
                 return Err(AdmissionError::Stale);
             }
             let confirmed = self
@@ -108,11 +126,7 @@ impl<S: SessionEgressContextSource> EgressPolicyRecordSource for ProtectedSessio
                 return Err(AdmissionError::Stale);
             }
             return Ok(EgressPolicyRecord {
-                scope: EgressScope {
-                    tenant_id: session.tenant_id,
-                    session_id: session.session_id,
-                    connection_ref: query.connection_ref,
-                },
+                scope,
                 policy_ref: PolicyRuleRef {
                     subject: MessageField::some(subject),
                     kind: PolicyRuleKind::EgressPermission.into(),

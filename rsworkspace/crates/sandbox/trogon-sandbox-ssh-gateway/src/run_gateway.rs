@@ -5,7 +5,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use trogon_sandbox_auth::NatsKvApiKeyStore;
 use trogon_sandbox_observability::SSH_GATEWAY;
-use trogon_sandbox_protocol::DispatchSigner;
+use trogon_sandbox_protocol::{DispatchSigner, nats_connect};
 use trogon_std::env::SystemEnv;
 
 use crate::{
@@ -23,8 +23,8 @@ where
 
     let signer = DispatchSigner::from_env_required(&SystemEnv, args.allow_unsigned_dispatch.into())?;
 
-    let nats = async_nats::connect(&args.nats_url).await?;
-    info!(url = %args.nats_url, "connected to NATS");
+    let nats = connect(&args.nats_url, args.nats_creds_file.as_deref()).await?;
+    info!(url = %nats_connect::redact_server_userinfo(&args.nats_url), "connected to NATS");
     let health = args.observability.health().clone();
     health.require_nats(&nats);
 
@@ -39,7 +39,7 @@ where
     }
 
     let broker = match &args.credential_broker_url {
-        Some(url) => async_nats::connect(url).await?,
+        Some(url) => connect(url, args.nats_creds_file.as_deref()).await?,
         None => nats,
     };
     let key_mint = Some(Arc::new(SessionKeyMint::new(
@@ -76,4 +76,13 @@ where
 /// Resolves when Ctrl+C is received.
 pub async fn shutdown_signal() -> Result<(), GatewayRunError> {
     tokio::signal::ctrl_c().await.map_err(GatewayRunError::Signal)
+}
+
+async fn connect(url: &str, creds_file: Option<&std::path::Path>) -> Result<async_nats::Client, GatewayRunError> {
+    nats_connect::connect_persistent(url, creds_file)
+        .await
+        .map_err(|source| GatewayRunError::Connect {
+            url: nats_connect::redact_server_userinfo(url),
+            source,
+        })
 }

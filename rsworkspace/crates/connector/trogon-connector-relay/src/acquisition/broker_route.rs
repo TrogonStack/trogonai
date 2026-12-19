@@ -28,13 +28,25 @@ impl BrokerMethod {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BrokerRoute {
     tenant: NatsToken,
+    account: NatsToken,
     runtime_service: RuntimeServiceId,
 }
 
 impl BrokerRoute {
     pub fn new(tenant: impl AsRef<str>, runtime_service: impl AsRef<str>) -> Result<Self, BrokerRouteError> {
+        Self::for_account(tenant.as_ref(), tenant.as_ref(), runtime_service)
+    }
+
+    /// The NATS account scopes transport. The hierarchy node scopes the
+    /// acquisition identity checked against the broker's tenant mapping.
+    pub fn for_account(
+        tenant: &str,
+        account: &str,
+        runtime_service: impl AsRef<str>,
+    ) -> Result<Self, BrokerRouteError> {
         Ok(Self {
             tenant: NatsToken::new(tenant).map_err(BrokerRouteError::Tenant)?,
+            account: NatsToken::new(account).map_err(BrokerRouteError::Tenant)?,
             runtime_service: RuntimeServiceId::new(runtime_service).map_err(BrokerRouteError::RuntimeService)?,
         })
     }
@@ -48,14 +60,14 @@ impl BrokerRoute {
     }
 
     pub fn inbox_prefix(&self) -> Result<DottedNatsToken, BrokerRouteError> {
-        DottedNatsToken::new(format!("_INBOX.{}.service.{}", self.tenant, self.runtime_service))
+        DottedNatsToken::new(format!("_INBOX.{}.service.{}", self.account, self.runtime_service))
             .map_err(BrokerRouteError::InboxPrefix)
     }
 
     pub fn subject_prefix(&self) -> Result<SubjectPrefix, BrokerRouteError> {
         SubjectPrefix::from_input(&SubjectPrefixInput::new(format!(
             "{}.{}.{}",
-            self.tenant, BROKER_DOMAIN, self.runtime_service
+            self.account, BROKER_DOMAIN, self.runtime_service
         )))
         .map_err(BrokerRouteError::SubjectPrefix)
     }

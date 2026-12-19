@@ -1,12 +1,57 @@
 use std::process::Command;
 
+use std::collections::HashMap;
+
 use testcontainers_modules::testcontainers::{
-    bollard::{body_full, errors::Error as DockerError, query_parameters::UploadToContainerOptionsBuilder},
+    bollard::{
+        Docker, body_full,
+        errors::Error as DockerError,
+        models::ContainerCreateBody,
+        query_parameters::{
+            CreateContainerOptions, RemoveContainerOptionsBuilder, StartContainerOptions,
+            UploadToContainerOptionsBuilder,
+        },
+    },
     core::{WaitFor, client::docker_client_instance},
 };
 
 use super::*;
 use trogon_std::env::ReadEnv;
+
+#[test]
+fn a_startup_timeout_says_the_fixtures_budget_ran_out_not_that_the_broker_failed() {
+    let message = start_failure(
+        "start NATS testcontainer",
+        &TestcontainersError::WaitContainer(WaitContainerError::StartupTimeout),
+    );
+    assert!(
+        message.contains(&format!(
+            "container startup timed out after {}s",
+            START_TIMEOUT.as_secs()
+        )),
+        "{message}"
+    );
+    assert!(message.contains("not a product failure"), "{message}");
+    let other = start_failure("start NATS testcontainer", &TestcontainersError::other("no id"));
+    assert!(!other.contains("timed out"), "{other}");
+}
+
+#[tokio::test]
+async fn every_fixture_request_gets_the_startup_budget_unless_it_chose_its_own() {
+    let default = image(&NatsServerCmd::default());
+    assert_eq!(
+        default.startup_timeout(),
+        None,
+        "the budget is set where the request is started"
+    );
+    let tied = lifeline::tie(default, true).await;
+    assert_eq!(tied.startup_timeout(), Some(START_TIMEOUT));
+    let own = image(&NatsServerCmd::default()).with_startup_timeout(Duration::from_secs(60));
+    assert_eq!(
+        lifeline::tie(own, true).await.startup_timeout(),
+        Some(Duration::from_secs(60))
+    );
+}
 
 #[test]
 fn default_jetstream_request_enables_failure_diagnostics() {
@@ -30,6 +75,24 @@ async fn a_config_file_server_reads_the_files_its_configuration_names() {
         .connect(server.address())
         .await
         .expect("connect with the token from the included file");
+}
+
+#[tokio::test]
+async fn a_config_file_server_publishes_the_monitoring_endpoint_its_configuration_opens() {
+    let server = ConfigFileTestServer::start("http: 8222\n", &[]).await;
+
+    let mut stream = TcpStream::connect(server.monitoring_address().await)
+        .await
+        .expect("connect to the monitoring endpoint");
+    tokio::io::AsyncWriteExt::write_all(&mut stream, b"GET /healthz HTTP/1.0\r\n\r\n")
+        .await
+        .expect("send the health request");
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .await
+        .expect("read the health response");
+    assert!(response.starts_with("HTTP/1.0 200"), "{response}");
 }
 
 // Fault injection needs the private, test-owned container handle. Public callers cannot
@@ -127,11 +190,13 @@ async fn startup_failure_child() {
     if SystemEnv.var_os("NATS_DIAGNOSTIC_FAILURE_CHILD").is_none() {
         return;
     }
-    // The library's existing 60-second startup timeout is unchanged. Only a Docker server error is retried,
-    // so the readiness timeout under test still fails the first attempt that reaches it.
+    // The request keeps testcontainers' 60-second budget instead of the fixtures' longer one, so the test does
+    // not wait out the longer one. Only a Docker server error is retried, so the readiness timeout under test
+    // still fails the first attempt that reaches it.
     TestServer::start_retrying(|| {
         Nats::default()
             .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
+            .with_startup_timeout(Duration::from_secs(60))
             .with_cmd(&NatsServerCmd::default().with_jetstream())
             .with_log_consumer(|_: &testcontainers_modules::testcontainers::core::logs::LogFrame| {})
             .with_ready_conditions(vec![WaitFor::message_on_stderr(
@@ -153,16 +218,27 @@ async fn assert_removed(id: &str) {
 
 #[test]
 fn container_goes_when_its_test_process_aborts() {
+    container_goes_when_its_test_process_ends("abort");
+}
+
+/// The watchdog fails on a tied container, so this also checks the process ends at all.
+#[cfg(unix)]
+#[test]
+fn container_goes_when_its_test_process_is_terminated() {
+    container_goes_when_its_test_process_ends("TERM");
+}
+
+fn container_goes_when_its_test_process_ends(how: &str) {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "test_support::tests::aborting_child", "--nocapture"])
-        .env("NATS_ABORTING_CHILD", "1")
+        .args(["--exact", "test_support::tests::ending_child", "--nocapture"])
+        .env("NATS_ENDING_CHILD", how)
         .output()
         .unwrap();
-    assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success(), "the child outlived {how}: {stderr}");
     let id = stderr
         .lines()
-        .find_map(|line| line.strip_prefix("aborting-child-container="))
+        .find_map(|line| line.strip_prefix("ending-child-container="))
         .unwrap_or_else(|| panic!("the child never started its server: {stderr}"))
         .to_owned();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -171,7 +247,7 @@ fn container_goes_when_its_test_process_aborts() {
         while docker.inspect_container(&id, None).await.is_ok() {
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "the container {id} outlived its aborted test process"
+                "the container {id} outlived its test process ({how})"
             );
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
@@ -179,13 +255,104 @@ fn container_goes_when_its_test_process_aborts() {
     });
 }
 
-/// Starts a server and aborts, so neither its drop nor the signal watchdog runs.
+/// Starts a server, then aborts or sends itself SIGTERM, so its drop never runs. The child outlives its test by
+/// a minute unless the signal ends it.
 #[tokio::test]
-async fn aborting_child() {
-    if SystemEnv.var_os("NATS_ABORTING_CHILD").is_none() {
+async fn ending_child() {
+    let Some(how) = SystemEnv.var_os("NATS_ENDING_CHILD") else {
         return;
-    }
+    };
     let server = CoreTestServer::start().await;
-    eprintln!("aborting-child-container={}", server.0.container.id());
-    std::process::abort();
+    eprintln!("ending-child-container={}", server.0.container.id());
+    match how.to_str() {
+        Some("abort") => std::process::abort(),
+        Some("TERM") => {
+            Command::new("kill")
+                .args(["-TERM", &std::process::id().to_string()])
+                .status()
+                .unwrap();
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+        _ => panic!("NATS_ENDING_CHILD must be abort or TERM"),
+    }
+}
+
+#[tokio::test]
+async fn a_publish_from_another_connection_reaches_a_subscription_that_was_confirmed() {
+    const ROUNDS: usize = 300;
+    let server = CoreTestServer::start().await;
+    let subscriber = async_nats::connect(format!("nats://{}", server.address()))
+        .await
+        .expect("connect the subscriber");
+    let publisher = async_nats::connect(format!("nats://{}", server.address()))
+        .await
+        .expect("connect the publisher");
+    let mut lost = 0;
+    for round in 0..ROUNDS {
+        let subject = format!("barrier.round.{round}");
+        let mut subscription = subscriber.subscribe(subject.clone()).await.expect("subscribe");
+        confirm_subscribed(&subscriber).await.expect("confirm the subscription");
+        publisher.publish(subject, "x".into()).await.expect("publish");
+        publisher.flush().await.expect("flush the publisher");
+        let delivered = tokio::time::timeout(Duration::from_secs(5), futures::StreamExt::next(&mut subscription)).await;
+        if !matches!(delivered, Ok(Some(_))) {
+            lost += 1;
+        }
+    }
+    assert_eq!(
+        lost, 0,
+        "{lost} of {ROUNDS} messages published after a confirmed subscription were lost"
+    );
+}
+
+/// What a killed test process leaves behind: containers labelled with a lifeline that no longer runs, and, on
+/// rootless Podman, the exited lifeline itself. The reclaim removes those and keeps a live lifeline's containers.
+#[tokio::test]
+async fn the_reclaim_removes_the_containers_of_ended_lifelines_only() {
+    let docker = docker_client_instance().await.expect("connect to the engine");
+    let live = process_lifeline().await;
+    let ended = uuid::Uuid::new_v4().to_string();
+    let orphan = reclaim_test_container(&docker, LIFELINE_LABEL, &ended, "sleep").await;
+    let kept = reclaim_test_container(&docker, LIFELINE_LABEL, live, "sleep").await;
+    let exited_lifeline = reclaim_test_container(&docker, lifeline::LISTENER_LABEL, "true", "true").await;
+    let _ = futures::StreamExt::next(&mut docker.wait_container(&exited_lifeline, None)).await;
+
+    lifeline::reclaim().await.expect("reclaim");
+
+    let exists = async |id: &str| docker.inspect_container(id, None).await.is_ok();
+    let (orphan_left, exited_lifeline_left, kept_left) = (
+        exists(&orphan).await,
+        exists(&exited_lifeline).await,
+        exists(&kept).await,
+    );
+    let _ = docker
+        .remove_container(
+            &kept,
+            Some(RemoveContainerOptionsBuilder::default().force(true).build()),
+        )
+        .await;
+    assert!(!orphan_left, "the container of an ended lifeline is still there");
+    assert!(!exited_lifeline_left, "the exited lifeline is still there");
+    assert!(kept_left, "the reclaim removed a container of a live lifeline");
+}
+
+/// Starts a container carrying `key=value` that runs `entrypoint` (`sleep 300` or `true`).
+async fn reclaim_test_container(docker: &Docker, key: &str, value: &str, entrypoint: &str) -> String {
+    let body = ContainerCreateBody {
+        image: Some(format!("nats:{NATS_IMAGE_TAG}")),
+        entrypoint: Some(vec![entrypoint.to_owned()]),
+        cmd: Some(vec!["300".to_owned()]),
+        labels: Some(HashMap::from([(key.to_owned(), value.to_owned())])),
+        ..Default::default()
+    };
+    let id = docker
+        .create_container(None::<CreateContainerOptions>, body)
+        .await
+        .expect("create a reclaim test container")
+        .id;
+    docker
+        .start_container(&id, None::<StartContainerOptions>)
+        .await
+        .expect("start a reclaim test container");
+    id
 }

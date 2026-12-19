@@ -27,7 +27,7 @@ where
     T: TenantOwners,
     P: ReleasePolicySource,
     C: CredentialStateRead,
-    S: SecretStoreCorrelatedGet<Error = SecretStoreError>,
+    S: SecretStoreCorrelatedGet<Error = SecretStoreError> + trogon_secret_store::StaticSecretRead,
     A: ReleaseAudit,
     X: Sealer,
     K: EpochClock,

@@ -46,6 +46,7 @@ pub struct HttpAdmissionRequest<'a> {
     target_uri: &'a str,
     headers: &'a [(String, String)],
     body: &'a [u8],
+    stream: Option<&'a tokio::sync::mpsc::Sender<Vec<u8>>>,
 }
 
 impl fmt::Debug for HttpAdmissionRequest<'_> {
@@ -66,7 +67,17 @@ impl<'a> HttpAdmissionRequest<'a> {
             target_uri,
             headers,
             body,
+            stream: None,
         }
+    }
+
+    pub(crate) fn with_stream_sender(mut self, sender: &'a tokio::sync::mpsc::Sender<Vec<u8>>) -> Self {
+        self.stream = Some(sender);
+        self
+    }
+
+    pub(crate) fn stream_sender(&self) -> Option<&'a tokio::sync::mpsc::Sender<Vec<u8>>> {
+        self.stream
     }
 
     #[must_use]

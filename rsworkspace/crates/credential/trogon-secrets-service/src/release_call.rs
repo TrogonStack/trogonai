@@ -1,13 +1,15 @@
 use std::num::NonZeroU16;
 
 use trogon_credential_domain::{
-    AuditCorrelationId, CredentialId, CredentialKey, CredentialOwnerId, InjectionLocation, ReleaseHost,
+    AuditCorrelationId, CredentialId, CredentialKey, CredentialOwnerId, CredentialVersion, InjectionLocation,
+    ReleaseHost,
 };
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::secrets::exchange::v1alpha1::release_location::Value;
 use trogonai_proto::secrets::exchange::v1alpha1::{CredentialAddress, ReleaseLocation, ResolveForReleaseRequest};
 
 use super::constants::{CURVE_KEY_LEN, NOT_EXACT_HOST_CHARACTERS};
+use super::release_request::StaticVersionRequirement;
 use super::{ReleaseCallError, ReleaseCaller, ReleaseDestination, ReleaseRequest};
 
 /// One release request, read from the caller the subject names and the
@@ -51,15 +53,27 @@ impl ReleaseCall {
         if !is_curve_key_shaped(&requester_xkey) {
             return Err(ReleaseCallError::RequesterXkeyPattern);
         }
+        let request = ReleaseRequest::new(
+            caller.tenant().clone(),
+            caller.runtime_service().clone(),
+            credential,
+            destination,
+            location,
+            correlation_id,
+        );
+        let request = match wire.static_version.into_option() {
+            Some(requirement) => {
+                let expected = requirement
+                    .expected_version
+                    .map(CredentialVersion::new)
+                    .transpose()
+                    .map_err(ReleaseCallError::StaticCredentialVersion)?;
+                request.requiring_static_version(StaticVersionRequirement { expected })
+            }
+            None => request,
+        };
         Ok(Self {
-            request: ReleaseRequest::new(
-                caller.tenant().clone(),
-                caller.runtime_service().clone(),
-                credential,
-                destination,
-                location,
-                correlation_id,
-            ),
+            request,
             requester_xkey,
         })
     }

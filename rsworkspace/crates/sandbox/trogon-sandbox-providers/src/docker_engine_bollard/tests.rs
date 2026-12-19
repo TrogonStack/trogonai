@@ -4,7 +4,7 @@ use bollard::models::{PortBinding, PortMap};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixListener;
 
-use super::{BollardEngine, container_cpus, host_cpus, non_empty};
+use super::{BollardEngine, TestLifeline, container_cpus, host_cpus, non_empty};
 use crate::{ContainerHardening, ContainerRunSpec, DockerEngine, DockerError};
 
 fn spec() -> ContainerRunSpec {
@@ -38,6 +38,15 @@ fn cpus_are_clamped_to_the_host_and_a_floor() {
 }
 
 #[test]
+fn a_daemon_without_cpu_limits_gets_no_nano_cpus() {
+    let host = BollardEngine::container_config(&spec(), false)
+        .host_config
+        .unwrap_or_default();
+    assert_eq!(host.nano_cpus, None);
+    assert_eq!(host.memory, Some(512 * 1024 * 1024));
+}
+
+#[test]
 fn non_empty_maps_empty_to_none() {
     assert_eq!(non_empty::<u8>(&[]), None);
     assert_eq!(non_empty(&[1u8, 2]), Some(vec![1, 2]));
@@ -45,7 +54,7 @@ fn non_empty_maps_empty_to_none() {
 
 #[test]
 fn plain_spec_sets_memory_cpu_and_auto_remove() {
-    let config = BollardEngine::container_config(&spec());
+    let config = BollardEngine::container_config(&spec(), true);
     let host = config.host_config.unwrap_or_default();
     assert_eq!(config.image.as_deref(), Some("img:1"));
     assert_eq!(host.memory, Some(512 * 1024 * 1024));
@@ -62,7 +71,9 @@ fn plain_spec_sets_memory_cpu_and_auto_remove() {
 fn disk_quota_becomes_a_storage_option() {
     let mut spec = spec();
     spec.disk_mib = Some(2048);
-    let host = BollardEngine::container_config(&spec).host_config.unwrap_or_default();
+    let host = BollardEngine::container_config(&spec, true)
+        .host_config
+        .unwrap_or_default();
     assert_eq!(
         host.storage_opt,
         Some(HashMap::from([("size".to_string(), "2048m".to_string())]))
@@ -81,7 +92,7 @@ fn overrides_env_labels_and_capabilities_are_forwarded() {
     spec.cap_add = vec!["CHOWN".to_string()];
     spec.cap_drop = vec!["ALL".to_string()];
     spec.labels = BTreeMap::from([("k".to_string(), "v".to_string())]);
-    let config = BollardEngine::container_config(&spec);
+    let config = BollardEngine::container_config(&spec, true);
     let host = config.host_config.clone().unwrap_or_default();
     assert_eq!(config.env, Some(vec!["A=1".to_string()]));
     assert_eq!(config.entrypoint, Some(vec![]));
@@ -101,7 +112,9 @@ fn secure_hardening_is_forwarded() {
     spec.hardening.readonly_rootfs = true;
     spec.hardening.runtime = Some("runsc".to_string());
     spec.hardening.tmpfs = vec![("/tmp".to_string(), "rw".to_string())];
-    let host = BollardEngine::container_config(&spec).host_config.unwrap_or_default();
+    let host = BollardEngine::container_config(&spec, true)
+        .host_config
+        .unwrap_or_default();
     assert_eq!(host.memory_swap, host.memory);
     assert_eq!(host.pids_limit, Some(4096));
     assert_eq!(host.readonly_rootfs, Some(true));
@@ -118,7 +131,7 @@ fn secure_hardening_is_forwarded() {
 fn exposed_ports_bind_to_loopback_with_an_ephemeral_host_port() {
     let mut spec = spec();
     spec.exposed_ports = vec![8080];
-    let config = BollardEngine::container_config(&spec);
+    let config = BollardEngine::container_config(&spec, true);
     assert_eq!(config.exposed_ports, Some(vec!["8080/tcp".to_string()]));
     let bindings = config
         .host_config
@@ -155,13 +168,17 @@ fn port_endpoints_skip_unbound_ports() {
     assert_eq!(endpoints.get(&80).map(String::as_str), Some("127.0.0.1:32768"));
 }
 
-/// Kills a container through a daemon that answers the request with `status`.
-async fn kill_answered_with(status: &str) -> Result<Result<(), DockerError>, Box<dyn std::error::Error>> {
+/// Runs `call` against a daemon that answers its one request with `status` and a JSON body carrying `message`.
+async fn answered_with<T, F, Fut>(status: &str, message: &str, call: F) -> Result<T, Box<dyn std::error::Error>>
+where
+    F: FnOnce(BollardEngine) -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
     let dir = tempfile::tempdir()?;
     let socket = dir.path().join("docker.sock");
     let listener = UnixListener::bind(&socket)?;
     let engine = BollardEngine::connect_unix(socket)?;
-    let body = r#"{"message":"daemon answer"}"#;
+    let body = serde_json::json!({ "message": message }).to_string();
     let reply = format!(
         "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
@@ -169,7 +186,7 @@ async fn kill_answered_with(status: &str) -> Result<Result<(), DockerError>, Box
     let daemon = async {
         let (mut stream, _) = listener.accept().await?;
         let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") {
+        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
             let mut chunk = [0; 1024];
             let count = stream.read(&mut chunk).await?;
             if count == 0 {
@@ -180,15 +197,72 @@ async fn kill_answered_with(status: &str) -> Result<Result<(), DockerError>, Box
         stream.write_all(reply.as_bytes()).await?;
         stream.shutdown().await
     };
-    let (killed, served) = tokio::join!(engine.kill("c1"), daemon);
+    let (answer, served) = tokio::join!(call(engine), daemon);
     served?;
-    Ok(killed)
+    Ok(answer)
+}
+
+/// Kills a container through a daemon that answers the request with `status`.
+async fn kill_answered_with(status: &str) -> Result<Result<(), DockerError>, Box<dyn std::error::Error>> {
+    answered_with(status, "daemon answer", |engine| async move { engine.kill("c1").await }).await
+}
+
+async fn cpu_probe_answered_with(
+    status: &str,
+    message: &str,
+) -> Result<Result<bool, DockerError>, Box<dyn std::error::Error>> {
+    answered_with(
+        status,
+        message,
+        |engine| async move { engine.enforces_cpu_limit().await },
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_daemon_that_only_misses_the_probe_image_enforces_cpu_limits() -> Result<(), Box<dyn std::error::Error>> {
+    assert!(cpu_probe_answered_with("404 Not Found", "No such image: cpu-limit-probe.invalid/absent:none").await??);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_daemon_that_refuses_nano_cpus_does_not_enforce_cpu_limits() -> Result<(), Box<dyn std::error::Error>> {
+    let message =
+        "NanoCPUs can not be set, as your kernel does not support CPU CFS scheduler or the cgroup is not mounted";
+    assert!(!cpu_probe_answered_with("400 Bad Request", message).await??);
+    Ok(())
+}
+
+#[tokio::test]
+async fn any_other_probe_refusal_is_an_error() -> Result<(), Box<dyn std::error::Error>> {
+    let probed = cpu_probe_answered_with("500 Internal Server Error", "daemon broke").await?;
+    assert!(matches!(
+        probed,
+        Err(DockerError::Api {
+            operation: "probe CPU limit support",
+            ..
+        })
+    ));
+    Ok(())
 }
 
 #[tokio::test]
 async fn killing_a_container_that_is_gone_or_not_running_succeeds() -> Result<(), Box<dyn std::error::Error>> {
     kill_answered_with("404 Not Found").await??;
     kill_answered_with("409 Conflict").await??;
+    Ok(())
+}
+
+/// Podman's `kill` waits for a SIGKILLed container to stop by looking it up again; a container that removed itself
+/// in between fails that lookup with a 500.
+#[tokio::test]
+async fn killing_a_container_that_removed_itself_during_the_kill_succeeds() -> Result<(), Box<dyn std::error::Error>> {
+    answered_with(
+        "500 Internal Server Error",
+        r#"no container with name or ID "c1" found: no such container"#,
+        |engine| async move { engine.kill("c1").await },
+    )
+    .await??;
     Ok(())
 }
 
@@ -203,4 +277,56 @@ async fn a_kill_the_daemon_could_not_run_fails() -> Result<(), Box<dyn std::erro
         })
     ));
     Ok(())
+}
+
+#[test]
+fn a_tied_container_joins_the_pid_namespace_of_its_lifeline() {
+    let mut config = BollardEngine::container_config(&spec(), true);
+    assert_eq!(
+        config.host_config.as_ref().and_then(|host| host.pid_mode.as_deref()),
+        None
+    );
+    lifeline(true).tie(&mut config, true);
+    let host = config.host_config.clone().unwrap_or_default();
+    assert_eq!(host.pid_mode.as_deref(), Some("container:lifeline-1"));
+    assert_eq!(host.auto_remove, Some(true));
+    assert_lifeline_label(&config);
+}
+
+/// A restore target, or any container of a worker whose warm pool is on, keeps its own PID namespace and carries
+/// only the label, so the next test process removes it once the lifeline ends.
+#[test]
+fn a_container_that_cannot_share_the_namespace_carries_only_the_lifeline_label() {
+    for (engine_shares, container_shares) in [(true, false), (false, true)] {
+        let mut config = BollardEngine::container_config(&spec(), true);
+        lifeline(engine_shares).tie(&mut config, container_shares);
+        assert_eq!(
+            config.host_config.as_ref().and_then(|host| host.pid_mode.as_deref()),
+            None
+        );
+        assert_lifeline_label(&config);
+    }
+}
+
+fn lifeline(share_pid_namespace: bool) -> TestLifeline {
+    TestLifeline {
+        container: "lifeline-1".to_owned(),
+        share_pid_namespace,
+    }
+}
+
+#[test]
+fn the_lifeline_label_is_the_one_the_test_lifeline_reclaims() {
+    assert_eq!(crate::TEST_LIFELINE_LABEL, trogon_nats::test_support::LIFELINE_LABEL);
+}
+
+fn assert_lifeline_label(config: &bollard::models::ContainerCreateBody) {
+    assert_eq!(
+        config
+            .labels
+            .as_ref()
+            .and_then(|labels| labels.get(crate::TEST_LIFELINE_LABEL))
+            .map(String::as_str),
+        Some("lifeline-1")
+    );
 }

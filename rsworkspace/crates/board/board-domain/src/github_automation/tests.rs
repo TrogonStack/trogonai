@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
-use trogon_decider::{Decider, Evolve};
+use trogon_decider::Evolve;
+use trogon_decider::testing::TestCase;
 
 use super::*;
 use crate::board::{AccessContext, Permission, Principal};
@@ -110,14 +111,29 @@ fn context(access: AutomationAccess) -> EvaluationContext {
     }
 }
 
+fn expected_events(json: &str) -> Vec<Vec<GitHubAutomationEvent>> {
+    serde_json::from_str(json).unwrap()
+}
+
 fn run(
     state: &GitHubAutomationState,
     intent: AutomationIntent,
+    expected: Result<Vec<GitHubAutomationEvent>, GitHubAutomationError>,
 ) -> Result<(GitHubAutomationState, Vec<GitHubAutomationEvent>), GitHubAutomationError> {
     let command = GitHubAutomationCommand::new("board-1", intent);
-    let decision = GitHubAutomationCommand::decide(state, &command)?;
-    let (state, events) = decision.handle(state.clone(), &command).unwrap();
-    Ok((state, events.into_vec()))
+    let case = TestCase::<GitHubAutomationCommand>::new()
+        .given_state(state.clone())
+        .when(command);
+    match expected {
+        Ok(events) => {
+            let result = case.then(events);
+            Ok((result.resulting_state().clone(), result.then_events().to_vec()))
+        }
+        Err(error) => {
+            case.then_error(error.clone());
+            Err(error)
+        }
+    }
 }
 
 fn observed_state() -> GitHubAutomationState {
@@ -151,6 +167,9 @@ fn review(review_id: u64, delivery_id: &str) -> ReviewObservation {
 
 #[test]
 fn ready_for_review_plans_the_configured_target() {
+    let expected = expected_events(include_str!(
+        "fixtures/ready_for_review_plans_the_configured_target.json"
+    ));
     let state = observed_state();
     let (state, events) = run(
         &state,
@@ -158,6 +177,7 @@ fn ready_for_review_plans_the_configured_target() {
             observation: observation(AutomationTransition::ReadyForReview),
             context: context(write_access()),
         },
+        Ok(expected[0].clone()),
     )
     .unwrap();
 
@@ -176,6 +196,9 @@ fn ready_for_review_plans_the_configured_target() {
 
 #[test]
 fn configured_target_already_at_the_current_step_is_a_noop() {
+    let expected = expected_events(include_str!(
+        "fixtures/configured_target_already_at_the_current_step_is_a_noop.json"
+    ));
     let state = observed_state();
     let mut context = context(write_access());
     let issue = context.issues.get_mut("issue-1").unwrap();
@@ -187,6 +210,7 @@ fn configured_target_already_at_the_current_step_is_a_noop() {
             observation: observation(AutomationTransition::ReadyForReview),
             context,
         },
+        Ok(expected[0].clone()),
     )
     .unwrap();
 
@@ -202,6 +226,9 @@ fn configured_target_already_at_the_current_step_is_a_noop() {
 
 #[test]
 fn permission_blocked_operation_is_skipped_and_reevaluation_can_retry_it() {
+    let expected = expected_events(include_str!(
+        "fixtures/permission_blocked_operation_is_skipped_and_reevaluation_can_retry_it.json"
+    ));
     let state = observed_state();
     let (state, events) = run(
         &state,
@@ -209,6 +236,7 @@ fn permission_blocked_operation_is_skipped_and_reevaluation_can_retry_it() {
             observation: observation(AutomationTransition::ReadyForReview),
             context: context(write_access()),
         },
+        Ok(expected[0].clone()),
     )
     .unwrap();
     let operation_id = events
@@ -227,6 +255,7 @@ fn permission_blocked_operation_is_skipped_and_reevaluation_can_retry_it() {
             actor: "workload:connector".into(),
             now_ms: 11,
         },
+        Ok(expected[1].clone()),
     )
     .unwrap();
     let blocked = state.operations.get(&operation_id).unwrap();
@@ -239,6 +268,7 @@ fn permission_blocked_operation_is_skipped_and_reevaluation_can_retry_it() {
             issue_id: Some(link().issue_id),
             context: context(write_access()),
         },
+        Ok(expected[2].clone()),
     )
     .unwrap();
     let retry = events
@@ -255,6 +285,9 @@ fn permission_blocked_operation_is_skipped_and_reevaluation_can_retry_it() {
 
 #[test]
 fn informational_links_have_no_closing_authority() {
+    let expected = expected_events(include_str!(
+        "fixtures/informational_links_have_no_closing_authority.json"
+    ));
     let state = observed_state();
     let mut informational = link();
     informational.role = IssueLinkRole::Informational;
@@ -275,6 +308,7 @@ fn informational_links_have_no_closing_authority() {
             observation: observed,
             context,
         },
+        Ok(expected[0].clone()),
     )
     .unwrap();
 
@@ -306,6 +340,9 @@ fn access_context_keeps_the_confirming_maintainer_capabilities() {
 
 #[test]
 fn repeated_review_delivery_and_same_reviewer_count_once() {
+    let expected = expected_events(include_str!(
+        "fixtures/repeated_review_delivery_and_same_reviewer_count_once.json"
+    ));
     let state = observed_state();
     let mut observed = observation(AutomationTransition::Merged);
     observed.state = "closed".into();
@@ -317,6 +354,7 @@ fn repeated_review_delivery_and_same_reviewer_count_once() {
             observation: observed,
             context: context(write_access()),
         },
+        Ok(expected[0].clone()),
     )
     .unwrap();
 
@@ -326,6 +364,7 @@ fn repeated_review_delivery_and_same_reviewer_count_once() {
             review: review(1, "review-delivery-1"),
             context: context(write_access()),
         },
+        Ok(expected[1].clone()),
     )
     .unwrap();
     let duplicate = run(
@@ -334,6 +373,7 @@ fn repeated_review_delivery_and_same_reviewer_count_once() {
             review: review(1, "review-delivery-1-replay"),
             context: context(write_access()),
         },
+        Err(GitHubAutomationError::AlreadyApplied),
     );
     assert_eq!(duplicate.unwrap_err(), GitHubAutomationError::AlreadyApplied);
 
@@ -343,6 +383,7 @@ fn repeated_review_delivery_and_same_reviewer_count_once() {
             review: review(2, "review-delivery-2"),
             context: context(write_access()),
         },
+        Ok(expected[2].clone()),
     )
     .unwrap();
     assert_eq!(
@@ -363,6 +404,7 @@ fn repeated_review_delivery_and_same_reviewer_count_once() {
             review: dismissed,
             context: context(write_access()),
         },
+        Ok(expected[3].clone()),
     )
     .unwrap();
     assert!(
@@ -377,18 +419,22 @@ fn repeated_review_delivery_and_same_reviewer_count_once() {
 
 #[test]
 fn replayed_approval_cannot_restore_a_dismissed_review() {
+    let expected = expected_events(include_str!(
+        "fixtures/replayed_approval_cannot_restore_a_dismissed_review.json"
+    ));
     let mut state = observed_state();
     let approval = review(2, "approval");
     let mut dismissed = approval.clone();
     dismissed.state = ReviewState::Dismissed;
     dismissed.delivery_id = "dismissal".into();
-    for observation in [approval.clone(), dismissed] {
+    for (batch, observation) in [approval.clone(), dismissed].into_iter().enumerate() {
         (state, _) = run(
             &state,
             AutomationIntent::ObserveReview {
                 review: observation,
                 context: context(write_access()),
             },
+            Ok(expected[batch].clone()),
         )
         .unwrap();
     }
@@ -399,6 +445,7 @@ fn replayed_approval_cannot_restore_a_dismissed_review() {
                 review: replay,
                 context: context(write_access()),
             },
+            Err(GitHubAutomationError::AlreadyApplied),
         );
         assert_eq!(result.err(), Some(GitHubAutomationError::AlreadyApplied));
     }
@@ -408,6 +455,7 @@ fn replayed_approval_cannot_restore_a_dismissed_review() {
             review: review(3, "fresh-review"),
             context: context(write_access()),
         },
+        Ok(expected[2].clone()),
     )
     .unwrap();
     assert_eq!(state.approved_reviewers(&approval.key(), "head-1").len(), 1);
@@ -415,6 +463,9 @@ fn replayed_approval_cannot_restore_a_dismissed_review() {
 
 #[test]
 fn replay_of_another_closing_pull_preserves_a_manual_reopen() {
+    let expected = expected_events(include_str!(
+        "fixtures/replay_of_another_closing_pull_preserves_a_manual_reopen.json"
+    ));
     let mut state = observed_state();
     let mut other = link();
     other.pull_number = PullRequestNumber::new(8).unwrap();
@@ -425,7 +476,7 @@ fn replay_of_another_closing_pull_preserves_a_manual_reopen() {
     merged.state = "closed".into();
     merged.merged = true;
     merged.merge_commit_sha = Some("merge-1".into());
-    for number in [link().pull_number, other.pull_number] {
+    for (batch, number) in [link().pull_number, other.pull_number].into_iter().enumerate() {
         let observation = PullRequestObservation {
             number,
             delivery_id: format!("merged-{}", number.get()),
@@ -437,6 +488,7 @@ fn replay_of_another_closing_pull_preserves_a_manual_reopen() {
                 observation,
                 context: facts.clone(),
             },
+            Ok(expected[batch].clone()),
         )
         .unwrap();
     }
@@ -454,6 +506,7 @@ fn replay_of_another_closing_pull_preserves_a_manual_reopen() {
             actor: facts.actor.clone(),
             now_ms: 11,
         },
+        Ok(expected[2].clone()),
     )
     .unwrap();
 
@@ -464,6 +517,7 @@ fn replay_of_another_closing_pull_preserves_a_manual_reopen() {
             observation: merged,
             context: facts,
         },
+        Ok(expected[3].clone()),
     )
     .unwrap();
     assert_eq!(state.operations.len(), 1, "replay planned a second issue closure");
@@ -471,6 +525,9 @@ fn replay_of_another_closing_pull_preserves_a_manual_reopen() {
 
 #[test]
 fn informational_merge_cannot_activate_another_links_satisfied_gate() {
+    let expected = expected_events(include_str!(
+        "fixtures/informational_merge_cannot_activate_another_links_satisfied_gate.json"
+    ));
     let mut merged = observation(AutomationTransition::Merged);
     merged.merged = true;
     merged.state = "closed".into();
@@ -495,6 +552,7 @@ fn informational_merge_cannot_activate_another_links_satisfied_gate() {
             observation: merged,
             context: facts,
         },
+        Ok(expected[0].clone()),
     )
     .unwrap();
     assert!(state.operations.is_empty(), "an informational merge planned a closure");

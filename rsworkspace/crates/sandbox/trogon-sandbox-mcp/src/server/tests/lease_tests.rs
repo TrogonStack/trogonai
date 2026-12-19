@@ -1,13 +1,11 @@
-use std::num::NonZeroU32;
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 use trogon_sandbox_client::BusMessage;
 use trogon_sandbox_contract::{
     AccountLimits, ExtendLeaseTimeoutResponse, GetAccountLimitsResponse, GetLeaseUsageResponse, LeaseCreation,
-    LeaseGranted, LeaseId, LeaseRequest, LeaseRequestKey, LeaseResponse, LeaseStatus, LeaseUsage,
-    ListCapabilitiesResponse, ListLeasesResponse, OciImageRef, ProviderKind, ReapLeasesResponse, ReapMode,
-    SandboxImage, SandboxSpec, SandboxSpecParts, SandboxTags, WorkspaceSource,
+    LeaseGranted, LeaseId, LeaseResponse, LeaseStatus, LeaseUsage, ListCapabilitiesResponse, ListLeasesResponse,
+    ProviderKind, ReapLeasesResponse, ReapMode,
 };
 use trogon_sandbox_protocol::subjects;
 
@@ -27,56 +25,6 @@ fn granted() -> LeaseGranted {
         entity_id: None,
         operation_id: None,
     }
-}
-
-fn lease_request() -> Result<LeaseRequest, Box<dyn std::error::Error>> {
-    let spec = SandboxSpec::new(SandboxSpecParts {
-        image: SandboxImage::Registry {
-            reference: OciImageRef::parse_unqualified("alpine"),
-            pull_secret: None,
-        },
-        workspace: WorkspaceSource::empty(),
-        env: Default::default(),
-        cpu_seconds: NonZeroU32::MIN,
-        memory_mib: NonZeroU32::MIN,
-        snapshot_out: None,
-        network_policy: None,
-        mounts: Vec::new(),
-        drives: Vec::new(),
-        exposed_ports: Vec::new(),
-        boot_mode: Default::default(),
-        working_dir: None,
-        user: None,
-        privileged: Default::default(),
-        wasi_capabilities: None,
-        fs_policy: None,
-        secret_bindings: Default::default(),
-        platform: Default::default(),
-        idle_timeout_seconds: None,
-        no_ttl: Default::default(),
-        idle_policy: None,
-        vcpu_millis: None,
-        disk_mib: None,
-        retention: Default::default(),
-    })?;
-    Ok(LeaseRequest {
-        tenant: "someone-else".parse()?,
-        provider_pref: vec![ProviderKind::Mock],
-        spec,
-        ttl_seconds: 60,
-        idempotency_key: LeaseRequestKey::new("key-1")?,
-        isolation_tier: None,
-        host_imports: Vec::new(),
-        required_capabilities: None,
-        prewarm: Default::default(),
-        tags: SandboxTags::default(),
-        name: None,
-        persistent: Default::default(),
-        native: None,
-        region: None,
-        fallback_regions: Vec::new(),
-        operation_id: None,
-    })
 }
 
 fn usage() -> Result<LeaseUsage, Box<dyn std::error::Error>> {
@@ -99,15 +47,132 @@ fn usage() -> Result<LeaseUsage, Box<dyn std::error::Error>> {
     })
 }
 
+/// A capability listing with one live worker per provider, at the fewest fields the contract accepts.
+fn live_workers(providers: &[&str]) -> Value {
+    let profile = |provider: &&str| {
+        json!({
+            "provider": provider,
+            "default_isolation_tier": "container",
+            "supported_isolation_tiers": ["container"],
+            "egress_enforcement": "none",
+            "can_snapshot": false,
+            "can_checkpoint_running": false,
+            "can_restore": false,
+            "supported_artifact_types": [],
+            "supports_s3_volumes": false,
+            "supports_fuse_mounts": false,
+            "supports_port_preview": false,
+            "supports_browser": false,
+            "supported_volume_modes": [],
+            "supports_warm_pool": false,
+            "supports_named_tags": false,
+            "supports_prewarm_per_tenant": false,
+            "cold_start_p50_ms": 0,
+            "cold_restore_p50_ms": 0,
+        })
+    };
+    json!({"profiles": providers.iter().map(profile).collect::<Vec<_>>()})
+}
+
 #[tokio::test]
-async fn a_lease_is_requested_for_the_server_tenant() -> TestResult {
-    let args = serde_json::to_value(lease_request()?)?;
-    let outcome = call("sandbox_lease", args, &LeaseResponse::Granted(granted())).await?;
-    assert!(!outcome.is_error());
-    let sent = outcome.sent.first().ok_or("nothing was sent")?;
-    assert_eq!(sent.subject, subjects::LEASE_REQUEST);
-    assert_eq!(sent.json()?["tenant"], json!("acme"));
+async fn an_image_alone_leases_on_a_live_provider_for_the_server_tenant() -> TestResult {
+    let outcome = call_with(
+        Policy::default(),
+        "sandbox_lease",
+        json!({"image": "python:3-slim"}),
+        vec![
+            Reply::json(&live_workers(&["mock", "local_docker", "mock"]))?,
+            Reply::json(&LeaseResponse::Granted(granted()))?,
+        ],
+    )
+    .await?;
+    assert!(!outcome.is_error(), "{}", outcome.text()?);
+    let [listing, lease] = outcome.sent.as_slice() else {
+        return Err("expected a capability listing and a lease request".into());
+    };
+    assert_eq!(listing.subject, subjects::CAPABILITY_LIST_REQUEST);
+    assert_eq!(lease.subject, subjects::LEASE_REQUEST);
+    let request = lease.json()?;
+    assert_eq!(request["tenant"], json!("acme"));
+    assert_eq!(request["provider_pref"], json!(["mock", "local_docker"]));
+    assert_eq!(request["ttl_seconds"], json!(600));
+    assert_eq!(request["spec"]["cpu_seconds"], json!(300));
+    assert_eq!(request["spec"]["memory_mib"], json!(512));
+    assert_eq!(request["spec"]["workspace"], json!({"empty": {}}));
+    assert_eq!(request["spec"]["image"]["reference"]["repository"], json!("python"));
+    assert!(
+        request["idempotency_key"]
+            .as_str()
+            .is_some_and(|key| key.starts_with("mcp-"))
+    );
     assert!(outcome.text()?.contains("lease-1"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn named_providers_skip_the_capability_listing_and_another_tenant_is_refused() -> TestResult {
+    let args = json!({"image": "alpine", "provider_pref": ["docker"], "tenant": "someone-else"});
+    let rejected = call("sandbox_lease", args, &LeaseResponse::Granted(granted())).await?;
+    assert!(rejected.is_error());
+    assert!(rejected.sent.is_empty());
+
+    assert!(rejected.text()?.contains("acme"));
+
+    let args = json!({"image": "alpine", "provider_pref": ["docker"], "tenant": "acme", "idempotency_key": "k-1"});
+    let outcome = call("sandbox_lease", args, &LeaseResponse::Granted(granted())).await?;
+    assert!(!outcome.is_error(), "{}", outcome.text()?);
+    let [lease] = outcome.sent.as_slice() else {
+        return Err("expected one request".into());
+    };
+    assert_eq!(lease.json()?["provider_pref"], json!(["local_docker"]));
+    assert_eq!(lease.json()?["idempotency_key"], json!("k-1"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_without_a_live_provider_is_refused_with_the_way_out() -> TestResult {
+    let outcome = call_with(
+        Policy::default(),
+        "sandbox_lease",
+        json!({"image": "alpine"}),
+        vec![Reply::json(&live_workers(&[]))?],
+    )
+    .await?;
+    assert!(outcome.is_error());
+    assert!(outcome.text()?.contains("provider_pref"));
+    assert_eq!(outcome.sent.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn celesto_is_a_default_only_when_nothing_else_is_live() -> TestResult {
+    for (live, expected) in [
+        (vec!["celesto", "local_docker"], json!(["local_docker"])),
+        (vec!["celesto"], json!(["celesto"])),
+    ] {
+        let outcome = call_with(
+            Policy::default(),
+            "sandbox_lease",
+            json!({"image": "alpine"}),
+            vec![
+                Reply::json(&live_workers(&live))?,
+                Reply::json(&LeaseResponse::Granted(granted()))?,
+            ],
+        )
+        .await?;
+        assert!(!outcome.is_error(), "{}", outcome.text()?);
+        let lease = outcome.sent.get(1).ok_or("no lease request")?;
+        assert_eq!(lease.json()?["provider_pref"], expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_invalid_request_is_refused_before_the_broker_is_asked_for_providers() -> TestResult {
+    let outcome = call("sandbox_lease", json!({"ttl_seconds": 60}), &live_workers(&[])).await?;
+    assert!(outcome.is_error());
+    assert!(outcome.text()?.contains("image"), "{}", outcome.text()?);
+    assert!(outcome.sent.is_empty());
     Ok(())
 }
 
@@ -121,10 +186,9 @@ async fn only_a_darwin_guest_target_gets_the_cold_boot_budget() -> TestResult {
             600,
         ),
     ] {
-        let mut args = serde_json::to_value(lease_request()?)?;
-        args["spec"]["platform"] = platform;
+        let args = json!({"image": "alpine", "provider_pref": ["mock"], "spec": {"platform": platform}});
         let outcome = call("sandbox_lease", args, &LeaseResponse::Granted(granted())).await?;
-        assert!(!outcome.is_error());
+        assert!(!outcome.is_error(), "{}", outcome.text()?);
         assert_eq!(
             outcome.sent.first().ok_or("missing request")?.timeout,
             Duration::from_secs(seconds)
@@ -135,14 +199,50 @@ async fn only_a_darwin_guest_target_gets_the_cold_boot_budget() -> TestResult {
 
 #[tokio::test]
 async fn a_malformed_lease_request_never_reaches_the_bus() -> TestResult {
-    let outcome = call(
-        "sandbox_lease",
-        json!({"ttl_seconds": "soon"}),
-        &LeaseResponse::Granted(granted()),
-    )
-    .await?;
-    assert!(outcome.is_error());
-    assert!(outcome.sent.is_empty());
+    for args in [
+        json!({"image": "alpine", "provider_pref": ["mock"], "ttl_seconds": "soon"}),
+        json!({"provider_pref": ["mock"]}),
+        json!({"image": "alpine", "provider_pref": ["oci"]}),
+    ] {
+        let outcome = call("sandbox_lease", args, &LeaseResponse::Granted(granted())).await?;
+        assert!(outcome.is_error());
+        assert!(outcome.sent.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_published_schema_is_the_accepted_shape() -> TestResult {
+    let session = McpSession::start(test_server(ScriptedBus::silent(), Policy::default())?).await?;
+    let tools = session.tools().await?;
+    session.finish().await?;
+    let lease = tools
+        .iter()
+        .find(|tool| tool.name == "sandbox_lease")
+        .ok_or("sandbox_lease is not listed")?;
+    let schema = Value::Object(lease.input_schema.as_ref().clone());
+    let properties = schema["properties"]
+        .as_object()
+        .ok_or("the schema lists no properties")?;
+    for field in [
+        "image",
+        "provider_pref",
+        "ttl_seconds",
+        "cpu_seconds",
+        "memory_mib",
+        "spec",
+    ] {
+        assert!(properties.contains_key(field), "no {field} in {schema}");
+    }
+    assert!(properties.contains_key("tenant"), "{schema}");
+    assert_eq!(schema["additionalProperties"], json!(false), "{schema}");
+    assert!(
+        schema.get("required").is_none_or(|required| required == &json!([])),
+        "{schema}"
+    );
+    let minimal = json!({"image": "alpine", "provider_pref": ["mock"]});
+    let outcome = call("sandbox_lease", minimal, &LeaseResponse::Granted(granted())).await?;
+    assert!(!outcome.is_error(), "{}", outcome.text()?);
     Ok(())
 }
 

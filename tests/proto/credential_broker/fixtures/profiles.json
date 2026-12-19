@@ -512,6 +512,24 @@
   "cases": [
     {"name": "headless delegated RFC 8693 release without a redirect endpoint", "template": "release"},
     {
+      "name": "model SSE accepts an authorization code release with Bearer injection",
+      "template": "release",
+      "patch": [
+        {"op": "replace", "path": "/proxy/transportProfile", "value": 2},
+        {"op": "replace", "path": "/authenticationMethods/0", "value": 1},
+        {"op": "replace", "path": "/credentialRoles/0/authenticationMethod", "value": 1},
+        {"op": "replace", "path": "/oauth/pkce", "value": 1},
+        {"op": "add", "path": "/oauth/declared/authorizationUrl", "value": "https://issuer.example.invalid/authorize"},
+        {"op": "remove", "path": "/userExchange"}
+      ]
+    },
+    {
+      "name": "model SSE rejects a delegated user exchange release",
+      "template": "release",
+      "patch": [{"op": "replace", "path": "/proxy/transportProfile", "value": 2}],
+      "violations": ["model SSE requires OAuth authorization code access tokens"]
+    },
+    {
       "name": "delegated release needs person identity evidence",
       "template": "release",
       "patch": [{"op": "remove", "path": "/identityProbe/fields/1"}],

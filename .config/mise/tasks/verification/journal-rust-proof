@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Verify the bounded journal constructor directly from unchanged Rust"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+python3 -m unittest discover -s projects/scheduler-journal-rust-proof -p 'test_*.py'
+exec python3 projects/scheduler-journal-rust-proof/verify.py

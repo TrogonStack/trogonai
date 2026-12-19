@@ -518,6 +518,7 @@ fn tokens() -> ProviderTokens {
             evidence: Some(access_expiry::Evidence::Unknown(Default::default())),
         },
         refresh_token_expires_at: None,
+        earliest_refresh_at: None,
         granted_scope: Some(vec!["read".to_owned(), "write".to_owned()]),
         issued_token_type: None,
     }

@@ -219,7 +219,7 @@ impl Harness {
             .subscribe(subjects::worker_dispatch(PROVIDER, worker))
             .await?;
         let mut legacy = self.client.subscribe(subjects::provider_dispatch(PROVIDER)).await?;
-        self.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&self.client).await?;
         let answer = self.answer.lock().await.take();
         let mut readiness = if answer.is_some() {
             Some(
@@ -230,7 +230,7 @@ impl Harness {
         } else {
             None
         };
-        self.client.flush().await?;
+        trogon_nats::test_support::confirm_subscribed(&self.client).await?;
         let request: LeaseRequest = serde_json::from_value(json!({
             "tenant":"readiness-tenant", "provider_pref":["local_docker"],
             "spec":spec()?,

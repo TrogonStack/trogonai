@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
 use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
@@ -13,23 +15,79 @@ pub use constants::{
     LINEAR_ACCOUNT_ID_POINTER, LINEAR_GRAPHQL_HOST, LINEAR_GRAPHQL_PATH, LINEAR_GRAPHQL_PORT, LINEAR_IDENTITY_QUERY,
     LINEAR_ISSUER, LINEAR_ORGANIZATION_ID_POINTER, REVIEWED_LINEAR_IDENTITY_QUERY,
 };
-use constants::{LINEAR_AUTHORIZATION_URL, LINEAR_EXCHANGE_URL, LINEAR_REVOCATION_URL};
 
-/// The only provider request this executor may issue.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LinearIdentityQuery {
+pub use IdentityQuery as LinearIdentityQuery;
+
+/// A provider request from the worker's reviewed catalog.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdentityQuery {
     pub host: &'static str,
     pub port: u16,
     pub path: &'static str,
     pub document: &'static str,
 }
 
-pub(super) fn validate_release(
+/// Independent of the caller and the release. A valid digest alone cannot
+/// authorize a new destination for a staged bearer credential.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReviewedProfile {
+    issuer: &'static str,
+    authorization_url: &'static str,
+    exchange_url: &'static str,
+    revocation_url: Option<&'static str>,
+    scope_separator: ScopeSeparator,
+    required_scopes: Vec<&'static str>,
+    authorization_parameters: Vec<(&'static str, &'static str)>,
+    pub query: IdentityQuery,
+    pub account_pointer: &'static str,
+    pub organization_pointer: &'static str,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ScopeSeparator {
+    Comma,
+    Space,
+}
+
+impl IdentityQuery {
+    pub(super) fn url(&self) -> Result<reqwest::Url, IdentityError> {
+        let invalid_url = || invalid("invalid reviewed GraphQL destination");
+        let url = reqwest::Url::parse(&format!("https://{}:{}{}", self.host, self.port, self.path))
+            .map_err(|_| invalid_url())?;
+        if url.domain() != Some(self.host)
+            || self.port == 0
+            || url.port_or_known_default() != Some(self.port)
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.path() != self.path
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(invalid_url());
+        }
+        Ok(url)
+    }
+}
+
+static PROFILES: LazyLock<Result<Vec<ReviewedProfile>, serde_json::Error>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("profile/reviewed.json")));
+
+pub(super) fn profiles() -> Result<&'static [ReviewedProfile], IdentityError> {
+    PROFILES
+        .as_deref()
+        .map_err(|_| invalid("invalid reviewed identity profiles"))
+}
+
+pub(super) fn validate_release<'a>(
+    profiles: &'a [ReviewedProfile],
     release: &ConnectorRelease,
     expected_release: &ConnectorReleaseRef,
     expected_probe: &catalog_v1::IdentityProbe,
     expected_issuer: &Issuer,
-) -> Result<(), IdentityError> {
+) -> Result<&'a ReviewedProfile, IdentityError> {
     if release.release_id.as_option() != expected_release.release_id.as_option()
         || release.definition_digest.as_option() != expected_release.definition_digest.as_option()
         || release.resource_parent.as_option() != expected_release.resource_parent.as_option()
@@ -62,72 +120,72 @@ pub(super) fn validate_release(
     if definition.identity_probe.as_option() != Some(expected_probe) {
         return Err(invalid("identity probe differs from the pinned release"));
     }
-    validate_linear_probe(expected_probe)?;
-    validate_linear_oauth(definition, expected_issuer)
-}
-
-fn validate_linear_probe(probe: &catalog_v1::IdentityProbe) -> Result<(), IdentityError> {
-    if probe.subject_kind.as_known() != Some(ProviderSubjectKind::App)
-        || probe.fields.len() != 2
-        || probe.fields[0].attribute.as_known() != Some(catalog_v1::ProviderAccountAttribute::AccountId)
-        || probe.fields[0].response_field != LINEAR_ACCOUNT_ID_POINTER
-        || probe.fields[1].attribute.as_known() != Some(catalog_v1::ProviderAccountAttribute::OrganizationId)
-        || probe.fields[1].response_field != LINEAR_ORGANIZATION_ID_POINTER
-    {
-        return Err(invalid("identity probe is not the reviewed Linear account profile"));
-    }
-    match probe.request.as_ref() {
-        Some(catalog_v1::identity_probe::Request::GraphqlQuery(query))
-            if query.host.as_option()
-                == Some(&trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost {
-                    host: LINEAR_GRAPHQL_HOST.to_owned(),
-                    port: u32::from(LINEAR_GRAPHQL_PORT),
-                })
-                && query.path == LINEAR_GRAPHQL_PATH
-                && query.document == LINEAR_IDENTITY_QUERY =>
-        {
-            Ok(())
-        }
-        _ => Err(invalid(
-            "identity probe does not use the reviewed Linear GraphQL endpoint",
-        )),
-    }
-}
-
-fn validate_linear_oauth(
-    definition: &catalog_v1::ConnectorDefinition,
-    expected_issuer: &Issuer,
-) -> Result<(), IdentityError> {
-    if expected_issuer.value != LINEAR_ISSUER {
-        return Err(invalid("attempt issuer is not the reviewed Linear issuer"));
-    }
     let oauth = definition
         .oauth
         .as_option()
-        .ok_or_else(|| invalid("Linear release has no OAuth profile"))?;
-    let endpoints = match oauth.endpoints.as_ref() {
-        Some(catalog_v1::o_auth_profile::Endpoints::Declared(endpoints)) => endpoints,
-        _ => return Err(invalid("Linear release has no declared endpoints")),
-    };
-    if endpoints.issuer.as_option() != Some(expected_issuer)
-        || endpoints.authorization_url.as_deref() != Some(LINEAR_AUTHORIZATION_URL)
-        || endpoints.exchange_url != LINEAR_EXCHANGE_URL
-        || endpoints.revocation_url.as_deref() != Some(LINEAR_REVOCATION_URL)
-        || oauth.scope_separator.as_known() != Some(catalog_v1::ScopeSeparator::Comma)
-        || oauth.scope_normalization.as_known() != Some(catalog_v1::ScopeNormalization::Exact)
-        || oauth.scope_omission.as_known() != Some(catalog_v1::ScopeOmission::GrantEqualsRequest)
-        || oauth.required_scopes.len() != 1
-        || oauth.required_scopes[0].value != "read"
-        || !oauth.optional_scopes.is_empty()
-        || oauth.request_parameters.as_option().is_none_or(|parameters| {
-            parameters.authorization.len() != 1
-                || parameters.authorization[0].key != "actor"
-                || parameters.authorization[0].value != "app"
-        })
-    {
-        return Err(invalid("Linear release does not match the reviewed OAuth profile"));
+        .ok_or_else(|| invalid("release has no OAuth profile"))?;
+    let reviewed = profiles
+        .iter()
+        .find(|profile| profile.matches_probe(expected_probe) && profile.matches_oauth(oauth, expected_issuer))
+        .ok_or_else(|| invalid("release does not match a reviewed identity profile"))?;
+    reviewed.query.url()?;
+    Ok(reviewed)
+}
+
+impl ReviewedProfile {
+    fn matches_probe(&self, probe: &catalog_v1::IdentityProbe) -> bool {
+        let Some(catalog_v1::identity_probe::Request::GraphqlQuery(query)) = probe.request.as_ref() else {
+            return false;
+        };
+        self.account_pointer.starts_with("/data/")
+            && self.organization_pointer.starts_with("/data/")
+            && self.account_pointer != self.organization_pointer
+            && probe.subject_kind.as_known() == Some(ProviderSubjectKind::App)
+            && probe.fields.len() == 2
+            && probe.fields[0].attribute.as_known() == Some(catalog_v1::ProviderAccountAttribute::AccountId)
+            && probe.fields[0].response_field == self.account_pointer
+            && probe.fields[1].attribute.as_known() == Some(catalog_v1::ProviderAccountAttribute::OrganizationId)
+            && probe.fields[1].response_field == self.organization_pointer
+            && query
+                .host
+                .as_option()
+                .is_some_and(|host| host.host == self.query.host && host.port == u32::from(self.query.port))
+            && query.path == self.query.path
+            && query.document == self.query.document
     }
-    Ok(())
+
+    fn matches_oauth(&self, oauth: &catalog_v1::OAuthProfile, issuer: &Issuer) -> bool {
+        let Some(catalog_v1::o_auth_profile::Endpoints::Declared(endpoints)) = oauth.endpoints.as_ref() else {
+            return false;
+        };
+        let parameters = oauth
+            .request_parameters
+            .as_option()
+            .map(|p| p.authorization.as_slice())
+            .unwrap_or_default();
+        issuer.value == self.issuer
+            && endpoints.issuer.as_option() == Some(issuer)
+            && endpoints.authorization_url.as_deref() == Some(self.authorization_url)
+            && endpoints.exchange_url == self.exchange_url
+            && endpoints.revocation_url.as_deref() == self.revocation_url
+            && oauth.scope_separator.as_known()
+                == Some(match self.scope_separator {
+                    ScopeSeparator::Comma => catalog_v1::ScopeSeparator::Comma,
+                    ScopeSeparator::Space => catalog_v1::ScopeSeparator::Space,
+                })
+            && oauth.scope_normalization.as_known() == Some(catalog_v1::ScopeNormalization::Exact)
+            && oauth.scope_omission.as_known() == Some(catalog_v1::ScopeOmission::GrantEqualsRequest)
+            && oauth
+                .required_scopes
+                .iter()
+                .map(|s| s.value.as_str())
+                .eq(self.required_scopes.iter().copied())
+            && oauth.optional_scopes.is_empty()
+            && parameters
+                .iter()
+                .map(|p| (p.key.as_str(), p.value.as_str()))
+                .eq(self.authorization_parameters.iter().copied())
+    }
 }
 
 pub(super) fn release_ref(release: &ConnectorRelease) -> Result<ConnectorReleaseRef, IdentityError> {

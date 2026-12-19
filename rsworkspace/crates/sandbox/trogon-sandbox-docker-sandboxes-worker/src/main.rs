@@ -23,6 +23,11 @@ struct Args {
     )]
     nats_url: String,
 
+    /// NATS user credentials file, holding a user JWT and its seed, for a server that uses
+    /// JWT accounts. Unset connects with whatever userinfo `--nats-url` carries.
+    #[arg(long, env = "TROGON_SANDBOX_NATS_CREDS_FILE")]
+    nats_creds_file: Option<std::path::PathBuf>,
+
     #[arg(long, env = "TROGON_SANDBOX_DOCKER_SANDBOXES_ENDPOINT_ORIGIN")]
     endpoint_origin: Option<Url>,
 
@@ -71,9 +76,14 @@ async fn main() -> anyhow::Result<()> {
         args.max_leases,
         Duration::from_secs(args.boot_timeout_seconds),
     )?);
-    let client = nats_connect::connect(&args.nats_url)
+    let client = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref())
         .await
-        .context("connecting to NATS")?;
+        .map_err(|source| {
+            anyhow::anyhow!(
+                "connecting to NATS at {}: {source}",
+                nats_connect::redact_server_userinfo(&args.nats_url)
+            )
+        })?;
     let health = args.observability.health().clone();
     let authority = AuthorityConfig::new(AuthorityMode::from_env(&SystemEnv)?);
     DockerSandboxesWorker::new(client, provider, authority)

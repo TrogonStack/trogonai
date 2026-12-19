@@ -264,6 +264,20 @@ async fn serve_capsule_once(
 
 #[tokio::test]
 async fn composes_with_consent_runtime_and_records_the_custody_capsule() {
+    check_capsule(owner()).await;
+}
+
+#[tokio::test]
+async fn personal_consent_records_the_owner_in_the_connection_and_attempt() {
+    check_capsule(types::ConnectionOwner {
+        owner: Some(types::connection_owner::Owner::Person(Box::new(types::PersonOwner {
+            principal_id: types::PrincipalId { value: "person".into() }.into(),
+        }))),
+    })
+    .await;
+}
+
+async fn check_capsule(expected: types::ConnectionOwner) {
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
     let client = server.client().await;
@@ -285,12 +299,12 @@ async fn composes_with_consent_runtime_and_records_the_custody_capsule() {
         principal: "person".to_owned(),
     };
 
+    let mut request = control_request(&uuid::Uuid::new_v4().to_string());
+    request.owner = expected.clone().into();
+    let mut selection = resolved();
+    selection.owner = expected.clone();
     let started = service
-        .start_connect(
-            &context,
-            control_request("00000000-0000-4000-8000-000000000060"),
-            resolved(),
-        )
+        .start_connect(&context, request, selection)
         .await
         .expect("start connect");
 
@@ -309,6 +323,16 @@ async fn composes_with_consent_runtime_and_records_the_custody_capsule() {
         .await
         .expect("load attempt");
     let attempt = attempt.present().expect("attempt");
+    assert_eq!(attempt.target.owner.as_option(), Some(&expected));
+    let (state, _) = runtime
+        .connections()
+        .load_connection(&parent("project"), &status.connection.connection_id.value)
+        .await
+        .expect("reservation");
+    assert_eq!(
+        state.present().expect("pending connection").owner.as_option(),
+        Some(&expected)
+    );
     assert_eq!(attempt.capsule_ref.as_option(), Some(&SecretRef { id: "a".repeat(43) }));
     let opened = served.await.expect("served request");
     assert_eq!(

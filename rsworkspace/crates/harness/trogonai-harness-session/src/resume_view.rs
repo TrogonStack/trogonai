@@ -8,11 +8,12 @@
 
 use crate::constants::FIXED_HEADER_BYTES;
 pub use crate::constants::MAX_TEXT_BYTES;
+use crate::constants::RESUME_VIEW_CONVERSATION_TAG as CONVERSATION_TAG;
 use crate::constants::RESUME_VIEW_MAGIC as MAGIC;
 use crate::constants::RESUME_VIEW_MAX_SIDECAR_BYTES as MAX_SIDECAR_BYTES;
 use crate::constants::RESUME_VIEW_SCHEMA_VERSION as SCHEMA_VERSION;
 pub use crate::constants::RESUME_VIEW_SIDECAR_FILE as SIDECAR_FILE;
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU64};
 
 use trogonai_harness_host::{DurableError, HostFailureError, LeafName, PrivateStore};
 use trogonai_harness_types::SessionId;
@@ -112,6 +113,28 @@ pub struct Boundary {
     pub event_log_bytes: u64,
 }
 
+impl Boundary {
+    /// Where a conversation log stands, as a cached screen names it.
+    ///
+    /// A conversation log carries no run identifier of its own. It is written
+    /// whole only after a fresh publication instance has been reserved, the
+    /// instances only climb, and between rewrites the log only grows, so the
+    /// instance and the log's length name one place in one log. Frames are not
+    /// counted here: the length already says how far the log reaches.
+    #[must_use]
+    pub fn conversation(publication_instance: NonZeroU64, log_bytes: u64) -> Self {
+        let mut generation = [0; LogGeneration::BYTES];
+        let (instance, tag) = generation.split_at_mut(8);
+        instance.copy_from_slice(&publication_instance.get().to_le_bytes());
+        tag.copy_from_slice(CONVERSATION_TAG);
+        Self {
+            log_generation: LogGeneration::from_bytes(generation),
+            seq: 0,
+            event_log_bytes: log_bytes,
+        }
+    }
+}
+
 /// The terminal a cached screen was painted for.
 ///
 /// The dimensions cannot be zero, because a screen with no rows is not a screen that was
@@ -174,6 +197,10 @@ pub enum WriteViewError {
     /// The directory would not take the new contents.
     #[error(transparent)]
     Durable(#[from] DurableError),
+    /// The log has nothing a cached screen could later be matched against, or
+    /// this run can no longer say where it stands.
+    #[error("the session log has no place a cached screen could be matched against")]
+    Unanchored,
 }
 
 /// The cached screen beside a session, if it is still worth showing.

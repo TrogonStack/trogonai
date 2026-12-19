@@ -26,11 +26,11 @@ use futures::StreamExt;
 use serde_json::{json, Value};
 use testcontainers::{
     core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
     GenericImage, ImageExt,
 };
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
+use trogon_nats::test_support::StartTied;
 
 const ORIGIN: &str = "operational-events-transport";
 const TARGET: &str = "nats://workers/main";
@@ -289,7 +289,7 @@ impl Broker {
             .with_exposed_port(4222.tcp())
             .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
             .with_cmd(["-js"])
-            .start()
+            .start_tied()
             .await?;
         let port = container.get_host_port_ipv4(4222).await?;
         let nats_url = format!("nats://127.0.0.1:{port}");

@@ -116,6 +116,8 @@ pub mod __buffa {
         reg.register_json_any(super::__REFRESH_SUPERSEDED_JSON_ANY);
         reg.register_json_any(super::__RELEASE_LOCATION_JSON_ANY);
         reg.register_json_any(super::__RESOLVE_FOR_RELEASE_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__STATIC_CREDENTIAL_VERSION_REQUIREMENT_JSON_ANY);
+        reg.register_json_any(super::__VERSIONED_STATIC_ACCESS_JSON_ANY);
         reg.register_json_any(super::__RESOLVE_FOR_RELEASE_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__RELEASE_INVALIDATED_JSON_ANY);
         reg.register_json_any(super::__GET_STAGED_TOKEN_BUNDLE_REQUEST_JSON_ANY);

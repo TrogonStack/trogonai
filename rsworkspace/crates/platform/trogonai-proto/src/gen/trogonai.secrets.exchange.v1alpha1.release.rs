@@ -281,7 +281,8 @@ pub mod release_location {
 /// which the service parses before it decodes this payload.
 ///
 /// The service releases only the version the credential's current state
-/// releases, never one the caller names, and only when the credential's
+/// releases. A requested version is a guard on that current selection.
+/// Release still requires that the credential's
 /// release policy permits the runtime service, destination_host and location
 /// together. A credential with no policy releases nothing. The policy matches
 /// the host alone; the port is recorded in the release audit, and the proxy's
@@ -333,6 +334,19 @@ pub struct ResolveForReleaseRequest {
         RequesterXkey,
         ::buffa::Inline<RequesterXkey>,
     >,
+    /// Request an authenticated attestation of the selected static version.
+    /// Existing clients omit this field and receive legacy access.
+    ///
+    /// Field 6: `static_version`
+    #[serde(
+        rename = "staticVersion",
+        alias = "static_version",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub static_version: ::buffa::MessageField<
+        StaticCredentialVersionRequirement,
+        ::buffa::Inline<StaticCredentialVersionRequirement>,
+    >,
 }
 impl ::core::fmt::Debug for ResolveForReleaseRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -342,6 +356,7 @@ impl ::core::fmt::Debug for ResolveForReleaseRequest {
             .field("location", &self.location)
             .field("correlation_id", &self.correlation_id)
             .field("requester_xkey", &self.requester_xkey)
+            .field("static_version", &self.static_version)
             .finish()
     }
 }
@@ -412,6 +427,14 @@ impl ::buffa::Message for ResolveForReleaseRequest {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.static_version.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.static_version.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -460,6 +483,14 @@ impl ::buffa::Message for ResolveForReleaseRequest {
                 buf,
             );
             self.requester_xkey.write_to(__cache, buf);
+        }
+        if self.static_version.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                6u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.static_version.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -528,6 +559,17 @@ impl ::buffa::Message for ResolveForReleaseRequest {
                     ctx,
                 )?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.static_version.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -540,6 +582,7 @@ impl ::buffa::Message for ResolveForReleaseRequest {
         self.location = ::buffa::MessageField::none();
         self.correlation_id = ::buffa::MessageField::none();
         self.requester_xkey = ::buffa::MessageField::none();
+        self.static_version = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ResolveForReleaseRequest {
@@ -562,6 +605,256 @@ pub const __RESOLVE_FOR_RELEASE_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAn
     from_json: ::buffa::type_registry::any_from_json::<ResolveForReleaseRequest>,
     is_wkt: false,
 };
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct StaticCredentialVersionRequirement {
+    /// When present, refuse release unless the currently releasable version
+    /// equals this value. Omit to attest whatever version is current.
+    ///
+    /// Field 1: `expected_version`
+    #[serde(
+        rename = "expectedVersion",
+        alias = "expected_version",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub expected_version: ::core::option::Option<u64>,
+}
+impl ::core::fmt::Debug for StaticCredentialVersionRequirement {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("StaticCredentialVersionRequirement")
+            .field("expected_version", &self.expected_version)
+            .finish()
+    }
+}
+impl StaticCredentialVersionRequirement {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.exchange.v1alpha1.StaticCredentialVersionRequirement";
+}
+impl StaticCredentialVersionRequirement {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::expected_version`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_expected_version(mut self, value: u64) -> Self {
+        self.expected_version = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(StaticCredentialVersionRequirement);
+impl ::buffa::MessageName for StaticCredentialVersionRequirement {
+    const PACKAGE: &'static str = "trogonai.secrets.exchange.v1alpha1";
+    const NAME: &'static str = "StaticCredentialVersionRequirement";
+    const FULL_NAME: &'static str = "trogonai.secrets.exchange.v1alpha1.StaticCredentialVersionRequirement";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.exchange.v1alpha1.StaticCredentialVersionRequirement";
+}
+impl ::buffa::Message for StaticCredentialVersionRequirement {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if let Some(v) = self.expected_version {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if let Some(v) = self.expected_version {
+            ::buffa::types::put_uint64_field(1u32, v, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.expected_version = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.expected_version = ::core::option::Option::None;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for StaticCredentialVersionRequirement {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __STATIC_CREDENTIAL_VERSION_REQUIREMENT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.secrets.exchange.v1alpha1.StaticCredentialVersionRequirement",
+    to_json: ::buffa::type_registry::any_to_json::<StaticCredentialVersionRequirement>,
+    from_json: ::buffa::type_registry::any_from_json::<
+        StaticCredentialVersionRequirement,
+    >,
+    is_wkt: false,
+};
+/// The service seals a binary frame: byte 0xFF, ASCII
+/// "trogon-static-credential/v1:", the positive credential version as
+/// eight big-endian bytes, and the UTF-8 credential value. The leading
+/// byte distinguishes the frame from every legacy UTF-8 payload.
+/// The same per-call requester xkey binds the frame to this release.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct VersionedStaticAccess {
+    /// Field 1: `access`
+    #[serde(rename = "access")]
+    pub access: ::buffa::MessageField<SealedAccess, ::buffa::Inline<SealedAccess>>,
+}
+impl ::core::fmt::Debug for VersionedStaticAccess {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("VersionedStaticAccess").field("access", &self.access).finish()
+    }
+}
+impl VersionedStaticAccess {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.exchange.v1alpha1.VersionedStaticAccess";
+}
+::buffa::impl_default_instance!(VersionedStaticAccess);
+impl ::buffa::MessageName for VersionedStaticAccess {
+    const PACKAGE: &'static str = "trogonai.secrets.exchange.v1alpha1";
+    const NAME: &'static str = "VersionedStaticAccess";
+    const FULL_NAME: &'static str = "trogonai.secrets.exchange.v1alpha1.VersionedStaticAccess";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.exchange.v1alpha1.VersionedStaticAccess";
+}
+impl ::buffa::Message for VersionedStaticAccess {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.access.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.access.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.access.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.access.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.access.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.access = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for VersionedStaticAccess {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __VERSIONED_STATIC_ACCESS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.secrets.exchange.v1alpha1.VersionedStaticAccess",
+    to_json: ::buffa::type_registry::any_to_json::<VersionedStaticAccess>,
+    from_json: ::buffa::type_registry::any_from_json::<VersionedStaticAccess>,
+    is_wkt: false,
+};
 /// On success the value is the credential's current version, sealed to the
 /// requester's xkey. bundle_generation is 0, since these credentials have no
 /// generation. valid_until is no later than the ADR#0049 cache TTL of 300
@@ -573,7 +866,7 @@ pub const __RESOLVE_FOR_RELEASE_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAn
 /// - DENIED, identical in every case: an unknown credential, a revoked or
 ///   otherwise unreleasable one, an owner the tenant does not hold, an unknown
 ///   tenant, a missing release policy, a policy that refuses, and a principal
-///   that is not a runtime service.
+///   that is not a runtime service. A version guard mismatch also returns DENIED.
 /// - KEY_DENIED: the requester xkey matches the pattern but does not decode as
 ///   a curve key.
 /// - UNAVAILABLE: the store, its login, the credential stream or the audit
@@ -648,6 +941,16 @@ impl ::buffa::Message for ResolveForReleaseResponse {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                __buffa::oneof::resolve_for_release_response::Result::VersionedStaticAccess(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -672,6 +975,16 @@ impl ::buffa::Message for ResolveForReleaseResponse {
                 __buffa::oneof::resolve_for_release_response::Result::Failure(x) => {
                     ::buffa::types::put_len_delimited_header(
                         2u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::resolve_for_release_response::Result::VersionedStaticAccess(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        3u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -730,6 +1043,28 @@ impl ::buffa::Message for ResolveForReleaseResponse {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.result = ::core::option::Option::Some(
                         __buffa::oneof::resolve_for_release_response::Result::Failure(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::resolve_for_release_response::Result::VersionedStaticAccess(
+                        ref mut existing,
+                    ),
+                ) = self.result
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.result = ::core::option::Option::Some(
+                        __buffa::oneof::resolve_for_release_response::Result::VersionedStaticAccess(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -811,6 +1146,30 @@ impl<'de> ::serde::Deserialize<'de> for ResolveForReleaseResponse {
                                 }
                                 __oneof_result = Some(
                                     __buffa::oneof::resolve_for_release_response::Result::Failure(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "versionedStaticAccess" | "versioned_static_access" => {
+                            let v: ::core::option::Option<VersionedStaticAccess> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            VersionedStaticAccess,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_result.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'result'",
+                                        ),
+                                    );
+                                }
+                                __oneof_result = Some(
+                                    __buffa::oneof::resolve_for_release_response::Result::VersionedStaticAccess(
                                         ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );

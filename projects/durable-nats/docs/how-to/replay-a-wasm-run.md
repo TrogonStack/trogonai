@@ -74,7 +74,12 @@ It has no broker, HTTP provider, WASI imports, or live worker registry.
 the end of the journal. A write or subscription reaching the local adapter
 is refused and fails the replay.
 
-For local diagnostics, import `durable.debug` in the patch only. For example,
+For a component patch, generate bindings for the `replay-patch` world in
+[`worker.wit`](../../runtimes/wasm-worker/wit/worker.wit) and call
+`durable:nats/diagnostics@1.0.0`'s `debug(text)`. Live execution and original
+replay omit that interface.
+
+For a core module, import `durable.debug` in the patch only. For example,
 with exported linear memory and the bytes `ready` at offset 32, place the
 import before the memory definition and the call inside `run`.
 
@@ -84,10 +89,36 @@ import before the memory definition and the call inside `run`.
 (call $debug (i32.const 32) (i32.const 5))
 ```
 
-The patch can append up to 4096 UTF-8 bytes to its report. Invalid addresses
-or invalid UTF-8 are ignored. Debug calls use guest fuel and claim no journal
+The patch can append up to 4096 UTF-8 bytes to its report. The core adapter ignores invalid addresses
+or invalid UTF-8. Debug calls use guest fuel and claim no journal
 positions. Treat the output as sensitive because a patch can print clear
 workflow data. Use a trusted patch, keep output local, and avoid shared logs.
+
+## Compare runtimes
+
+For an engine upgrade, run the same capture and original guest through each
+debugger build without a patch. Save the two JSON reports privately. Compare
+the outcome, wait position, engine failure and fuel use before testing a
+guest change.
+
+- `recorded_runtime` describes the worker that created the root. It includes
+  Wasmtime, the host interface, fuel per attempt, bytes per linear memory,
+  batch entries and the request byte limit for HTTP bodies and child arguments.
+  A replacement may have used different settings.
+- `original.runtime` and `patch.runtime` describe the local engine, guest
+  interface and limits used for replay. Both attempts use the declared
+  limits. HTTP responses come from the journal, so replay needs no live
+  response policy.
+- `engine_changed` compares the declared Wasmtime version with the local
+  build. A version change alone leaves the exit code unchanged. If a legacy
+  capture has no runtime tag, this field and `recorded_runtime` are null.
+  Replay uses local defaults and cannot verify the original budget.
+- `fuel_used` is available when the guest returns successfully.
+  `engine_failure` identifies fuel exhaustion, a memory limit, failed
+  instantiation or a trap without printing the underlying rejection.
+
+A match covers the supplied history only. Check the [release criteria](../release-gate.md#verify-opt-in-wasm-support)
+before rolling out an engine change.
 
 ## Read the result
 
@@ -102,7 +133,8 @@ workflow data. Use a trusted patch, keep output local, and avoid shared logs.
 | `insufficient_history` | Required history is missing. This includes older unmarked waits, missing call metadata and clock reads lost when a guest trapped before flushing. |
 | `digest_mismatch` | Retrieve the original bytes named by the recorded digest. |
 | `corrupt` | Records are inconsistent. Obtain a fresh capture. |
-| `debugger_error` | The module could not run or failed without reproducing the recorded error. Check the imports and the prototype's default resource limits. |
+| `limits_exceeded` | The declared budget exceeds local defaults of one billion fuel units, 64 MiB per memory, 256 entries per batch or 256 KiB per request. Replay refuses the run before executing either guest. |
+| `debugger_error` | The module could not run or failed without reproducing the recorded error. Check the imports, limits and engine failure. |
 
 `unused_values` counts remaining clock and random entries. A missing patch
 report means no patch was requested or the original could not be reproduced.

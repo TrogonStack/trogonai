@@ -109,7 +109,7 @@ pub async fn run(
     let cold_probe = host_mount_fixture::readiness_custody_required(probe, false);
     let heartbeat_subject = trogon_sandbox_protocol::subjects::worker_heartbeat(ProviderKind::DarwinVm, worker);
     let mut beats = client.subscribe(heartbeat_subject).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     let ready_heartbeat = tokio::time::timeout(Duration::from_secs(20), beats.next())
         .await?
         .context("worker stopped heartbeating")?;

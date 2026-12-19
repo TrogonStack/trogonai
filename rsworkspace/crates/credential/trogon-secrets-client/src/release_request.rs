@@ -1,9 +1,9 @@
 use buffa::MessageField;
-use trogon_credential_domain::{AuditCorrelationId, CredentialKey, InjectionLocation};
+use trogon_credential_domain::{AuditCorrelationId, CredentialKey, CredentialVersion, InjectionLocation};
 use trogonai_proto::connections::types::v1alpha1::AuditCorrelationId as WireCorrelationId;
 use trogonai_proto::secrets::exchange::v1alpha1::release_location::Value;
 use trogonai_proto::secrets::exchange::v1alpha1::{
-    CredentialAddress, ReleaseLocation, RequesterXkey, ResolveForReleaseRequest,
+    CredentialAddress, ReleaseLocation, RequesterXkey, ResolveForReleaseRequest, StaticCredentialVersionRequirement,
 };
 
 use super::{ReleaseDestination, TenantAccount};
@@ -20,6 +20,12 @@ pub struct ReleaseRequest {
     destination: ReleaseDestination,
     location: InjectionLocation,
     correlation_id: AuditCorrelationId,
+    static_version: Option<StaticVersionRequirement>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct StaticVersionRequirement {
+    pub expected: Option<CredentialVersion>,
 }
 
 impl ReleaseRequest {
@@ -36,7 +42,20 @@ impl ReleaseRequest {
             destination,
             location,
             correlation_id,
+            static_version: None,
         }
+    }
+
+    /// Requires the service to attest the selected static credential version.
+    /// With an expected version, the service must also enforce that pin.
+    #[must_use]
+    pub fn requiring_static_version(mut self, expected: Option<CredentialVersion>) -> Self {
+        self.static_version = Some(StaticVersionRequirement { expected });
+        self
+    }
+
+    pub(crate) fn static_version(&self) -> Option<StaticVersionRequirement> {
+        self.static_version
     }
 
     pub fn tenant(&self) -> &TenantAccount {
@@ -76,6 +95,12 @@ impl ReleaseRequest {
             requester_xkey: MessageField::some(RequesterXkey {
                 public_key: requester_xkey,
             }),
+            static_version: self
+                .static_version
+                .map(|requirement| StaticCredentialVersionRequirement {
+                    expected_version: requirement.expected.map(CredentialVersion::get),
+                })
+                .into(),
         }
     }
 }

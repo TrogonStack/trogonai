@@ -1,3 +1,6 @@
+#[cfg(feature = "connector-authority")]
+mod gateway_oauth;
+
 use std::future::Future;
 use std::sync::Arc;
 
@@ -10,13 +13,15 @@ use trogon_std::time::SystemClock;
 use trogon_std::uuid::UuidV7Generator;
 
 #[cfg(feature = "connector-authority")]
-use crate::broker::admission::{ReadySessionEgressContext, SessionEgressContextSource};
+use crate::broker::admission::{
+    AdmissionError, ReadySessionEgressContext, SessionEgressContext, SessionEgressContextSource, SessionEgressQuery,
+};
+#[cfg(feature = "connector-authority")]
+use crate::broker::startup::NativeConnectorExchange;
 #[cfg(feature = "connector-authority")]
 use crate::broker::{BrokerStartupError, NativeStoredOAuthStartupInputs};
 #[cfg(feature = "connector-authority")]
 use trogon_decider_runtime::StreamRead;
-#[cfg(feature = "connector-authority")]
-use trogon_secret_store::OpenBaoAppRole;
 #[cfg(feature = "connector-authority")]
 use trogon_session_plan::ReadyPlanIdentity;
 #[cfg(feature = "connector-authority")]
@@ -50,6 +55,17 @@ use super::{
 pub struct SecretsService {
     config: ServiceConfig,
     sources: ReleaseSources,
+}
+
+/// A gateway-only host has no Session plan reader and cannot serve a Session grant.
+#[cfg(feature = "connector-authority")]
+pub(crate) struct GatewayOnly;
+
+#[cfg(feature = "connector-authority")]
+impl SessionEgressContextSource for GatewayOnly {
+    async fn context(&self, _: &SessionEgressQuery) -> Result<SessionEgressContext, AdmissionError> {
+        Err(AdmissionError::Denied("gateway host does not serve sessions"))
+    }
 }
 
 impl SecretsService {
@@ -168,14 +184,45 @@ impl SecretsService {
         A: crate::broker_material::ClientAuthenticationSource + 'static,
         H: crate::provider_grants::ProviderHttp + Clone,
     {
-        let serve_broker = stored_oauth_runner(
-            broker,
-            self.config.clone(),
-            self.sources.approle.clone(),
-            self.sources.sealer.clone(),
-            sessions,
-            inputs,
-        )?;
+        self.run_stored_oauth(broker, sessions, inputs, shutdown).await
+    }
+
+    /// Serves gateway model grants without requiring any Session runtime or plan.
+    /// The host supplies live personal project access and the same custody and
+    /// refresh inputs as a Session-capable broker.
+    #[cfg(feature = "connector-authority")]
+    pub async fn run_with_gateway_stored_oauth<R, T, A, H>(
+        self,
+        broker: NativeBroker,
+        people: Arc<dyn trogon_connector_control::operator_admission::ActionAuthority>,
+        inputs: NativeStoredOAuthStartupInputs<R, T, A, H>,
+        shutdown: CancellationToken,
+    ) -> Result<(), SecretsServiceError>
+    where
+        R: trogon_key_custody::openbao_binding_validation::OpenBaoAuthTransport + Clone + 'static,
+        T: trogon_key_custody::OpenBaoTokenSource + Clone + 'static,
+        A: crate::broker_material::ClientAuthenticationSource + 'static,
+        H: crate::provider_grants::ProviderHttp + Clone,
+    {
+        let broker = broker.with_personal_project_authority(people)?;
+        self.run_stored_oauth(broker, GatewayOnly, inputs, shutdown).await
+    }
+
+    #[cfg(feature = "connector-authority")]
+    async fn run_stored_oauth<R, T, A, H>(
+        self,
+        broker: NativeBroker,
+        sessions: impl SessionEgressContextSource + 'static,
+        inputs: NativeStoredOAuthStartupInputs<R, T, A, H>,
+        shutdown: CancellationToken,
+    ) -> Result<(), SecretsServiceError>
+    where
+        R: trogon_key_custody::openbao_binding_validation::OpenBaoAuthTransport + Clone + 'static,
+        T: trogon_key_custody::OpenBaoTokenSource + Clone + 'static,
+        A: crate::broker_material::ClientAuthenticationSource + 'static,
+        H: crate::provider_grants::ProviderHttp + Clone,
+    {
+        let serve_broker = stored_oauth_runner(&self, broker, sessions, inputs)?;
         self.run_services(shutdown, move |client, limit, stopping| async move {
             serve_broker(client, limit, stopping).await
         })
@@ -221,20 +268,56 @@ impl SecretsService {
         IC: EpochClock + 'static,
         CR: CapsuleServiceRegistry + 'static,
     {
-        let serve_broker = stored_oauth_runner(
-            broker,
-            self.config.clone(),
-            self.sources.approle.clone(),
-            self.sources.sealer.clone(),
-            sessions,
-            inputs,
-        )?;
+        let serve_broker = stored_oauth_runner(&self, broker, sessions, inputs)?;
         self.run_connector_exchange(
             move |client, limit, stopping| async move { serve_broker(client, limit, stopping).await },
             capsule_admission,
             capsule_cipher,
             custody,
             exchange,
+            shutdown,
+        )
+        .await
+    }
+
+    /// Serves personal gateway grants, refresh recovery and Connector consent without a Session host.
+    /// Pass the matching capsule and exchange returned by
+    /// [`open_code_exchange`](crate::broker::startup::NativeConnectorStartup::open_code_exchange).
+    #[cfg(feature = "connector-authority")]
+    pub async fn run_with_gateway_stored_oauth_and_exchange<R, T, A, H, SA, SM, I, IK, IX, IC, CR>(
+        self,
+        broker: NativeBroker,
+        people: Arc<dyn trogon_connector_control::operator_admission::ActionAuthority>,
+        inputs: NativeStoredOAuthStartupInputs<R, T, A, H>,
+        custody: NativeCustody<SA, SM, I, IK, IX, IC, CR>,
+        exchange: NativeConnectorExchange<
+            impl AuthorizationCodeAdmission + 'static,
+            impl AuthorizationCodeEffect + 'static,
+            impl AuthorizationCodeStage + 'static,
+        >,
+        shutdown: CancellationToken,
+    ) -> Result<(), SecretsServiceError>
+    where
+        R: trogon_key_custody::openbao_binding_validation::OpenBaoAuthTransport + Clone + 'static,
+        T: trogon_key_custody::OpenBaoTokenSource + Clone + 'static,
+        A: crate::broker_material::ClientAuthenticationSource + 'static,
+        H: crate::provider_grants::ProviderHttp + Clone,
+        SA: StageAuthority + 'static,
+        SM: StageMaterial + 'static,
+        I: AccountIdentityAuthority + 'static,
+        IK: AccountIdentityKeys + 'static,
+        IX: AccountIdentityProbeSealer + 'static,
+        IC: EpochClock + 'static,
+        CR: CapsuleServiceRegistry + 'static,
+    {
+        let broker = broker.with_personal_project_authority(people)?;
+        let serve_broker = stored_oauth_runner(&self, broker, GatewayOnly, inputs)?;
+        self.run_connector_exchange(
+            move |client, limit, stopping| async move { serve_broker(client, limit, stopping).await },
+            exchange.capsule_admission,
+            exchange.capsule_cipher,
+            custody,
+            exchange.exchange,
             shutdown,
         )
         .await
@@ -481,23 +564,39 @@ impl SecretsService {
             .await
             .map_err(SecretsServiceError::Connect)?;
         let jetstream = async_nats::jetstream::new(client.clone());
-        let stream = tokio::select! {
-            biased;
-            () = shutdown.cancelled() => return Ok(()),
-            stream = jetstream.get_stream(config.credential_stream.as_str()) => stream,
-        }
-        .map_err(|source| SecretsServiceError::CredentialStream {
-            stream: config.credential_stream.clone(),
-            source,
-        })?;
-        let invalidation = tokio::select! {
-            biased;
-            () = shutdown.cancelled() => return Ok(()),
-            invalidation = jetstream.get_stream(INVALIDATION_STREAM) => invalidation,
-        }
-        .map_err(SecretsServiceError::InvalidationStream)?;
-        InvalidationStream::validate(config.invalidation_stream_replicas, &invalidation.cached_info().config)
-            .map_err(SecretsServiceError::InvalidationStreamMismatch)?;
+        let static_history = if sources.policies.has_static() {
+            Some(tokio::select! {
+                biased;
+                () = shutdown.cancelled() => return Ok(()),
+                result = crate::provider_key::History::open(jetstream.clone()) =>
+                    result.map_err(SecretsServiceError::StaticHistory)?,
+            })
+        } else {
+            None
+        };
+        // Static-only deployments have no ingress stream or invalidation consumer.
+        let stream = if sources.policies.needs_credential_stream() {
+            let stream = tokio::select! {
+                biased;
+                () = shutdown.cancelled() => return Ok(()),
+                stream = jetstream.get_stream(config.credential_stream.as_str()) => stream,
+            }
+            .map_err(|source| SecretsServiceError::CredentialStream {
+                stream: config.credential_stream.clone(),
+                source,
+            })?;
+            let invalidation = tokio::select! {
+                biased;
+                () = shutdown.cancelled() => return Ok(()),
+                invalidation = jetstream.get_stream(INVALIDATION_STREAM) => invalidation,
+            }
+            .map_err(SecretsServiceError::InvalidationStream)?;
+            InvalidationStream::validate(config.invalidation_stream_replicas, &invalidation.cached_info().config)
+                .map_err(SecretsServiceError::InvalidationStreamMismatch)?;
+            Some(stream)
+        } else {
+            None
+        };
         let login = || {
             OpenBaoReleaseReader::login(
                 config.openbao_address.as_str(),
@@ -514,14 +613,20 @@ impl SecretsService {
                 .map_err(SecretsServiceError::OpenBaoLogin)
         };
         let listen = async {
-            InvalidationPublisher::new(stream.clone(), jetstream.clone(), sources.tenant_owners.clone())
+            let Some(stream) = stream.clone() else {
+                return Ok(None);
+            };
+            InvalidationPublisher::new(stream, jetstream.clone(), sources.tenant_owners.clone())
                 .listen(&shutdown)
                 .await
                 .map_err(SecretsServiceError::Publish)
         };
-        let (Some(store), Some(publisher)) = tokio::try_join!(log_in, listen)? else {
+        let (Some(store), publisher) = tokio::try_join!(log_in, listen)? else {
             return Ok(());
         };
+        if stream.is_some() && publisher.is_none() {
+            return Ok(());
+        }
         let stamper = Stamper::new(SystemClock, UuidV7Generator);
         let writer = AuditWriter::new(
             JetStreamSink::with_defaults(jetstream),
@@ -531,15 +636,18 @@ impl SecretsService {
         );
         let drain_shutdown = CancellationToken::new();
         let drain = writer.spawn_drain(drain_shutdown.clone());
-        let release = CredentialRelease::new(
+        let mut release = CredentialRelease::new(
             sources.tenant_owners,
             sources.policies,
-            JetStreamCredentialStates::new(stream),
+            stream.map(JetStreamCredentialStates::new),
             store,
             WriterReleaseAudit::new(writer),
             sources.sealer,
             SystemClock,
         );
+        if let Some(history) = static_history {
+            release = release.with_static_history(history);
+        }
         let admission_limit = config.admission_limit.get();
         info!(
             credential_stream = %config.credential_stream,
@@ -553,7 +661,15 @@ impl SecretsService {
                 until_either_stops(
                     &stopping,
                     |stop_releases| server.run(stop_releases),
-                    |stop_invalidation| publisher.run(stop_invalidation),
+                    |stop_invalidation| async move {
+                        match publisher {
+                            Some(publisher) => publisher.run(stop_invalidation).await,
+                            None => {
+                                stop_invalidation.cancelled().await;
+                                Ok(())
+                            }
+                        }
+                    },
                 )
                 .await
             },
@@ -572,14 +688,13 @@ impl SecretsService {
 
 #[cfg(feature = "connector-authority")]
 fn stored_oauth_runner<E, R, T, A, H>(
+    service: &SecretsService,
     broker: NativeBroker,
-    config: ServiceConfig,
-    approle: OpenBaoAppRole,
-    reply_sealer: XkeySealer,
     sessions: E,
     inputs: NativeStoredOAuthStartupInputs<R, T, A, H>,
 ) -> Result<
-    impl std::ops::AsyncFnOnce(async_nats::Client, AdmissionLimit, CancellationToken) -> Result<(), SecretsServiceError>,
+    impl std::ops::AsyncFnOnce(async_nats::Client, AdmissionLimit, CancellationToken) -> Result<(), SecretsServiceError>
+    + use<E, R, T, A, H>,
     BrokerStartupError,
 >
 where
@@ -590,6 +705,9 @@ where
     H: crate::provider_grants::ProviderHttp + Clone,
 {
     let connector = broker.connector_startup()?;
+    let config = service.config.clone();
+    let approle = service.sources.approle.clone();
+    let reply_sealer = service.sources.sealer.clone();
     Ok(async move |client, limit, stopping: CancellationToken| {
         let (start_recovery, ready) = tokio::sync::oneshot::channel();
         let (broker, recovery) = until_either_stops(

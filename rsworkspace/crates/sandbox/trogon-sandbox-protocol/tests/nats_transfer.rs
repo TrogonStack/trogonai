@@ -31,7 +31,7 @@ fn message(headers: Option<HeaderMap>, payload: &'static [u8]) -> Result<Message
 /// Serves `subject` by echoing every request through the transfer protocol.
 async fn spawn_echo(client: async_nats::Client, subject: &'static str) -> Result<(), Box<dyn std::error::Error>> {
     let mut requests = client.subscribe(subject).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     tokio::spawn(async move {
         while let Some(message) = requests.next().await {
             let Some(reply) = message.reply.clone() else {
@@ -102,7 +102,7 @@ async fn a_request_past_its_deadline_times_out() -> TestResult {
     let server = nats_common::Server::start().await;
     let client = async_nats::connect(server.url()).await?;
     let mut silent = client.subscribe("silent.subject").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     tokio::spawn(async move { while silent.next().await.is_some() {} });
     let error = request(&client, "silent.subject", pattern(10), None, Duration::from_millis(100))
         .await
@@ -160,7 +160,7 @@ async fn a_chunk_of_the_wrong_length_is_refused() -> TestResult {
     let server = nats_common::Server::start().await;
     let client = async_nats::connect(server.url()).await?;
     let mut chunks = client.subscribe("_INBOX.liar").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     let responder = client.clone();
     tokio::spawn(async move {
         while let Some(chunk) = chunks.next().await {
@@ -185,7 +185,7 @@ async fn respond_publishes_small_payloads_inline() -> TestResult {
     let server = nats_common::Server::start().await;
     let client = async_nats::connect(server.url()).await?;
     let mut replies = client.subscribe("reply.here").await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&client).await?;
     respond(&client, "reply.here", Bytes::from_static(b"ok")).await?;
     let reply = tokio::time::timeout(TIMEOUT, replies.next()).await?.ok_or("no reply")?;
     assert_eq!(&reply.payload[..], b"ok");
@@ -200,7 +200,7 @@ async fn start_large_response(
     body: Bytes,
 ) -> Result<(tokio::task::JoinHandle<Result<(), NatsTransferError>>, Message), Box<dyn std::error::Error>> {
     let mut replies = client.subscribe(reply).await?;
-    client.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(client).await?;
     let responder = client.clone();
     let task = tokio::spawn(async move { respond(&responder, reply, body).await });
     let descriptor = tokio::time::timeout(TIMEOUT, replies.next())
@@ -237,7 +237,7 @@ async fn the_chunk_sender_ends_when_its_subscription_closes() -> TestResult {
     let sender = async_nats::connect(server.url()).await?;
     let reader = async_nats::connect(server.url()).await?;
     let mut replies = reader.subscribe("reply.closed").await?;
-    reader.flush().await?;
+    trogon_nats::test_support::confirm_subscribed(&reader).await?;
     let responder = sender.clone();
     let task = tokio::spawn(async move { respond(&responder, "reply.closed", pattern(200 * 1024)).await });
     tokio::time::timeout(TIMEOUT, replies.next())

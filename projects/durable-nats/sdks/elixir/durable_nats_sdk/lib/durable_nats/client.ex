@@ -1050,9 +1050,26 @@ defmodule DurableNats.Client do
         "w1=" <> Base.url_encode64(:crypto.hash(:sha256, group), padding: false)
       end
 
+    encoded = worker_subject_token(token)
+
     case version do
-      nil -> "workers.#{token}"
-      version -> "workers.#{token}.#{version}"
+      nil -> "workers.#{encoded}"
+      version -> "workers.#{encoded}.#{version}"
+    end
+  end
+
+  @worker_token_escaped String.to_charlist("%#/:<>?@[\\]^|*")
+
+  defp worker_subject_token(token) do
+    for codepoint <- String.to_charlist(token), into: "" do
+      char = <<codepoint::utf8>>
+
+      if codepoint in @worker_token_escaped or codepoint < 0x20 or codepoint == 0x7F or
+           String.trim(char) == "" do
+        URI.encode(char, fn _ -> false end)
+      else
+        char
+      end
     end
   end
 

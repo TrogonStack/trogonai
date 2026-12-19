@@ -522,3 +522,17 @@ fn converted_messages_fill_a_snapshot_the_evaluator_reads() {
     assert_eq!(allowed.effective(), &Effective::Admit);
     assert!(matches!(denied.effective(), Effective::Refuse(_)));
 }
+
+#[test]
+fn llm_gateway_workload_converts_to_a_distinct_subject() {
+    let subject = subjects::PolicySubject {
+        subject: Some(subjects::policy_subject::Subject::Workload(
+            ProtoWorkloadRole::WORKLOAD_ROLE_LLM_GATEWAY.into(),
+        )),
+    };
+    assert_eq!(
+        Subject::try_from(&subject),
+        Ok(Subject::Workload(WorkloadRole::LlmGateway))
+    );
+    assert_eq!(WorkloadRole::LlmGateway.to_string(), "llm-gateway");
+}

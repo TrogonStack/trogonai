@@ -19,7 +19,9 @@ import {
   isUnrecognizedReply,
   parseHttpBodyLimit,
   parseStatePayloadLimit,
+  isSignalErrorCode,
   signalErrorCodeFromMessage,
+  taskErrorDataFromMessage,
 } from "./errors.js";
 import { ENGINE_INFO_KIND } from "./engineDiscovery.js";
 import {
@@ -237,19 +239,283 @@ const SIGNAL_ERROR_STATUS: Record<string, number> = {
   inbox_full: 429,
 };
 
+const SIGNAL_ERROR_CONNECT_HTTP: Record<string, number> = {
+  conflict: 409,
+  expired: 400,
+  workflow_finished: 409,
+  generation_closed: 409,
+  inbox_full: 429,
+};
+
 function isSignalKind(kind: string): boolean {
   return kind.startsWith("signal.");
 }
 
+const SIGNAL_ERROR_DETAIL_TYPE = "durable_nats.v1.SignalErrorDetail";
+
 /**
  * The Connect bridge includes the engine's data.code in the error message.
- * Recover the engine status so HTTP and NATS expose the same status for a
- * signal refusal (for example expired maps to 410 on both transports).
+ * New engines also attach a typed detail; prefer it and fall back to the
+ * message so older engines stay compatible.
  */
-function signalEngineStatus(kind: string, message: string | undefined): number | undefined {
-  if (!isSignalKind(kind)) return undefined;
-  const code = signalErrorCodeFromMessage(message);
+function signalEngineStatus(
+  kind: string,
+  body: Record<string, unknown> | undefined,
+  httpStatus: number,
+): number | undefined {
+  if (!isSignalKind(kind) || body === undefined) return undefined;
+  const data = signalErrorDataForResponse(body, httpStatus);
+  const dataCode = data?.["code"];
+  const code = typeof dataCode === "string"
+    ? dataCode
+    : signalErrorCodeFromMessage(body["message"]);
   return code === undefined ? undefined : SIGNAL_ERROR_STATUS[code];
+}
+
+function signalErrorDataFromDetails(
+  details: unknown,
+): Record<string, unknown> | undefined {
+  if (!Array.isArray(details)) return undefined;
+  for (const entry of details) {
+    if (!isRecord(entry)) continue;
+    const type = entry["type"];
+    if (
+      type !== SIGNAL_ERROR_DETAIL_TYPE
+      && type !== `type.googleapis.com/${SIGNAL_ERROR_DETAIL_TYPE}`
+    ) {
+      continue;
+    }
+
+    const debug = entry["debug"];
+    if (
+      isRecord(debug)
+      && typeof debug["code"] === "string"
+      && isSignalErrorCode(debug["code"])
+    ) {
+      return { ...debug };
+    }
+
+    const value = entry["value"];
+    if (typeof value === "string") {
+      const decoded = decodeSignalErrorDetail(value);
+      if (decoded !== undefined) return decoded;
+    }
+  }
+  return undefined;
+}
+
+function signalErrorDataForResponse(
+  body: Record<string, unknown>,
+  httpStatus: number,
+): Record<string, unknown> | undefined {
+  const data = signalErrorDataFromDetails(body["details"]);
+  if (data === undefined) return undefined;
+  const code = data["code"];
+  if (typeof code !== "string") return undefined;
+  return SIGNAL_ERROR_CONNECT_HTTP[code] === httpStatus ? data : undefined;
+}
+
+interface ProtoCursor {
+  readonly bytes: Uint8Array;
+  offset: number;
+}
+
+function protoVarint(cursor: ProtoCursor): number | undefined {
+  let value = 0;
+  let multiplier = 1;
+  for (let index = 0; index < 10; index++) {
+    if (cursor.offset >= cursor.bytes.length) return undefined;
+    const byte = cursor.bytes[cursor.offset]!;
+    cursor.offset++;
+    if (index === 9 && byte > 1) return undefined;
+    value += (byte & 0x7f) * multiplier;
+    if (!Number.isSafeInteger(value)) return undefined;
+    if ((byte & 0x80) === 0) return value;
+    multiplier *= 128;
+  }
+  return undefined;
+}
+
+function protoBytes(cursor: ProtoCursor): Uint8Array | undefined {
+  const length = protoVarint(cursor);
+  if (length === undefined) return undefined;
+  const end = cursor.offset + length;
+  if (end > cursor.bytes.length) return undefined;
+  const value = cursor.bytes.subarray(cursor.offset, end);
+  cursor.offset = end;
+  return value;
+}
+
+function protoString(cursor: ProtoCursor): string | undefined {
+  const value = protoBytes(cursor);
+  return value === undefined ? undefined : new TextDecoder().decode(value);
+}
+
+function protoField(cursor: ProtoCursor): { field: number; wire: number } | undefined {
+  const tag = protoVarint(cursor);
+  if (tag === undefined) return undefined;
+  const field = Math.floor(tag / 8);
+  if (field === 0) return undefined;
+  return { field, wire: tag & 0x07 };
+}
+
+function protoSkip(cursor: ProtoCursor, wire: number): boolean {
+  if (wire === 0) return protoVarint(cursor) !== undefined;
+  if (wire === 1) {
+    if (cursor.offset + 8 > cursor.bytes.length) return false;
+    cursor.offset += 8;
+    return true;
+  }
+  if (wire === 2) return protoBytes(cursor) !== undefined;
+  if (wire === 5) {
+    if (cursor.offset + 4 > cursor.bytes.length) return false;
+    cursor.offset += 4;
+    return true;
+  }
+  return false;
+}
+
+function decodeSignalReceipt(bytes: Uint8Array): Record<string, unknown> | undefined {
+  const cursor: ProtoCursor = { bytes, offset: 0 };
+  let inbox: string | undefined;
+  let signal: string | undefined;
+  let messageId: string | undefined;
+  let sequence: number | undefined;
+  let state: string | undefined;
+  let payloadHash: string | undefined;
+  let timeoutAt: number | undefined;
+  let acceptedAt: number | undefined;
+  let deliveredAt: number | undefined;
+  let deliveryCount: number | undefined;
+  let generation: number | undefined;
+
+  while (cursor.offset < cursor.bytes.length) {
+    const field = protoField(cursor);
+    if (field === undefined) return undefined;
+    if (field.field === 1 && field.wire === 2) {
+      inbox = protoString(cursor);
+    } else if (field.field === 2 && field.wire === 2) {
+      signal = protoString(cursor);
+    } else if (field.field === 3 && field.wire === 2) {
+      messageId = protoString(cursor);
+    } else if (field.field === 4 && field.wire === 0) {
+      sequence = protoVarint(cursor);
+    } else if (field.field === 5 && field.wire === 2) {
+      state = protoString(cursor);
+    } else if (field.field === 6 && field.wire === 2) {
+      payloadHash = protoString(cursor);
+    } else if (field.field === 7 && field.wire === 0) {
+      timeoutAt = protoVarint(cursor);
+    } else if (field.field === 8 && field.wire === 0) {
+      acceptedAt = protoVarint(cursor);
+    } else if (field.field === 9 && field.wire === 0) {
+      deliveredAt = protoVarint(cursor);
+    } else if (field.field === 10 && field.wire === 0) {
+      deliveryCount = protoVarint(cursor);
+    } else if (field.field === 11 && field.wire === 0) {
+      generation = protoVarint(cursor);
+    } else if (!protoSkip(cursor, field.wire)) {
+      return undefined;
+    }
+    if (
+      (field.field === 1 && inbox === undefined)
+      || (field.field === 2 && signal === undefined)
+      || (field.field === 3 && messageId === undefined)
+      || (field.field === 4 && sequence === undefined)
+      || (field.field === 5 && state === undefined)
+      || (field.field === 6 && payloadHash === undefined)
+      || (field.field === 7 && timeoutAt === undefined)
+      || (field.field === 8 && acceptedAt === undefined)
+      || (field.field === 9 && deliveredAt === undefined)
+      || (field.field === 10 && deliveryCount === undefined)
+      || (field.field === 11 && generation === undefined)
+    ) {
+      return undefined;
+    }
+  }
+
+  if (
+    inbox === undefined
+    || signal === undefined
+    || messageId === undefined
+    || state === undefined
+    || payloadHash === undefined
+  ) {
+    return undefined;
+  }
+
+  const receipt: Record<string, unknown> = {
+    inbox,
+    signal,
+    messageId,
+    sequence: sequence ?? 0,
+    state,
+    payloadHash,
+    acceptedAt: acceptedAt ?? 0,
+    deliveryCount: deliveryCount ?? 0,
+    generation: generation ?? 0,
+  };
+  if (timeoutAt !== undefined) receipt["timeoutAt"] = timeoutAt;
+  if (deliveredAt !== undefined) receipt["deliveredAt"] = deliveredAt;
+  return receipt;
+}
+
+function decodeSignalErrorDetail(value: string): Record<string, unknown> | undefined {
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(Buffer.from(value, "base64"));
+  } catch {
+    return undefined;
+  }
+
+  const cursor: ProtoCursor = { bytes, offset: 0 };
+  let code: string | undefined;
+  let message: string | undefined;
+  let receipt: Record<string, unknown> | undefined;
+  let retryable: boolean | undefined;
+  let activeGeneration: number | undefined;
+  let taskId: string | undefined;
+
+  while (cursor.offset < cursor.bytes.length) {
+    const field = protoField(cursor);
+    if (field === undefined) return undefined;
+    if (field.field === 1 && field.wire === 2) {
+      code = protoString(cursor);
+    } else if (field.field === 2 && field.wire === 2) {
+      message = protoString(cursor);
+    } else if (field.field === 3 && field.wire === 2) {
+      const value = protoBytes(cursor);
+      if (value === undefined) return undefined;
+      receipt = decodeSignalReceipt(value);
+    } else if (field.field === 4 && field.wire === 0) {
+      const value = protoVarint(cursor);
+      if (value === undefined) return undefined;
+      retryable = value !== 0;
+    } else if (field.field === 5 && field.wire === 0) {
+      activeGeneration = protoVarint(cursor);
+    } else if (field.field === 6 && field.wire === 2) {
+      taskId = protoString(cursor);
+    } else if (!protoSkip(cursor, field.wire)) {
+      return undefined;
+    }
+    if (
+      (field.field === 1 && code === undefined)
+      || (field.field === 2 && message === undefined)
+      || (field.field === 5 && activeGeneration === undefined)
+      || (field.field === 6 && taskId === undefined)
+    ) {
+      return undefined;
+    }
+  }
+
+  if (code === undefined || !isSignalErrorCode(code)) return undefined;
+  const data: Record<string, unknown> = { code };
+  if (message !== undefined) data["message"] = message;
+  if (receipt !== undefined) data["receipt"] = receipt;
+  if (retryable !== undefined) data["retryable"] = retryable;
+  if (activeGeneration !== undefined) data["activeGeneration"] = activeGeneration;
+  if (taskId !== undefined && taskId !== "") data["taskId"] = taskId;
+  return data;
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -781,11 +1047,15 @@ export function reconstructResponse(
   if (httpStatus !== 200) {
     const code = body["code"] as string | undefined;
     const message = body["message"] as string | undefined;
-    const status = signalEngineStatus(kind, message) ?? responseStatus(kind, code, httpStatus);
+    const status = signalEngineStatus(kind, body, httpStatus)
+      ?? responseStatus(kind, code, httpStatus);
+    const signalData = isSignalKind(kind)
+      ? signalErrorDataForResponse(body, httpStatus)
+      : undefined;
     return {
       kind,
       head: { corrId, status, version: VERSION },
-      data: message ?? "http error",
+      data: signalData ?? taskErrorDataFromMessage(kind, status, message) ?? message ?? "http error",
     };
   }
 
@@ -1039,7 +1309,23 @@ export class ConnectNetwork implements Network {
             data: errBody,
           });
         }
-        const engineStatus = signalEngineStatus(stamped.kind, message);
+        const engineStatus = signalEngineStatus(stamped.kind, errBody, res.status);
+        const rawSignalData = isSignalKind(stamped.kind)
+          ? signalErrorDataFromDetails(errBody["details"])
+          : undefined;
+        const signalData = isSignalKind(stamped.kind)
+          ? signalErrorDataForResponse(errBody, res.status)
+          : undefined;
+        if (rawSignalData !== undefined && signalData === undefined) {
+          throw new UnrecognizedReplyError({
+            transport: "http",
+            reason: "status",
+            status: res.status,
+            kind: stamped.kind,
+            code,
+            data: errBody,
+          });
+        }
         const mapped = CONNECT_CODE_TO_STATUS[code];
         if (engineStatus !== undefined) {
           const expectedHttp = SIGNAL_CONNECT_CODE_TO_HTTP[code];
@@ -1076,10 +1362,10 @@ export class ConnectNetwork implements Network {
           }
         }
         const status = engineStatus ?? mapped!;
-        const resp: ResponseEnvelope<string> = {
+        const resp: ResponseEnvelope<unknown> = {
           kind: stamped.kind,
           head: { corrId: stamped.head.corrId, status, version: VERSION },
-          data: message ?? "http error",
+          data: signalData ?? taskErrorDataFromMessage(stamped.kind, status, message) ?? message ?? "http error",
         };
         throw Object.assign(new Error(`server error: status ${status}`), { response: resp });
       }

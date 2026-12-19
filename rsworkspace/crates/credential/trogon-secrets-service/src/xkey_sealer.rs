@@ -1,8 +1,11 @@
 use std::fmt;
 
 use nkeys::XKey;
+use trogon_credential_domain::CredentialVersion;
 use trogon_std::SecretString;
+use zeroize::Zeroizing;
 
+use super::constants::STATIC_VERSION_TAG;
 use super::{RequesterXkey, SealError, SealedValue, Sealer};
 
 /// Seals with the service's own xkey as the authenticated sender, per ADR#0083
@@ -33,6 +36,23 @@ impl XkeySealer {
 impl Sealer for XkeySealer {
     fn seal(&self, value: &SecretString, recipient: &RequesterXkey) -> Result<SealedValue, SealError> {
         self.seal_bytes(value.as_str().as_bytes(), recipient)
+    }
+
+    fn seal_static_version(
+        &self,
+        value: &SecretString,
+        version: CredentialVersion,
+        recipient: &RequesterXkey,
+    ) -> Result<SealedValue, SealError> {
+        let version = version.get().to_be_bytes();
+        let value = value.as_str().as_bytes();
+        let mut frame = Zeroizing::new(Vec::with_capacity(
+            STATIC_VERSION_TAG.len() + version.len() + value.len(),
+        ));
+        frame.extend_from_slice(STATIC_VERSION_TAG);
+        frame.extend_from_slice(&version);
+        frame.extend_from_slice(value);
+        self.seal_bytes(&frame, recipient)
     }
 }
 

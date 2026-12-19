@@ -654,6 +654,7 @@ fn run_script_with_policy(script: Script, policy: ToolProgressPolicy) -> Journey
             mutations: Some(&mutation_machine),
             journal: None,
             script_replay: None,
+            turn_source: trogonai_harness_types::TurnSource::Process,
             subagent: None,
         },
         script,

@@ -77,6 +77,7 @@ pub trait CredentialConnector: Send + Sync {
 /// Connects to the credential broker over NATS.
 pub struct BrokerConnector {
     pub nats_url: String,
+    pub nats_creds_file: Option<std::path::PathBuf>,
 }
 
 #[async_trait]
@@ -89,9 +90,24 @@ impl CredentialConnector for BrokerConnector {
     ) -> anyhow::Result<Arc<dyn CredentialSource>> {
         let source = match fence {
             Some(fence) => {
-                BrokerCredentialSource::connect_fenced(&self.nats_url, tenant.clone(), providers, fence.clone()).await
+                BrokerCredentialSource::connect_fenced_persistent(
+                    &self.nats_url,
+                    self.nats_creds_file.as_deref(),
+                    tenant.clone(),
+                    providers,
+                    fence.clone(),
+                )
+                .await
             }
-            None => BrokerCredentialSource::connect(&self.nats_url, tenant.clone(), providers).await,
+            None => {
+                BrokerCredentialSource::connect_persistent(
+                    &self.nats_url,
+                    self.nats_creds_file.as_deref(),
+                    tenant.clone(),
+                    providers,
+                )
+                .await
+            }
         }
         .map_err(|error| {
             anyhow::anyhow!("credential injection was requested but the credential broker is unreachable: {error}")

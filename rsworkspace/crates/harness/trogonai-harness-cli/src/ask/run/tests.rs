@@ -1829,6 +1829,10 @@ fn a_run_threads_its_timeout_into_the_turn_it_starts() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_run_advertises_the_tools_the_product_ships() {
     let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
         crate::ask::test_fixtures::test_process_queued_prompt_checks_real_tools(),
@@ -1858,6 +1862,10 @@ fn a_run_advertises_the_tools_the_product_ships() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn tools_all_offers_what_an_unattended_run_holds_back() {
     let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
         crate::ask::test_fixtures::test_process_queued_prompt_checks_every_tool_is_offered(),
@@ -1942,6 +1950,10 @@ fn shipped_registry() -> trogonai_harness_tooling::Registry {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn an_unattended_runs_first_request_offers_the_shipped_tools_it_does_not_hold_back() {
     let (names, raw) = first_request_tools(&[], shipped_registry());
 
@@ -1963,6 +1975,10 @@ fn an_unattended_runs_first_request_offers_the_shipped_tools_it_does_not_hold_ba
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_tools_all_runs_first_request_offers_what_an_unattended_run_holds_back() {
     let (names, _) = first_request_tools(&["--tools", "all"], shipped_registry());
 
@@ -1975,6 +1991,10 @@ fn a_tools_all_runs_first_request_offers_what_an_unattended_run_holds_back() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_runs_first_request_offers_the_registry_it_was_given() {
     let registry = file_component_registry(
         &["read_file"],
@@ -2062,6 +2082,10 @@ fn an_empty_prompt_argument_is_reported_as_missing_prompt_in_json() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_run_advertises_and_dispatches_through_the_registry_it_was_given() {
     let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
         crate::ask::test_fixtures::test_process_queued_prompt_checks_injected_tool_set(),
@@ -6002,6 +6026,10 @@ fn a_web_search_call_cancelled_mid_flight_never_reaches_the_shipped_tools_comple
 /// after it, so it stands in for the resolver-wiring bug directly,
 /// rather than only for `read_file` in particular.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate() {
     let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
         Rc::new(|ctx, _sink, _lifecycle, _runtime_config, _prompt| {
@@ -9479,6 +9507,10 @@ fn a_subagent_call_a_permission_rule_denies_never_reaches_the_shipped_tool() {
 /// real dispatcher through a scripted model turn, not a hand-built call
 /// through `ToolExecutor::execute` directly.
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
 fn a_write_file_call_with_no_rule_or_grant_does_not_reach_disk() {
     let model_turn = concat!(
         "data: {\"type\":\"tool-input-start\",\"id\":\"c1\",\"toolName\":\"write_file\"}\n\n",
@@ -10346,6 +10378,66 @@ fn optional_credential_field_equal_treats_absent_fields_as_equal() {
 }
 mod cancellation_acceptance_tests;
 
+fn run_refused(arguments: &[&str]) -> (u8, String, String) {
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
+        crate::ask::test_fixtures::test_process_queued_prompt(),
+    );
+    let (write_stdout, stdout) = capturing_write();
+    let (write_stderr, stderr) = capturing_write();
+    deps.write_stdout = write_stdout;
+    deps.write_stderr = write_stderr;
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let arguments: Vec<String> = arguments.iter().map(|argument| (*argument).to_owned()).collect();
+
+    let code =
+        run_with_deps(&arguments, config_deps.config(&resolver), deps).expect("the arguments are refused, not the run");
+
+    let stdout = stdout.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let stderr = stderr.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    (code, stdout, stderr)
+}
+
+#[test]
+fn a_usage_error_names_the_flag_before_the_usage_line() {
+    let (code, _stdout, stderr) = run_refused(&["--max-duration", "abc", "hi"]);
+
+    assert_eq!(code, AskExit::Usage.code());
+    assert!(
+        stderr.starts_with(
+            "trogonai-agent ask: --max-duration: expected a whole number of seconds above 0, got \"abc\"\nusage: "
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn an_image_flag_with_no_path_says_so_instead_of_missing_prompt() {
+    let (code, _stdout, stderr) = run_refused(&["--image"]);
+
+    assert_eq!(code, AskExit::Usage.code());
+    assert!(
+        stderr.starts_with("trogonai-agent ask: --image needs a path\nusage: "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_json_run_keeps_the_error_names_it_reported_before() {
+    for (arguments, error) in [
+        (&["--json", "--image"][..], "MissingPrompt"),
+        (&["--json", "--timeout"][..], "MissingPrompt"),
+        (&["--json", "--bogus", "hi"][..], "InvalidAskArgs"),
+        (&["--json", "--auto", "--yolo", "hi"][..], "InvalidAskArgs"),
+    ] {
+        let (code, stdout, _stderr) = run_refused(arguments);
+
+        assert_eq!(code, AskExit::Usage.code(), "{arguments:?}");
+        let document: serde_json::Value = serde_json::from_str(stdout.trim()).expect("the run wrote one JSON object");
+        assert_eq!(document["error"], error, "{arguments:?}");
+    }
+}
+
 /// What one run writes to stderr when its only tool call opens a "Reading note.txt" row,
 /// drawn by the same provisional-row code a streamed `read_file` call goes through.
 fn stderr_of_a_reading_row(output_mode: OutputMode, stderr_is_tty: bool, color_enabled: bool) -> String {
@@ -10419,4 +10511,151 @@ fn tool_progress_on_a_colour_terminal_stderr_keeps_its_styling() {
     let stderr = stderr_of_a_reading_row(OutputMode::Terminal, true, true);
 
     assert!(stderr.contains("● Reading\x1b[0m"), "stderr: {stderr:?}");
+}
+
+#[test]
+fn a_turn_the_tracer_numbers_is_the_process_s_alone() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let first = super::turn_of_ask(None, None, &tracer).expect("a turn");
+    let second = super::turn_of_ask(None, None, &tracer).expect("a turn");
+
+    assert_eq!(first.source(), trogonai_harness_types::TurnSource::Process);
+    assert_eq!(second.source(), trogonai_harness_types::TurnSource::Process);
+    assert_ne!(first.id(), second.id(), "the counter moves within a run");
+}
+
+#[test]
+fn a_recovery_checkpoint_s_turn_is_durable_and_keeps_its_number() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let turn = super::turn_of_ask(None, Some(trogonai_harness_types::TurnId::new(7)), &tracer).expect("a turn");
+
+    assert_eq!(
+        (turn.id(), turn.source()),
+        (
+            trogonai_harness_types::TurnId::new(7),
+            trogonai_harness_types::TurnSource::Durable
+        )
+    );
+    assert_eq!(
+        tracer.next_turn().get(),
+        1,
+        "a recovery turn does not spend a number from the counter"
+    );
+}
+
+#[test]
+fn an_admitted_worker_turn_is_durable_and_wins_over_a_matching_checkpoint() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let turn = super::turn_of_ask(
+        Some(trogonai_harness_types::TurnId::new(3)),
+        Some(trogonai_harness_types::TurnId::new(3)),
+        &tracer,
+    )
+    .expect("a turn");
+    let alone = super::turn_of_ask(Some(trogonai_harness_types::TurnId::new(3)), None, &tracer).expect("a turn");
+
+    assert_eq!(
+        (turn.id(), turn.source()),
+        (
+            trogonai_harness_types::TurnId::new(3),
+            trogonai_harness_types::TurnSource::Durable
+        )
+    );
+    assert_eq!(
+        (alone.id(), alone.source()),
+        (
+            trogonai_harness_types::TurnId::new(3),
+            trogonai_harness_types::TurnSource::Durable
+        )
+    );
+}
+
+#[test]
+fn a_checkpoint_that_names_another_turn_than_the_admitted_one_is_refused() {
+    let tracer = trogonai_harness_host::trace::Tracer::disabled();
+
+    let refused = super::turn_of_ask(
+        Some(trogonai_harness_types::TurnId::new(3)),
+        Some(trogonai_harness_types::TurnId::new(4)),
+        &tracer,
+    );
+
+    assert!(refused.is_err());
+}
+
+/// What a fresh profile has made and synced by the time its first prompt reaches the provider.
+#[derive(Debug, PartialEq, Eq)]
+struct StartupFootprint {
+    dir_syncs: u32,
+    session_entries: Vec<String>,
+}
+
+/// Runs `trogonai ask hello` against an empty in-memory profile and reads the profile at the point
+/// the turn is handed to the model, which is the first moment a provider request could be sent.
+fn startup_footprint_of_a_fresh_profile() -> StartupFootprint {
+    let home = trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
+        trogonai_harness_host::Mode::PRIVATE_DIR,
+    );
+    let seen: Rc<RefCell<Option<StartupFootprint>>> = Rc::new(RefCell::new(None));
+    let recorder = Rc::clone(&seen);
+    let watched = Arc::clone(&home);
+    let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
+        Rc::new(move |_ctx, _sink, _lifecycle, _runtime_config, _prompt| {
+            let sessions = watched
+                .dir(trogonai_harness_types::Profile::DIR_NAME)
+                .and_then(|profile| profile.dir(trogonai_harness_types::Profile::SESSIONS_DIR))
+                .expect("the profile's sessions directory");
+            let session = sessions
+                .names()
+                .into_iter()
+                .filter_map(|name| sessions.dir(&name))
+                .find(|dir| dir.names().iter().any(|name| name == "session.json"))
+                .expect("the session the turn belongs to");
+            *recorder.borrow_mut() = Some(StartupFootprint {
+                dir_syncs: watched.faults().dir_syncs(),
+                session_entries: session.names(),
+            });
+            Box::pin(std::future::ready(Ok(())))
+                as Pin<Box<dyn std::future::Future<Output = Result<(), ProcessQueuedPromptError>>>>
+        });
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(process);
+    deps.load_startup_state =
+        Rc::new(|model, steps, _run| Ok(crate::ask::test_fixtures::test_present_key_saved_startup(model, steps)));
+    deps.home_dir = Some(home);
+    deps.initialize_session_stores = Rc::new(|ctx| Box::pin(ctx.initialize_session_stores()));
+    let (write_stdout, _stdout) = capturing_write();
+    let (write_stderr, _stderr) = capturing_write();
+    deps.write_stdout = write_stdout;
+    deps.write_stderr = write_stderr;
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+
+    run_with_deps(&["hello".to_owned()], config_deps.config(&resolver), deps).expect("the run finishes");
+
+    seen.borrow_mut().take().expect("the turn was handed to the model")
+}
+
+#[test]
+fn a_fresh_profile_makes_no_side_state_before_the_first_provider_request() {
+    let footprint = startup_footprint_of_a_fresh_profile();
+
+    assert_eq!(
+        footprint.session_entries,
+        [
+            "component-publication-instance.json",
+            "events.jsonl",
+            "permissions.json",
+            "recovery.json",
+            "session.json",
+            "session.lock",
+        ],
+        "no artifacts/ or subagent/ before something writes there"
+    );
+    assert_eq!(
+        footprint.dir_syncs, 9,
+        "one sync per directory entry the start has to make durable, none for directories nothing has written to yet"
+    );
 }

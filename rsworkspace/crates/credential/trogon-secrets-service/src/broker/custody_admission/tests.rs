@@ -79,7 +79,7 @@ impl RecipientKeySource for FixtureRecipient {
     }
 }
 
-struct FixtureCredentials;
+struct FixtureCredentials(ConnectionRef);
 
 impl CustodyCredentialHistory for FixtureCredentials {
     type Error = Infallible;
@@ -89,7 +89,11 @@ impl CustodyCredentialHistory for FixtureCredentials {
         parent: &CredentialResourceParent,
         secret_ref: &SecretRef,
     ) -> Result<Option<Credential>, Self::Error> {
-        Ok(Some(metadata(parent, secret_ref)))
+        let mut credential = metadata(parent, secret_ref);
+        let (_, subject) = credential_scope(&self.0).expect("fixture credential scope");
+        credential.subject.get_or_insert_default().subject =
+            Some(credential_subject::Subject::ConnectionRef(Box::new(subject)));
+        Ok(Some(credential))
     }
 }
 
@@ -263,8 +267,8 @@ fn grant_ref() -> ConnectionGrantRef {
     }
 }
 
-fn acceptance() -> AcquisitionAcceptance {
-    AcquisitionAcceptance {
+fn acceptance() -> AcquisitionEvidence {
+    AcquisitionEvidence {
         r#use: MessageField::some(ConnectorCredentialUse {
             binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
                 ProxyBindingRef {
@@ -384,9 +388,19 @@ async fn only_the_exact_dispatched_operation_is_admitted() {
 
 #[tokio::test]
 async fn native_ports_recheck_registered_executor_before_custody() {
+    check_live_custody(admission_fixture::fixture()).await;
+}
+
+#[cfg(feature = "connector-authority")]
+#[tokio::test]
+async fn gateway_authority_survives_committed_dispatch_and_requires_a_live_executor() {
+    check_live_custody(admission_fixture::gateway_tests::gateway_fixture()).await;
+}
+
+async fn check_live_custody(mut fixture: admission_fixture::FakeState) {
     let store = TestStore::default();
     let key = RequesterXkey::parse(&nkeys::XKey::new().public_key()).expect("reply key");
-    let mut fixture = admission_fixture::fixture();
+    let credentials = FixtureCredentials(fixture.standing.connection.connection_ref.clone());
     fixture.executor.reply_key_sha256 = Sha256::digest(key.as_str().as_bytes()).to_vec();
     let facts = admission_fixture::FakeFacts::new(fixture);
     let ingress = admission_fixture::context();
@@ -402,7 +416,7 @@ async fn native_ports_recheck_registered_executor_before_custody() {
         facts.clone(),
         facts.clone(),
         FixtureRecipient(key),
-        FixtureCredentials,
+        credentials,
         FixtureTenants(ingress.caller().tenant().clone()),
     )
     .with_invocation_window(Duration::from_secs(120))

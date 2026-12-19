@@ -2,6 +2,8 @@
 //! service. Trusted resolution stays behind `ConsentResolver`; this module
 //! only maps transport context and responses.
 
+pub mod browser;
+
 use std::collections::BTreeSet;
 
 use async_trait::async_trait;
@@ -190,6 +192,20 @@ pub trait ConsentTrustContext: Send + Sync {
         context: &AdminContext,
         requested_project: &types::ProjectResourceParent,
     ) -> Result<TrustedConsentContext, ConsentTrustError>;
+
+    /// Browser clients bind consent to the complete authenticated operation.
+    async fn establish_request(
+        &self,
+        context: &AdminContext,
+        requested_project: &types::ProjectResourceParent,
+        _request: browser::BrowserMutation<'_>,
+    ) -> Result<TrustedConsentContext, ConsentTrustError> {
+        self.establish(context, requested_project).await
+    }
+
+    fn requires_person_owner(&self) -> bool {
+        false
+    }
 }
 
 /// Fixed trusted context for a composition root that resolves it at startup.
@@ -1030,7 +1046,7 @@ where
         let method = target.method.as_ref().ok_or_else(|| invalid("method is required"))?;
         let trusted = self
             .trust
-            .establish(context, &parent)
+            .establish_request(context, &parent, browser::BrowserMutation::Connect(request))
             .await
             .map_err(|error| match error {
                 ConsentTrustError::Denied => ConnectionControlError::PermissionDenied,
@@ -1150,7 +1166,7 @@ where
             .ok_or_else(|| invalid("connection id is required"))?;
         let trusted = self
             .trust
-            .establish(context, &parent)
+            .establish_request(context, &parent, browser::BrowserMutation::Reconnect(request))
             .await
             .map_err(|error| match error {
                 ConsentTrustError::Denied => ConnectionControlError::PermissionDenied,
@@ -1165,6 +1181,9 @@ where
             .ok_or(ConnectionControlError::ResourceNotAvailable)?;
         if connection.id.as_option() != Some(&connection_id) || connection.resource_parent.as_option() != Some(&parent)
         {
+            return Err(ConnectionControlError::ResourceNotAvailable);
+        }
+        if self.trust.requires_person_owner() && !browser::owned_by(connection.owner.as_option(), &context.principal) {
             return Err(ConnectionControlError::ResourceNotAvailable);
         }
         match connection.lifecycle.as_known() {
@@ -1216,6 +1235,14 @@ where
             .as_option()
             .and_then(|authentication| authentication.method.as_ref())
             .ok_or(ConnectionControlError::ResourceNotAvailable)?;
+        if self.trust.requires_person_owner()
+            && !matches!(
+                authentication,
+                connections_v1::authentication::Method::OauthAuthorizationGrant(_)
+            )
+        {
+            return Err(ConnectionControlError::ResourceNotAvailable);
+        }
         let (resource, own_grant, mcp) = match authentication {
             connections_v1::authentication::Method::OauthAuthorizationGrant(_) => (None, None, false),
             connections_v1::authentication::Method::McpOauth(mcp) => {
