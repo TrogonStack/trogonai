@@ -87,7 +87,7 @@ registry="127.0.0.1:$registry_port"
 run_report() {
   local provider="$1" digest="$2" request="$state/$1-request.json" receipt="$state/$1.json"
   for pid in "${pids[@]}"; do kill -0 "$pid"; done
-  (cd tsworkspace/packages/proto && node "$root/projects/verification-platform/integrations/schedule-report.mjs" \
+  (cd tsworkspace/packages/proto && node test/verification-schedule-report.mjs \
     "$app" "$provider" "$digest" "$registry_port" "$state/$provider-comparison.json" "$route_file") >"$request"
   test -s "$request"
   "$bin/trogon-verification" --project "$app" report-live "$request" >"$receipt"

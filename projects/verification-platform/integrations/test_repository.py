@@ -147,7 +147,7 @@ class RepositoryTest(Checkout):
         self.cmd(
             [
                 "node",
-                CLI.parents[1] / "integrations/test-repository-dashboard.mjs",
+                ROOT / "tsworkspace/apps/console/test/verification-repository-dashboard.mjs",
                 self.number,
                 state["commit"],
             ]
