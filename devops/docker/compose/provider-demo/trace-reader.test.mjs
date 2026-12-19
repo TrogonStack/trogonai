@@ -315,7 +315,7 @@ test('the private collector redacts before writing and the offline reader surviv
       '--network',
       project + '_telemetry',
       '-i',
-      'node:24.23.0-bookworm-slim',
+      'node:26.15.1-bookworm-slim',
       'node',
       '--input-type=module',
     ],

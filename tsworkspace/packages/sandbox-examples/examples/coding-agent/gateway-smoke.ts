@@ -53,9 +53,6 @@ test(
         client.close();
       }
     });
-    const flags = process.allowedNodeEnvironmentFlags.has('--experimental-transform-types')
-      ? ['--experimental-transform-types']
-      : [];
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       SANDBOX_PROVIDER: 'local_docker',
@@ -65,7 +62,7 @@ test(
     delete env.SANDBOX_EXAMPLE_MODEL_API_KEY;
     const child = fork(new URL('./index.ts', import.meta.url), ['Greet the world', '--repo', fixture.dockerUrl], {
       env,
-      execArgv: [...flags, '--import', new URL('./test-support/observe-gateway.ts', import.meta.url).href],
+      execArgv: ['--import', new URL('./test-support/observe-gateway.ts', import.meta.url).href],
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     });
     context.after(() => {

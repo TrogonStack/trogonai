@@ -1,6 +1,6 @@
 /**
  * Mirrors docs/testing.md § "Testing generator workflows".
- * Run: node --experimental-transform-types docs/samples/order-workflow.ts
+ * Run: node docs/samples/order-workflow.ts
  */
 import assert from "node:assert/strict";
 import { Client } from "@durable-nats/sdk";
