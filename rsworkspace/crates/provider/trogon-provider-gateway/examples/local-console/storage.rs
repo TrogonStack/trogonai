@@ -31,7 +31,7 @@ pub struct Storage {
 impl Authority {
     async fn load(provision: bool) -> Result<Self, ()> {
         let output = Command::new("node")
-            .arg("/app/bootstrap.cjs")
+            .arg("/app/bootstrap.mjs")
             .arg(if provision { "provision" } else { "open" })
             .stdin(Stdio::null())
             .stderr(Stdio::inherit())
