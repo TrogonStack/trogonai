@@ -7,6 +7,60 @@ use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 use trogon_sandbox_contract::{Digest, ProviderDispatchPayload};
 use trogon_sandbox_darwin_runtime::{CpuStop, DarwinRuntime, digest_boot_file};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
+
+#[tokio::test]
+#[ignore = "requires TROGON_DARWIN_MANIFEST with a real Wasmtime Darwin guest"]
+async fn operator_guest_wasm_enforces_memory_and_startup_cpu_limits() -> Result<()> {
+    let manifest = std::path::PathBuf::from(
+        SystemEnv
+            .var_os("TROGON_DARWIN_MANIFEST")
+            .context("missing TROGON_DARWIN_MANIFEST")?,
+    );
+    let state = tempfile::tempdir()?;
+    let runtime = DarwinRuntime::from_manifest(&manifest, state.path()).await?;
+    runtime.preflight().await?;
+    ensure!(
+        runtime.enforces_cpu_time_limit(),
+        "expected a CPU-supervised Wasmtime host"
+    );
+    let memory = runtime.boot_profile().max_memory_mib.get();
+    let request = |id: &str, memory_mib: u32| -> Result<ProviderDispatchPayload> {
+        Ok(serde_json::from_value(json!({
+            "lease_id":id,"target":{"worker_id":"resource-proof","attempt_id":id,"epoch":1},
+            "request":{"tenant":"resource-proof","provider_pref":["darwin_vm"],"persistent":false,
+                "ttl_seconds":600,"idempotency_key":id,"spec":{
+                    "image":{"kind":"registry","reference":runtime.image()},"workspace":{"empty":{}},
+                    "platform":{"guest":runtime.guest()},"working_dir":"/tmp","network_policy":"deny_all",
+                    "cpu_seconds":1,"memory_mib":memory_mib
+                }}
+        }))?)
+    };
+    let denied = runtime
+        .launch(&request("excess-memory", memory + 1)?)
+        .await
+        .err()
+        .context("accepted excess memory")?;
+    ensure!(
+        denied.to_string() == "unsupported memory or disk quota",
+        "wrong memory refusal"
+    );
+    let before = child_cpu()?;
+    let limited = request("short-cpu", memory)?;
+    let stopped = tokio::time::timeout(Duration::from_secs(40), runtime.launch(&limited))
+        .await?
+        .err()
+        .context("guest became ready within one CPU second")?;
+    ensure!(stopped.downcast_ref::<CpuStop>() == Some(&CpuStop::Exhausted));
+    ensure!(child_cpu()?.saturating_sub(before) >= Duration::from_secs(1));
+    for entry in fs::read_dir(state.path().join("darwin-guests"))? {
+        ensure!(
+            !entry?.file_name().to_string_lossy().starts_with("guest-"),
+            "startup left guest state"
+        );
+    }
+    Ok(())
+}
 
 #[tokio::test]
 async fn wasm_startup_cpu_exhaustion_preempts_readiness_and_reaps_the_owned_host() -> Result<()> {

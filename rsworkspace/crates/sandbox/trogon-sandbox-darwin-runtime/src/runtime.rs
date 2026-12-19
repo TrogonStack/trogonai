@@ -302,10 +302,10 @@ impl DarwinRuntime {
             .arg(dir.path())
             .arg("--control-disk")
             .arg(control_disk);
-        if m.module.is_some() && matches!(spec.image(), SandboxImage::NativeSnapshot { .. }) {
-            host.arg("--disk-snapshot").arg(&restore_disk);
-        }
         if let (Some(module), Some(digest)) = (&m.module, &m.packed_disk_digest) {
+            let snapshot =
+                matches!(spec.image(), SandboxImage::NativeSnapshot { .. }).then_some(restore_disk.as_path());
+            m.configure_wasm_restore(&mut host, snapshot);
             host.arg("--module")
                 .arg(&module.path)
                 .arg("--disk-sha256")

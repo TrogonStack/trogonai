@@ -28,8 +28,12 @@ pub enum MachineError {
     Refused { code: i32, detail: String },
     #[error("could not obtain guest boot entropy")]
     Entropy(#[from] getrandom::Error),
+    #[error("guest boot entropy is unusable")]
+    BootEntropy,
     #[error("host clock predates the Unix epoch")]
     Clock(#[from] std::time::SystemTimeError),
+    #[error("managed Darwin boot clock refused the supplied arguments")]
+    ManagedBootClock,
     #[error("unsupported or incomplete machine checkpoint")]
     CheckpointFormat,
     #[error("checkpoint runtime or base disk differs")]

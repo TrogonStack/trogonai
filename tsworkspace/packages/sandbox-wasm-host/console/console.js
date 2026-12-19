@@ -135,6 +135,7 @@ element('setup').addEventListener('submit', (event) => {
         initrdGzip: true,
         arguments: element('arguments').value,
         memoryMiB: element('memory').valueAsNumber,
+        entropy: 'darwin-xnu',
       };
     } else if (source === 'warm') {
       boot = { kind: 'bootSnapshot', state: image.file('snapshot.kwsn') };
