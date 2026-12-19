@@ -1778,11 +1778,26 @@ fn a_provider_numbering_calls_per_response_completes_a_multi_step_turn() {
     let result = rig.run(&config, &job, &Serving(provider.clone()));
 
     assert!(result.is_ok(), "each step's call must run, got {result:?}");
-    let completed = crate::step_dispatch::tests::endings(&rig.rows)
-        .into_iter()
-        .filter(|ending| *ending == trogonai_harness_types::result::ToolOutcomeKind::Completed)
-        .count();
-    assert_eq!(completed, 3, "every step's call runs under a row of its own");
+    let completed: Vec<String> = rig
+        .rows
+        .events
+        .lock()
+        .expect("no panic held the rows")
+        .iter()
+        .filter_map(|event| match event {
+            trogonai_harness_types::ToolLifecycleEvent::Terminal(finished)
+                if finished.outcome.kind == trogonai_harness_types::result::ToolOutcomeKind::Completed =>
+            {
+                Some(finished.id.call.to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        completed,
+        ["call_0", "call_0-r2", "call_0-r3"],
+        "every step's call runs under an id of its own"
+    );
     let requests = provider.requests();
     assert_eq!(requests.len(), 4);
     for (answered, request) in requests.iter().enumerate() {
