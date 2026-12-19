@@ -100,6 +100,31 @@ impl DockerWorkerProvider {
         }
     }
 
+    /// Records that the engine reported the exec exited. The collector still replaces the record with the real output.
+    pub(super) async fn record_confirmed_exit(
+        executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
+        execution_id: &ExecutionId,
+        exit_code: i32,
+    ) {
+        if let Some(ExecutionState::Running {
+            exit: exit @ None,
+            uncertainty,
+            task,
+            ..
+        }) = executions.lock().await.get_mut(execution_id)
+        {
+            *exit = Some(ConfirmedExit {
+                exit_code,
+                settle_by: tokio::time::Instant::now() + OUTPUT_SETTLE_GRACE,
+            });
+            // With the collector still reading, the doubt was about termination, which is now confirmed. A collector
+            // that ended without a result lost the output, and that doubt stays.
+            if task.as_ref().is_some_and(|task| !task.is_finished()) {
+                *uncertainty = None;
+            }
+        }
+    }
+
     pub(super) async fn record_command_result(
         executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
         lease_id: &LeaseId,

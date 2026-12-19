@@ -187,6 +187,15 @@ async fn detached(
     lease: &LeaseId,
     timeout: u32,
 ) -> Result<ExecutionId, Box<dyn Error>> {
+    detached_process(provider, lease, timeout, None).await
+}
+
+async fn detached_process(
+    provider: &DockerWorkerProvider,
+    lease: &LeaseId,
+    timeout: u32,
+    process: Option<ProcessSpec>,
+) -> Result<ExecutionId, Box<dyn Error>> {
     Ok(provider
         .run_command_for_lease_detached(
             lease,
@@ -200,7 +209,7 @@ async fn detached(
             OutputRetention::Buffer,
             CommandDeadline::Timeout,
             1024,
-            None,
+            process,
         )
         .await?)
 }
@@ -439,32 +448,152 @@ async fn kill_waits_for_exec_start_before_signaling_the_command() -> TestResult 
     Ok(())
 }
 
-/// On a loaded engine the collector records a killed command seconds after the engine reports its exec exited; the
-/// stop reports the kill the engine confirmed instead of a command still running (#3170).
+/// On a loaded engine the collector records a killed command seconds after the engine reports its exec exited. The
+/// stop reports the kill the engine confirmed (#3170), and a poll after it agrees that the command ended (#3199).
 #[tokio::test]
-async fn stop_reports_a_confirmed_sigkill_before_the_collector_records_it() -> TestResult {
+async fn a_poll_after_a_confirmed_sigkill_reports_the_end_before_the_collector_records_it() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let api = DockerApi::start(SignalReply::Success).await?;
     api.remote.slow_collector.store(true, Ordering::SeqCst);
+    *locked(&api.remote.stdout) = b"late-output-sentinel\n".to_vec();
     let (provider, lease) = provider(&api, server.client().await).await?;
     let execution = detached(&provider, &lease, 60).await?;
     api.remote.started.notified().await;
-    let response = provider
+    let task = retained_task(&provider, &execution).await?;
+    let stopped = provider
         .stop_command_for_lease(&lease, &execution, Duration::from_millis(100))
         .await;
-    let collector_pending = matches!(
-        provider.poll_command_for_lease(&lease, &execution).await,
-        Some(PollCommandResponse::Running)
-    );
-    settle_remote(&provider, &lease, &execution, &api).await?;
+    let lagging = provider.poll_command_for_lease(&lease, &execution).await;
+    let stopped_again = provider
+        .stop_command_for_lease(&lease, &execution, Duration::from_millis(100))
+        .await;
+    let collector_pending = !task.is_finished();
+    api.remote.release.cancel();
+    task.join().await;
+    let collected = provider.poll_command_for_lease(&lease, &execution).await;
     api.shutdown().await?;
-    assert!(collector_pending, "the collector must still be waiting for the stream");
     assert_eq!(
-        response,
+        stopped,
         StopCommandResponse::Stopped {
             signal: StopSignal::Kill
         }
     );
+    assert!(collector_pending, "the collector must still be waiting for the stream");
+    assert_eq!(
+        lagging,
+        Some(PollCommandResponse::Completed(CommandOutput {
+            exit_code: 137,
+            truncated: OutputTruncation::Truncated,
+            ..Default::default()
+        })),
+        "the command ended and its missing output is marked"
+    );
+    assert_eq!(stopped_again, StopCommandResponse::AlreadyCompleted);
+    assert_eq!(
+        collected,
+        Some(PollCommandResponse::Completed(CommandOutput {
+            exit_code: 137,
+            stdout: b"late-output-sentinel\n".to_vec(),
+            ..Default::default()
+        })),
+        "the collector still records the real output"
+    );
+    Ok(())
+}
+
+/// Clients keep the first completed answer, so a poll that overtakes the collector waits for the output.
+#[tokio::test]
+async fn a_poll_after_a_confirmed_sigkill_waits_for_output_that_is_still_arriving() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::Success).await?;
+    api.remote.slow_collector.store(true, Ordering::SeqCst);
+    *locked(&api.remote.stdout) = b"late-output-sentinel\n".to_vec();
+    let (provider, lease) = provider(&api, server.client().await).await?;
+    let execution = detached(&provider, &lease, 60).await?;
+    api.remote.started.notified().await;
+    let kill = provider
+        .kill_command_for_lease(&lease, &execution, UnixSignal::Kill)
+        .await;
+    let (polled, ()) = tokio::join!(
+        biased;
+        provider.poll_command_for_lease(&lease, &execution),
+        async { api.remote.release.cancel() }
+    );
+    api.shutdown().await?;
+    assert_eq!(kill, KillCommandResponse::Signaled);
+    assert_eq!(
+        polled,
+        Some(PollCommandResponse::Completed(CommandOutput {
+            exit_code: 137,
+            stdout: b"late-output-sentinel\n".to_vec(),
+            ..Default::default()
+        }))
+    );
+    Ok(())
+}
+
+/// A failed deadline kill leaves the termination in doubt; a later stop that confirms it settles that doubt.
+#[tokio::test]
+async fn a_confirmed_stop_settles_an_earlier_unconfirmed_termination() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::ApiError).await?;
+    let (provider, lease) = provider(&api, server.client().await).await?;
+    let execution = detached(&provider, &lease, 1).await?;
+    wait_uncertain(&provider, &lease, &execution).await?;
+    let task = retained_task(&provider, &execution).await?;
+    api.remote.slow_collector.store(true, Ordering::SeqCst);
+    *locked(&api.remote.signal_reply) = SignalReply::Success;
+    let stopped = provider
+        .stop_command_for_lease(&lease, &execution, Duration::from_millis(100))
+        .await;
+    let polled = provider.poll_command_for_lease(&lease, &execution).await;
+    let collector_pending = !task.is_finished();
+    settle_remote(&provider, &lease, &execution, &api).await?;
+    api.shutdown().await?;
+    assert_eq!(
+        stopped,
+        StopCommandResponse::Stopped {
+            signal: StopSignal::Kill
+        }
+    );
+    assert!(collector_pending, "the collector must still be waiting for the stream");
+    assert!(
+        matches!(&polled, Some(PollCommandResponse::Completed(output)) if output.exit_code == 137),
+        "stop and poll must agree that the command ended: {polled:?}"
+    );
+    Ok(())
+}
+
+/// A killed process is neither listed as running nor handed to a new start of its name while its output is pending.
+#[tokio::test]
+async fn a_confirmed_kill_ends_a_named_process_before_the_collector_records_it() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::Success).await?;
+    api.remote.slow_collector.store(true, Ordering::SeqCst);
+    let (provider, lease) = provider(&api, server.client().await).await?;
+    let spec = ProcessSpec {
+        name: Some(ProcessName::new("server")?),
+        readiness: None,
+    };
+    let first = detached_process(&provider, &lease, 60, Some(spec.clone())).await?;
+    api.remote.started.notified().await;
+    let task = retained_task(&provider, &first).await?;
+    let kill = provider.kill_command_for_lease(&lease, &first, UnixSignal::Kill).await;
+    let listed = provider.list_processes_for_lease(&lease).await;
+    let second = detached_process(&provider, &lease, 60, Some(spec)).await?;
+    let collector_pending = !task.is_finished();
+    provider.cancel(&lease).await?;
+    api.shutdown().await?;
+    assert_eq!(kill, KillCommandResponse::Signaled);
+    assert!(collector_pending, "the collector must still be waiting for the stream");
+    let ListProcessesResponse::Processes { processes } = listed else {
+        return Err("the lease lists its processes".into());
+    };
+    assert_eq!(
+        processes.into_iter().map(|process| process.state).collect::<Vec<_>>(),
+        [ProcessState::Exited { exit_code: 137 }]
+    );
+    assert_ne!(first, second, "a start of the name must not reuse the killed process");
     Ok(())
 }
 

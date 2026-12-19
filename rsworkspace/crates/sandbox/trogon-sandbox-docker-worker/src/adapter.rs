@@ -121,7 +121,7 @@ use chunk_sequencer::ChunkSequencer;
 pub use docker_worker_provider::DockerWorkerProvider;
 use exec_created_callback::ExecCreatedCallback;
 use exec_outcome::{SignalOutcome, TimeoutCleanup};
-use execution_state::ExecutionState;
+use execution_state::{ConfirmedExit, ExecutionState};
 #[cfg(test)]
 use files::cat_output_into_file_bytes;
 pub use fuse_binds::build_fuse_bind_strings;

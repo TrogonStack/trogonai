@@ -404,7 +404,7 @@ impl DockerWorkerProvider {
                     .find(|(id, meta)| {
                         meta.lease_id == request.lease_id
                             && meta.name.as_ref().map(ProcessName::as_str) == Some(name)
-                            && matches!(executions.get(*id), Some(ExecutionState::Running { .. }))
+                            && executions.get(*id).is_some_and(|state| state.exit_code().is_none())
                     })
                     .map(|(id, _)| id.clone())
             } else {
