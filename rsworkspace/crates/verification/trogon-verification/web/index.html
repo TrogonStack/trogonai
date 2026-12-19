@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Verification · TrogonAI</title>
+    <link rel="icon" href="/mark.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to workspace</a>
+    <div class="shell">
+      <aside>
+        <a class="brand" href="#overview"><img src="/mark.png" alt="" />TrogonAI</a>
+        <div class="workspace"><small>Workspace</small><strong>Verification</strong></div>
+        <nav aria-label="Project" id="nav"></nav>
+        <div class="instance">
+          <i class="dot"></i><span>Local instance</span><code id="scope"></code>
+        </div>
+      </aside>
+      <div class="desk">
+        <header>
+          <span id="crumb">Verification</span>
+          <div class="bar">
+            <span id="connection" role="status">Connecting</span>
+            <button id="refresh" aria-label="Refresh project" title="Refresh project">↻</button>
+          </div>
+        </header>
+        <div id="alert" role="alert" hidden></div>
+        <main id="main" tabindex="-1">
+          <div id="title"></div>
+          <div id="filters" hidden>
+            <label
+              >Search
+              <input id="query" placeholder="Search journal" type="search" autocomplete="off"
+            /></label>
+            <select id="kind" aria-label="Filter by stream">
+              <option value="">All streams</option>
+            </select>
+          </div>
+          <div id="content"><p>Reading the project journal…</p></div>
+        </main>
+      </div>
+    </div>
+    <dialog id="detail" aria-labelledby="dialog-title"></dialog>
+  </body>
+</html>

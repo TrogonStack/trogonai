@@ -11,6 +11,8 @@ workspace = true
 scheduler-target = ["dep:trogon-decider-test"]
 
 [dependencies]
+axum.workspace = true
+base64.workspace = true
 trogon-sandbox-client.workspace = true
 trogon-sandbox-contract.workspace = true
 clap.workspace = true
@@ -27,11 +29,12 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "time", "macros", "rt-multi-thread", "sync"] }
+tokio = { workspace = true, features = ["io-util", "time", "macros", "rt-multi-thread", "sync", "net", "signal", "process", "fs"] }
 trogon-nats.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+reqwest.workspace = true
 tempfile.workspace = true
 trogon-nats = { workspace = true, features = ["test-support"] }
 

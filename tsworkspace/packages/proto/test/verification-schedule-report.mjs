@@ -1,6 +1,7 @@
 // Run from tsworkspace/packages/proto so the smoke uses its generated client and pinned dependencies.
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
@@ -14,7 +15,9 @@ const { ScheduleOccurrenceRecordedSchema } = await jiti.import(
   '../src/gen/trogonai/scheduler/schedules/v1/schedule_occurrence_recorded_pb.ts',
 );
 
-const [app, provider, digest, port] = process.argv.slice(2);
+const [app, provider, digest, port, comparisonFile] = process.argv.slice(2);
+const routePort = process.env.REPORT_REHEARSAL_PORT;
+const hash = (data) => createHash('sha256').update(data).digest('hex');
 const server = process.env.NATS_URL;
 assert.match(server, /^nats:\/\/127\.0\.0\.1:\d+$/);
 assert.match(app, /^report[a-f0-9]{12}$/);
@@ -36,7 +39,10 @@ try {
     assert.equal(reply.headers?.get('Nats-Service-Error-Code', Match.IgnoreCase) || '', '');
     return fromBinary(response, reply.data);
   };
-  const due = new Date(Date.now() + 4500);
+  // A cold Wasmtime instance must finish before the native owner receives the same bytes.
+  // Keep the comparison read-only and never retry a possibly committed schedule.
+  const comparisonTimeout = 60000;
+  const due = new Date(Date.now() + (routePort ? comparisonTimeout + 20000 : 4500));
   const at = timestampFromDate(due);
   const subject = `t3code.due.v1.agent.${app}.${provider}`;
   const content = new TextEncoder().encode(`report.v1/${provider}/${digest}`);
@@ -48,13 +54,59 @@ try {
     message: { content: { contentType: 'text/plain', data: content } },
   });
   const request = { commandId: randomUUID(), command: anyPack(api.CreateScheduleSchema, command) };
+  let comparison;
+  if (routePort) {
+    assert.match(routePort, /^[1-9][0-9]{0,4}$/);
+    const origin = `http://127.0.0.1:${routePort}`;
+    const snapshot = await fetch(`${origin}/api/project`, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    });
+    assert.equal(snapshot.status, 200);
+    const { project, incarnation, mode } = await snapshot.json();
+    assert.equal(mode, 'rehearsal');
+    if (process.env.REPORT_INCARNATION) {
+      assert.equal(project, process.env.REPORT_PROJECT);
+      assert.equal(incarnation, process.env.REPORT_INCARNATION);
+    }
+    const decision = await fetch(`${origin}/api/rehearsal/decide`, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(comparisonTimeout),
+      headers: {
+        Origin: origin,
+        'Content-Type': 'application/json',
+        'X-Verification-Action': 'review',
+      },
+      body: JSON.stringify({
+        project,
+        incarnation,
+        schedule_id: scheduleId,
+        command: Buffer.from(request.command.value).toString('base64'),
+      }),
+    });
+    assert.equal(decision.status, 200, 'A routed rehearsal component is required');
+    comparison = await decision.json();
+    assert.equal(comparison.schedule_id, scheduleId);
+    assert.equal(comparison.command_digest, hash(request.command.value));
+    assert.ok(due.getTime() > Date.now() + 5000, 'Too late to send the reviewed command');
+  }
   const accepted = await rpc('DeciderService.Decide', api.DecideRequestSchema, request, api.DecideResponseSchema);
   assert.equal(accepted.events.length, 1);
+  if (comparison) {
+    assert.equal(
+      comparison.event_digest,
+      hash(accepted.events[0].event.value),
+      'Native Scheduler and routed Wasm produced different event bytes',
+    );
+    await writeFile(comparisonFile, JSON.stringify(comparison), { flag: 'wx', mode: 0o600 });
+  }
   const event = anyUnpack(accepted.events[0].event, api.ScheduleCreatedSchema);
   assert.equal(event.scheduleId, scheduleId);
   assert.equal(event.delivery.kind.value.subject, subject);
   assert.equal(Buffer.from(event.message.content.data).equals(content), true);
   assert.equal(accepted.streamPosition > 0n, true);
+  await delay(Math.max(0, due.getTime() - Date.now()));
   let delivered = false;
   for (let attempt = 0; attempt < 90; attempt++) {
     await delay(200);

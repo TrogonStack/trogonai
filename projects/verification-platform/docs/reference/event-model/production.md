@@ -4,7 +4,7 @@
 
 A report appears after its schedule was removed. Did the Scheduler accept an invalid resume, did a subscriber receive a redelivery, or did an earlier run finish late? Keep the schedule history, the report ledger and the investigation separate. Their identities let an operator distinguish these cases.
 
-The Scheduler and Sandbox contracts below exist in the repository. The report application, its ledger, production evidence capture and Finding workflow are proposed. All examples are specifications. The platform never writes Scheduler history or runs customer reports to reconstruct a view.
+The Scheduler and Sandbox contracts below exist in the repository. The [local report exercise](../../how-to/report-live.md) checks the application ledger, provider execution and cleanup. The [dashboard](../../how-to/dashboard.md) can inject a local finding and contain the reviewed route. Production observation, feedback to product owners and shared deployment still require qualification. The platform never writes Scheduler history or runs customer reports to reconstruct a view.
 
 ## Scheduler runtime
 
