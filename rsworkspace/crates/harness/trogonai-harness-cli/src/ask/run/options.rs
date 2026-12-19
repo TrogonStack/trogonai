@@ -388,13 +388,13 @@ fn read_flags<'a>(unread: &mut std::slice::Iter<'a, String>, flags: &mut FlagsRe
                 .set_strict(arg == "--provider-strict")
                 .map_err(|_| conflict("--provider-strict", "--no-provider-strict"))?;
         } else if arg == "--resume" || arg == "--resume-id" {
+            // Taken before any refusal, so the rest of the line is still read in step.
+            let value = unread.next();
             if opts.resume_target.is_some() {
                 return Err(invalid("--resume or --resume-id can be given only once"));
             }
             let exact_id = arg == "--resume-id";
-            let raw = unread
-                .next()
-                .ok_or_else(|| invalid(format!("{arg} needs a session id")))?;
+            let raw = value.ok_or_else(|| invalid(format!("{arg} needs a session id")))?;
             let target = raw.trim();
             if target.is_empty() {
                 return Err(invalid(format!("{arg} needs a session id")));

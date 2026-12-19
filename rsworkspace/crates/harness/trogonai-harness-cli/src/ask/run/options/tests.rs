@@ -293,6 +293,15 @@ fn a_refused_flag_is_reported_as_json_when_a_flag_value_is_dashdash() {
 }
 
 #[test]
+fn a_repeated_resume_takes_its_value_before_it_is_refused() {
+    for flag in ["--resume", "--resume-id"] {
+        let after_dashdash = ["--resume", "last", flag, "--", "--json"];
+        assert_eq!(refused_format(&after_dashdash), Some(OutputFormat::Json), "{flag}");
+        assert_eq!(refused_format(&["--resume", "last", flag, "--json"]), None, "{flag}");
+    }
+}
+
+#[test]
 fn a_refusal_after_the_flags_keeps_the_format_they_chose_when_a_flag_value_is_dashdash() {
     for (words, format) in [
         (&["--system", "--", "--json"][..], Some(OutputFormat::Json)),
