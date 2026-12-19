@@ -166,7 +166,12 @@ pub(crate) fn turn(
             }
             if matches!(data.action, TurnAction::Enqueue) {
                 if let Some(marker) = turns.completed(name, key, id) {
-                    return reply(true, Some(marker.token.clone()), None);
+                    let active = turns.active(name, key, now);
+                    if active.is_some_and(|lease| {
+                        lease.token == marker.token && lease.waiter_id.as_ref() == Some(id)
+                    }) {
+                        return reply(true, Some(marker.token.clone()), None);
+                    }
                 }
             }
             if current.is_some_and(|owner| owner.waiter_id.as_ref() == Some(id)) {

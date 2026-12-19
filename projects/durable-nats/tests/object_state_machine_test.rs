@@ -600,7 +600,7 @@ fn abandoned_waiters_expire_without_reordering_or_requeueing_survivors() {
 }
 
 #[test]
-fn replayed_completed_waiters_return_the_original_grant_without_reacquiring() {
+fn replayed_completed_waiters_after_release_get_a_fresh_grant() {
     let mut state = OriginState::new("replay");
     let first = call(
         &mut state,
@@ -621,11 +621,25 @@ fn replayed_completed_waiters_return_the_original_grant_without_reacquiring() {
         waiter("enqueue", "client-1"),
         200,
     );
-    assert_eq!(replay, json!({"granted":true,"turnToken":token}));
-    assert!(state.object_turns.leases.is_empty());
+    assert_eq!(replay["granted"], true);
+    assert_ne!(replay["turnToken"], token);
+    assert_eq!(
+        state.object_turns.leases["accounts"]["alice"].token,
+        replay["turnToken"]
+    );
 
+    assert_eq!(
+        call(
+            &mut state,
+            "object.turn",
+            release(&replay["turnToken"]),
+            200
+        ),
+        json!({"granted":true})
+    );
     let fresh = call(&mut state, "object.turn", acquire(), 200);
     assert_eq!(fresh["granted"], true);
+    assert_ne!(fresh["turnToken"], replay["turnToken"]);
     assert_ne!(fresh["turnToken"], token);
 }
 
