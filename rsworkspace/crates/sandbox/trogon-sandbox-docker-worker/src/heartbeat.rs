@@ -64,6 +64,7 @@ pub fn spawn_heartbeat_task(
                 provider.browser_support(),
                 live_checkpoint,
             );
+            heartbeat.profile.placement.guest = provider.guest();
             if provider.dispatch_ledger().is_some() {
                 heartbeat.profile.snapshot.supports_in_place_rollback = CapabilitySupport::Unsupported;
             }

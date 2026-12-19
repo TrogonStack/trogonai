@@ -14,6 +14,7 @@ use bollard::query_parameters::{
 use bollard::{API_DEFAULT_VERSION, Docker, body_full};
 use bytes::Bytes;
 use futures::StreamExt;
+use trogon_sandbox_contract::GuestRuntime;
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use crate::BoundedDocker;
@@ -296,6 +297,19 @@ impl BollardEngine {
             .ok_or(DockerError::WaitReturnedNothing)?
             .map_err(DockerError::api("wait_container"))?;
         Ok(result.status_code)
+    }
+
+    /// The guest this daemon's containers run as on its own CPU, or `None` when that is not Linux on an architecture
+    /// leases can name. Containers share the daemon host's kernel, so this asks the daemon: the worker may be built for
+    /// another architecture or reach a daemon on another machine. An image the daemon could run through a QEMU binfmt
+    /// handler is emulated, and the daemon does not report those handlers.
+    pub async fn guest(&self) -> Result<Option<GuestRuntime>, DockerError> {
+        let info = self.client.bounded_info().await.map_err(DockerError::api("info"))?;
+        Ok(info
+            .architecture
+            .filter(|_| info.os_type.as_deref() == Some("linux"))
+            .and_then(|architecture| architecture.parse().ok())
+            .map(GuestRuntime::native_linux))
     }
 
     /// Whether the daemon reports experimental mode enabled (needed for checkpoints).

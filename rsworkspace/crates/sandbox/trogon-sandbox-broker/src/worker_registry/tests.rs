@@ -1,4 +1,5 @@
 mod celesto_tests;
+mod container_guest_tests;
 mod template_tests;
 
 use std::collections::HashMap;

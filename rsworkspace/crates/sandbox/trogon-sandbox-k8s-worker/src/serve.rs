@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_nats::jetstream;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
-use trogon_sandbox_contract::{ProviderKind, WorkerId};
+use trogon_sandbox_contract::{GuestRuntime, ProviderKind, WorkerId};
 use trogon_sandbox_cosign::CosignVerifier;
 use trogon_sandbox_oci::{OciClient, OciClientConfig, RegistryHost};
 use trogon_sandbox_protocol::{DEFAULT_HEARTBEAT_INTERVAL, spawn_heartbeat_loop};
@@ -28,7 +28,8 @@ pub async fn serve(args: &WorkerArgs, cancel: CancellationToken) -> Result<(), S
     let identity = args.worker_identity.clone().unwrap_or_else(WorkerIdentity::generate);
     let worker = WorkerId::new(identity.as_str())?;
     let k8s_config = args.k8s_config(&identity);
-    let profile = profile_for(|tier| k8s_config.runtime_class_for(tier).to_owned());
+    let mut profile = profile_for(|tier| k8s_config.runtime_class_for(tier).to_owned());
+    profile.placement.guest = k8s_config.guest_architecture.map(GuestRuntime::native_linux);
 
     let insecure = args.insecure_registries();
     let oci = Arc::new(OciClient::new(OciClientConfig {
