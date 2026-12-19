@@ -2,6 +2,13 @@ use super::*;
 
 use trogon_nats::test_support::JetStreamTestServer;
 
+pub(super) fn process_script() -> anyhow::Result<String> {
+    Ok(format!(
+        "{PARENT_HEAD}{}{PARENT_TAIL}",
+        serde_json::to_string(CHILD_SCRIPT)?
+    ))
+}
+
 /// A child process the lane owns, with bounded and redacted diagnostic tails of its output.
 pub(super) struct ManagedChild {
     pub(super) role: &'static str,

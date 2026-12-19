@@ -628,7 +628,13 @@ impl Observer {
         let result = capture(
             &self.docker,
             container,
-            vec!["node".into(), "--input-type=module".into(), "-e".into(), PROBE.into(), input.to_string()],
+            vec![
+                "node".into(),
+                "--input-type=module".into(),
+                "-e".into(),
+                PROBE.into(),
+                input.to_string(),
+            ],
             true,
         )
         .await;
