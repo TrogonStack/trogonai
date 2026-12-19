@@ -51,11 +51,14 @@ fn resume_command_compares_schedule_identity() {
     assert_ne!(first, other);
 }
 """
-SYSTEM = (
+ORIGINAL_SYSTEM = (
     "Implement the Board task in the Rust file resume_schedule.rs. Use edit_file with "
     "an exact, unique old_string and new_string. The current file is provided below. "
     "Keep the patch focused. Do not use a shell. After making the edit, stop and summarize it."
 )
+SYSTEM = ORIGINAL_SYSTEM.replace("current file", "current command declaration")
+EDIT = "Only the declaration above is in scope. Edit the single derive line in resume_schedule.rs with edit_file now."
+DECLARATION = r"(?m)^#\[derive\([A-Za-z, ]+\)\]\npub struct ResumeSchedule \{\n    pub id: ScheduleId,\n\}$"
 TOOLS = "-shell,-write_file,-create_folder,-delete_file,-rename_file,-copy_file,-list_files,-grep_files,-glob_files"
 FLAGS = ["--offline", "--host", "127.0.0.1", "--no-webui", "--no-agent", "--log-disable",
          "--parallel", "1", "--ctx-size", "16384", "--threads", "3", "--jinja",
@@ -74,8 +77,19 @@ def server_binary():
     return Path(binary).resolve()
 
 
+def original_contract():
+    return ref([ORIGINAL_SYSTEM, TOOLS, FLAGS, candidate.TEST, str(candidate.INPUT), digest(ORACLE)])
+
+
 def contract():
-    return ref([SYSTEM, TOOLS, FLAGS, candidate.TEST, str(candidate.INPUT), digest(ORACLE)])
+    return ref([SYSTEM, EDIT, DECLARATION, TOOLS, FLAGS, candidate.TEST, str(candidate.INPUT), digest(ORACLE)])
+
+
+def edit_prompt(base, task):
+    # Board and the receipt retain the launch identity. It is not part of the edit.
+    matches = re.findall(DECLARATION, base.decode())
+    require(len(matches) == 1, "expected one ResumeSchedule declaration")
+    return f"{task}\n\n{FILE}\n{matches[0]}\n\n{EDIT}"
 
 
 def profile(model):
@@ -91,7 +105,8 @@ def scope(project, design_ref, source):
     settings = request["profile"]
     files = {"model_digest", "server", "harness", "edit_tool", "read_tool"}
     require(settings["provider"] == PROVIDER and settings["model"] == MODEL
-            and settings["contract"] == contract() and request["task"] in (ORIGINAL_TASK, TASK)
+            and settings["contract"] in (original_contract(), contract())
+            and request["task"] in (ORIGINAL_TASK, TASK)
             and all(re.fullmatch("[a-f0-9]{64}", settings[k]) for k in files),
             "invalid offline implementation request")
     return {"project": project, "design_ref": design_ref,
@@ -136,6 +151,7 @@ def track_failure(state, launch):
 
 
 def harness(home, launch, base, request, model, entering):
+    prompt = edit_prompt(base, request["task"])
     workspace = home / "workspace"
     workspace.mkdir()
     save(workspace / FILE, base)
@@ -154,7 +170,6 @@ def harness(home, launch, base, request, model, entering):
     with service(command, home) as process:
         wait_for_model(process, number)
         entering(Phase.INFERENCE)
-        prompt = f"Board assignment {launch}\n{request['task']}\n\n{FILE}\n{base.decode()}"
         raw = run([BIN / "trogonai-agent", "ask", "--json", "--max-duration", "240",
                    "--system", SYSTEM, "--tools", TOOLS, "--deny", "bash",
                    "--allow", "edit_file:" + FILE, "--", prompt],
