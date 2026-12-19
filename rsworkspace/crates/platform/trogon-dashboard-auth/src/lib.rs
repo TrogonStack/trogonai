@@ -519,7 +519,7 @@ mod tests {
             let AuthenticationMechanism::Oidc(spec) = &mut auth.spec.methods[0].mechanism else {
                 panic!("expected oidc")
             };
-            spec.issuer = "https://user:pass@identity.example".to_owned();
+            spec.issuer = "https://user:secret@[::1]".to_owned();
         }
         assert_eq!(auth.validate(), Err(ValidationError::Issuer));
         {
