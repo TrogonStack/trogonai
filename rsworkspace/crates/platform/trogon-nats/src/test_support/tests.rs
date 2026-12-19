@@ -1,6 +1,7 @@
 use std::process::Command;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use testcontainers_modules::testcontainers::{
     bollard::{
@@ -22,6 +23,7 @@ use trogon_std::env::ReadEnv;
 fn a_startup_timeout_says_the_fixtures_budget_ran_out_not_that_the_broker_failed() {
     let message = start_failure(
         "start NATS testcontainer",
+        1,
         &TestcontainersError::WaitContainer(WaitContainerError::StartupTimeout),
     );
     assert!(
@@ -32,8 +34,9 @@ fn a_startup_timeout_says_the_fixtures_budget_ran_out_not_that_the_broker_failed
         "{message}"
     );
     assert!(message.contains("not a product failure"), "{message}");
-    let other = start_failure("start NATS testcontainer", &TestcontainersError::other("no id"));
+    let other = start_failure("start NATS testcontainer", 3, &TestcontainersError::other("no id"));
     assert!(!other.contains("timed out"), "{other}");
+    assert!(other.contains("attempts made: 3"), "{other}");
 }
 
 #[tokio::test]
@@ -51,6 +54,24 @@ async fn every_fixture_request_gets_the_startup_budget_unless_it_chose_its_own()
         lifeline::tie(own, true).await.startup_timeout(),
         Some(Duration::from_secs(60))
     );
+}
+
+#[tokio::test]
+async fn the_lifeline_starts_past_more_taken_ports_than_other_server_errors_get_attempts() {
+    let held: Vec<_> = (0..5).map(|_| failed_start::tests::taken_port()).collect();
+    let attempts = AtomicUsize::new(0);
+
+    let container = lifeline::start_listener_container(|| {
+        let request = lifeline::listener_request();
+        match held.get(attempts.fetch_add(1, Ordering::Relaxed)) {
+            Some((_, port)) => request.with_mapped_port(*port, lifeline::PORT.tcp()),
+            None => request,
+        }
+    })
+    .await;
+
+    assert!(attempts.load(Ordering::Relaxed) > held.len());
+    drop(container);
 }
 
 #[test]
