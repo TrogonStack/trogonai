@@ -28,7 +28,7 @@ The profile is the source of truth. Each worker builds one for its provider and 
 | `LifecycleCapability` | `supports_warm_pool`, `max_warm_pool_size`, `supports_prewarm_per_tenant`, `supports_named_tags`, `supports_pause_resume`, `supports_native_auto_stop`, `max_lease_lifetime_seconds`, `dormancy` |
 | `PerformanceProfile` | `max_concurrent_sandboxes` |
 | `ResourceCapability` | `vcpu_millis`, `memory_mib`, `disk_mib`, `reports_usage_gauges` |
-| `PlacementCapability` | `regions`, `supports_native_passthrough`, `env_digest` |
+| `PlacementCapability` | `regions`, `supports_native_passthrough`, `env_digest`, `image_kinds` |
 
 Inspect a provider's profile with the admin tool:
 
@@ -108,10 +108,13 @@ Provider-wide profile fallback is limited to genuinely unassigned legacy records
 
 ## Placement and native passthrough
 
-`PlacementCapability` carries two declarations that the portable request cannot express on its own.
+`PlacementCapability` carries declarations that the portable request cannot express on its own.
 
 - `regions` lists where the worker can create a sandbox. A lease that names a region (`CapabilityRequirements.region`) is only eligible on workers listing it, and one that names none ignores the field.
 - `supports_native_passthrough` says the worker validates and applies a `native` payload. A lease carrying `native` sets `needs_native_passthrough`, so it never reaches a worker that would silently drop the options.
+- `image_kinds` lists the kinds of registry image the worker boots: `container` (an OCI image) or `wasm_component`. The V8, Hyperlight and wasmCloud workers advertise `[wasm_component]`. An empty list, which every other worker and any older worker sends, means not stated, and the worker counts as able to boot either kind. A lease that sets `CapabilityRequirements.image_kind` is only eligible on workers that state no kinds or list that one.
+
+A registry image reference does not say which kind it is. When the broker does not enforce its worker registry, it reads an unstated kind on a registry image as `container` while it passes over listed providers whose live workers are known unfit, so an OCI image skips a Wasm-only provider listed first. If every listed provider would be passed over, the list stays as it was, so a Wasm reference that names no kind still reaches the first provider. An enforced registry does not guess: an unstated kind stays unstated there. The MCP server's `image` shorthand sets `image_kind` to `container` itself.
 
 The tenant policy gate for passthrough (default deny) is a broker decision and is not part of the profile. See [Native passthrough and regions](../../how-to/sandbox/native-passthrough-and-regions.md).
 

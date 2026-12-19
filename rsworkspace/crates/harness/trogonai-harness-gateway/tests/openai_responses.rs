@@ -22,11 +22,14 @@ use trogonai_harness_gateway::{
 use trogonai_harness_host::Timer;
 use trogonai_harness_host::http::{HttpError, HttpRequest, HttpResponse, HttpTransport};
 use trogonai_harness_host::memory::FixedClock;
+use trogonai_harness_images::VerifiedSnapshot;
 use trogonai_harness_types::chat::ProviderReplay;
 use trogonai_harness_types::completion::{ProviderCompletion, ProviderFailureCause};
 use trogonai_harness_types::provider::ProviderSelection;
 use trogonai_harness_types::turn::FinishReason;
-use trogonai_harness_types::{Credential, EffortName, Message, ModelId, ToolCall, ToolCallId, ToolName, ToolStatus};
+use trogonai_harness_types::{
+    Credential, EffortName, Message, ModelId, ToolCall, ToolCallId, ToolImage, ToolName, ToolResultMemory, ToolStatus,
+};
 
 const MODEL: &str = "gpt-6.2";
 const KEY: &str = "\x73k-proj-rust-fixture-key";
@@ -922,17 +925,86 @@ fn a_sentinel_appended_by_a_proxy_after_the_last_event_is_ignored() {
 }
 
 #[test]
-fn a_model_on_this_protocol_reports_its_efforts_and_never_vision() {
+fn a_responses_model_reports_vision_only_when_declared() {
+    let spec_without_images = spec();
+    assert!(
+        !bundle(&spec_without_images)
+            .lookup_capabilities(MODEL)
+            .features()
+            .vision
+    );
+    assert!(!bundle(&spec_without_images).described_catalog()[0].has_vision);
     let mut spec = spec();
     spec.model_metadata[0].supports_vision = Some(true);
     let capabilities = bundle(&spec).lookup_capabilities(MODEL);
 
-    assert!(!capabilities.features().vision);
+    assert!(capabilities.features().vision);
     let catalog = bundle(&spec).described_catalog();
     assert!(catalog[0].has_reasoning);
-    assert!(!catalog[0].has_vision);
+    assert!(catalog[0].has_vision);
     assert_eq!(catalog[0].reasoning_efforts.len(), 3);
     assert!(!catalog[0].has_explicit_caching);
+}
+
+#[test]
+fn a_responses_model_receives_verified_images_on_the_prompt_that_owns_them() {
+    let mut turn = request(opening());
+    let snapshot = VerifiedSnapshot::from_admitted(b"png".to_vec(), "image/png");
+    turn.images = VerifiedImages::attached_to(2, vec![snapshot]);
+    let mut spec = spec();
+    let script = Script::default().answering(200, text_turn_wire("ok"));
+    assert!(run(&spec, &script, turn.clone()).outcome.is_err());
+    assert!(script.sent().is_empty());
+
+    spec.model_metadata[0].supports_vision = Some(true);
+    run(&spec, &script, turn).outcome.expect("vision request");
+    let body = &script.bodies()[0];
+    assert_eq!(body["input"][0]["role"], "developer");
+    assert_eq!(
+        body["input"][1],
+        json!({"role": "user", "content": [
+            {"type":"input_text", "text":"Read the config."},
+            {"type":"input_image", "image_url":"data:image/png;base64,cG5n", "detail":"auto"}
+        ]})
+    );
+}
+
+#[test]
+fn a_responses_model_receives_tool_images_only_with_vision_enabled() {
+    let id = ToolCallId::new("call_image").expect("id");
+    let name = ToolName::new("read_file").expect("tool");
+    let memory = ToolResultMemory::inline(3, 3, false).carrying(vec![ToolImage {
+        data: "cG5n".to_owned(),
+        mime_type: "image/png".to_owned(),
+    }]);
+    let turn = request(vec![
+        Message::user("read the image"),
+        Message::assistant(None, vec![ToolCall::local(id.clone(), name.clone(), "{}".to_owned())]),
+        Message::ToolResult {
+            tool_call_id: id,
+            tool_name: name,
+            content: "png".to_owned(),
+            status: ToolStatus::Success,
+            memory: Some(memory),
+            created_at: None,
+        },
+    ]);
+    let mut spec = spec();
+    let script = Script::default().answering(200, text_turn_wire("ok"));
+    assert!(run(&spec, &script, turn.clone()).outcome.is_err());
+    assert!(script.sent().is_empty());
+
+    spec.model_metadata[0].supports_vision = Some(true);
+    run(&spec, &script, turn).outcome.expect("vision request");
+    let body = &script.bodies()[0];
+    let result = body["input"].as_array().expect("input").last().expect("tool result");
+    assert_eq!(
+        result["output"],
+        json!([
+            {"type":"input_text", "text":"png"},
+            {"type":"input_image", "image_url":"data:image/png;base64,cG5n", "detail":"auto"}
+        ])
+    );
 }
 
 #[test]
@@ -956,3 +1028,56 @@ fn a_responses_provider_lists_its_models_only_when_its_definition_says_so() {
         Some(format!("Bearer {KEY}").as_str())
     );
 }
+
+#[test]
+fn only_explicitly_imported_responses_calls_may_await_a_result() {
+    let imported = ToolCallId::from_static("old");
+    let live = ToolCallId::from_static("live");
+    let name = ToolName::from_static("bash");
+    let call = |id| Message::assistant(None, vec![ToolCall::local(id, name.clone(), "{}".into())]);
+    let mut turn = request(vec![
+        call(imported.clone()),
+        call(live.clone()),
+        Message::tool_result(live.clone(), name.clone(), "ok", ToolStatus::Success),
+    ]);
+    let script = Script::default()
+        .answering(200, text_turn_wire("ok"))
+        .answering(200, text_turn_wire("fixed"));
+    assert!(run(&spec(), &script, turn.clone()).outcome.is_err());
+    turn.options.provider.imported_calls = vec![live.clone()];
+    assert!(run(&spec(), &script, turn.clone()).outcome.is_err());
+    turn.options.provider.imported_calls = vec![imported.clone()];
+    let mut unrelated = turn.clone();
+    unrelated.messages.pop();
+    assert!(run(&spec(), &script, unrelated).outcome.is_err());
+    let mut duplicate = turn.clone();
+    duplicate.messages.push(call(imported.clone()));
+    assert!(run(&spec(), &script, duplicate).outcome.is_err());
+    let mut mismatch = turn.clone();
+    mismatch.messages.push(Message::tool_result(
+        imported.clone(),
+        ToolName::from_static("other"),
+        "bad",
+        ToolStatus::Error,
+    ));
+    assert!(run(&spec(), &script, mismatch).outcome.is_err());
+    assert!(script.sent().is_empty());
+    run(&spec(), &script, turn.clone())
+        .outcome
+        .expect("send detached history unchanged");
+    turn.messages
+        .push(Message::tool_result(imported, name, "no result", ToolStatus::Error));
+    run(&spec(), &script, turn).outcome.expect("send repaired history");
+    let bodies = script.bodies();
+    assert_eq!(
+        bodies[0]["input"].as_array().expect("input").len() + 1,
+        bodies[1]["input"].as_array().expect("input").len()
+    );
+    assert_eq!(
+        bodies[1]["input"].as_array().expect("input").last().expect("result")["call_id"],
+        "old"
+    );
+}
+
+#[path = "openai_responses/presentation_tests.rs"]
+mod presentation_tests;

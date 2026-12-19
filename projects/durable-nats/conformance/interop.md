@@ -1,13 +1,8 @@
 # Interoperability qualification
 
-This directory separates two compatibility claims that are easy to conflate:
-
-1. A client in one SDK can start and observe work executed by a worker in
-   another SDK.
-2. A worker can replay a journal written by a different SDK.
-
-The first is qualified with explicit codec rules. The second is not qualified
-across SDKs. A run stays affined to the SDK that wrote its journal.
+The SDKs can share object state and command receipts. Client-to-worker
+invocation and signal delivery each have their own codec rules. Workflow
+replay still requires the SDK that wrote the journal.
 
 ## Evidence and revision
 
@@ -29,6 +24,74 @@ across SDKs. A run stays affined to the SDK that wrote its journal.
 The run's acceptance rollup is `passed: true`: all 17 invocation combinations
 met their expected outcomes, all 61 signal scenarios met theirs, and all four
 same-SDK replay probes completed.
+That report predates the object scenarios.
+
+## Durable objects
+
+Run the [object contract](../docs/durable-objects.md) and actor checks from the
+project root with Docker running and the SDK dependencies installed.
+
+```sh
+mise exec protoc@36.2 -- python3 conformance/interop/harness/run_matrix.py --objects-only
+```
+
+For each ordered pair of Rust, Python, TypeScript and Elixir, the harness
+writes over NATS and reads over Connect, then repeats with the transports
+reversed on a fresh key. Every SDK uses its native object API with unpadded
+base64url JSON. No worker or workflow journal participates.
+
+1. The writer deposits 10 and 5 under distinct command IDs.
+2. A new reader process sees 15. It retries the first command and gets 10,
+   then changes the input under the same ID and gets `command_conflict`.
+3. The reader deposits 2. A new writer process retries that deposit and
+   confirms both the receipt and the current balance are 17.
+
+For the same transport and language pairs, the exclusive test starts a
+second process after the first process enters its handler. A 1,600 ms
+handler outlasts its initial 1,000 ms lease. The test checks the gap between
+handler entries spans at least the original lease, both writes succeed in
+sequence, and retrying the first command returns 10 without a second handler
+entry. The final view must still read 15. Per-SDK live tests also hold a turn
+open while checking an independent key, a competing caller and a view.
+
+The FIFO test holds one key while Rust, Python, TypeScript and Elixir
+each register a deposit of 1. A temporary entry verifies queue depth after
+each registration and withdraws immediately. Releasing the holder must give
+the four callers balances of 1, 2, 3 and 4 in registration order. A second
+run reverses the transport for every SDK.
+
+The object-only command exits nonzero on any failed row. Pass `--output`
+with a separate path to save the report. By default this mode leaves
+`interop/observed.json` untouched. A full run includes `objectRows`, `turnRows`,
+`fifoRows` and `actorRows`. All four checks must pass.
+
+## Durable actors
+
+Run the [actor recovery](../docs/durable-actors.md) cases alone with Docker
+and all four SDKs installed. The command starts a disposable broker and
+engine. It leaves the historical report untouched.
+
+```sh
+mise exec protoc@36.2 -- python3 conformance/interop/harness/run_matrix.py --actors-only --output target/interop/actors.json
+```
+
+Eight cases rotate the submitter, worker, replacement and observer through
+Rust, Python, TypeScript and Elixir. Each rotation runs with NATS and Connect
+in both directions. The submitter queues A and B and exits. A second client
+retries A and exits. A increments a counter four times and B increments it
+three times. Before each increment the worker appends the ID, attempt and
+step to a separate file. It checkpoints after each increment. After step
+three of A, the worker waits. The observer verifies A is running, B is
+queued and another claim is idle. The harness
+kills the worker process group and waits out the two-second lease.
+
+A different SDK must resume A at step four on attempt two with result 4
+before taking B. B finishes on attempt one with result 7. A fresh client
+reads both results. The harness checks all seven ledger entries in order,
+including the transition from A's first attempt to its second.
+The test exercises explicit checkpoints with a shared JSON schema. Workflow
+journal replay has separate compatibility rules. The report records each
+case under `actorRows` and the aggregate in `acceptance.actors`.
 
 ## Terms
 
@@ -344,7 +407,7 @@ harness is the `interop_harness` example; the Elixir harness runs under
 - The `unknown` outcome is a caller deadline with a pending root. It does not
   establish interrupted-effect behavior, provider reconciliation, or
   `unknownOutcome` from a worker stop.
-- Low-level NATS request transport was exercised from Python. Equivalent
+- For workflow invocation, low-level NATS requests were exercised from Python. Equivalent
   lower-level NATS construction in the other SDKs was not exercised. The
   existing raw Rust transport tests cover NATS/Connect bridging, not a full
   cross-SDK worker invocation.

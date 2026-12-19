@@ -1,0 +1,81 @@
+# Durable actor capability matrix
+
+**P0 is implemented in Rust, Python, TypeScript and Elixir over NATS and
+Connect.** [Submit a durable call](../durable-actors.md) for work that must
+survive caller or worker loss. A [live FIFO turn](../durable-objects.md#which-caller-goes-first)
+still runs in the caller. The next milestone is [P1](#p1-compose-actors-workflows-and-messages),
+including suspension while an actor waits for another operation.
+
+This matrix compares Durable NATS with the [Restate Durable Actors developer
+preview](https://restate.dev/blog/durable-actors) and its
+[actor semantics](https://github.com/restatedev/actors/blob/main/docs/semantics.md).
+It tracks implementation work. The [agent showcase](DURABLE_ACTORS.md)
+tracks what to demonstrate with a real model, tools and sandboxes.
+
+## How to update this matrix
+
+**Implemented** means the linked code and tests cover the stated scope.
+**Partial** identifies an existing primitive that still needs actor integration.
+**Missing** means the actor API lacks that capability. Priorities and acceptance
+checks are proposed. When a row changes, update its status and link the
+implementation and a reproducible test. For shared APIs, record coverage for
+Rust, Python, TypeScript and Elixir over NATS and Connect. Name any remaining
+SDK or transport gaps explicitly.
+
+## Current foundation
+
+| Capability | Status | Behavior to preserve and evidence |
+| --- | --- | --- |
+| Persistent state per key | Implemented | State belongs to `(origin, name, key)` across [workflow runs](../../sdks/ts/test/objectsE2E.test.ts) and [engine replacement](../../tests/object_connect_live_test.rs). |
+| Exclusive actor turns | Implemented | Exclusive calls acquire a renewable lease before reading state. A stale owner cannot commit. Optimistic handlers may still evaluate concurrently. [Turn contract](../durable-objects.md#exclusive-actor-turns) and [fencing tests](../../tests/object_state_machine_test.rs) |
+| FIFO ordering | Implemented | Live waiters share engine registration order across SDKs. The head can poll last and still go first. An expired registration loses its place. [State machine tests](../../tests/object_state_machine_test.rs) and [interoperability cases](../../conformance/interop.md#durable-objects) |
+| Concurrent read-only views | Implemented | During a held turn, a view reads the last committed version and another key can progress. [Live SDK tests](../../sdks/ts/test/objectsE2E.test.ts) |
+| Command idempotency and receipts | Implemented | With a command ID, matching retries recover the original committed result. A conflicting input fails. External effects need separate protection. [Receipt contract](../durable-objects.md#recover-a-lost-reply) |
+| Compute independent of storage | Implemented | Handlers run outside the storage cluster. A replacement process can read committed state from the same JetStream broker. [Object contract](../durable-objects.md#what-a-call-commits) and [replacement test](../../tests/object_connect_live_test.rs) |
+
+## P0. Recover an accepted call
+
+| Capability | Status | How it works | Acceptance evidence |
+| --- | --- | --- | --- |
+| Durable actor inbox and invocation results | Implemented | [The engine](../../src/invocations.rs) stores the address, method, input, stable ID, per-key sequence and retry limit before acknowledgement. It retains status and the final result. | [Mixed-SDK recovery](../../conformance/interop.md#durable-actors) disconnects both submitters, deduplicates the call and reads its result from a fresh process. [Conflict tests](../../tests/object_state_machine_test.rs) reject a changed request. |
+| Registered handlers and worker activation | Implemented | Workers poll for the oldest eligible head matching a registered method. [Actor tasks](../../src/invocations.rs) share lease and attempt transitions with [workflow tasks](../../src/tasks.rs). | [SDK tests](../../sdks/python/tests/test_actors_live.py) exercise late startup and unrelated keys. [Two engines race](../../tests/object_connect_live_test.rs) for one head after restart. Only one gets the lease. |
+| Automatic retry of a crashed turn | Implemented | Retries keep the ID and FIFO position and receive a new token. The [retry and cancellation rules](../durable-actors.md#failures-and-cancellation) release a terminal head. | [Eight cross-language cases](../../conformance/interop.md#durable-actors) kill A's worker after step three. A different SDK runs step four before B. An independent file records every increment. [Engine tests](../../tests/object_state_machine_test.rs) reject stale writes and cover exhaustion and cancellation. |
+| Mid-turn checkpoints | Implemented | Each checkpoint publishes object state and invocation progress together. The handler restarts at entry and uses progress to choose the next step. | [Python](../../sdks/python/tests/test_actors_live.py) and [TypeScript](../../sdks/ts/test/actorsE2E.test.ts) resume at step four. [Rust](../../sdks/rust/durable-nats-sdk/tests/actor_test.rs) and [Elixir](../../sdks/elixir/durable_nats_sdk/test/e2e/actor_e2e_test.exs) reconcile an interrupted effect using independent simulated ledgers. |
+
+A waiter ID identifies a live registration, a token authorizes one attempt,
+a command ID recovers an object receipt and an invocation ID identifies
+accepted work across attempts. The [SDK examples](../durable-actors.md#submit-and-serve)
+show each language's worker API.
+
+## P1. Compose actors, workflows and messages
+
+| Capability | Status | What to add | Acceptance check |
+| --- | --- | --- | --- |
+| Suspension without a running process | Implemented | `suspend` persists a wait ID, releases the lease and retains the invocation at the FIFO head. `resume` makes that same invocation eligible and can attach a resume value. | Stop all workers during approval. Observe no lease renewal. Deliver approval offline, then wake the original invocation before the next ordinary message. [Engine tests](../../tests/object_state_machine_test.rs) |
+| Signals and in-turn steering | Implemented | `steer` stores one pending instruction. The next claim returns it with the invocation and consumes it, so a replacement worker can apply it at handler entry. In-turn steering can include the current lease token and is fenced after lease loss. Cancellation remains terminal. | Queue a chat, send a steering instruction and restart the worker. Apply the instruction once at the next claim while the next chat waits. [SDK actor tests](../../sdks/ts/test/actors.test.ts) |
+| Durable actor-to-actor calls | Implemented | Each SDK submits the child through the durable actor inbox. The caller supplies a stable child invocation ID, so a retry returns the original child record. | Stop the caller after dispatch and again after the callee commits. Recover the same result with one logical mutation at the callee. [SDK actor tests](../../sdks/python/tests/test_actors.py) |
+| Durable calls between actors and workflows | Implemented | SDK helpers create a stable workflow promise with a workflow target and function tags. Reusing the workflow ID returns the same promise. Result waiting remains the normal promise API. | Run the [refund scenario](DURABLE_ACTORS.md#an-agent-that-delegates-a-refund). Replace each caller at the handoff and verify one refund in the ledger. [SDK actor tests](../../sdks/ts/test/actors.test.ts) |
+| Atomic state updates and outgoing messages | Implemented | Checkpoint and completion validate every message, persist state and message intents in one origin mutation, and deduplicate by `messageId`. The dispatcher accepts same-origin intents into recipient inboxes with method `message` and retries retained undelivered intents during recovery. `delivered` records recipient invocation acceptance, while handler settlement remains the recipient invocation lifecycle. | [Engine state and recovery tests](../../tests/object_state_machine_test.rs) and [pipeline recovery test](../../tests/pipeline_fault_test.rs) cover atomicity, retry and deduplication. [Rust](../../sdks/rust/durable-nats-sdk/tests/object_live_test.rs), [Python](../../sdks/python/tests/test_actors_live.py), [TypeScript](../../sdks/ts/test/actorsE2E.test.ts) and [Elixir](../../sdks/elixir/durable_nats_sdk/test/e2e/actor_e2e_test.exs) live tests cover NATS submission, Connect-side recipient execution, restart and duplicate suppression. |
+
+## P2. Operate actors and integrate agent frameworks
+
+| Capability | Status | What to add or evaluate | Acceptance check |
+| --- | --- | --- | --- |
+| Actor timeline and operational controls | Partial | Invocation lookup and cancellation exist. Extend [run inspection](../inspect-a-run.md) with per-key queues, waits, history and controls for kill, pause and resume. | Inspect a waiting invocation after reconnecting. Show how killing an attempt differs from cancelling the invocation. Pause and resume without losing order. |
+| SQLite-compatible storage per key | Missing | Evaluate a real framework's schema, transaction and migration requirements against the existing versioned object value. | Demonstrate isolated keys, schema upgrades, rollback and recovery after worker replacement. Record the storage decision and any compatibility gaps. |
+| Per-key sandbox routing | Missing | Connect [worker routing](../routing.md) to sandbox placement and replacement. Specify which files require a persistent volume. | Replace a sandbox with an empty filesystem, then with its volume. Recover the same actor state and show which artifacts survived each run. |
+| Pi, OpenCode and LangGraph adapters | Missing | Integrate each framework's conversation storage, cancellation and recovery behavior. Track evidence separately for each adapter. | Run [the crash scenarios](DURABLE_ACTORS.md#kill-my-agent) per adapter. Check the transcript, model attempts, tool receipts and interrupted commands independently. |
+
+## Recovery and scope
+
+Restate's [explicit recovery model](https://github.com/restatedev/actors/blob/main/README.md#when-an-attempt-fails)
+restarts the handler at its entry point. Application code decides what to
+skip based on committed data. Durable NATS workflows can already recover
+recorded steps through [journal replay](DURABLE_OBJECTS_AND_EXECUTION.md).
+The actor tests exercise explicit progress and independent ledgers.
+A committed checkpoint alone cannot establish whether a provider
+completed an unrecorded request.
+
+The Restate preview uses an external router for a sandbox per key. Its
+transactional send groups database changes with a send. Ordinary RPCs and
+effects outside the runtime still need their own retry and idempotency rules.

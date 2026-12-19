@@ -6,10 +6,8 @@ use time::OffsetDateTime;
 use trogon_std::SecretString;
 use zeroize::Zeroizing;
 
+use super::constants::{DOCUMENT_LIMIT, REQUIRED};
 use super::{ChatGpt, Error, Grant, RESOURCE, Registration};
-
-const DOCUMENT_LIMIT: usize = 256 * 1024;
-const REQUIRED: [&str; 2] = ["resource.invoke", "chatgpt.tokens.use.direct"];
 
 #[derive(Deserialize)]
 struct Reply {

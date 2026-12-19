@@ -1,1 +1,7 @@
 # crate_universe resolves //:MODULE.bazel, which needs a root package.
+
+exports_files([
+    "LICENSE",
+    "LICENSES/Apache-2.0.txt",
+    "LICENSES/MIT.txt",
+])

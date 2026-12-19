@@ -228,7 +228,7 @@ fn a_file_already_gone_still_reports_that_it_was_taken_away() {
 
 #[test]
 fn a_deleted_file_comes_back_with_its_contents() {
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/w");
     let mut tracker = ChangeTracker::new();
     tracker.record(
         at(1),
@@ -393,7 +393,7 @@ fn a_missing_file_and_an_unreadable_one_are_captured_differently() {
 #[test]
 fn a_file_at_the_size_limit_is_recorded_as_one_nobody_captured() {
     let big = vec![b'x'; MAX_CAPTURED_BYTES as usize];
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/w");
     block_on(files.write(Path::new("/w/limit.bin"), &big)).expect("a seeded file");
 
     assert_eq!(

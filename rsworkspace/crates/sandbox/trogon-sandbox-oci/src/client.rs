@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use oci_client::Reference;
 use oci_client::client::{Client, ClientConfig, ClientProtocol};
 use oci_client::secrets::RegistryAuth;
@@ -5,11 +7,25 @@ use tokio::time::Instant;
 use trogon_std::env::SystemEnv;
 
 use crate::auth::AuthResolver;
-use crate::constants::METADATA_DEADLINE;
+use crate::constants::{METADATA_DEADLINE, REGISTRY_IDLE_TIMEOUT};
 use crate::loopback::is_loopback_registry;
 use crate::registry_route::RegistryRoute;
 use crate::transport::BoundedRegistry;
 use crate::{OciClientConfig, OciError, OciMetrics, RegistryHost};
+
+/// The `oci-client` handle behind pushes and unbounded pulls, failing a request that makes no progress for `idle`.
+fn registry_client(insecure_registries: &[RegistryHost], idle: Duration) -> Client {
+    let protocol = if insecure_registries.is_empty() {
+        ClientProtocol::Https
+    } else {
+        ClientProtocol::HttpsExcept(insecure_registries.iter().map(ToString::to_string).collect())
+    };
+    Client::new(ClientConfig {
+        protocol,
+        read_timeout: Some(idle),
+        ..Default::default()
+    })
+}
 
 /// A digest-verifying client for OCI registries.
 ///
@@ -40,15 +56,7 @@ impl OciClient {
     }
 
     fn assemble(config: OciClientConfig, auth: AuthResolver, metrics: Option<OciMetrics>) -> Self {
-        let protocol = if config.insecure_registries.is_empty() {
-            ClientProtocol::Https
-        } else {
-            ClientProtocol::HttpsExcept(config.insecure_registries.iter().map(ToString::to_string).collect())
-        };
-        let inner = Client::new(ClientConfig {
-            protocol,
-            ..Default::default()
-        });
+        let inner = registry_client(&config.insecure_registries, REGISTRY_IDLE_TIMEOUT);
         Self {
             inner,
             auth,

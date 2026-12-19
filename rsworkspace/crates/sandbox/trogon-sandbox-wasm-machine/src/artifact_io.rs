@@ -1,5 +1,7 @@
 use std::fs::File;
 use std::io::Read as _;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 #[cfg(any(target_os = "linux", target_vendor = "apple"))]
@@ -23,7 +25,21 @@ fn open_artifact(path: &Path) -> std::io::Result<File> {
 }
 
 pub fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, ArtifactError> {
-    let f = open_artifact(path)?;
+    read_file(open_artifact(path)?, path, limit)
+}
+
+pub(crate) fn read_private(path: &Path, limit: u64) -> Result<Vec<u8>, ArtifactError> {
+    let file = open_artifact(path)?;
+    #[cfg(unix)]
+    {
+        if file.metadata()?.permissions().mode() & 0o077 != 0 {
+            return Err(ArtifactError::Artifact(path.into()));
+        }
+    }
+    read_file(file, path, limit)
+}
+
+fn read_file(f: File, path: &Path, limit: u64) -> Result<Vec<u8>, ArtifactError> {
     let meta = f.metadata()?;
     if !meta.is_file() || meta.len() > limit {
         return Err(ArtifactError::Artifact(path.into()));

@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// The argument vector that runs `script` as a node ES module with `args`.
+pub(super) fn node_module(script: &str, args: &[&str]) -> Vec<String> {
+    let head = ["node", "--input-type=module", "-e", script];
+    head.iter().chain(args).map(|&argument| argument.to_owned()).collect()
+}
+
 impl Fixture {
     pub(super) async fn new(bound: bool) -> anyhow::Result<Self> {
         Self::with_capabilities(bound, Vec::new()).await
@@ -147,7 +153,7 @@ impl Fixture {
     pub(super) fn request(&self, name: &str, key: &str, marker: &str) -> anyhow::Result<RunCommandRequest> {
         Ok(serde_json::from_value(json!({
             "lease_id": self.lease.as_str(),
-            "command": ["node", "-e", FAMILY, marker],
+            "command": ["node", "--input-type=module", "-e", FAMILY, marker],
             "env": { "SANDBOX_ACCEPTANCE_FAMILY": marker },
             "detached": true,
             "deadline": "lease",
@@ -360,6 +366,7 @@ impl Fixture {
                         &self.lease,
                         vec![
                             "node".into(),
+                            "--input-type=module".into(),
                             "-e".into(),
                             PROBE.into(),
                             marker.into(),

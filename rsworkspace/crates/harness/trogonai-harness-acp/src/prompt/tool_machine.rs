@@ -194,7 +194,15 @@ impl<Transport> AcpContext<Transport> {
             mode: self.captured().permission_mode,
             workspace_roots,
             home: handles.host.home.as_ref().and_then(|home| home.actual_home.clone()),
-            tool_result_store: Self::tool_result_store(&handles.session.log),
+            tool_result_store: Self::tool_result_store(
+                &handles.session.log,
+                (handles.cfg.composed_tools_only
+                    && dispatcher
+                        .registry()
+                        .get(&call.name)
+                        .is_some_and(|tool| tool.uses_shell_session()))
+                .then_some(&settings),
+            ),
         };
 
         let (dynamic_tools, mut admission, mut directory) =
@@ -239,16 +247,24 @@ impl<Transport> AcpContext<Transport> {
     /// [`trogonai_harness_tools::result_store::SessionToolResults`] itself takes a fresh
     /// hold per read: a cached path would go stale the moment the session it
     /// was read from is replaced.
-    fn tool_result_store(log: &crate::active_session::SessionLog) -> Option<Arc<dyn ToolResultStore>> {
+    fn tool_result_store(
+        log: &crate::active_session::SessionLog,
+        shell: Option<&crate::active_session::SessionSettings>,
+    ) -> Option<Arc<dyn ToolResultStore>> {
         let mut writable = log.try_lock()?;
         let writable = writable.as_mut()?;
         let display_session_path = writable.child_capability().ok()?.display_session_path().to_owned();
         let session_dir = Arc::clone(writable.store().handle());
-        let store: Arc<dyn ToolResultStore> = Arc::new(trogonai_harness_tools::result_store::SessionToolResults::new(
-            session_dir,
-            display_session_path,
-        ));
-        Some(store)
+        let mut store =
+            trogonai_harness_tools::result_store::SessionToolResults::new(session_dir, display_session_path);
+        if let Some(settings) = shell {
+            store = store.with_shell_session(
+                settings.provider.label(),
+                settings.model.as_str(),
+                settings.effort.gateway_value(),
+            );
+        }
+        Some(Arc::new(store))
     }
 }
 

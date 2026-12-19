@@ -24,7 +24,7 @@ fn skill_file(name: &str, description: &str) -> String {
 
 fn discover(files: &MemoryFileSystem, policy: &RootPolicy<'_>) -> SkillDiscovery {
     block_on(load_visible_skills(
-        files,
+        SkillHost::new(files, Some(files)),
         Some(Path::new("/work")),
         Some(Path::new("/home/dev")),
         Path::new("/opt/trogonai/skills"),
@@ -201,7 +201,7 @@ fn a_linked_candidate_outside_the_workspace_is_found_when_an_external_authority_
     let authorities = SymlinkAuthorities::from_directories([PathBuf::from("/external-store")]);
 
     let discovery = block_on(load_visible_skills_with_authorities(
-        &files,
+        SkillHost::new(&files, Some(&files)),
         Some(Path::new("/work")),
         Some(Path::new("/home")),
         Path::new("/work/.trogonai-agent/skills"),
@@ -217,14 +217,14 @@ fn a_linked_candidate_outside_the_workspace_is_found_when_an_external_authority_
     assert!(discovery.diagnostics.is_empty());
 
     let opening = block_on(open_validated_skill_candidate_with_authorities(
-        &files,
+        SkillHost::new(&files, Some(&files)),
         &discovery.skills[0],
         &authorities,
     ));
     assert_eq!(
         opening,
         SkillCandidateOpening::Current {
-            directory: PathBuf::from("/external-store/linked-skill"),
+            directory: SkillDirectory::resolved(PathBuf::from("/external-store/linked-skill")),
             name: SkillName::new("linked-skill").expect("test names are valid"),
             description: String::from("external link"),
         }
@@ -261,7 +261,7 @@ fn a_profile_stated_directory_admits_a_linked_skill_and_an_empty_list_takes_it_b
     };
     let discover_with = |authorities: &SymlinkAuthorities| {
         block_on(load_visible_skills_with_authorities(
-            &files,
+            SkillHost::new(&files, Some(&files)),
             Some(Path::new("/work")),
             Some(Path::new("/home")),
             Path::new("/work/.trogonai-agent/skills"),
@@ -284,12 +284,12 @@ fn a_profile_stated_directory_admits_a_linked_skill_and_an_empty_list_takes_it_b
     assert_eq!(discovery.diagnostics, [unavailable("flat")]);
     assert_eq!(
         block_on(open_validated_skill_candidate_with_authorities(
-            &files,
+            SkillHost::new(&files, Some(&files)),
             &discovery.skills[0],
             &admitted,
         )),
         SkillCandidateOpening::Current {
-            directory: PathBuf::from("/Volumes/store/configured-skill"),
+            directory: SkillDirectory::resolved(PathBuf::from("/Volumes/store/configured-skill")),
             name: SkillName::new("configured-skill").expect("test names are valid"),
             description: String::from("configured external link"),
         }
@@ -359,7 +359,7 @@ fn on_disk_a_stated_directory_admits_only_a_linked_regular_skill_file() {
         global_roots: &[],
     };
     let discovery = block_on(load_visible_skills_with_authorities(
-        &files,
+        SkillHost::new(&files, Some(&trogonai_harness_host_native::NativeDirectoryTree::new())),
         Some(&scratch.join("work")),
         None,
         &scratch.join("work/.trogonai-agent/skills"),
@@ -408,7 +408,7 @@ fn a_linked_candidate_that_points_nowhere_is_diagnosed_as_unavailable() {
         .with_directory("/work/.trogonai-agent/skills");
 
     let discovery = block_on(load_visible_skills(
-        &files,
+        SkillHost::new(&files, Some(&files)),
         Some(Path::new("/work")),
         Some(Path::new("/home/dev")),
         Path::new("/work/.trogonai-agent/skills"),
@@ -447,7 +447,7 @@ fn canonical_candidates_deduplicate_aliases_without_collapsing_same_name_skills(
         RootSpec::new(SkillSource::WorkspaceAgents, ".agents/skills"),
     ];
     let discovery = block_on(load_visible_skills(
-        &files,
+        SkillHost::new(&files, Some(&files)),
         Some(Path::new("/work")),
         None,
         Path::new("/opt/trogonai/skills"),
@@ -537,7 +537,7 @@ fn every_root_contributes_in_the_order_it_was_named() {
 
 fn discover_beside_home(files: &MemoryFileSystem) -> SkillDiscovery {
     block_on(load_visible_skills(
-        files,
+        SkillHost::new(files, Some(files)),
         Some(Path::new("/vol/repo/app")),
         Some(Path::new("/home/dev")),
         Path::new("/opt/trogonai/skills"),
@@ -607,7 +607,10 @@ fn one_unreadable_candidate_does_not_cost_the_rest_of_its_root() {
 }
 
 fn advertised(files: &MemoryFileSystem, skill: &Skill) -> SkillCandidateOpening {
-    block_on(open_validated_skill_candidate(files, skill))
+    block_on(open_validated_skill_candidate(
+        SkillHost::new(files, Some(files)),
+        skill,
+    ))
 }
 
 fn catalog_entry(path: &str, name: &str, authority: Option<&str>) -> Skill {
@@ -635,7 +638,7 @@ fn a_skill_still_where_the_catalog_left_it_is_read_again_rather_than_trusted() {
     assert_eq!(
         opening,
         SkillCandidateOpening::Current {
-            directory: PathBuf::from("/opt/trogonai/skills/review"),
+            directory: SkillDirectory::resolved(PathBuf::from("/opt/trogonai/skills/review")),
             name: SkillName::new("review").expect("test names are valid"),
             description: String::from("what it says now"),
         }
@@ -725,7 +728,7 @@ fn a_link_a_workspace_allows_is_followed_when_the_skill_is_read_again() {
     assert_eq!(
         opening,
         SkillCandidateOpening::Current {
-            directory: PathBuf::from("/work/vendor/review"),
+            directory: SkillDirectory::resolved(PathBuf::from("/work/vendor/review")),
             name: SkillName::new("review").expect("test names are valid"),
             description: String::from("a"),
         }

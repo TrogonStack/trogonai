@@ -1,4 +1,4 @@
-FROM node:24.23.0-bookworm-slim AS build
+FROM node:26.15.1-bookworm-slim AS build
 WORKDIR /build
 RUN npm install --global --ignore-scripts pnpm@11.5.1
 COPY tsworkspace/package.json tsworkspace/pnpm-lock.yaml tsworkspace/pnpm-workspace.yaml ./
@@ -25,7 +25,7 @@ JS
 RUN --mount=type=cache,id=provider-demo-pnpm-v1,target=/pnpm/store \
     pnpm --store-dir=/pnpm/store --filter @trogonai/console deploy --prod --offline --legacy /runtime
 
-FROM node:24.23.0-bookworm-slim
+FROM node:26.15.1-bookworm-slim
 WORKDIR /app
 COPY --from=build /runtime/node_modules node_modules
 COPY --from=build /build/apps/console/dist dist

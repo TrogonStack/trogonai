@@ -18,6 +18,7 @@ import {
   type RaceResult,
   type RequestEnvelope,
   type ResponseEnvelope,
+  type WorkerFn,
 } from "../src/index.js";
 import { createLiveRun, type LiveEngine } from "./helpers/liveHarness.ts";
 
@@ -86,12 +87,17 @@ async function delayed(_ctx: unknown, ms: unknown, value: unknown): Promise<unkn
 }
 
 function registerWorkflows(target: Worker | FunctionRegistry): void {
-  target.register("race-externals", raceExternals);
-  target.register("race-error", raceError);
-  target.register("timed-wait", timedWait);
-  target.register("race-rpc", raceRpc);
-  target.register("race-sleep", raceSleep);
-  target.register("delayed", delayed);
+  const handlers: Record<string, WorkerFn> = {
+    "race-externals": raceExternals,
+    "race-error": raceError,
+    "timed-wait": timedWait,
+    "race-rpc": raceRpc,
+    "race-sleep": raceSleep,
+    delayed,
+  };
+  for (const [name, fn] of Object.entries(handlers)) {
+    target.register(name, fn as (...args: unknown[]) => unknown);
+  }
 }
 
 interface DebugSnapshot {

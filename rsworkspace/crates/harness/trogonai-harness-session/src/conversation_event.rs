@@ -472,13 +472,18 @@ pub fn decode_conversation_envelope(bytes: &str) -> Result<ConversationEnvelope,
 pub(crate) fn decode_conversation_envelope_and_value(
     bytes: &str,
 ) -> Result<(ConversationEnvelope, Value), ConversationEventError> {
-    if bytes.is_empty() || bytes.len() > EVENT_FRAME_MAX_BYTES || !bytes.ends_with('\n') {
-        return Err(ConversationEventError::InvalidFrame);
-    }
-    let payload = bytes.trim_end_matches('\n');
+    let payload = frame_payload(bytes)?;
     let value = crate::canonical_checkpoint::decode_json(payload)?;
     let envelope = parse_envelope(&value)?;
     Ok((envelope, value))
+}
+
+/// The JSON text of one frame, once the line is shaped like a frame at all.
+pub(crate) fn frame_payload(bytes: &str) -> Result<&str, ConversationEventError> {
+    if bytes.is_empty() || bytes.len() > EVENT_FRAME_MAX_BYTES || !bytes.ends_with('\n') {
+        return Err(ConversationEventError::InvalidFrame);
+    }
+    Ok(bytes.trim_end_matches('\n'))
 }
 
 /// Appends the conversation events one history turn projects to.
@@ -1372,7 +1377,7 @@ fn turn_summary_json(summary: TurnSummary) -> Value {
     Value::Object(object)
 }
 
-fn parse_envelope(value: &Value) -> Result<ConversationEnvelope, ConversationEventError> {
+pub(crate) fn parse_envelope(value: &Value) -> Result<ConversationEnvelope, ConversationEventError> {
     let object = value.as_object().ok_or(ConversationEventError::InvalidFrame)?;
     let schema_version = object
         .get("schema_version")

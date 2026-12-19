@@ -1,43 +1,9 @@
 //! Local operator approval lives on the backend's private filesystem.
 //! The browser can select a request, but only this socket can approve one.
 use super::*;
+use approval::Request;
+use request::slot;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-
-pub(super) struct Request {
-    id: String,
-    revision: u64,
-    deadline: Instant,
-}
-
-impl Request {
-    pub fn issue(pending: &mut Option<Self>, revision: u64) -> &str {
-        let now = Instant::now();
-        if pending
-            .as_ref()
-            .is_some_and(|p| p.revision != revision || p.deadline <= now)
-        {
-            *pending = None;
-        }
-        &pending
-            .get_or_insert_with(|| {
-                let mut bytes = [0; 12];
-                OsRng.fill_bytes(&mut bytes);
-                Self {
-                    id: hex::encode(bytes),
-                    revision,
-                    deadline: now + Duration::from_secs(300),
-                }
-            })
-            .id
-    }
-
-    fn take(pending: &mut Option<Self>, id: &str) -> Option<Self> {
-        if pending.as_ref()?.id != id {
-            return None;
-        }
-        pending.take().filter(|p| p.deadline > Instant::now())
-    }
-}
 
 pub async fn listen() -> std::io::Result<(UnixListener, PathBuf)> {
     let dir = Path::new("/tmp/trogonai-owner");
@@ -68,21 +34,13 @@ pub fn router(host: &Arc<Host>) -> Router {
     app.layer(DefaultBodyLimit::max(1024)).with_state(host.clone())
 }
 
-pub fn slot(form: &Form) -> Result<usize, Code> {
-    match form.get("slot") {
-        Some("personal") => Ok(0),
-        Some("work") => Ok(1),
-        _ => Err(BAD),
-    }
-}
-
 async fn unlock(State(host): State<Arc<Host>>, body: axum::body::Bytes) -> Result<Code, Code> {
     let form = Form::parse(&body)?;
     form.only(&["slot", "requestId"])?;
     let index = slot(&form)?;
-    let id = form.get("requestId").ok_or(BAD)?;
+    let id = form.get("requestId").ok_or(constants::BAD)?;
     if id.len() != 24 || !id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
-        return Err(BAD);
+        return Err(constants::BAD);
     }
     host.reap(false).await;
     for (binding, entry) in host.entries().await {
@@ -112,18 +70,18 @@ async fn verify_audit(State(host): State<Arc<Host>>) -> Result<Code, Code> {
     if !host.simulated {
         return Err(Code::FORBIDDEN);
     }
-    let storage = host.storage.as_ref().ok_or(DOWN)?;
-    let stream = storage.audit_stream().await.map_err(|_| DOWN)?;
+    let storage = host.storage.as_ref().ok_or(constants::DOWN)?;
+    let stream = storage.audit_stream().await.map_err(|_| constants::DOWN)?;
     let mut anonymous = false;
     let mut allowed = false;
     let mut denied = false;
     let total = stream.cached_info().state.last_sequence;
     if !(1..=128).contains(&total) {
-        return Err(DOWN);
+        return Err(constants::DOWN);
     }
     for sequence in 1..=total {
-        let message = stream.get_raw_message(sequence).await.map_err(|_| DOWN)?;
-        let record = AuditRecord::decode_from_slice(&message.payload).map_err(|_| DOWN)?;
+        let message = stream.get_raw_message(sequence).await.map_err(|_| constants::DOWN)?;
+        let record = AuditRecord::decode_from_slice(&message.payload).map_err(|_| constants::DOWN)?;
         if matches!(record.detail, Some(Detail::WriterLifecycle(_))) {
             continue;
         }
@@ -131,7 +89,7 @@ async fn verify_audit(State(host): State<Arc<Host>>) -> Result<Code, Code> {
             || record.project.value != "project"
             || !matches!(record.detail, Some(Detail::GatewayDecision(_)))
         {
-            return Err(DOWN);
+            return Err(constants::DOWN);
         }
         let attribution = record.attribution;
         match (record.actor.kind.as_ref(), attribution.decision.as_known()) {
@@ -145,14 +103,16 @@ async fn verify_audit(State(host): State<Arc<Host>>) -> Result<Code, Code> {
                     || attribution.projection_revision.is_none_or(|n| n == 0)
                     || attribution.rule_ids.len() != 1
                 {
-                    return Err(DOWN);
+                    return Err(constants::DOWN);
                 }
                 allowed = true;
             }
-            _ => return Err(DOWN),
+            _ => return Err(constants::DOWN),
         }
     }
-    (anonymous && allowed && denied).then_some(Code::NO_CONTENT).ok_or(DOWN)
+    (anonymous && allowed && denied)
+        .then_some(Code::NO_CONTENT)
+        .ok_or(constants::DOWN)
 }
 
 #[cfg(test)]
@@ -174,7 +134,7 @@ async fn expire(State(host): State<Arc<Host>>, body: axum::body::Bytes) -> Resul
     let form = Form::parse(&body)?;
     form.only(&["slot"])?;
     let index = slot(&form)?;
-    let storage = host.storage.as_ref().ok_or(DOWN)?;
+    let storage = host.storage.as_ref().ok_or(constants::DOWN)?;
     let binding = host.plans[index]
         .lock()
         .await
@@ -191,22 +151,4 @@ async fn expire(State(host): State<Arc<Host>>, body: axum::body::Bytes) -> Resul
     session.lock().await.expires = Instant::now();
     host.reap(false).await;
     Ok(Code::NO_CONTENT)
-}
-
-#[test]
-fn operator_requests_are_short_lived_single_use_and_pinned_to_history() {
-    let mut pending = None;
-    let first = Request::issue(&mut pending, 1).to_owned();
-    assert_eq!(first.len(), 24);
-    assert_eq!(Request::issue(&mut pending, 1), first);
-    assert!(Request::take(&mut pending, "unknown").is_none());
-    let second = Request::issue(&mut pending, 2).to_owned();
-    assert_ne!(first, second);
-    assert!(Request::take(&mut pending, &first).is_none());
-    pending.as_mut().unwrap().deadline = Instant::now();
-    assert!(Request::take(&mut pending, &second).is_none());
-    let third = Request::issue(&mut pending, 2).to_owned();
-    assert_ne!(second, third);
-    assert_eq!(Request::take(&mut pending, &third).unwrap().revision, 2);
-    assert!(Request::take(&mut pending, &third).is_none());
 }

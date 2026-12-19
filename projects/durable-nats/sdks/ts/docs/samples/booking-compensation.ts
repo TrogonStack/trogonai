@@ -1,6 +1,6 @@
 /**
  * Mirrors docs/compensation.md. Run with:
- * node --experimental-transform-types docs/samples/booking-compensation.ts
+ * node docs/samples/booking-compensation.ts
  */
 import {
   Client,

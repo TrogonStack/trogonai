@@ -62,6 +62,7 @@ pub mod failure_diagnostic;
 pub mod file_mutation_execution;
 pub mod finalization;
 pub mod gateway_step;
+pub mod history_recovery;
 pub mod http_error_ending;
 pub mod image_location_notes;
 pub mod input_interrupt_runtime;

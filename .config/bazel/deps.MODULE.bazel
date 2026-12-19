@@ -6,10 +6,15 @@ bazel_dep(name = "rules_rust", version = "0.75.0")
 # their C code with coverage, which embeds timestamps and changes every
 # downstream Rust cache key. Not reported upstream yet; drop the patch once
 # rules_rust skips coverage for uninstrumented build scripts.
+# A doc test runs rustdoc from runfiles, and build script `rustc-env` paths keep
+# the `bazel-out/<config>/bin` root that runfiles do not have, so `include_bytes!`
+# of a generated file fails under `-c opt`. Drop that patch once rules_rust
+# rewrites those paths for doc tests.
 single_version_override(
     module_name = "rules_rust",
     patch_strip = 1,
     patches = [
+        "//.config/bazel:patches/rules_rust-doc-test-build-script-env.patch",
         "//.config/bazel:patches/rules_rust-native-coverage-filter.patch",
         "//.config/bazel:rules_rust_coverage.patch",
     ],

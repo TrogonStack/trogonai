@@ -201,6 +201,8 @@ pub(super) async fn check_backend(
         if turn == "host-interrupt" && session.guest.is_none() {
             continue;
         }
+        // Provider grants are capped, so one grant cannot span every turn on a loaded host.
+        let grant = issue().await;
         let id = grant.primary_invocation_id(turn).unwrap();
         let bound = Arc::new(grant.bind_primary(operation(turn).await).unwrap());
         let backend: Arc<dyn HostProviderBackend> = bound.clone();

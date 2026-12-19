@@ -7,8 +7,8 @@ things.
 
 ## Capability flags
 
-`LocalNetwork.capabilities` is a `frozenset` of `LocalCapability` flags. Most
-flags are operation names, and three are record metadata capabilities.
+`LocalNetwork.capabilities` is a `frozenset` of `LocalCapability` flags for
+operations and versioned engine capabilities.
 `LocalNetwork.unsupported_capabilities` holds the known flags that the local
 backend does not implement.
 `supports(operation)` answers a single check, and `missing_capability(operation)`
@@ -23,6 +23,9 @@ operation name outside the known protocol surface raises the same type with
 | Flag | Local meaning |
 | --- | --- |
 | `engine.info` | Supported. Returns `engine.info.v1` and the record metadata capabilities. |
+| `object.state.v1`, `object.get`, `object.commit` | Supported. Versioned state and command receipts live in the local network until it closes. The [account example](../README.md#keep-application-state-across-workflow-runs) runs without a worker. |
+| `object.invoke.v1`, `object.invoke` | Supported. [Actor workers](../README.md#submit-a-durable-actor-invocation) share state, FIFO admission and the payload budget with local objects. The local clock controls lease expiry. Closing the network discards its inboxes and results. |
+| `object.turn.v1`, `object.turn.fifo.v1`, `object.turn`, `object.turn.commit` | Supported. [Exclusive turns](../README.md#run-exclusive-actor-turns) share a FIFO queue and lease per name and key on the same local network. The network clock controls waiter and lease expiry. The event loop schedules polling, renewal and acquisition timeouts. |
 | `promise.settlement_sequence.v1` | Supported. Settled promises expose the origin-scoped `settlementSeq`, including timeout ordering and already-expired creates. |
 | `task.attempt.v1` | Supported. Task records and acquire responses expose `attempt` across acquisition, release, lease expiry, suspension, and re-acquisition. |
 | `promise.get`, `promise.create`, `promise.settle` | Supported promise state machine. |

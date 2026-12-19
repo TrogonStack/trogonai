@@ -85,7 +85,7 @@ finally:
 "#;
 
 fn tools_available() -> Result<bool, Box<dyn Error>> {
-    if support::bwrap().is_none() || which::which("python3").is_err() {
+    if support::bwrap().is_none() || support::python3().is_none() {
         return Ok(false);
     }
     bwrap_can_sandbox()

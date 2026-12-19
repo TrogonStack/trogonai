@@ -2246,6 +2246,7 @@ pub(crate) async fn process_queued_prompt_default<T: HttpTransport + Clone + 'st
         subagent_status_renderer,
         model_call: None,
         adoptions: None,
+        history_recovery: None,
     };
     let turn_run = TurnRun {
         config: &config,

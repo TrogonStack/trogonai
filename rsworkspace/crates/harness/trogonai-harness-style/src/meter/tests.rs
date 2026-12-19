@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use super::*;
 
@@ -62,4 +62,78 @@ fn dollars_round_to_four_decimals() {
     assert_eq!(dollars(49), "$0.0000");
     assert_eq!(dollars(50), "$0.0001");
     assert_eq!(dollars(1_234_567), "$1.2346");
+}
+
+fn cached_usage(input: u64, output: u64, cached: u64, charged_micros: Option<u64>) -> ProviderUsage {
+    ProviderUsage {
+        input_tokens: Some(input),
+        output_tokens: Some(output),
+        cache_read_tokens: Some(cached),
+        charged_micros,
+        ..ProviderUsage::default()
+    }
+}
+
+#[test]
+fn a_completed_step_names_context_tokens_and_elapsed_minutes() {
+    let mut meter = StepMeter::new();
+    let started = SystemTime::UNIX_EPOCH;
+
+    let line = meter.record(&cached_usage(1_200, 30, 200, Some(1_000)), None, started, started);
+
+    assert_eq!(
+        line.to_string(),
+        "[harness] turn 1 | context 1,200 tokens | total in 1,200 (cached 200) out 30 | $0.00 | 0.0 min elapsed"
+    );
+}
+
+#[test]
+fn step_totals_run_across_completed_steps() {
+    let mut meter = StepMeter::new();
+    let started = SystemTime::UNIX_EPOCH;
+    meter.record(&cached_usage(1_200, 30, 200, None), None, started, started);
+
+    let line = meter.record(
+        &cached_usage(1_200, 30, 200, None),
+        Some(200_000),
+        started,
+        started + Duration::from_secs(90),
+    );
+
+    assert_eq!(
+        line.to_string(),
+        "[harness] turn 2 | context 1,200 / 200,000 tokens | total in 2,400 (cached 400) out 60 | 1.5 min elapsed"
+    );
+}
+
+#[test]
+fn a_step_without_usage_reports_zero_tokens_and_omits_an_unknown_window_and_cost() {
+    let mut meter = StepMeter::new();
+    let started = SystemTime::UNIX_EPOCH;
+
+    let line = meter.record(&ProviderUsage::default(), Some(0), started, started);
+
+    assert_eq!(
+        line.to_string(),
+        "[harness] turn 1 | context 0 tokens | total in 0 (cached 0) out 0 | 0.0 min elapsed"
+    );
+}
+
+#[test]
+fn steps_group_token_counts_and_round_the_total_charge_once() {
+    let mut meter = StepMeter::new();
+    let started = SystemTime::UNIX_EPOCH;
+    meter.record(
+        &cached_usage(1_000_000, 998, 1_000, Some(1_004_000)),
+        None,
+        started,
+        started,
+    );
+
+    let line = meter.record(&usage(9, 2, Some(4_000)), Some(1_020_030), started, started);
+
+    assert_eq!(
+        line.to_string(),
+        "[harness] turn 2 | context 9 / 1,020,030 tokens | total in 1,000,009 (cached 1,000) out 1,000 | $1.01 | 0.0 min elapsed"
+    );
 }

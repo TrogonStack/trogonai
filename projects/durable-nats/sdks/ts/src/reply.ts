@@ -16,6 +16,11 @@ import { decodeRetryEnvelope, decodeTaskParking } from "./wire.js";
 /** Reply kinds the engine contract defines. */
 export const KNOWN_OPERATION_KINDS: ReadonlySet<string> = new Set([
   "engine.info",
+  "object.get",
+  "object.commit",
+  "object.invoke",
+  "object.turn",
+  "object.turn.commit",
   "promise.get",
   "promise.create",
   "promise.settle",
@@ -55,6 +60,54 @@ export const KNOWN_OPERATION_KINDS: ReadonlySet<string> = new Set([
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isObjectValue(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const { data, headers } = value;
+  return (data === undefined || typeof data === "string") &&
+    (headers === undefined || (isRecord(headers) && Object.values(headers).every(h => typeof h === "string")));
+}
+
+function uint(value: unknown, min = 0, max = 0xffffffff): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+}
+
+export function isActorReply(data: unknown): boolean {
+  if (!isRecord(data)) return false;
+  if (data.status === "idle") return Object.keys(data).length === 1;
+  const id = (v: unknown) => typeof v === "string" && v.length > 0 && !v.includes("\0");
+  const payload = (v: unknown) => isRecord(v) && isObjectValue(v) && id(v.data);
+  return [data.name, data.key, data.invocationId, data.method].every(id) &&
+    typeof data.status === "string" && ["queued", "running", "suspended", "succeeded", "failed", "cancelled"].includes(data.status) &&
+    uint(data.sequence, 1) && uint(data.maxAttempts, 1, 100) &&
+    uint(data.attempt, data.status === "running" ? 1 : 0, data.maxAttempts) &&
+    uint(data.checkpointIndex) && payload(data.input) &&
+    (data.checkpointIndex === 0 ? data.progress === undefined : payload(data.progress)) &&
+    (data.status === "succeeded" ? payload(data.result) : data.result === undefined) &&
+    (data.waitId === undefined || id(data.waitId)) &&
+    (data.steering === undefined || payload(data.steering)) &&
+    (data.resumeValue === undefined || payload(data.resumeValue)) &&
+    (data.turnToken === undefined ? data.state === undefined :
+      data.status === "running" && id(data.turnToken) && (data.state === undefined || payload(data.state)));
+}
+
+function isObjectResponse(kind: string, data: Record<string, unknown>): boolean {
+  const { version, state, receipt, committed, duplicate } = data;
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) return false;
+  if (receipt !== undefined) {
+    if (!isRecord(receipt) ||
+      typeof receipt.version !== "number" || !Number.isSafeInteger(receipt.version) ||
+      receipt.version < 1 || receipt.version > version ||
+      typeof receipt.fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(receipt.fingerprint) ||
+      (receipt.result !== undefined && !isObjectValue(receipt.result))
+    ) return false;
+  }
+  if (kind === "object.get") return version === 0 ? state === undefined : isObjectValue(state);
+  if (typeof committed !== "boolean" || typeof duplicate !== "boolean") return false;
+  if (!committed) return !duplicate && receipt === undefined;
+  if (version === 0 || (duplicate && receipt === undefined)) return false;
+  return receipt === undefined || receipt.version === version;
 }
 
 function isPromiseRecord(value: unknown): boolean {
@@ -243,6 +296,25 @@ export function assertSuccessReplyData(
   }
 
   switch (requestKind) {
+    case "object.invoke":
+      if (!isActorReply(data)) reject({ transport, requestKind, status, reason: "malformed_body", data });
+      return;
+    case "object.turn":
+      if (typeof data.granted !== "boolean" ||
+        (data.position !== undefined && (data.granted || typeof data.position !== "number" ||
+          !Number.isInteger(data.position) || data.position < 1 || data.position > 0xffffffff)) ||
+        (data.turnToken !== undefined && (!data.granted || typeof data.turnToken !== "string" || !data.turnToken))) {
+        reject({ transport, requestKind, status, reason: "malformed_body", data });
+      }
+      return;
+    case "object.turn.commit":
+    case "object.get":
+    case "object.commit":
+      if (!isObjectResponse(requestKind, data)) {
+        reject({ transport, requestKind, status, reason: "malformed_body", data });
+      }
+      return;
+
     case "promise.get":
     case "promise.create":
     case "promise.settle":

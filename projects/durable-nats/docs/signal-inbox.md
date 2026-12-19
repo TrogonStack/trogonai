@@ -114,7 +114,12 @@ replay do not count against capacity.
 Over Connect-RPC the typed error maps to a Connect error code:
 `inbox_full` becomes `resource_exhausted` (HTTP 429), `expired` becomes
 `failed_precondition` (HTTP 400), and `conflict`, `workflow_finished`, and
-`generation_closed` become `already_exists` (HTTP 409).
+`generation_closed` become `already_exists` (HTTP 409). The error also
+carries a `durable_nats.v1.SignalErrorDetail` in its `details` array with
+the same `code`, `message`, `receipt`, `retryable`, and `activeGeneration`
+fields as the NATS data, plus `taskId` for a bind conflict. SDKs use the
+typed detail first and fall back to the legacy formatted message when
+talking to an older engine that does not attach it.
 
 ### `signal.receive`
 

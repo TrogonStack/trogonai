@@ -123,6 +123,7 @@ pub fn spawn_shepherd_with_environment(
     let exe = std::env::current_exe().expect("a test binary always knows its own path");
     let mut command = std::process::Command::new(exe);
     if let Some(args) = cli_args {
+        super::terminal_acceptance::require_tool_components();
         command.env_clear();
         command.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
         command.env("SHELL", "/bin/bash");
@@ -133,6 +134,12 @@ pub fn spawn_shepherd_with_environment(
         command.env(
             super::terminal_acceptance::ARGS_ENV,
             serde_json::to_string(args).expect("CLI arguments are JSON text"),
+        );
+        // The child starts in another directory, where the relative binary path
+        // Bazel hands out does not resolve.
+        command.env(
+            super::terminal_acceptance::AGENT_BINARY_ENV,
+            super::terminal_acceptance::agent_binary(),
         );
         command.current_dir(home.join("workspace"));
         command.envs(environment.iter().copied());

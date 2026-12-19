@@ -56,7 +56,8 @@ impl RemovalQueue {
         let confirm = async {
             loop {
                 let deadline = disposal_deadline::removal_deadline(started, *locked(&self.progressed));
-                // Checked before an inspection starts, so a spent deadline never cuts one off mid-request.
+                // A spent deadline starts no new inspection; one in flight is cut off at the deadline, which drops
+                // its request, so the wait stays inside the cleanup budget.
                 if Instant::now() >= deadline {
                     anyhow::bail!(
                         "container {container_id} cleanup was accepted, but exact resource absence is unconfirmed"

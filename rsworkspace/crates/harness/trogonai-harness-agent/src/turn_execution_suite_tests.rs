@@ -10,6 +10,9 @@ mod loop_recovery_acceptance_tests;
 #[path = "model_call_hook_acceptance_tests.rs"]
 mod model_call_hook_acceptance_tests;
 
+#[path = "model_call_hook_refusal_tests.rs"]
+mod model_call_hook_refusal_tests;
+
 #[path = "parent_turn_delivery_acceptance_tests.rs"]
 mod parent_turn_delivery_acceptance_tests;
 
@@ -834,6 +837,7 @@ impl Rig {
                 subagent_status_renderer: None,
                 model_call: self.model_call.as_deref(),
                 adoptions: self.adoptions.as_deref(),
+                history_recovery: None,
             };
             futures_executor::block_on(run_prompt(
                 seams,

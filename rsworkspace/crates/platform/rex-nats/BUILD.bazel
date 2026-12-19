@@ -1,0 +1,13 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    compile_data = [
+        "README.md",
+        "provisioning/rex-events-stream.json",
+        "tests/fixtures/rex-key-fixture.json",
+    ],
+    integration_tests = {
+        "micro_contract": {"tags": ["requires-network"]},
+        "wired_adapter": {"tags": ["requires-network"]},
+    },
+)
