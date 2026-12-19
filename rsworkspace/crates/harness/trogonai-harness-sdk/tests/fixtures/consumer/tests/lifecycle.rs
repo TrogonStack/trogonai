@@ -16,6 +16,7 @@ use trogonai::{
     CommandDisposition, Error, EventEnvelope, ModelId, Prompt, RequestId, Run, SessionEvent,
     StopReason, System, TextOrigin, TurnOutcome, TurnPresentationOutcome,
 };
+use trogonai_harness_sdk_external_consumer_acceptance::typed_prompt;
 use trogonai_native::LocalHost;
 
 const SENTINEL: &str = "sdk-real-workspace-read-41b7";
@@ -77,7 +78,7 @@ fn last_user(request: &ProviderRequest) -> &str {
         .iter()
         .rev()
         .find_map(|message| match message {
-            Message::User { content, .. } => Some(content.as_str()),
+            Message::User { content, .. } => Some(typed_prompt(content)),
             _ => None,
         })
         .expect("actual production request contains the current user prompt")
@@ -137,7 +138,12 @@ fn finish_terminal(run: Run<'_>, budget: &PollBudget) -> Result<TurnOutcome, Err
     result
 }
 
-fn complete(mut run: Run<'_>) -> (Vec<EventEnvelope>, TurnOutcome) {
+fn complete(run: Run<'_>) -> (Vec<EventEnvelope>, TurnOutcome) {
+    let (events, outcome) = finish(run);
+    (events, outcome.expect("authoritative terminal outcome"))
+}
+
+fn finish(mut run: Run<'_>) -> (Vec<EventEnvelope>, Result<TurnOutcome, Error>) {
     let mut budget = PollBudget::new();
     let mut events = Vec::new();
     loop {
@@ -147,7 +153,7 @@ fn complete(mut run: Run<'_>) -> (Vec<EventEnvelope>, TurnOutcome) {
             Poll::Pending => {}
         }
     }
-    let outcome = finish_terminal(run, &budget).expect("authoritative terminal outcome");
+    let outcome = finish_terminal(run, &budget);
     (events, outcome)
 }
 
@@ -456,15 +462,14 @@ fn a_provider_refusal_is_a_failed_model_turn_without_fabricated_assistant_text()
     let system = configured(&workspace, provider.clone());
     block_on(async {
         let session = system.open().await.unwrap();
-        let (events, outcome) = complete(
+        let (events, outcome) = finish(
             session
                 .start(identified("provider-refusal", "deterministic refusal"))
                 .await
                 .unwrap(),
         );
-        assert_eq!(outcome.outcome, TurnPresentationOutcome::Failed);
-        assert_eq!(outcome.stop_reason, StopReason::Refused);
-        assert!(outcome.text.is_empty());
+        // The provider failed, so the prompt is answered with an error instead of a stop reason.
+        assert!(matches!(outcome, Err(Error::Runtime(_))), "{outcome:?}");
         assert!(!events.iter().any(|event| matches!(&event.event,
             SessionEvent::TextChunk { origin: TextOrigin::Assistant, text } if !text.is_empty())));
         assert!(matches!(

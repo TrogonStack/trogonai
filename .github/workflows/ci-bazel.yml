@@ -85,6 +85,10 @@ jobs:
           install_args: bazel buf go kubeconform node rust github:nats-io/nats-server github:bytecodealliance/wasm-tools github:open-telemetry/weaver github:rhysd/actionlint cargo:protoc-gen-buffa cargo:protoc-gen-buffa-packaging cargo:cargo-deny
           cache_save: ${{ env.CACHE_WRITER == 'true' }}
 
+      # The result job checks this on a pull request without ci:full.
+      - name: Check standalone lockfiles
+        run: mise run --skip-tools github:workflows:ci-bazel:standalone-locks
+
       - name: Free runner disk
         if: ${{ runner.environment == 'github-hosted' }}
         run: mise run --skip-tools github:workflows:ci-bazel:free-disk

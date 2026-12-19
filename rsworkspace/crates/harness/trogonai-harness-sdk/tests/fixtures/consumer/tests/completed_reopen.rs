@@ -384,7 +384,7 @@ impl StreamProvider for ProfileProvider {
                 );
                 assert!(
                     matches!(&suffix[suffix.len() - 1], Message::User { content, images }
-                    if content == SECOND && images.is_empty())
+                    if typed_prompt(content) == SECOND && images.is_empty())
                 );
                 if matches!(self.mode, ProfileProviderMode::Volatile) {
                     let encoded = serde_json::to_vec(&suffix).unwrap();

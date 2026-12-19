@@ -13,6 +13,7 @@ use trogonai::{
     CommandDisposition, Error, ModelId, Prompt, RequestId, SessionEvent, StopReason, System,
     TextOrigin, TurnPresentationOutcome,
 };
+use trogonai_harness_sdk_external_consumer_acceptance::typed_prompt;
 use trogonai_native::LocalHost;
 
 const SENTINEL: &str = "sdk-real-workspace-read-41b7";
@@ -76,7 +77,7 @@ impl StreamProvider for ScriptedProvider {
         let events = match index {
             1 => {
                 assert!(request.messages.iter().any(
-                    |message| matches!(message, Message::User { content, .. } if content == PROMPT)
+                    |message| matches!(message, Message::User { content, .. } if typed_prompt(content) == PROMPT)
                 ));
                 let call = ToolCall::local(
                     ToolCallId::new("sdk-read").unwrap(),
@@ -293,7 +294,7 @@ impl StreamProvider for SecurityProvider {
         let events = match index {
             1 => {
                 assert!(request.messages.iter().any(|message| matches!(message,
-                    Message::User { content, .. } if content == SECURITY_PROMPT)));
+                    Message::User { content, .. } if typed_prompt(content) == SECURITY_PROMPT)));
                 let call = self.call.clone();
                 vec![
                     Ok(StreamEvent::ToolCallStarted {

@@ -23,6 +23,7 @@ use trogonai::{
 use trogonai_harness_host::private_state::PrivateStore;
 use trogonai_harness_host::{CancelToken, Tracer};
 use trogonai_harness_host_native::{BlockingTimer, SystemClock};
+use trogonai_harness_sdk_external_consumer_acceptance::typed_prompt;
 use trogonai_harness_session::SessionStore;
 use trogonai_harness_session::durable_state::{DecodeLimits, DurableSessionPreferences};
 use trogonai_harness_session::durable_state_codec::decode_state;
@@ -235,7 +236,7 @@ impl StreamProvider for Provider {
             (Mode::Create, 0) => {
                 assert_eq!(messages.len(), 1);
                 assert!(
-                    matches!(messages[0], Message::User { content, images } if content == FIRST && images.is_empty())
+                    matches!(messages[0], Message::User { content, images } if typed_prompt(content) == FIRST && images.is_empty())
                 );
                 let call = ToolCall::local(
                     ToolCallId::new("canonical-read").unwrap(),
@@ -280,7 +281,7 @@ impl StreamProvider for Provider {
                     matches!(messages[3], Message::Assistant { content: Some(content), tool_calls, .. } if content == FIRST_FINAL && tool_calls.is_empty())
                 );
                 assert!(
-                    matches!(messages[5], Message::User { content, images } if content == SECOND && images.is_empty())
+                    matches!(messages[5], Message::User { content, images } if typed_prompt(content) == SECOND && images.is_empty())
                 );
                 Ok(text(SECOND_FINAL))
             }
@@ -572,7 +573,7 @@ impl StreamProvider for PendingProvider {
             matches!(messages[3], Message::Assistant { content: Some(content), tool_calls, .. } if content == FIRST_FINAL && tool_calls.is_empty())
         );
         assert!(
-            matches!(messages[5], Message::User { content, images } if content == SECOND && images.is_empty())
+            matches!(messages[5], Message::User { content, images } if typed_prompt(content) == SECOND && images.is_empty())
         );
         assert_eq!(self.active.fetch_add(1, Ordering::SeqCst), 0);
         let _call = PendingCall(&self.active);

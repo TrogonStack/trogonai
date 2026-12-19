@@ -287,10 +287,16 @@ execution adapters remain outside this profile.
 
 ## Exercise the external consumer
 
-From the Rust checkout root:
+CI builds the file tool components its sessions load, then runs it:
 
 ```sh
-mise exec -- cargo test --locked --manifest-path crates/sdk/trogonai_harness_sdk/tests/fixtures/consumer/Cargo.toml --all-features
+mise run github:workflows:ci-harness:sdk-consumer
+```
+
+Once those components are built, run the tests alone from `rsworkspace`:
+
+```sh
+CARGO_TARGET_DIR=$PWD/target mise exec -- cargo test --locked --manifest-path crates/harness/trogonai-harness-sdk/tests/fixtures/consumer/Cargo.toml --all-features
 ```
 
 The [standalone package](tests/fixtures/consumer/Cargo.toml) has its own workspace

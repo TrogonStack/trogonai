@@ -642,13 +642,13 @@ impl StreamProvider for QueuedOwnerProvider {
             if content == FIRST_FINAL && tool_calls.is_empty())
         );
         assert!(matches!(messages[5], Message::User { content, images }
-            if content == SECOND && images.is_empty()));
+            if typed_prompt(content) == SECOND && images.is_empty()));
         assert!(
             matches!(messages[6], Message::Assistant { content: Some(content), tool_calls, .. }
             if content == SECOND_FINAL && tool_calls.is_empty())
         );
         assert!(matches!(messages[7], Message::User { content, images }
-            if content == QUEUED_OWNER_TEXT && images.is_empty()));
+            if typed_prompt(content) == QUEUED_OWNER_TEXT && images.is_empty()));
         Ok(text(QUEUED_OWNER_FINAL))
     }
 
