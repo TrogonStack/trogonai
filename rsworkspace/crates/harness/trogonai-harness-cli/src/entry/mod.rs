@@ -1747,6 +1747,7 @@ impl EntryDeps {
         ));
         Ok(block_on(trogonai_harness_guidance::lint_workspace(
             self.machine.files.as_ref(),
+            &NativeDirectoryTree::new(),
             config.workspace_root(),
             &explicit,
             &authorities,
