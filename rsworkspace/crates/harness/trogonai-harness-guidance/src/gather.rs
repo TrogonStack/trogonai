@@ -14,8 +14,9 @@
 //! skills and the manifests facts are read from alike, and it is judged on the
 //! file that was opened, so a link changed while lint runs cannot lead the read
 //! outside those bounds. An `AGENTS.md` that is a link is read only when the agent's
-//! instruction loader would follow it. The skill loader, which lint asks for
-//! skill verdicts, judges the files it opens the same way.
+//! instruction loader would follow it, which is judged on the opened file too.
+//! The skill loader, which lint asks for skill verdicts, judges the files it
+//! opens the same way.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -225,8 +226,17 @@ pub async fn gather(
         } else {
             None
         };
-        let bytes = match (bounds.read(&relative).await, refused) {
-            (Ok(bytes), _) => bytes,
+        let read = if kind == DocumentKind::Instructions {
+            bounds.read_instructions(fs, &relative).await
+        } else {
+            bounds.read(&relative).await.map(Some)
+        };
+        let bytes = match (read, refused) {
+            (Ok(Some(bytes)), _) => bytes,
+            (Ok(None), _) => {
+                facts.unloaded_instructions.insert(relative);
+                continue;
+            }
             // A skill the loader refuses is still reported when its body
             // cannot be read, such as a `SKILL.md` link to nothing.
             (Err(_), Some(_)) => Vec::new(),
@@ -279,10 +289,15 @@ pub async fn gather(
             }
         };
         for manifest in walked.iter().filter(|p| file_name(p) == "package.json") {
-            if let Ok(text) = bounds.read_to_string(manifest).await {
-                let dir = manifest.parent().unwrap_or(Path::new("")).to_path_buf();
-                facts.package_scripts.insert(dir, package_scripts(&text));
-            }
+            let scripts = match bounds.read_to_string(manifest).await {
+                Ok(text) => package_scripts(&text),
+                // Gone, or replaced by a directory, since the walk.
+                Err(FsError::NotFound(_) | FsError::WrongKind(_)) => continue,
+                // A manifest that is there but cannot be read could define any script.
+                Err(_) => Known::Unknown,
+            };
+            let dir = manifest.parent().unwrap_or(Path::new("")).to_path_buf();
+            facts.package_scripts.insert(dir, scripts);
         }
     }
     if mise {
@@ -418,6 +433,26 @@ impl<'a> Bounds<'a> {
         read_all(self.open(relative).await?.as_ref()).await
     }
 
+    /// The contents of the `AGENTS.md` at `relative`, when the agent's
+    /// instruction loader reads the file that was opened: it lies inside the
+    /// directory holding the name, as a regular file there and a link into
+    /// that directory both do. `None` when it lies anywhere else.
+    async fn read_instructions(&self, fs: &dyn FileSystem, relative: &Path) -> Result<Option<Vec<u8>>, FsError> {
+        let path = self.root.join(relative);
+        // Resolved before the open, so a directory swapped for a link afterwards
+        // cannot vouch for what was opened.
+        let holder = fs.canonicalize(path.parent().unwrap_or(self.root)).await?;
+        let file = self.open(relative).await?;
+        let opened = file
+            .path_evidence()
+            .await
+            .map_err(|_| FsError::PermissionDenied(path))?;
+        if !canonical_path_has_read_authority(&SymlinkAuthorities::default(), &holder, &opened) {
+            return Ok(None);
+        }
+        read_all(file.as_ref()).await.map(Some)
+    }
+
     async fn read_to_string(&self, relative: &Path) -> Result<String, FsError> {
         String::from_utf8(self.read(relative).await?).map_err(|_| FsError::NotUtf8(self.canonical_root.join(relative)))
     }
@@ -497,6 +532,9 @@ async fn loader_spelling(fs: &dyn FileSystem, root: &Path, resolved: &Path, budg
 /// Whether the agent's instruction loader reads the `AGENTS.md` at
 /// `relative`: a regular file always, a link only into the directory holding
 /// it, by the loader's own rule.
+///
+/// This judges a name, to report a link without opening it.
+/// [`Bounds::read_instructions`] judges the file actually opened.
 async fn loader_follows(fs: &dyn FileSystem, root: &Path, relative: &Path) -> bool {
     let path = root.join(relative);
     match fs.read_link(&path).await {

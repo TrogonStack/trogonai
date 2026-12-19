@@ -1050,7 +1050,13 @@ fn package_and_mise_walks_do_not_follow_links_out_of_the_workspace() {
             .keys()
             .map(|dir| dir.display().to_string())
             .collect();
-        assert_eq!(manifests, [""], "{explicit:?}: {facts:?}");
+        // The linked manifest is found but not read; the linked directory is not walked.
+        assert_eq!(manifests, ["", "app"], "{explicit:?}: {facts:?}");
+        assert_eq!(
+            facts.package_scripts.get(Path::new("app")),
+            Some(&Known::Unknown),
+            "{explicit:?}"
+        );
         assert_eq!(
             facts.mise_tasks,
             Known::Names(["build".to_owned(), "lint".to_owned()].into()),
@@ -1181,6 +1187,27 @@ fn lint_opening(by_name: &MemoryFileSystem, at_open: &MemoryFileSystem) -> Resul
 }
 
 #[test]
+fn an_instruction_file_swapped_for_a_link_before_the_open_is_judged_as_opened() {
+    let by_name = MemoryFileSystem::new().with_file("/w/docs/AGENTS.md", "ok\n");
+    let elsewhere = MemoryFileSystem::new()
+        .with_file("/w/shared/RULES.md", "[gone](missing.md)\n")
+        .with_link("/w/docs/AGENTS.md", "/w/shared/RULES.md");
+    let report = lint_opening(&by_name, &elsewhere).expect("readable");
+    assert_eq!(report.documents.len(), 0, "{report:?}");
+    assert_eq!(
+        codes(&report),
+        [("docs/AGENTS.md".to_owned(), Code::UnloadedInstructions)]
+    );
+
+    // A link into its own directory is one the loader follows.
+    let beside = MemoryFileSystem::new()
+        .with_file("/w/docs/RULES.md", "[gone](missing.md)\n")
+        .with_link("/w/docs/AGENTS.md", "/w/docs/RULES.md");
+    let report = lint_opening(&by_name, &beside).expect("readable");
+    assert_eq!(codes(&report), [("docs/AGENTS.md".to_owned(), Code::BrokenLink)]);
+}
+
+#[test]
 fn a_link_swapped_after_the_open_does_not_change_the_bytes_read() {
     let fs = MemoryFileSystem::new()
         .with_file("/w/shown.md", "shown\n")
@@ -1262,5 +1289,15 @@ fn a_mise_config_that_cannot_be_read_as_text_leaves_the_tasks_unknown() {
         .with_file("/w/AGENTS.md", "`mise run build`\n")
         .with_file("/w/.mise.toml", "[tasks.other]\nrun = \"x\"\n")
         .with_bytes("/w/mise.toml", [0xff, 0xfe]);
+    assert_eq!(codes(&lint_memory(&fs)), []);
+}
+
+#[test]
+fn a_package_manifest_that_cannot_be_read_leaves_its_scripts_unknown() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "`npm run deploy`\n")
+        .with_file("/w/package.json", "{\"scripts\": {\"build\": \"x\"}}\n")
+        .with_file("/w/app/package.json", "{\"scripts\": {\"deploy\": \"x\"}}\n")
+        .with_refused("/w/app/package.json");
     assert_eq!(codes(&lint_memory(&fs)), []);
 }
