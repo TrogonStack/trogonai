@@ -202,7 +202,7 @@ pub async fn serve(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         now,
@@ -214,7 +214,7 @@ mod tests {
     use ssh_key::{HashAlg, LineEnding, PrivateKey, private::Ed25519Keypair};
     use trogon_nats::test_support::JetStreamTestServer;
 
-    fn signing_key() -> Result<PrivateKey> {
+    pub(crate) fn signing_key() -> Result<PrivateKey> {
         let mut bytes = [0u8; 32];
         for half in bytes.as_chunks_mut::<16>().0 {
             half.copy_from_slice(uuid::Uuid::new_v4().as_bytes());
@@ -231,6 +231,16 @@ mod tests {
             request: serde_json::from_str(&document)?,
             signature,
         })?)
+    }
+
+    pub(crate) async fn approve(
+        store: &JetStreamJournal,
+        principal: Principal<'_>,
+        key: &PrivateKey,
+        document: &str,
+    ) -> Result<Receipt> {
+        let signed = sign(&serde_json::from_str(document)?, key)?;
+        accept(store, principal, key.public_key(), &signed).await
     }
 
     #[tokio::test]

@@ -2,6 +2,8 @@
 
 Follow one Scheduler change through design checks, implementation, source review, local deployment and two scheduled reports. The dashboard reads the retained project journal. Opening a screen never approves work.
 
+For a Git checkout, [submit a commit with the CLI](repository-cli.md#open-the-dashboard-for-a-commit). Open the URL printed by `trogon verify status`. Repository checks show the commit and published guarantees. The signed Scheduler profile also shows the component and runtime.
+
 ## Inspect a packaged Scheduler
 
 Use the [chart instructions](../../../../devops/helm/charts/trogon-verification/README.md) to enable the read-only sidecar and forward its loopback port. **Runtime** shows the signed destination, generation, merged revision, artifact, qualification digest and expiry. **Ready** requires the active journal grant, the matching verifier file and a readiness marker still locked by the Scheduler. An isolated grant with no matching runtime stays pending. The dashboard cannot sign a decision, reload a route or dispatch work. Actual delivery needs a separate occurrence receipt.
