@@ -180,6 +180,49 @@ async def test_connect_start_resumes_v1_in_a_mixed_fleet(live_engine) -> None:
     assert ledger == ["v1"]
 
 
+async def test_version_refusal_preserves_offer_on_both_transports(live_engine) -> None:
+    group = "version-live-refusal"
+    run_id = f"{group}-run"
+    async with _nats_client(live_engine, group) as starter:
+        await _start_nats(starter, run_id, "work", "v2")
+        task = await _wait_for_task(starter, run_id, lambda t: bool(t.get("parked")))
+        connect = await Client.connect(live_engine.nats_url, live_engine.http_url, group=group)
+        try:
+            offer = {"id": run_id, "version": task["version"], "pid": "worker", "ttl": 30000}
+            for client in (starter, connect):
+                request = {**offer, "declaration": [{"function": "work", "version": "v1"}]}
+                with pytest.raises(ServerError) as refused:
+                    await client._network.send(_make_envelope("task.acquire", request))
+                assert refused.value.status == 409
+                assert isinstance(refused.value.data, dict)
+                assert refused.value.data["reason"] == "version_mismatch"
+                current = await _wait_for_task(starter, run_id, lambda t: True)
+                assert current["state"] == "pending"
+                assert current["version"] == task["version"]
+
+            compatible = {**offer, "declaration": [{"function": "work", "version": "v2"}]}
+            acquired = await connect._network.send(_make_envelope("task.acquire", compatible))
+            assert acquired.data["task"]["state"] == "acquired"
+        finally:
+            await connect.close()
+
+
+async def test_announce_distinguishes_slash_from_literal_escape(live_engine) -> None:
+    async with _nats_client(live_engine, "ops/east") as starter:
+        await _start_nats(starter, "encoded-group", "work", "v2")
+        for group, expected in [("ops%2Feast", 0), ("ops/east", 1)]:
+            reply = await starter._network.send(
+                _make_envelope(
+                    "worker.announce",
+                    {
+                        "group": group,
+                        "declaration": [{"function": "work", "version": "v2"}],
+                    },
+                )
+            )
+            assert reply.data["reoffered"] == expected, group
+
+
 async def test_v2_child_parks_and_wakes_on_announce(live_engine) -> None:
     group = "version-live-child-park"
     run_id = f"{group}-run"

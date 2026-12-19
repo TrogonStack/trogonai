@@ -156,12 +156,40 @@ pub enum ToolResultError {
 /// The name this error type had before error types carried the `Error` suffix.
 pub type ToolResultFailure = ToolResultError;
 
+/// The active session facts a host can make available to an opted-in shell.
+pub struct ShellSession {
+    /// Absolute location of the session's event log.
+    pub log: std::path::PathBuf,
+    /// Public provider route name.
+    pub provider: String,
+    /// Model selected by the session.
+    pub model: String,
+    /// Named reasoning preference, if one was selected.
+    pub reasoning: Option<String>,
+}
+
 /// Where a session holds the results too large to keep in its transcript.
 ///
 /// A trait because the store belongs to `trogonai-harness-session`, which is built on this
 /// crate: a tool that goes back for a stored result cannot name the type that holds it.
 #[async_trait]
 pub trait ToolResultStore: Send + Sync {
+    /// Facts the host chose to share with this shell call.
+    fn shell_session(&self) -> Option<&ShellSession> {
+        None
+    }
+
+    /// Opens only this session's private shell output directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns a refusal if the host did not grant private output storage.
+    async fn bash_output_directory(
+        &self,
+    ) -> Result<(trogonai_harness_host::private_state::PrivateStore, std::path::PathBuf), ToolResultError> {
+        Err(ToolResultError::Refused("no private shell output directory".to_owned()))
+    }
+
     /// A window onto a stored result, framed so the model can ask for the next.
     ///
     /// # Errors

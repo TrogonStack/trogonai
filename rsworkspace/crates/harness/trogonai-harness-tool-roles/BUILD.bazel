@@ -6,6 +6,8 @@ workspace_crate(
         "//rsworkspace:wit",
         # lib.rs includes the artifact helper from tests/support by path.
         "tests/support/**/*.rs",
+        # The unit test of the test components includes the shared list of them.
+        "//rsworkspace/crates/harness/trogonai-harness-cli:tool_components/constants.rs",
     ],
     # The artifact helper reads the built components and the WIT tree from
     # rsworkspace, relative to the runfiles root.

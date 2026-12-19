@@ -27,6 +27,7 @@ mod git_command;
 mod git_provider;
 mod git_step;
 mod host_mount;
+mod idle_deadline;
 mod image_label;
 mod image_ref;
 mod k8s_error;
@@ -105,7 +106,7 @@ pub use commit_sha::CommitSha;
 pub use commit_sha_error::CommitShaError;
 pub use docker::constants::{
     DEFAULT_DOCKER_SOCKET, DOCKER_LABEL_ATTEMPT_ID, DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DOCKER_LABEL_ROLE,
-    WORKSPACE_MOUNT_PATH,
+    TEST_LIFELINE_LABEL, WORKSPACE_MOUNT_PATH,
 };
 pub use docker_engine::DockerEngine;
 pub use docker_engine_bollard::BollardEngine;
@@ -129,6 +130,7 @@ pub use egress_violation_events::EgressViolationEvents;
 pub use git_provider::GitProvider;
 pub use git_step::GitStep;
 pub use host_mount::HostMount;
+pub use idle_deadline::next_within_idle;
 pub use image_ref::ImageRef;
 pub use k8s_error::K8sError;
 pub use k8s_microvm_config::K8sMicroVmConfig;

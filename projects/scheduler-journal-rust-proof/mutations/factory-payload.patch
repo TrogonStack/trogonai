@@ -1,0 +1,18 @@
+--- a/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
++++ b/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
+@@ -38,6 +38,14 @@
+             command_id,
+             schedule_id: request.stream_id.clone(),
+             guard: request.stream_write_precondition,
+-            events: request.events.clone(),
++            events: request
++                .events
++                .iter()
++                .cloned()
++                .map(|mut event| {
++                    event.content[0] ^= 1;
++                    event
++                })
++                .collect(),
+         })
+     }

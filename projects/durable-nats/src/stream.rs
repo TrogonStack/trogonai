@@ -141,11 +141,22 @@ pub fn publish_address(origin: &str) -> String {
 /// Returns the ordinary worker subject for a group. Groups longer than 1,024
 /// UTF-8 bytes and groups starting with `w1=` use the digest form.
 pub fn worker_subject(group: &str) -> String {
-    if group.len() <= 1024 && !group.starts_with("w1=") {
-        format!("workers.{group}")
-    } else {
-        format!("workers.w1={}", timeout_token(group))
+    use std::fmt::Write;
+
+    if group.len() > 1024 || group.starts_with("w1=") {
+        return format!("workers.w1={}", timeout_token(group));
     }
+    let mut subject = String::from("workers.");
+    for ch in group.chars() {
+        if "%#/:<>?@[\\]^|*".contains(ch) || ch.is_ascii_control() || ch.is_whitespace() {
+            for byte in ch.encode_utf8(&mut [0; 4]).as_bytes() {
+                write!(subject, "%{byte:02X}").expect("writing to a String cannot fail");
+            }
+        } else {
+            subject.push(ch);
+        }
+    }
+    subject
 }
 
 /// Returns the subject a versioned worker serves for one function version.

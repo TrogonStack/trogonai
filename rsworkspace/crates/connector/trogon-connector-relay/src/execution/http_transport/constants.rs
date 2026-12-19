@@ -39,3 +39,5 @@ pub(super) const MAX_DNS_NAME_BYTES: usize = 253;
 pub(super) const MAX_DNS_LABEL_BYTES: usize = 63;
 
 pub(super) const MAX_ANTHROPIC_BETA_BYTES: usize = 4096;
+
+pub const MAX_NATIVE_RESPONSES_ERROR_BYTES: usize = 16 * 1024;

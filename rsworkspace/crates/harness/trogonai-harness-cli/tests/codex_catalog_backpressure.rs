@@ -134,6 +134,8 @@ fn a_native_read_failure_is_not_lost_behind_a_full_body_backlog() {
     ));
 }
 
+/// The deadline covers the whole request, so a loaded host can end it at `send`, before the body: still the
+/// deadline settling, so `send` may fail with `Timeout`, and the fixture tolerates a client already gone.
 #[test]
 fn a_native_request_deadline_still_settles_after_body_backpressure() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -146,19 +148,24 @@ fn a_native_request_deadline_still_settles_after_body_backpressure() {
         let mut request = Vec::new();
         let mut byte = [0; 1];
         while !request.ends_with(b"\r\n\r\n") {
-            stream.read_exact(&mut byte).unwrap();
+            if stream.read_exact(&mut byte).is_err() {
+                return;
+            }
             request.push(byte[0]);
         }
-        stream
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\nConnection: close\r\n\r\n")
-            .unwrap();
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\nConnection: close\r\n\r\n");
         let _ = stream.write_all(&vec![b'x'; 512 * 1024]);
         let _ = released.recv_timeout(WAIT);
     });
-    let response =
-        block_on(NativeHttpTransport::with_timeout(Duration::from_millis(75)).send(HttpRequest::get(url))).unwrap();
-    thread::sleep(READER_PAUSE);
     let error = block_on(async {
+        let response = match NativeHttpTransport::with_timeout(Duration::from_millis(75))
+            .send(HttpRequest::get(url))
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => return Some(error),
+        };
+        thread::sleep(READER_PAUSE);
         let mut body = response.body;
         while let Some(chunk) = body.next().await {
             if let Err(error) = chunk {
@@ -167,7 +174,7 @@ fn a_native_request_deadline_still_settles_after_body_backpressure() {
         }
         None
     });
-    release.send(()).unwrap();
+    let _ = release.send(());
     fixture.join().unwrap();
     assert!(matches!(
         error,

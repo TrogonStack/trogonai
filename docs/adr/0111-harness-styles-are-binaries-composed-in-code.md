@@ -64,19 +64,33 @@ in Rust to make the agent behave a specific way. A style is chosen at compile
 time: running the style means running its binary.
 
 A style adds no configuration. The TrogonAI CLI gains no settings keys,
-environment variables or flags for it, and a style binary reads none of its
-own. Provider, model and credentials come from the existing configuration
+environment variables or flags for it. The style binaries accept
+`--print-session-id`, `--resume ID` and `--` for session selection and
+literal prompts. A private record binds a new CLI session to its
+style and workspace in the selected profile. The CLI checks that binding
+before loading. Provider, model and credentials come from the existing configuration
 loader, unchanged. Everything that makes the style what it is lives in its
 code.
 
-The first style resembles FreeHand: one blocking `bash` tool, command output
-cut in the middle by characters, no step pacing, the whole conversation sent
-on every call, no runtime-injected context, the workspace's guidance file in
-the first user message, and a transcript the person can edit between model
-calls. The second style resembles Pi: four tools (`read`, `bash`, `edit` and
-`write`), output cut at the tail, a short system prompt that ends with the
-workspace's guidance, no step limit, and the older history summarized once a
-turn ends with its last request within a token reserve of the window.
+The FreeHand binary offers one blocking `bash` tool, keeps both ends of
+long output, and uses fallback compaction for long conversations. It prepends
+the working directory, guidance and skills to the first user message. It
+accepts transcript edits between model calls and reports completed steps
+to the model. It requests high reasoning and allows 1,000 steps
+without announcing the remaining budget.
+
+The Pi binary offers `read`, `bash`, `edit` and `write`. It keeps the tail of
+command output and the head of file reads. It requests medium reasoning
+and sets no style step limit. Its system prompt includes workspace guidance,
+skills and the working directory.
+It can summarize completed steps during a turn and compact older turns.
+
+These choices describe the local binaries. The pinned FreeHand reference
+supplies additional environment facts. It reads user
+guidance from `~/.freehand/AGENTS.md` and can collect instructions from
+a trusted repository root down to the working directory. See the
+[style comparison](../architecture/harness/styles.md) for the remaining
+differences and how to measure them.
 
 A style is not a Cargo feature of a shared crate. Under
 [ADR#0002](./0002-rust-crate-boundaries.md), options that bring different
@@ -88,31 +102,58 @@ Cargo's feature unification cannot model mutually exclusive roles.
 `rsworkspace/crates/harness/trogonai-harness-style` is a library. It holds the
 pieces more than one style can use:
 
-- `BashTool`: runs a command to completion in its own process group, kills the
-  group when the timeout passes, and returns the combined output with an exit
-  and elapsed-time footer.
-- `ReadTool`, `EditTool` and `WriteTool`: read lines of a text file, replace
-  one exact piece of text in it, and write it whole. Each takes a path that
-  must resolve inside the workspace root, and `ReadTool` shapes what it
-  returns with the style's `OutputShape`.
+- `BashTool` runs an admitted shell command. `BashPresentation` selects
+  the declared schema, argument checks, shell invocation and result format.
+  The host retains control of authorization and cancellation.
+- `ReadTool` reads a range or image. A read that reaches its output
+  limit names the next offset independently of shell trimming.
+- `EditTool` accepts one exact replacement by default. The Pi
+  composition selects `EditPresentation::Pi` to validate a batch against
+  one snapshot before writing once. Both presentations keep the same
+  operation name, path checks and permission target.
+- `ToolWording` can replace a function description and existing parameter
+  descriptions. It cannot alter argument types, identity or permissions.
+  The style libraries expose `tools_with_wording` and `launch_with_tools`
+  so another composition can reuse the same tools and session lifecycle.
+  A host can pass a factory that captures launch facts to
+  `compose_with_tools`. FreeHand uses the host's login label in its
+  Bash description. Tool execution MUST use the host's actual authority
+  regardless of any label shown to the model.
+- `WriteTool` writes a whole file. `WritePresentation` selects whether
+  the declaration closes the object to additional keys.
+  A write receipt function renders the requested path and byte count
+  after the filesystem operation succeeds. It cannot change authorization
+  or the recorded target.
 - `OutputShape`: `Middle`, which keeps the head and tail of the output up to a
   character limit, and `Tail`, which keeps the last lines up to a line and
   byte limit.
-- The instruction loader (`load_instructions`, `Instructions`): finds the
-  first guidance file a style lists that exists at the workspace root and
-  reads it whole.
+- `InstructionDiscovery` selects guidance according to an explicit grant,
+  a trust decision, a directory walk and an ordered list of file names.
+  Without a trust decision the binaries retain workspace-only discovery.
+- `Opening` selects first-user placement or system sections, host facts,
+  skill roots, name precedence and optional prompt files. Discovery grants
+  still bound access. A style can supply a renderer over the selected
+  inputs. A resumed session skips the first-user prefix.
 - `Meter` and `MeterLine`: one line per model call with the call number,
   context and total tokens, cost and elapsed time.
 - `Style`: a plain value naming a style's agent definition, tools, output
   shape, guidance files and where they go, history strategy, step pacing,
-  step limit, permission mode, whether the finish-time notes check runs, an
-  optional model-call hook, and whether the session makes the side call that
-  names it.
+  step limit, turn policy, reasoning preference, permission mode, whether the finish-time
+  notes check runs, an optional model-call hook, and whether the session
+  makes the side call that names it.
 - `compose`: turns a `Style` and the production inputs into a
   `LaunchConfig`, the same way the SDK's `prepare` builds one. It registers
-  only the style's tools, blanks the context registry, turns off project
+  only the style's tools, in the order returned by its factory. The
+  default registry continues to order tools by name. The composed launch
+  keeps bounded tool output inline so a model without a result retrieval
+  tool can see it. The durable copy remains available for replay and the
+  configured byte limit still applies. The launch blanks the context
+  registry, turns off project
   notes, the session history note, the cache keepalive and, when the style
   says so, the notes review, and sets pacing, history and permission mode.
+  A named reasoning preference sets the launch effort override. An automatic
+  preference leaves the saved choice in place. The model's capabilities
+  determine whether the request includes the requested effort.
 - `StyleSession`: runs prompts through the session runtime, puts the guidance
   where the style places it, installs the style's prompt and hook once the
   session directory is known, and collects the answer and the notices.
@@ -121,6 +162,21 @@ pieces more than one style can use:
   session's directory.
 
 None of these reads settings, environment variables or flags.
+
+A configured Responses route can select instruction placement, item
+representation, tool defaults, reasoning summaries, output limits and a
+session cache partition independently. The encoder MUST preserve explicit
+tool choices and reduced output bounds. Only same-route replay may carry
+provider item identities. A replay identity MUST NOT introduce another
+tool call or supply its arguments. The default policy keeps the ordinary
+gateway behavior. A style can opt into a distinct summary request budget
+without increasing the accepted handoff size. A standalone summary prompt
+uses the quoted transcript without replaying a tool-bearing cached prefix.
+
+A style MAY opt into developer-role status messages on configured Responses
+routes. The encoder MUST require a matching runtime-authored note. An
+imported transcript or user message MUST NOT gain authority by matching
+a status prefix or a context tag.
 
 The file tools are new rather than the harness's `read_file`, `edit_file` and
 `write_file` under other names. Those are WASM components, and their names
@@ -178,7 +234,8 @@ Four small seams make this possible, each off by default:
 | Seam | Set through | Values | Default |
 | --- | --- | --- | --- |
 | `StepPacing` on `StepBudget` | `LaunchConfig::with_step_pacing` | `Announced`, `Silent` | `Announced` |
-| `HistoryStrategy` on `RuntimeConfig` | `LaunchConfig::with_history_strategy` | `Shed`, `Whole`, `ReserveTokens(n)`, `Summarize { reserve }` | `Shed` |
+| `TurnPolicy` | `LaunchConfig::turn_policy` | Configured Responses presentation and summary options, tool error text, empty reply retries, cutoff continuation, stall allowance and step-limit outcome | Prefixed errors, ordinary reply and progress handling, failure at the limit |
+| `HistoryStrategy` on `RuntimeConfig` | `LaunchConfig::with_history_strategy` | `Shed`, `Whole`, `ReserveTokens(n)`, `Summarize { reserve, keep_recent }`, `Fallback { reserve, keep_recent }` | `Shed` |
 | `ModelCallHook` | `LaunchConfig::with_model_call_hook`, or `SessionRuntime::use_model_call_hook` on an open session | a hook, or none | none |
 
 - **`StepPacing`.** `Silent` tells the model nothing about its remaining
@@ -187,28 +244,38 @@ Four small seams make this possible, each off by default:
   `Whole` sends the whole conversation and never drops any of it.
   `ReserveTokens(n)` sends the conversation while the request leaves `n`
   tokens of the window free, and drops older turns once when it does not.
-  `Summarize { reserve }` sends the whole conversation like `Whole`. Once a
-  turn ends on its own (not cancelled, not failed) and its last request
-  reported at least the window less `reserve` input tokens, the session
-  summarizes every turn before the last one through the existing compaction
-  and commits it the way a compaction the person asks for is committed and
-  journaled. The summary runs after the turn ends and before its answer is
-  returned, so it never interrupts a turn and the next turn starts from it.
-  A model whose window the catalog does not name is never summarized, and a
-  first turn has nothing older to summarize.
+  `Summarize` and `Fallback` open with the full conversation. Both styles
+  reserve 16,384 tokens and aim to keep the most recent 20,000. A known
+  window enables a strict greater-than threshold at window minus reserve.
+  Before another call, fallback adds an estimate of the new assistant
+  text to reported input. It can reduce the generation cap to fit the
+  measured input, provided a positive output budget remains.
+  The session can commit a summary of older completed turns after a
+  successful turn. Before the next call within a turn, `HistoryRecovery`
+  can also summarize completed exchanges. The agent projects that summary
+  into later requests while keeping the original execution record and
+  checkpoints. The provider receives no tools on the summary call.
+  An eligible overflow can trigger one compact-and-retry for that step.
+  Cancellation, an unsafe replay or a second rejection precludes the retry.
   Every strategy still refuses a request that cannot fit at all, before it is
   sent, and gives the person their prompt back.
 - **`ModelCallHook`.** It runs around each model call of a turn, retries
   included:
   - `before_call` returns `CallMessages::Keep` or `CallMessages::Replace` with
     the messages the call goes out with instead.
-  - `rejected` hears that the provider refused a call that went out with
-    replaced messages. A note it returns sends the call once more with the
-    last messages the provider accepted, and adds the note to what the turn
-    carries forward.
+  - `rejected` hears an eligible refusal only when the hook changed the
+    messages the call would have sent and replay is safe. The transcript
+    hook acts only on a pending, parseable edit. Returning a note sends
+    the call once more with the last accepted messages and carries the
+    note forward. A refusal of unchanged history leaves the file alone.
   - `after_call` receives a `ModelCallReport` (usage, timing, whether the
     messages were replaced, what was sent and what came back) and may return a
     line for the host to show.
+  - `after_step` receives a `ModelStepReport` once a step has completed.
+    Its optional note travels separately from tool output and host notices.
+    The session keeps the distinction between a note after tools and a
+    note after the final answer so replay preserves the prior request.
+    Both timestamps come from the host clock.
 
   Every method's default changes nothing.
 
@@ -218,14 +285,16 @@ Rules for these and any later seam:
 - Its default is today's behavior, and with the default the request a turn
   sends stays byte-identical to the request it sent before the seam existed.
 - A seam is added only when a style needs a behavior no existing value
-  expresses. The Pi style's summary trigger, `HistoryStrategy::Summarize`,
-  was added under these rules.
+  expresses. The host supplies `HistoryRecovery` to a turn. The agent can ask for a
+  handoff without owning the provider configuration or the session store.
 
 ### 5. A style's prompt is built from agent definition parts
 
 A style builds its system prompt as an `AgentDefinition`
-(`AgentDefinition::empty()` with the parts it wants), never as a string
-assembled outside the definition. The definition digest is then computed and
+using `AgentDefinition::empty()` with selected parts or
+`AgentDefinition::verbatim_system_prompt` for a complete rendered identity
+whose final newline matters. Adding another system part restores normal
+section joining. The definition digest is then computed and
 recorded the same way as the default harness's, and the turn's telemetry
 carries it next to the resolved model profile
 ([ADR#0103](./0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md)
@@ -247,18 +316,14 @@ The FreeHand style reads `AGENTS.md` at the workspace root, falling back to
 at the start of the first user message it submits. The default harness's
 placement, through its project context provider, is not used.
 
-The Pi style reads the same files in the same order and appends the text to
-its system prompt, under a `# Project context` heading that names the file
-(`InstructionPlacement::InSystemPrompt`). The guidance is folded into the
-session's prompt policy, so the definition digest every turn records covers
-it and says which guidance the model ran under. This trades the cached prefix
-for that provenance: the system prompt, and so the cached prefix, now differs
-between workspaces and whenever the file changes, though it stays the same
-for the life of a session, which reads the file once when it opens. A
-style's policy is built from one definition, so it has no per-model prompt
-variants to keep. Placing the guidance in the system prompt means it carries
-the authority of the system prompt rather than the person's message, and no
-user message carries it.
+The Pi style prefers `AGENTS.override.md`, then `AGENTS.md` or `AGENTS.MD`,
+then `CLAUDE.md` or `CLAUDE.MD`. It strips a leading byte-order mark and
+includes the selected file and path in the system prompt. An opening
+built with Pi's `OpeningKind::RenderedSystem` uses a `<project_context>`
+section. Discovery-only callers retain the `# Project context` heading.
+The session prompt policy includes the guidance. Its cached prefix can
+therefore differ between workspaces and stays fixed during a session.
+The guidance carries the authority of the system prompt.
 
 This is a style-scoped exception to one part of [ADR#0043](./0043-agent-instructions-ownership-and-shape.md): a style's injection
 mechanics are fixed in its code and pinned by its binary release, not carried
@@ -437,12 +502,11 @@ compare against, not a place to ship a style.
 - `HistoryStrategy::Whole` makes requests grow for the whole session, and a
   conversation that outgrows the window is refused before it is sent instead
   of being shed.
-- `HistoryStrategy::Summarize` checks the reserve only between turns, so one
-  long turn can still outgrow the window and be refused before a request is
-  sent. It needs the model's window from the catalog; without it the
-  conversation is sent whole for the whole session, as under `Whole`. A
-  summary costs one extra model call, and a summary that fails is traced and
-  leaves the history whole.
+- An unknown window disables threshold checks. A reported overflow
+  can still trigger recovery. Summary generation costs another model
+  call. Failed summaries leave the source history available. A summary
+  of open steps is local to the turn. Reopening a session can therefore
+  reconstruct a different prefix from its journal.
 - Each style's integration test asserts every request it records: the tool
   list, the system message, the absence of runtime-injected context, and the
   first user message. A change in a shared crate that leaks into a style

@@ -6,3 +6,6 @@ pub(super) const BLOCK_TAG: &str = "instructions";
 
 /// The heading guidance sits under at the end of a system prompt.
 pub(super) const PROJECT_CONTEXT_HEADING: &str = "# Project context";
+
+/// Leading UTF-8 byte-order mark some guidance files start with.
+pub(super) const UTF8_BOM: &str = "\u{feff}";

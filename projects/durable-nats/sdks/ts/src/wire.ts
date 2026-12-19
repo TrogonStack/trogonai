@@ -603,6 +603,104 @@ export interface ScheduleDeleteData {
   id: string;
 }
 
+export const OBJECT_STATE_CAPABILITY = "object.state.v1";
+
+export const OBJECT_TURN_CAPABILITY = "object.turn.v1";
+
+export const OBJECT_TURN_FIFO_CAPABILITY = "object.turn.fifo.v1";
+export const OBJECT_INVOKE_CAPABILITY = "object.invoke.v1";
+
+type InvocationId = { name: string; key: string; invocationId: string };
+export interface ActorMessage {
+  messageId: string;
+  targetName: string;
+  targetKey: string;
+  payload: Value;
+}
+export type ActorRequest =
+  | { name: string; action: "claim"; method: string; leaseMs: number }
+  | (InvocationId & (
+    | { action: "submit"; method: string; input: Value; maxAttempts?: number }
+    | { action: "get" | "cancel" }
+    | { action: "suspend"; turnToken?: string; waitId: string }
+    | { action: "resume"; waitId?: string; value?: Value }
+    | { action: "steer"; turnToken?: string; instruction: Value }
+    | { action: "send"; turnToken?: string; messageId: string; targetName: string; targetKey: string; payload: Value }
+    | { action: "renew"; turnToken: string; leaseMs: number }
+    | { action: "fail"; turnToken: string; retryable: boolean }
+    | { action: "checkpoint"; turnToken: string; checkpointIndex: number; state: Value; progress: Value; messages?: ActorMessage[] }
+    | { action: "complete"; turnToken: string; checkpointIndex: number; state: Value; result: Value; messages?: ActorMessage[] }
+  ));
+
+export type ActorStatus = "queued" | "running" | "suspended" | "succeeded" | "failed" | "cancelled";
+export interface ActorRecord extends InvocationId {
+  method: string;
+  status: ActorStatus;
+  sequence: number;
+  attempt: number;
+  maxAttempts: number;
+  checkpointIndex: number;
+  input: Value;
+  progress?: Value;
+  result?: Value;
+  turnToken?: string;
+  state?: Value;
+  steering?: Value;
+  waitId?: string;
+  /** Value supplied by the resumer, exposed on the next claim only. */
+  resumeValue?: Value;
+}
+
+export type ObjectTurnData = { name: string; key: string } & (
+  | { action: "enqueue" | "poll"; leaseMs: number; waiterId: string }
+  | { action: "withdraw"; waiterId: string }
+  | { action: "acquire"; leaseMs: number }
+  | { action: "renew"; leaseMs: number; turnToken: string }
+  | { action: "release"; turnToken: string }
+);
+
+export interface ObjectTurnResponseData {
+  granted: boolean;
+  turnToken?: string;
+  position?: number;
+}
+
+export interface ObjectGetData {
+  name: string;
+  key: string;
+  commandId?: string;
+}
+
+export interface ObjectReceipt {
+  version: number;
+  fingerprint: string;
+  result?: Value;
+}
+
+export interface ObjectGetResponseData {
+  version: number;
+  state?: Value;
+  receipt?: ObjectReceipt;
+}
+
+export interface ObjectCommitData extends ObjectGetData {
+  expectedVersion: number;
+  state: Value;
+  fingerprint?: string;
+  result?: Value;
+}
+
+export interface ObjectTurnCommitData extends ObjectCommitData {
+  turnToken: string;
+}
+
+export interface ObjectCommitResponseData {
+  version: number;
+  committed: boolean;
+  duplicate: boolean;
+  receipt?: ObjectReceipt;
+}
+
 // ---- Signal inbox wire types ----
 
 /** Engine capability that exposes the durable signal inbox. */

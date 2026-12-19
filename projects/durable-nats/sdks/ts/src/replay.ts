@@ -36,6 +36,7 @@ export type ReplayCallKind =
   | "rpc"
   | "detached"
   | "sleep"
+  | "external"
   | "race"
   | "version"
   | "now"

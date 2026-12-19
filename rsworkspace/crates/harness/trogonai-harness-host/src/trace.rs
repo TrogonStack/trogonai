@@ -7,8 +7,8 @@ mod sink;
 use std::fmt::{self, Write as _};
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use crate::clock::Clock;
@@ -107,6 +107,7 @@ pub struct Tracer {
     scopes: ScopeFilter,
     log_path: Option<PathBuf>,
     turns: AtomicU64,
+    durable_turns: Mutex<std::collections::HashSet<NonZeroU64>>,
     steps: AtomicU64,
     subagents: AtomicU64,
 }
@@ -127,6 +128,7 @@ impl Tracer {
             scopes: ScopeFilter::Everything,
             log_path: None,
             turns: AtomicU64::new(1),
+            durable_turns: Mutex::default(),
             steps: AtomicU64::new(1),
             subagents: AtomicU64::new(1),
         }
@@ -235,8 +237,43 @@ impl Tracer {
     ///
     /// Nothing about this counter needs a platform. The counter starts over with the process, so
     /// a turn that runs tools takes its number from [`Self::next_process_turn`], which says so.
+    ///
+    /// A number [`Self::keep_turn`] named is never handed out.
     pub fn next_turn(&self) -> NonZeroU64 {
-        next_id(&self.turns)
+        loop {
+            let turn = next_id(&self.turns);
+            if !self.holds_durable(turn) {
+                return turn;
+            }
+        }
+    }
+
+    /// Records that `turn` is a turn from an earlier process that this one runs again, such as
+    /// a recovery checkpoint's, so it keeps its number across a restart.
+    ///
+    /// [`Self::next_turn`] skips it, or a second turn in this process would share its keys, and
+    /// [`Self::turn_source`] says it is durable.
+    pub fn keep_turn(&self, turn: NonZeroU64) {
+        self.durable_turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(turn);
+    }
+
+    /// Where `turn` got its number: [`Self::keep_turn`] named it, or this process's counter did.
+    #[must_use]
+    pub fn turn_source(&self, turn: trogonai_harness_types::TurnId) -> trogonai_harness_types::TurnSource {
+        match NonZeroU64::new(turn.get()) {
+            Some(turn) if self.holds_durable(turn) => trogonai_harness_types::TurnSource::Durable,
+            _ => trogonai_harness_types::TurnSource::Process,
+        }
+    }
+
+    fn holds_durable(&self, turn: NonZeroU64) -> bool {
+        self.durable_turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&turn)
     }
 
     /// The next turn, numbered by this process alone.

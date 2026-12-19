@@ -16,6 +16,8 @@ import { join } from 'node:path';
 
 import { expect, it, onTestFinished } from 'vitest';
 
+import { nodeLauncherEnv } from '../test/node-launcher-env.ts';
+
 function fixture() {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'console-launcher-')));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
@@ -51,6 +53,7 @@ function fixture() {
       cwd: join(import.meta.dirname, '../..'),
       encoding: 'utf8',
       env: {
+        ...nodeLauncherEnv,
         PATH: dir + ':/bin:/usr/bin',
         HOME: home,
         TMPDIR: dir,

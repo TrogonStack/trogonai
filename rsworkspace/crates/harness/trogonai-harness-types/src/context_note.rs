@@ -17,6 +17,10 @@ pub enum ContextNoteKind {
     ScopedRulesUnavailable,
     /// Transient runtime guidance admitted at the current execution boundary.
     RuntimeGuidance,
+    /// A completed step's status, kept apart from tool output.
+    StepStatus,
+    /// A settled answer's status, replayed after that answer.
+    AnswerStatus,
     /// A complete replacement for captured runtime context.
     RuntimeContext(CapturedRuntimeContext),
     /// A resumed shell registry no longer owns prior handles.
@@ -147,6 +151,7 @@ impl ContextNote {
             ContextNoteKind::ScopedRuleReminder => "scoped-rule-reminder",
             ContextNoteKind::ScopedRulesUnavailable => "scoped-rules-unavailable",
             ContextNoteKind::RuntimeGuidance => "runtime-guidance",
+            ContextNoteKind::StepStatus | ContextNoteKind::AnswerStatus => "step-status",
             ContextNoteKind::RuntimeContext(_) => "runtime-context",
             ContextNoteKind::StaleShellHandles => "stale-shell-handles",
             ContextNoteKind::SkillUsed { .. } => "skill-used",

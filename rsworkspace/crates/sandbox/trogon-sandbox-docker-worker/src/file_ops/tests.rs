@@ -7,6 +7,8 @@ use trogon_sandbox_contract::{CommandTimeoutStatus, FileWatchEventKind, OutputTr
 use trogon_sandbox_file_ops::Tracking;
 
 use super::*;
+use crate::stalled_daemon::constants::GIVE_UP;
+use crate::stalled_daemon::stalled_docker;
 use crate::support_tests::TestResult;
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -975,4 +977,18 @@ async fn a_watch_with_a_live_feed_waits_on_it_instead_of_running_inotifywait() {
         1,
         "a feed that ended falls back to the one-shot wait"
     );
+}
+
+#[tokio::test]
+async fn a_download_that_stalls_mid_body_fails_naming_the_call() -> TestResult {
+    let docker = stalled_docker("head").await?;
+    let container = DockerContainer {
+        docker: &docker,
+        container_id: "container".into(),
+    };
+
+    let download = tokio::time::timeout(GIVE_UP, container.download("/workspace", STAGING_CAP_BYTES)).await?;
+
+    assert!(matches!(download, Download::Failed(error) if error.starts_with("download_from_container sent no data")));
+    Ok(())
 }

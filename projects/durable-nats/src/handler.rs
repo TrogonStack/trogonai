@@ -6,13 +6,13 @@ use validator::Validate;
 use crate::protocol::{
     CancelAckData, CancelGetData, CancelReconcileData, CancelRequestData, CompensationBeginData,
     CompensationGetData, CompensationOpenInterventionData, CompensationReportActionData,
-    CompensationResolveData, PromiseCreateData, PromiseGetData, PromiseRegisterCallbackData,
-    PromiseRegisterListenerData, PromiseSearchData, PromiseSettleData, RawRequest, RequestHead,
-    ScheduleCreateData, ScheduleDeleteData, ScheduleGetData, ScheduleSearchData,
-    ScheduleTimeoutData, SignalBindData, SignalCloseData, SignalReceiptData, SignalReceiveData,
-    SignalSendData, TaskAcquireData, TaskContinueData, TaskCreateData, TaskFenceData,
-    TaskFulfillData, TaskGetData, TaskHaltData, TaskHeartbeatData, TaskReleaseData, TaskSearchData,
-    TaskSuspendData, TaskTimeoutData, WorkerAnnounceData,
+    CompensationResolveData, ObjectCommitData, ObjectGetData, PromiseCreateData, PromiseGetData,
+    PromiseRegisterCallbackData, PromiseRegisterListenerData, PromiseSearchData, PromiseSettleData,
+    RawRequest, RequestHead, ScheduleCreateData, ScheduleDeleteData, ScheduleGetData,
+    ScheduleSearchData, ScheduleTimeoutData, SignalBindData, SignalCloseData, SignalReceiptData,
+    SignalReceiveData, SignalSendData, TaskAcquireData, TaskContinueData, TaskCreateData,
+    TaskFenceData, TaskFulfillData, TaskGetData, TaskHaltData, TaskHeartbeatData, TaskReleaseData,
+    TaskSearchData, TaskSuspendData, TaskTimeoutData, WorkerAnnounceData,
 };
 use crate::store::OriginState;
 
@@ -405,6 +405,23 @@ pub(crate) fn dispatch_with_schedule_limit(
             Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
             Ok(data) => crate::schedules::handle_schedule_search(state, &req.head, &data, now),
         },
+        "object.invoke" => crate::invocations::handle(state, corr_id, &req.data, now),
+        "object.get" => match decode::<ObjectGetData>(&req.data, &req.head) {
+            Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
+            Ok(data) => crate::objects::get(state, corr_id, &data),
+        },
+        "object.turn" => match decode::<crate::protocol::ObjectTurnData>(&req.data, &req.head) {
+            Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
+            Ok(data) => crate::objects::turn(state, corr_id, data, now),
+        },
+        "object.commit" | "object.turn.commit" => {
+            match decode::<ObjectCommitData>(&req.data, &req.head) {
+                Ok(data) if data.turn_token.is_some() == (kind == "object.turn.commit") => {
+                    crate::objects::commit(state, kind, corr_id, data, now)
+                }
+                _ => crate::protocol::response(kind, corr_id, 400, "bad request"),
+            }
+        }
         "signal.send" => match decode::<SignalSendData>(&req.data, &req.head) {
             Err(_) => crate::protocol::response(kind, corr_id, 400, "bad request"),
             Ok(data) => crate::signals::handle_signal_send(state, &req.head, &data, now),

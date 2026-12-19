@@ -94,6 +94,7 @@ impl std::fmt::Display for LiveWaitLimit {
 /// Independent bounds on repeated work and its evidence tracking memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolProgressPolicy {
+    warn_on_stall: bool,
     stalled_rounds: StalledRoundLimit,
     evidence_capacity: ProgressEvidenceCapacity,
     live_wait: LiveWaitLimit,
@@ -102,6 +103,7 @@ pub struct ToolProgressPolicy {
 impl ToolProgressPolicy {
     /// Bounded observation even when the global step budget is unbounded.
     pub const DEFAULT: Self = Self {
+        warn_on_stall: true,
         stalled_rounds: StalledRoundLimit::new(NonZeroUsize::new(8).expect("positive limit")),
         evidence_capacity: ProgressEvidenceCapacity::new(NonZeroUsize::new(256).expect("positive capacity")),
         live_wait: LiveWaitLimit::DEFAULT,
@@ -111,6 +113,13 @@ impl ToolProgressPolicy {
     #[must_use]
     pub const fn with_stall_limit(mut self, limit: StalledRoundLimit) -> Self {
         self.stalled_rounds = limit;
+        self
+    }
+
+    /// Keep detecting stalls without adding a message to the conversation.
+    #[must_use]
+    pub const fn without_stall_reminder(mut self) -> Self {
+        self.warn_on_stall = false;
         self
     }
 
@@ -569,6 +578,9 @@ impl ToolProgress {
 
     /// The warning this stretch of stalled rounds owes the model, given once.
     pub(crate) const fn take_warning(&mut self) -> Option<StallWarning> {
+        if !self.policy.warn_on_stall {
+            return None;
+        }
         self.stalled_rounds.warn(self.policy.stall_limit())
     }
 

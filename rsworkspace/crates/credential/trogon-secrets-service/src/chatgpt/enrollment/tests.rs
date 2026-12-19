@@ -1,5 +1,9 @@
 use std::collections::BTreeMap;
 
+use serde_json::json;
+
+use crate::chatgpt::tests::{CLIENT, Issuer, signed};
+
 use trogon_nats::test_support::JetStreamTestServer;
 
 use super::*;
@@ -389,8 +393,6 @@ async fn absent_or_late_callback_times_out_without_replacing_the_registration() 
 
 #[tokio::test]
 async fn registration_changes_during_consent_stop_before_exchange() {
-    use crate::chatgpt::tests::{CLIENT, Issuer};
-
     let server = JetStreamTestServer::start().await;
     let store = store(&server).await;
     let issuer = Issuer::new().await;
@@ -421,9 +423,6 @@ async fn registration_changes_during_consent_stop_before_exchange() {
 
 #[tokio::test]
 async fn signed_reauthorization_for_a_different_subject_preserves_the_original_pin() {
-    use crate::chatgpt::tests::{CLIENT, Issuer, signed};
-    use serde_json::json;
-
     let server = JetStreamTestServer::start().await;
     let store = store(&server).await;
     let issuer = Issuer::new().await;

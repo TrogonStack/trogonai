@@ -8,6 +8,8 @@ mod docker_support;
 
 use docker_support::{TestResult, build_provider, fresh_lease_id, lease_request, wait_completed};
 
+use std::time::Duration;
+
 use trogon_sandbox_contract::{
     BootMode, CommandDeadline, CommandEnv, ExecutionId, LeaseId, LeaseRequest, OutputRetention, StdinChunk, StdinEof,
     StdinMode, StdinSeq, StreamedOutput, WriteStdinResponse,
@@ -85,7 +87,7 @@ async fn write_stdin_reaches_process_and_eof_completes_it() -> TestResult {
         }
     );
 
-    let output = wait_completed(&provider, &lease_id, &execution_id, 10).await?;
+    let output = wait_completed(&provider, &lease_id, &execution_id, Duration::from_secs(10)).await?;
     assert_eq!(output.exit_code, 0);
     assert_eq!(output.stdout, b"hello world");
 
@@ -138,7 +140,7 @@ async fn duplicate_write_is_not_applied_twice() -> TestResult {
         .write_stdin_for_lease(&lease_id, &execution_id, StdinSeq::new(1), chunk(b"")?, StdinEof::Close)
         .await;
 
-    let output = wait_completed(&provider, &lease_id, &execution_id, 10).await?;
+    let output = wait_completed(&provider, &lease_id, &execution_id, Duration::from_secs(10)).await?;
     assert_eq!(output.stdout, b"once");
 
     provider.cancel(&lease_id).await?;
@@ -185,7 +187,7 @@ async fn out_of_order_writes_are_applied_in_order() -> TestResult {
         .write_stdin_for_lease(&lease_id, &execution_id, StdinSeq::new(2), chunk(b"")?, StdinEof::Close)
         .await;
 
-    let output = wait_completed(&provider, &lease_id, &execution_id, 10).await?;
+    let output = wait_completed(&provider, &lease_id, &execution_id, Duration::from_secs(10)).await?;
     assert_eq!(output.stdout, b"one-two");
 
     provider.cancel(&lease_id).await?;
@@ -335,7 +337,7 @@ async fn stream_only_retention_keeps_no_stdout() -> TestResult {
         )
         .await?;
 
-    let output = wait_completed(&provider, &lease_id, &execution_id, 10).await?;
+    let output = wait_completed(&provider, &lease_id, &execution_id, Duration::from_secs(10)).await?;
     assert!(output.stdout.is_empty());
     assert_eq!(output.stderr, b"err\n");
 

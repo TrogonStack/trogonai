@@ -1,8 +1,12 @@
 {
   "private": true,
+  "type": "module",
   "devDependencies": {
     "@actions/expressions": "0.3.61",
     "js-yaml": "4.3.2",
     "picomatch": "4.0.7"
+  },
+  "engines": {
+    "node": ">=26.15.1"
   }
 }

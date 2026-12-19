@@ -284,6 +284,7 @@ pub async fn compact_context_transaction(
         request.source_messages,
         &mut request.result_storage,
         ContextCompactionRequest {
+            summary_prompt: None,
             cooperative_pulse: None,
             model: trogonai_harness_types::ModelId::new(&request.compaction_model)
                 .map_err(|_| ContextCompactionTransactionError::ContextCompactionUnavailable)?,

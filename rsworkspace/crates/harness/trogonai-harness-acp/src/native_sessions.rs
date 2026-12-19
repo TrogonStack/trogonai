@@ -888,7 +888,8 @@ impl NativeSessionBackend {
         write_load_session_response(state, msg, &model, true, self).await
     }
 
-    /// `handleListSessions`: the sessions of this workspace, newest first.
+    /// `handleListSessions`: the sessions of this workspace there is something
+    /// to resume in, newest first, the same ones the resume picker offers.
     async fn handle_list_sessions<Transport>(
         &self,
         state: &mut ServerState<Transport>,
@@ -904,6 +905,7 @@ impl NativeSessionBackend {
         let summaries = listing::list_for_workspace(&store, &state.host.session_host()).await;
         let sessions: Vec<SessionSummary> = summaries
             .iter()
+            .filter(|summary| summary.has_resumable_content())
             .map(|summary| SessionSummary {
                 session_id: summary.id.as_str().to_owned(),
                 cwd: workspace_root.as_path().to_string_lossy().into_owned(),

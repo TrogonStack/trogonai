@@ -48,7 +48,7 @@ fn a_turn_that_wrote_files_but_not_the_notes_is_asked_once() {
 
 #[test]
 fn a_turn_that_updated_the_notes_is_not_asked() {
-    let files = workspace();
+    let files = workspace().with_directory(Path::new(ROOT).join(".memory"));
     let mut check = block_on(NotesCheck::start(notes_in(&files)));
     block_on(check.stepped(true, false));
     block_on(files.write(&notes_path(), b"rules")).expect("the notes are written");

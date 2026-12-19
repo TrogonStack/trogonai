@@ -47,6 +47,38 @@ impl std::fmt::Display for PayloadLimitKind {
 /// The canonical error type for all SDK operations.
 #[derive(Debug, Error)]
 pub enum ClientError {
+    /// The same invocation ID was submitted with different input, method or retry limit.
+    #[error("actor invocation ID already used for a different request")]
+    ActorInvocationConflict,
+
+    /// Return from an actor handler to fail the invocation without retrying.
+    #[error("terminal actor failure")]
+    ActorTerminal,
+
+    /// The actor persisted a wait and released its attempt lease.
+    #[error("actor invocation suspended")]
+    ActorSuspended,
+
+    /// The command ID already identifies a different object operation.
+    #[error("object command ID was already used for a different operation")]
+    ObjectCommandConflict,
+
+    /// An optimistic write conflicts with an active or queued turn.
+    #[error("object has an active or queued exclusive turn")]
+    ObjectTurnBusy,
+
+    /// The caller lost its queue entry or its right to commit.
+    #[error("exclusive object turn lost")]
+    ObjectTurnLost,
+
+    /// The caller did not acquire the turn before its wait timeout.
+    #[error("timed out waiting for an exclusive object turn")]
+    ObjectTurnTimeout,
+
+    /// Another writer won each optimistic commit attempt.
+    #[error("object changed during every commit attempt")]
+    ObjectContention,
+
     /// The server returned a non-2xx status code.
     #[error("server error {code}: {message}")]
     ServerError { code: i32, message: String },

@@ -8,11 +8,11 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "smoke": "SANDBOX_EXAMPLE_MODEL=scripted SANDBOX_PROVIDER=memory node run-typescript.mjs examples/multi-provider/index.ts && SANDBOX_EXAMPLE_MODEL=scripted SANDBOX_PROVIDER=memory node run-typescript.mjs examples/coding-agent/index.ts \"Greet the world\" --repo https://example.invalid/demo.git",
-    "coding-agent": "node run-typescript.mjs examples/coding-agent/index.ts",
-    "test:coding-agent": "node run-typescript.mjs --test examples/coding-agent/*.test.ts",
-    "test:gateway:coding-agent": "node run-typescript.mjs --test examples/coding-agent/gateway-smoke.ts",
-    "test": "node run-typescript.mjs --test examples/coding-agent/*.test.ts",
+    "smoke": "SANDBOX_EXAMPLE_MODEL=scripted SANDBOX_PROVIDER=memory node examples/multi-provider/index.ts && SANDBOX_EXAMPLE_MODEL=scripted SANDBOX_PROVIDER=memory node examples/coding-agent/index.ts \"Greet the world\" --repo https://example.invalid/demo.git",
+    "coding-agent": "node examples/coding-agent/index.ts",
+    "test:coding-agent": "node --test examples/coding-agent/*.test.ts",
+    "test:gateway:coding-agent": "node --test examples/coding-agent/gateway-smoke.ts",
+    "test": "node --test examples/coding-agent/*.test.ts",
     "lint": "oxlint --deny-warnings ."
   },
   "dependencies": {
@@ -27,6 +27,6 @@
     "typescript": "6.0.3"
   },
   "engines": {
-    "node": ">=22.7"
+    "node": ">=26.15.1"
   }
 }
