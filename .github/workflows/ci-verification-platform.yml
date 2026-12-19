@@ -1,0 +1,83 @@
+name: CI verification platform
+
+on:
+  push:
+    branches: [main]
+    paths: &verification-paths
+      - 'projects/verification-platform/**'
+      - '.config/trogon/verify.json'
+      - '.config/mise/tasks/trogon'
+      - '.config/mise/tasks/verification/**'
+      - '.config/mise/tasks/check/verification-platform'
+      - 'proto/trogonai/verification/**'
+      - 'proto/trogonai/scheduler/schedules/**'
+      - 'proto/buf.yaml'
+      - 'proto/buf.lock'
+      - 'rsworkspace/crates/verification/**'
+      - 'rsworkspace/crates/platform/trogon-nats/**'
+      - 'rsworkspace/crates/scheduler/trogon-scheduler-domain/**'
+      - 'rsworkspace/wasm-components/trogon-schedules-decider/**'
+      - 'rsworkspace/cli/trogon-decider-test/**'
+      - 'rsworkspace/Cargo.toml'
+      - 'rsworkspace/Cargo.lock'
+      - 'rsworkspace/rust-toolchain.toml'
+      - 'tsworkspace/apps/console/package.json'
+      - 'tsworkspace/pnpm-lock.yaml'
+      - '.config/mise/config.toml'
+      - '.config/mise/mise.lock'
+      - '.config/mise/tasks/artifacts/wasm-components'
+      - '.config/mise/tasks/github/workflows/ci-pnpm-lockfiles/install'
+      - '.config/mise/tasks/github/workflows/ci-verification-platform/**'
+      - '.github/actions/setup-rust/**'
+      - '.github/workflows/ci-verification-platform.yml'
+  # Stacked pull requests usually target another feature branch.
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths: *verification-paths
+
+concurrency:
+  group: ci-verification-platform-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Repository verification and dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      MISE_AUTO_INSTALL: 'false'
+      MISE_TASK_RUN_AUTO_INSTALL: 'false'
+      CARGO_NET_RETRY: '10'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install verification tools
+        uses: ./.github/actions/setup-rust
+        with:
+          install-args: rust python buf cargo:cargo-component github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4 node pnpm
+
+      - name: Check the catalog, platform and Lean controls
+        env:
+          VERIFY_REPOSITORY_LEAN: '1'
+        run: mise run --skip-tools check:verification-platform
+
+      - name: Build the Scheduler Wasm component
+        run: mise run --skip-tools artifacts:wasm-components
+
+      - name: Test the native service with JetStream and the Scheduler component
+        run: mise run --skip-tools github:workflows:ci-verification-platform:native
+
+      - name: Install dashboard test dependencies
+        env:
+          PNPM_WORKSPACE: tsworkspace
+        run: mise run --skip-tools github:workflows:ci-pnpm-lockfiles:install
+
+      - name: Verify a fresh Git clone through local reviews, the dashboard and a release receipt
+        run: mise run --skip-tools github:workflows:ci-verification-platform:repository
