@@ -7,20 +7,50 @@ impl DockerWorkerProvider {
     /// [`Self::run_command_for_lease_detached`]. Returns `None` if
     /// `execution_id` is unknown to this worker (never started here, or the
     /// worker process restarted since) or belongs to a different lease.
+    ///
+    /// A command whose exit is confirmed never polls as running. The poll
+    /// gives its collector until [`OUTPUT_SETTLE_GRACE`] after the exit to
+    /// record the output, then answers with the exit code and an empty output
+    /// marked truncated. A later poll returns the output once it is collected.
     pub async fn poll_command_for_lease(
         &self,
         lease_id: &LeaseId,
         execution_id: &ExecutionId,
     ) -> Option<PollCommandResponse> {
+        let collecting = match self.executions.lock().await.get(execution_id) {
+            Some(ExecutionState::Running {
+                lease_id: owner,
+                task: Some(task),
+                exit: Some(exit),
+                ..
+            }) if owner == lease_id => Some((task.clone(), exit.settle_by)),
+            _ => None,
+        };
+        if let Some((task, settle_by)) = collecting {
+            let _ = tokio::time::timeout_at(settle_by, task.join()).await;
+        }
         match self.executions.lock().await.get(execution_id) {
             Some(state) if state.lease_id() != lease_id => None,
-            Some(ExecutionState::Running {
-                uncertainty: Some(message),
-                ..
-            }) => Some(PollCommandResponse::Denied(LeaseError::Backend {
+            Some(
+                ExecutionState::Running {
+                    collector_error: Some(message),
+                    ..
+                }
+                | ExecutionState::Running {
+                    uncertainty: Some(message),
+                    ..
+                },
+            ) => Some(PollCommandResponse::Denied(LeaseError::Backend {
                 message: message.clone(),
             })),
-            Some(ExecutionState::Running { .. }) => Some(PollCommandResponse::Running),
+            Some(ExecutionState::Running { exit: Some(exit), .. }) => {
+                Some(PollCommandResponse::Completed(CommandOutput {
+                    exit_code: exit.exit_code,
+                    truncated: OutputTruncation::Truncated,
+                    ..Default::default()
+                }))
+            }
+            Some(ExecutionState::Running { exit: None, .. }) => Some(PollCommandResponse::Running),
             Some(ExecutionState::Completed { output, .. }) => Some(PollCommandResponse::Completed(output.clone())),
             None => None,
         }
@@ -43,12 +73,10 @@ impl DockerWorkerProvider {
         let processes = metas
             .into_iter()
             .map(|(execution_id, meta)| {
-                let state = match executions.get(&execution_id) {
-                    Some(ExecutionState::Completed { output, .. }) => ProcessState::Exited {
-                        exit_code: output.exit_code,
-                    },
-                    _ => ProcessState::Running,
-                };
+                let state = executions
+                    .get(&execution_id)
+                    .and_then(ExecutionState::exit_code)
+                    .map_or(ProcessState::Running, |exit_code| ProcessState::Exited { exit_code });
                 ProcessInfo {
                     execution_id,
                     name: meta.name,
@@ -80,8 +108,7 @@ impl DockerWorkerProvider {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
             let exited = match self.executions.lock().await.get(execution_id) {
-                Some(ExecutionState::Completed { output, .. }) => Some(output.exit_code),
-                Some(ExecutionState::Running { .. }) => None,
+                Some(state) => state.exit_code(),
                 None => return WaitReadyResponse::NotFound,
             };
             let ready = match &probe {
@@ -139,11 +166,10 @@ impl DockerWorkerProvider {
     /// and a running one is signaled, returning
     /// [`KillCommandResponse::Signaled`] once the kill exec itself has run
     /// (regardless of the signaled process's own exit code); for SIGKILL,
-    /// only once the engine also reports the exec exited. This method
-    /// does not write `ExecutionState::Completed` itself; the original
-    /// detached task's `Self::wait_exec_exit_code` polling loop is
-    /// expected to observe the process exiting and record completion on its
-    /// own.
+    /// only once the engine also reports the exec exited. That exit is
+    /// recorded at once. This method does not write
+    /// `ExecutionState::Completed` itself; the original detached task does,
+    /// once it has collected the output.
     pub async fn kill_command_for_lease(
         &self,
         lease_id: &LeaseId,
@@ -161,7 +187,9 @@ impl DockerWorkerProvider {
         let (exec_id, container_id) = match state {
             None => return KillCommandResponse::NotFound,
             Some(state) if state.lease_id() != lease_id => return KillCommandResponse::NotFound,
-            Some(ExecutionState::Completed { .. }) => return KillCommandResponse::AlreadyCompleted,
+            Some(ExecutionState::Completed { .. } | ExecutionState::Running { exit: Some(_), .. }) => {
+                return KillCommandResponse::AlreadyCompleted;
+            }
             Some(ExecutionState::Running {
                 exec_id: Some(exec_id),
                 container_id,
@@ -181,7 +209,7 @@ impl DockerWorkerProvider {
             SignalOutcome::Signaled => {
                 if signal == UnixSignal::Kill {
                     match Self::wait_exec_exit_code(&self.docker, &exec_id).await {
-                        Ok(_) => {}
+                        Ok(exit_code) => Self::record_confirmed_exit(&self.executions, execution_id, exit_code).await,
                         Err(error) => {
                             let message = format!("signal sent but termination is unconfirmed: {error}");
                             Self::record_uncertainty(&self.executions, execution_id, message.clone()).await;
@@ -191,7 +219,10 @@ impl DockerWorkerProvider {
                 }
                 KillCommandResponse::Signaled
             }
-            SignalOutcome::Gone(_) => KillCommandResponse::AlreadyCompleted,
+            SignalOutcome::Gone(exit_code) => {
+                Self::record_confirmed_exit(&self.executions, execution_id, exit_code).await;
+                KillCommandResponse::AlreadyCompleted
+            }
             SignalOutcome::Uncertain(message) => {
                 Self::record_uncertainty(&self.executions, execution_id, message.clone()).await;
                 KillCommandResponse::Denied(LeaseError::Backend { message })
@@ -199,12 +230,12 @@ impl DockerWorkerProvider {
         }
     }
 
-    /// Waits up to `limit` for `execution_id` to be recorded as finished.
+    /// Waits up to `limit` for `execution_id` to be recorded as ended.
     pub(super) async fn wait_completed(&self, execution_id: &ExecutionId, limit: Duration) -> bool {
         let deadline = tokio::time::Instant::now() + limit;
         loop {
             match self.executions.lock().await.get(execution_id) {
-                Some(ExecutionState::Running { .. }) => {}
+                Some(state) if state.exit_code().is_none() => {}
                 _ => return true,
             }
             if tokio::time::Instant::now() >= deadline {
@@ -217,7 +248,8 @@ impl DockerWorkerProvider {
     /// Ends a detached command gracefully: SIGTERM, then SIGKILL when it is
     /// still running after `grace`. The reply names the signal that ended it.
     /// After SIGKILL the reply waits for the engine to confirm the exit, not
-    /// for the collector to record it, so a poll may still say running.
+    /// for the collector to record the output. A poll after it reports the
+    /// command ended.
     /// A completed execution is [`StopCommandResponse::AlreadyCompleted`]; an
     /// unknown one, or one owned by another lease, is
     /// [`StopCommandResponse::NotFound`].
@@ -520,7 +552,9 @@ impl DockerWorkerProvider {
         let handle = match state {
             None => return WriteStdinResponse::NotFound,
             Some(state) if state.lease_id() != lease_id => return WriteStdinResponse::NotFound,
-            Some(ExecutionState::Completed { .. }) => return WriteStdinResponse::AlreadyCompleted,
+            Some(ExecutionState::Completed { .. } | ExecutionState::Running { exit: Some(_), .. }) => {
+                return WriteStdinResponse::AlreadyCompleted;
+            }
             Some(ExecutionState::Running { stdin: None, .. }) => {
                 return WriteStdinResponse::StdinNotInteractive;
             }
