@@ -10,7 +10,9 @@
 //! A store also has a ceiling, in bytes and in files, and reserving against it
 //! happens before the write rather than after: a fetch that would put the store
 //! over is refused while refusing it is still free, and a write that then fails
-//! gives the reservation back.
+//! gives the reservation back. A write dropped before it finished, or one whose
+//! file may be in place without being confirmed, is settled by counting the
+//! directory again before the next reservation.
 //!
 //! The directory itself is the private-state seam: names are resolved inside the
 //! store's own open handle rather than by building a path, the store is created
@@ -350,6 +352,8 @@ pub struct Store {
     names_durable: bool,
     display_dir: String,
     quota: Quota,
+    /// Set from before a write's first await until its reservation is known to match the directory.
+    recount_due: bool,
 }
 
 impl Store {
@@ -385,6 +389,7 @@ impl Store {
             names_durable: false,
             display_dir: format!("{}/{RELATIVE_DIR}", session_path.trim_end_matches('/')),
             quota: Quota::new(limits),
+            recount_due: false,
         };
         store.reconcile().await?;
         Ok(store)
@@ -469,7 +474,9 @@ impl Store {
     ///
     /// Room is claimed before the write and given back if it does not happen,
     /// so a fetch that would put the store over is refused while refusing it is
-    /// still free. The bytes land as a whole file or not at all.
+    /// still free. The bytes land as a whole file or not at all. A dropped
+    /// future cannot say whether they did, so the next write counts the
+    /// directory again before claiming room.
     ///
     /// # Errors
     ///
@@ -481,15 +488,28 @@ impl Store {
         mime_type: &str,
         bytes: &[u8],
     ) -> Result<Artifact, StoreError> {
-        self.quota.reserve(bytes.len())?;
-        let written = match self.writable_dir().await {
-            Ok(dir) => dir.replace(&handle.leaf(), bytes).await.map_err(StoreError::Durable),
-            Err(error) => Err(error),
-        };
-        if let Err(error) = written {
-            self.quota.rollback(bytes.len());
-            return Err(error);
+        if self.recount_due {
+            self.reconcile().await?;
+            self.recount_due = false;
         }
+        self.quota.reserve(bytes.len())?;
+        self.recount_due = true;
+        let (written, settled) = match self.writable_dir().await {
+            Ok(dir) => {
+                let written = dir.replace(&handle.leaf(), bytes).await;
+                // An unconfirmed rename can leave the file in place, so its room stays claimed.
+                let settled = !matches!(written, Err(DurableError::Indeterminate(_)));
+                (written.map_err(StoreError::Durable), settled)
+            }
+            Err(error) => (Err(error), true),
+        };
+        if settled {
+            self.recount_due = false;
+            if written.is_err() {
+                self.quota.rollback(bytes.len());
+            }
+        }
+        written?;
         Ok(Artifact {
             display_path: self.path_for(&handle),
             mime_type: normalized_mime(mime_type),
