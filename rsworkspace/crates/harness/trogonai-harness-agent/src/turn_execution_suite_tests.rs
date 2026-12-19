@@ -1757,39 +1757,68 @@ fn a_malformed_call_is_diagnosed_unexecuted_and_one_corrected_call_runs() {
     }
 }
 
+/// A server that numbers its calls per response asks for `call_0` in every step.
 #[test]
-fn a_later_step_reusing_an_answered_call_id_is_refused_before_it_runs() {
+fn a_provider_numbering_calls_per_response_completes_a_multi_step_turn() {
     let rig = Rig::new();
     let config = a_config();
     let mut job = a_named_job();
     job.permission.mode = trogonai_harness_contracts::permission::PermissionMode::Yolo;
+    let step = |text: &str| ProviderCompletion {
+        tool_calls: vec![crate::tool_batch::tests::call("call_0", "peek_file")],
+        ..answering(Some(text), FinishReason::ToolCalls)
+    };
     let provider = Answering::with(vec![
-        ProviderCompletion {
-            tool_calls: vec![crate::tool_batch::tests::call("call_0", "peek_file")],
-            ..answering(Some("reading"), FinishReason::ToolCalls)
-        },
-        ProviderCompletion {
-            tool_calls: vec![crate::tool_batch::tests::call("call_0", "peek_file")],
-            ..answering(Some("reading again"), FinishReason::ToolCalls)
-        },
-        answering(Some("must not be asked"), FinishReason::Stop),
+        step("reading"),
+        step("reading again"),
+        step("and again"),
+        answering(Some("done"), FinishReason::Stop),
     ]);
 
     let result = rig.run(&config, &job, &Serving(provider.clone()));
 
-    assert!(
-        matches!(
-            result,
-            Err(TurnExecutionError::RefusedCalls(RefusedCalls::ReusedIdentity))
-        ),
-        "a reused call id must end the turn on a named refusal, got {result:?}"
+    assert!(result.is_ok(), "each step's call must run, got {result:?}");
+    let completed: Vec<String> = rig
+        .rows
+        .events
+        .lock()
+        .expect("no panic held the rows")
+        .iter()
+        .filter_map(|event| match event {
+            trogonai_harness_types::ToolLifecycleEvent::Terminal(finished)
+                if finished.outcome.kind == trogonai_harness_types::result::ToolOutcomeKind::Completed =>
+            {
+                Some(finished.id.call.to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        completed,
+        ["call_0", "call_0-r2", "call_0-r3"],
+        "every step's call runs under an id of its own"
     );
-    assert_eq!(provider.requests().len(), 2);
-    let completed = crate::step_dispatch::tests::endings(&rig.rows)
-        .into_iter()
-        .filter(|ending| *ending == trogonai_harness_types::result::ToolOutcomeKind::Completed)
-        .count();
-    assert_eq!(completed, 1, "only the first step's call may run");
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 4);
+    for (answered, request) in requests.iter().enumerate() {
+        let calls: Vec<&str> = request
+            .messages
+            .iter()
+            .flat_map(Message::tool_calls)
+            .map(|call| call.id.as_str())
+            .collect();
+        let results: Vec<&str> = request
+            .messages
+            .iter()
+            .filter_map(|message| match message {
+                Message::ToolResult { tool_call_id, .. } => Some(tool_call_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(calls, vec!["call_0"; answered], "the provider is shown its own ids");
+        assert_eq!(results, calls);
+        trogonai_harness_gateway::request_body(request).expect("the history must encode for the wire");
+    }
 }
 
 #[test]

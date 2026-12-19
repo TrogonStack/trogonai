@@ -33,7 +33,6 @@ use trogonai_harness_types::persisted_result::PersistedToolStatus;
 use trogonai_harness_types::{Disposition, IdentityField, ProviderCompletion, ProviderResultFault, ToolAdmission};
 
 use crate::finalization::PromptOutcome;
-use crate::provider_calls::has_tool_result;
 use crate::script_refusal::ScriptRefusal;
 use sha2::{Digest, Sha256};
 use trogonai_harness_workspace::ResolveError;
@@ -1295,14 +1294,6 @@ pub async fn tool_availability_failure(
 pub enum RefusedCalls {
     /// Two calls in one answer claimed the same identity.
     DuplicateIdentity,
-    /// A call claimed the identity of one an earlier step of this turn already ran.
-    ///
-    /// The id is what the turn knows a call by: its recorded steps, a resumed
-    /// turn's account of what already ran, the provider's own replay state and an
-    /// MCP server's idempotency key all name the call by it. A second call under
-    /// that name is not a new call to any of them, so it is refused before it runs
-    /// or is written down rather than left to fail as a record that cannot be kept.
-    ReusedIdentity,
     /// What the provider ran and what it reported do not add up.
     ProviderResult(ProviderResultFault),
     /// A provider-executed call carried arguments that are not one document.
@@ -1315,25 +1306,14 @@ impl RefusedCalls {
     /// What stops this answer's calls from running, when something does.
     ///
     /// An answer that did not complete, or that asked for nothing, has no calls
-    /// to refuse: whatever is wrong with it is wrong somewhere else. The answer
-    /// is read against `turn_messages`, the turn it would join, because a call id
-    /// an earlier step already answered is taken for the rest of the turn.
+    /// to refuse: whatever is wrong with it is wrong somewhere else.
     #[must_use]
-    pub fn of(answer: &ProviderCompletion, turn_messages: &[Message]) -> Option<Self> {
+    pub fn of(answer: &ProviderCompletion) -> Option<Self> {
         if answer.disposition() != Disposition::Completed || answer.tool_calls.is_empty() {
             return None;
         }
         match answer.tool_admission() {
-            ToolAdmission::Admitted => {
-                if answer
-                    .tool_calls
-                    .iter()
-                    .any(|call| has_tool_result(turn_messages, &call.id))
-                {
-                    return Some(Self::ReusedIdentity);
-                }
-                None
-            }
+            ToolAdmission::Admitted => None,
             ToolAdmission::RejectedDuplicateIdentity => Some(Self::DuplicateIdentity),
             ToolAdmission::RejectedProviderResult(fault) => Some(Self::ProviderResult(fault)),
             ToolAdmission::RejectedProviderArguments => Some(Self::ProviderArguments),
@@ -1345,7 +1325,7 @@ impl RefusedCalls {
     #[must_use]
     pub const fn outcome(&self) -> PromptOutcome {
         match self {
-            Self::DuplicateIdentity | Self::ReusedIdentity => PromptOutcome::DuplicateToolIdentity,
+            Self::DuplicateIdentity => PromptOutcome::DuplicateToolIdentity,
             Self::ProviderResult(_) => PromptOutcome::MalformedProviderResult,
             Self::ProviderArguments => PromptOutcome::MalformedProviderToolArguments,
             Self::UnstorableIdentity(_) => PromptOutcome::UnstorableToolIdentity,
@@ -1359,7 +1339,7 @@ impl RefusedCalls {
     #[must_use]
     pub const fn provenance(&self) -> Option<&'static str> {
         match self {
-            Self::DuplicateIdentity | Self::ReusedIdentity | Self::UnstorableIdentity(_) => None,
+            Self::DuplicateIdentity | Self::UnstorableIdentity(_) => None,
             Self::ProviderResult(_) | Self::ProviderArguments => Some("provider_executed"),
         }
     }
@@ -1369,7 +1349,6 @@ impl RefusedCalls {
     pub const fn fault(&self) -> &'static str {
         match self {
             Self::DuplicateIdentity => "duplicate",
-            Self::ReusedIdentity => "reused",
             Self::ProviderResult(fault) => fault.label(),
             Self::ProviderArguments => "malformed_json",
             Self::UnstorableIdentity(_) => "too_long",
@@ -1384,7 +1363,7 @@ impl RefusedCalls {
     pub const fn field(&self) -> Option<&'static str> {
         match self {
             Self::UnstorableIdentity(field) => Some(field.label()),
-            Self::DuplicateIdentity | Self::ReusedIdentity | Self::ProviderResult(_) | Self::ProviderArguments => None,
+            Self::DuplicateIdentity | Self::ProviderResult(_) | Self::ProviderArguments => None,
         }
     }
 

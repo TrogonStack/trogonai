@@ -8,7 +8,7 @@ use trogonai_harness_session::durable_state_codec::{parse_recovery_checkpoint, r
 use trogonai_harness_session::durable_turn::{durable_turn_json, parse_durable_tool_call, parse_durable_turn};
 use trogonai_harness_types::hash::ContentHash;
 use trogonai_harness_types::history::HistoryTurn;
-use trogonai_harness_types::{ModelId, Provenance, ToolCall, ToolCallId, ToolName};
+use trogonai_harness_types::{IssuedCallId, ModelId, Provenance, ToolCall, ToolCallId, ToolName};
 
 use super::state::validate_checkpoint;
 use super::{
@@ -820,6 +820,8 @@ struct CallPayload<'a> {
     name: &'a ToolName,
     arguments_json: &'a str,
     provider_result: Option<&'a String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    issued_as: Option<&'a IssuedCallId>,
 }
 
 fn calls_json(calls: &[ToolCall]) -> Result<Value, JournalError> {
@@ -838,6 +840,7 @@ fn calls_json(calls: &[ToolCall]) -> Result<Value, JournalError> {
                 name: &call.name,
                 arguments_json: &call.arguments_json,
                 provider_result,
+                issued_as: call.issued_as.as_ref(),
             })
             .map_err(|_| JournalError::Invalid)
         })
