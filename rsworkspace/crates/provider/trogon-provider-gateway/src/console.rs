@@ -1,9 +1,10 @@
 //! Single-tenant Console relay. The directory and approved enrollment run on separate workloads.
 mod constants;
 mod oauth;
-mod oidc;
+#[cfg(test)]
+#[path = "console/oidc/tests.rs"]
+mod oidc_tests;
 mod relay;
-mod sessions;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -22,8 +23,9 @@ use trogon_secrets_client::TenantAccount;
 use trogon_std::env::SystemEnv;
 use url::Url;
 
-use self::{oidc::Oidc, relay::Relay, sessions::Sessions};
+use self::relay::Relay;
 use crate::server;
+use trogon_provider_gateway::console_identity::ConsoleIdentity;
 use trogon_provider_gateway::operator::validate_nats_security;
 
 #[derive(Debug, thiserror::Error)]
@@ -40,8 +42,7 @@ pub(crate) enum ConsoleError {
 
 struct Console {
     origin: HeaderValue,
-    oidc: Oidc,
-    sessions: Sessions,
+    sessions: ConsoleIdentity,
     oauth: Option<oauth::Personal>,
 }
 
@@ -62,11 +63,10 @@ async fn login(State(app): State<Arc<Console>>, headers: HeaderMap) -> Response 
     if !same_origin(&headers, &app.origin) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let Some(login) = app.sessions.begin(&headers) else {
+    let Some((cookie, url)) = app.sessions.begin(&headers) else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    let url = app.oidc.authorize_url(&login.state, &login.nonce, &login.challenge);
-    ([(header::SET_COOKIE, login.cookie)], Redirect::to(url.as_str())).into_response()
+    ([(header::SET_COOKIE, cookie)], Redirect::to(url.as_str())).into_response()
 }
 
 #[derive(Deserialize)]
@@ -84,19 +84,30 @@ async fn callback(
     let Ok(Query(query)) = query else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let Some(pending) = app.sessions.consume(&headers, &query.state) else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
-    if query.error.is_some() {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    let Ok((person, expiry)) = app.oidc.exchange(&query.code, &pending.verifier, &pending.nonce).await else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
-    let Some(cookie) = app.sessions.establish(pending, person, expiry) else {
+    let code = if query.error.is_some() { "" } else { &query.code };
+    let Ok(cookie) = app.sessions.finish(&headers, code, &query.state).await else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     ([(header::SET_COOKIE, cookie)], Redirect::to("/provider-settings")).into_response()
+}
+
+async fn session(State(app): State<Arc<Console>>, headers: HeaderMap) -> Response {
+    if !same_origin(&headers, &app.origin) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(seconds) = app
+        .sessions
+        .remaining(&headers)
+        .map(|ttl| ttl.as_secs())
+        .filter(|ttl| *ttl > 0)
+    else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    (
+        StatusCode::NO_CONTENT,
+        [("x-trogonai-session-seconds", seconds.to_string())],
+    )
+        .into_response()
 }
 
 async fn logout(State(app): State<Arc<Console>>, headers: HeaderMap) -> Response {
@@ -136,6 +147,7 @@ fn router(app: Console, relay: Relay) -> Router {
         .route("/auth/login", post(login))
         .route("/auth/callback", get(callback))
         .route("/auth/logout", post(logout))
+        .route("/auth/session", post(session))
         .route("/auth/provider/status", post(oauth::status))
         .route("/auth/provider/connect", post(oauth::connect))
         .route("/auth/provider/test", post(oauth::test_prompt))
@@ -162,7 +174,7 @@ pub(crate) async fn run(
     let tenant = TenantAccount::parse(tenant).map_err(|_| ConsoleError::Configuration)?;
     let nats = NatsConfig::from_env(&SystemEnv);
     validate_nats_security(&nats).map_err(|_| ConsoleError::Connection)?;
-    let oidc = Oidc::discover(issuer, client_id, origin, &tenant)
+    let sessions = ConsoleIdentity::discover_for_tenant(issuer, client_id, origin, &tenant, None)
         .await
         .map_err(|_| ConsoleError::Discovery)?;
     let app = Console {
@@ -171,8 +183,7 @@ pub(crate) async fn run(
             None => None,
         },
         origin: public,
-        oidc,
-        sessions: Sessions::default(),
+        sessions,
     };
     let listener = server::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
     server::serve(

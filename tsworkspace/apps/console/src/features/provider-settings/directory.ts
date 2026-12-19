@@ -20,6 +20,9 @@ import {
 } from '@trogonai/proto';
 
 import { parseSecretRefId, type SecretRefId } from '@/features/secrets/domain/secret-ref';
+import { sessionFetch } from '@/lib/console-session';
+
+export { sessionFetch, signOut } from '@/lib/console-session';
 
 export const openAI = { providerId: 'openai', baseUrl: 'https://api.openai.com/v1' } as const;
 
@@ -38,9 +41,6 @@ export type CredentialOption = {
 };
 
 export type CredentialDirectory = { references: SecretRefId[]; options: CredentialOption[] };
-
-export const sessionFetch: typeof fetch = (url, init) =>
-  fetch(url, { ...init, credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store' });
 
 const transport = createConnectTransport({
   baseUrl: window.location.origin,
@@ -254,9 +254,4 @@ export async function listReferences(
     }
   }
   return { references: Array.from(references), options };
-}
-
-export async function signOut(): Promise<void> {
-  const response = await sessionFetch('/auth/logout', { method: 'POST', signal: AbortSignal.timeout(15_000) });
-  if (response.status !== 204) throw new Error('Sign-out could not be confirmed.');
 }

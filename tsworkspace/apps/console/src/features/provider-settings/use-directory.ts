@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import { parseSecretRefId, type SecretRefId } from '@/features/secrets/domain/secret-ref';
+import { rememberSettingsView, returnView } from '@/lib/dashboard-return';
 
 import {
   type Activation,
@@ -218,9 +219,6 @@ function failed(error: unknown): State {
   }
 }
 
-// Console sign-in always returns to /provider-settings. Carry only the view across that round trip.
-const returnView = 'trogonai.provider-settings.return-view';
-
 function initialView(): State {
   if (window.location.search === '?view=personal' || returnedAccountSlot()) return { kind: 'personal' };
   try {
@@ -229,15 +227,6 @@ function initialView(): State {
     // Storage may be unavailable in a restricted browser.
   }
   return { kind: 'idle' };
-}
-
-function rememberView(personal: boolean) {
-  try {
-    if (personal) sessionStorage.setItem(returnView, 'personal');
-    else sessionStorage.removeItem(returnView);
-  } catch {
-    // Sign-in also works when the user has to reopen personal accounts manually.
-  }
 }
 
 export function useDirectory() {
@@ -308,7 +297,7 @@ export function useDirectory() {
   }, []);
 
   useEffect(() => {
-    rememberView(false);
+    rememberSettingsView(false);
     // Remove references before the browser freezes a page for back/forward navigation.
     const hide = () => flushSync(() => clear());
     const restore = (event: PageTransitionEvent) => {
@@ -376,7 +365,7 @@ export function useDirectory() {
   }, [clear]);
 
   const startSignIn = () => {
-    rememberView(state.kind === 'personal' || (state.kind === 'sign-in' && !!state.personal));
+    rememberSettingsView(state.kind === 'personal' || (state.kind === 'sign-in' && !!state.personal));
     clear();
   };
 

@@ -144,7 +144,6 @@ impl Slot {
             })
             .map_err(|_| constants::DOWN)?
         } else {
-            self.approval = None;
             let mut state = serde_json::to_value(wire::State {
                 state: "available",
                 ..Default::default()

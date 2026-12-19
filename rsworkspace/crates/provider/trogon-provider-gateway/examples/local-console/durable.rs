@@ -32,6 +32,7 @@ fn positions<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ledger::Positions
 }
 
 impl Link {
+    #[cfg(test)]
     async fn replace(&mut self, saved: &Saved) -> Result<(), ()> {
         let bytes = serde_json::to_vec(saved).map_err(|_| ())?;
         self.revision = self
