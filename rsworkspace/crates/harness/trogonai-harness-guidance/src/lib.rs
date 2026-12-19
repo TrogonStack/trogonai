@@ -15,8 +15,9 @@
 //!   against, parsed from manifest text the caller supplies.
 //! - [`check`] compares the two and returns [`check::Finding`]s.
 //! - [`gather`] is the one part that reads anything, and it reads only through
-//!   the host [`trogonai_harness_host::fs::FileSystem`] trait, so the whole crate
-//!   builds for `wasm32-unknown-unknown`.
+//!   the host [`trogonai_harness_host::fs::FileSystem`] and
+//!   [`trogonai_harness_host::DirectoryTree`] traits, so the whole crate builds
+//!   for `wasm32-unknown-unknown`.
 //! - [`render`] turns a [`check::Report`] into the text and JSON a command prints.
 
 #![forbid(unsafe_code)]
