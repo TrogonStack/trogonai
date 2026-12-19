@@ -71,6 +71,8 @@ const PROBES: &[&str] = &[
     "missing",
     "made",
     "real/made",
+    "real/empty/new",
+    "real/empty2/new",
 ];
 
 struct Twins {
@@ -542,6 +544,58 @@ fn a_rename_through_handles_answers_for_what_sits_at_the_target() {
             block_on(async {
                 let real = open_directory(tree, &twins.root.join("real")).await;
                 real.rename_child_to(from, real.as_ref(), to, replace).await
+            })
+        });
+    }
+}
+
+#[test]
+fn nothing_is_stored_through_a_handle_whose_directory_was_made_again() {
+    // The handle is for the directory that was removed, not for whatever is
+    // later made at its name.
+    for op in [HandleOp::CreateFile, HandleOp::CreateDir, HandleOp::RenameIn] {
+        let twins = Twins::seeded("recreated-handle");
+        twins.agree_through_handles(&format!("{op:?}"), "NotFound", |files, tree| {
+            block_on(async {
+                let real = open_directory(tree, &twins.root.join("real")).await;
+                let gone = open_directory(tree, &twins.root.join("real/empty")).await;
+                files.remove_dir(&twins.root.join("real/empty")).await.unwrap();
+                files.create_dir_all(&twins.root.join("real/empty")).await.unwrap();
+                match op {
+                    HandleOp::CreateFile => gone
+                        .create_child_file("new", FilePermissions::DEFAULT_FILE)
+                        .await
+                        .map(drop),
+                    HandleOp::CreateDir => gone.create_child_dir("new").await,
+                    HandleOp::RenameIn => real.rename_child_to("x", gone.as_ref(), "moved", true).await,
+                }
+            })
+        });
+    }
+}
+
+#[test]
+fn a_handle_follows_its_directory_to_the_name_it_was_renamed_to() {
+    // The handle is for the directory, wherever it is called, so storing through
+    // it lands in the renamed directory and the old name stays empty.
+    for op in [HandleOp::CreateFile, HandleOp::CreateDir, HandleOp::RenameIn] {
+        let twins = Twins::seeded("renamed-handle");
+        twins.agree_through_handles(&format!("{op:?}"), "ok", |files, tree| {
+            block_on(async {
+                let real = open_directory(tree, &twins.root.join("real")).await;
+                let moved = open_directory(tree, &twins.root.join("real/empty")).await;
+                files
+                    .rename(&twins.root.join("real/empty"), &twins.root.join("real/empty2"))
+                    .await
+                    .unwrap();
+                match op {
+                    HandleOp::CreateFile => moved
+                        .create_child_file("new", FilePermissions::DEFAULT_FILE)
+                        .await
+                        .map(drop),
+                    HandleOp::CreateDir => moved.create_child_dir("new").await,
+                    HandleOp::RenameIn => real.rename_child_to("x", moved.as_ref(), "new", true).await,
+                }
             })
         });
     }
