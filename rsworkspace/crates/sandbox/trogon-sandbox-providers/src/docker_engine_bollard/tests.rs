@@ -5,7 +5,7 @@ use bollard::models::{PortBinding, PortMap};
 use bytes::Bytes;
 use futures::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::UnixListener;
+use tokio::net::{UnixListener, UnixStream};
 
 use super::{BollardEngine, TestLifeline, collect_stream, container_cpus, host_cpus, non_empty};
 use crate::{ContainerHardening, ContainerRunSpec, DockerEngine, DockerError};
@@ -171,6 +171,20 @@ fn port_endpoints_skip_unbound_ports() {
     assert_eq!(endpoints.get(&80).map(String::as_str), Some("127.0.0.1:32768"));
 }
 
+/// Reads a request up to the end of its headers.
+async fn read_request_head(stream: &mut UnixStream) -> std::io::Result<()> {
+    let mut request = Vec::new();
+    while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+        let mut chunk = [0; 1024];
+        let count = stream.read(&mut chunk).await?;
+        if count == 0 {
+            break;
+        }
+        request.extend_from_slice(chunk.get(..count).unwrap_or_default());
+    }
+    Ok(())
+}
+
 /// Runs `call` against a daemon that answers its one request with `status` and a JSON body carrying `message`.
 async fn answered_with<T, F, Fut>(status: &str, message: &str, call: F) -> Result<T, Box<dyn std::error::Error>>
 where
@@ -188,15 +202,7 @@ where
     );
     let daemon = async {
         let (mut stream, _) = listener.accept().await?;
-        let mut request = Vec::new();
-        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
-            let mut chunk = [0; 1024];
-            let count = stream.read(&mut chunk).await?;
-            if count == 0 {
-                break;
-            }
-            request.extend_from_slice(&chunk[..count]);
-        }
+        read_request_head(&mut stream).await?;
         stream.write_all(reply.as_bytes()).await?;
         stream.shutdown().await
     };
@@ -340,10 +346,10 @@ async fn a_stream_that_stalls_mid_body_fails_naming_the_call() {
     let stalled = first.chain(futures::stream::pending());
     let idle = Duration::from_secs(120);
 
-    let result = collect_stream(stalled, "export_container stream", idle).await;
+    let result = tokio::time::timeout(idle * 2, collect_stream(stalled, "export_container stream", idle)).await;
 
     assert!(
-        matches!(result, Err(DockerError::StreamStalled { operation: "export_container stream", idle: waited }) if waited == idle),
+        matches!(result, Ok(Err(DockerError::StreamStalled { operation: "export_container stream", idle: waited })) if waited == idle),
         "{result:?}"
     );
 }
@@ -355,4 +361,82 @@ async fn a_stream_collects_every_chunk_until_it_ends() {
     let result = collect_stream(chunks, "export_container stream", Duration::from_secs(1)).await;
 
     assert_eq!(result.ok(), Some(b"ab".to_vec()));
+}
+
+/// Runs `call` against a daemon that sends each reply in turn, one per connection, and then nothing more, holding
+/// the last connection open. The engine's idle deadline is one second.
+async fn stalled_after<T, F, Fut>(replies: Vec<String>, call: F) -> Result<T, Box<dyn std::error::Error>>
+where
+    F: FnOnce(BollardEngine) -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    let dir = tempfile::tempdir()?;
+    let socket = dir.path().join("docker.sock");
+    let listener = UnixListener::bind(&socket)?;
+    let mut engine = BollardEngine::connect_unix(socket)?;
+    engine.client.set_timeout(Duration::from_secs(1));
+    let daemon = tokio::spawn(async move {
+        let mut open = Vec::new();
+        for reply in replies {
+            let (mut stream, _) = listener.accept().await?;
+            read_request_head(&mut stream).await?;
+            stream.write_all(reply.as_bytes()).await?;
+            open.push(stream);
+        }
+        std::future::pending::<std::io::Result<()>>().await
+    });
+    let result = tokio::time::timeout(Duration::from_secs(20), call(engine)).await;
+    daemon.abort();
+    Ok(result?)
+}
+
+/// A `200` whose chunked body sends one progress line and never ends.
+fn one_progress_line() -> String {
+    let line = "{\"status\":\"working\"}\n";
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{line}\r\n",
+        line.len()
+    )
+}
+
+#[tokio::test]
+async fn a_pull_that_stalls_mid_body_fails_naming_the_pull() -> Result<(), Box<dyn std::error::Error>> {
+    let missing =
+        "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+    let result = stalled_after(vec![missing.to_string(), one_progress_line()], |engine| async move {
+        engine.ensure_image("img:1").await
+    })
+    .await?;
+
+    assert!(
+        matches!(
+            result,
+            Err(DockerError::StreamStalled {
+                operation: "create_image pull",
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_import_that_stalls_mid_body_fails_naming_the_import() -> Result<(), Box<dyn std::error::Error>> {
+    let result = stalled_after(vec![one_progress_line()], |engine| async move {
+        engine.import_rootfs(b"tar", "repo", "tag").await
+    })
+    .await?;
+
+    assert!(
+        matches!(
+            result,
+            Err(DockerError::StreamStalled {
+                operation: "create_image import stream",
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+    Ok(())
 }
