@@ -7,11 +7,16 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use prost::Message;
 use reqwest::{Client, StatusCode, header};
 use serde_json::{Value, json};
 use tokio::process::{Child, Command};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_verification::{Principal, Service, jetstream::JetStreamJournal, wire::Command as Request};
+use trogon_verification::{
+    Journal, Principal, Service,
+    jetstream::JetStreamJournal,
+    wire::{Command as Request, CommandReply, command_reply},
+};
 
 struct Dashboard {
     process: Child,
@@ -265,12 +270,6 @@ async fn dashboard_observes_new_decisions_and_exposes_only_public_report_fields(
 
 #[tokio::test]
 async fn review_writer_rejects_unsigned_broker_requests() -> Result<()> {
-    use prost::Message;
-    use trogon_verification::{
-        Journal,
-        wire::{CommandReply, command_reply},
-    };
-
     let server = JetStreamTestServer::start().await;
     let client = server.client().await;
     let store = JetStreamJournal::open(client.clone(), 1).await?;
