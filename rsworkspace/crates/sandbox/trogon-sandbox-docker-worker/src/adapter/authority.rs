@@ -181,6 +181,8 @@ impl DockerWorkerProvider {
             }
             Ok(_) => {}
             Err(error) if is_missing_container(&error, resource) => {}
+            // Podman is already stopping it, so there is nothing to unpause.
+            Err(error) if super::deferred_removal::in_unknown_state(&error) => {}
             Err(error) => return Err(host_failure(error)),
         }
         self.terminals.close_lease(&self.js.client(), lease).await;

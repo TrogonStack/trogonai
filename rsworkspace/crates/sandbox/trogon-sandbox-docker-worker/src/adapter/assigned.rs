@@ -239,7 +239,7 @@ impl DockerWorkerProvider {
     ) -> ProviderCleanupResponse {
         let failed = |error: anyhow::Error| ProviderCleanupResponse::Failed {
             identity: request.identity.clone(),
-            message: error.to_string(),
+            message: format!("{error:#}"),
         };
         if let Err(error) = self.validate_target_identity(&request.identity) {
             return failed(error);

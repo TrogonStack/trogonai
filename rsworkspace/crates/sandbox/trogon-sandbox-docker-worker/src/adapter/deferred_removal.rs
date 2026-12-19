@@ -12,6 +12,7 @@
 use std::time::Duration;
 
 use bollard::Docker;
+use bollard::errors::Error;
 use bollard::models::ContainerInspectResponse;
 use tracing::warn;
 use trogon_sandbox_providers::BoundedDocker;
@@ -41,6 +42,31 @@ pub(super) fn stopped(container_id: &str, inspected: &ContainerInspectResponse) 
     Ok(state.running == Some(false) && state.restarting != Some(true))
 }
 
+/// Whether an inspection failed only because the engine described the container with a value bollard does not know.
+///
+/// Podman reports `"Status":"stopping"` while it stops a container, and bollard then rejects the whole reply. Such a
+/// container is still there and must not count as stopped: Podman already says `"Running":false` while its process is
+/// alive.
+pub(super) fn in_unknown_state(error: &Error) -> bool {
+    matches!(error, Error::JsonDataError { message, .. } if message.starts_with("unknown variant"))
+}
+
+/// Whether the engine no longer knows `container_id`.
+pub(super) async fn absent(docker: &Docker, container_id: &str) -> anyhow::Result<bool> {
+    match docker.bounded_inspect_container(container_id, None).await {
+        Err(error) if is_missing_container(&error, container_id) => Ok(true),
+        Err(error) if in_unknown_state(&error) => Ok(false),
+        Ok(container) => {
+            anyhow::ensure!(
+                container.id.as_deref() == Some(container_id),
+                "container cleanup inspection returned another identity"
+            );
+            Ok(false)
+        }
+        Err(error) => Err(anyhow::Error::new(error).context("container absence could not be confirmed")),
+    }
+}
+
 /// Waits up to `limit` until `container_id` is gone or stopped.
 pub(super) async fn confirm_stopped(docker: &Docker, container_id: &str, limit: Duration) -> anyhow::Result<()> {
     let confirmation = async {
@@ -52,6 +78,7 @@ pub(super) async fn confirm_stopped(docker: &Docker, container_id: &str, limit: 
                         return Ok(());
                     }
                 }
+                Err(error) if in_unknown_state(&error) => {}
                 Err(error) => {
                     return Err(anyhow::Error::new(error).context("container stop could not be confirmed"));
                 }
@@ -66,17 +93,19 @@ pub(super) async fn confirm_stopped(docker: &Docker, container_id: &str, limit: 
 
 /// Waits up to `limit` until Docker no longer knows `container_id`.
 pub(super) async fn wait_until_absent(docker: &Docker, container_id: &str, limit: Duration) -> bool {
-    let absent = async {
+    let removed = async {
         loop {
-            match docker.bounded_inspect_container(container_id, None).await {
-                Err(error) if is_missing_container(&error, container_id) => return,
-                Ok(_) => {}
-                Err(error) => warn!(container_id, %error, "deferred container removal could not inspect"),
+            match absent(docker, container_id).await {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(error) => {
+                    warn!(container_id, error = %format!("{error:#}"), "deferred container removal could not inspect");
+                }
             }
             tokio::time::sleep(DEFERRED_REMOVAL_POLL).await;
         }
     };
-    tokio::time::timeout(limit, absent).await.is_ok()
+    tokio::time::timeout(limit, removed).await.is_ok()
 }
 
 #[cfg(test)]
