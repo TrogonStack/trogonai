@@ -116,6 +116,7 @@ use file_op_class::FileOpClass;
 use provider_failure::into_provider_error;
 
 use active_docker_lease::ActiveDockerLease;
+pub(crate) use checkpoint_probe::capability_support;
 use chunk_sequencer::ChunkSequencer;
 pub use docker_worker_provider::DockerWorkerProvider;
 use exec_created_callback::ExecCreatedCallback;

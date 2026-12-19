@@ -14,8 +14,9 @@ pub struct DockerWorkerProvider {
     pub(crate) terminals: Arc<crate::terminal::DockerTerminals>,
     pub inner: LocalDockerProvider,
     pub default_image: String,
-    /// Whether the live checkpoint probe has passed. The probe runs after the worker starts serving.
-    pub(super) live_checkpoint: AtomicBool,
+    /// Whether the live checkpoint probe has passed. The probe runs after the worker starts serving, and the heartbeat
+    /// task watches this so it advertises a change at once rather than on its next tick.
+    pub(super) live_checkpoint: tokio::sync::watch::Sender<bool>,
     pub(super) checkpoint_images: crate::checkpoint::images::ImageLoads,
     pub(super) checkpoint_keys: Arc<crate::checkpoint::encryption::CheckpointKeys>,
     pub(super) browser_support: Option<crate::browser::BrowserSupport>,
@@ -122,7 +123,7 @@ impl DockerWorkerProvider {
             default_image,
             browser_support: None,
             profile: crate::profile::PROFILE.clone(),
-            live_checkpoint: AtomicBool::new(false),
+            live_checkpoint: tokio::sync::watch::Sender::new(false),
             checkpoint_images: Default::default(),
             checkpoint_keys: Default::default(),
             js,
