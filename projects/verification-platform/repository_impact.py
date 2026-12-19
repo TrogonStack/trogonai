@@ -48,6 +48,7 @@ def impact(repo: Project, revision: str):
             except ValueError as error:
                 changes[name] = [f"cannot confirm inputs: {error}"]
     repo.clean()
+    changes = repo.graph.propagate(previous.graph, changes)
     return {
         "stage": "impact",
         "commit": repo.commit,
@@ -60,13 +61,19 @@ def impact(repo: Project, revision: str):
     }
 
 
-def check(repo: Project, since: str | None):
-    if not since:
+def check(repo: Project, since: str | None, only: str | None = None):
+    if since is None and only is None:
         # Only full runs can supply a baseline. The report is replaced after every check succeeds.
         directory = private(private(repo.state / "checks") / repo.commit)
         return {"stage": "checked", **repo.collect(directory)}
-    plan = impact(repo, since)
-    selected = [spec for spec in repo.checks if spec["id"] in plan["affected"]]
+    repo.clean()
+    if only is not None:
+        plan = {"commit": repo.commit, "advisory": True, **repo.graph.describe(only)}
+        names = plan["order"]
+    else:
+        plan = impact(repo, since)
+        names = plan["affected"]
+    selected = [repo.graph.checks[name] for name in names]
     rows = []
     if selected:
         with TemporaryDirectory(dir=repo.state) as temp:
