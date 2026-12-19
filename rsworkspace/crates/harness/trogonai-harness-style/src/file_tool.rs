@@ -107,6 +107,14 @@ pub(crate) fn string_property(description: &str) -> Value {
     Value::Object(property)
 }
 
+/// A number with no advertised range or precision.
+pub(crate) fn number_property(description: &str) -> Value {
+    let mut property = Map::new();
+    property.insert("type".to_owned(), Value::from("number"));
+    property.insert("description".to_owned(), Value::from(description));
+    Value::Object(property)
+}
+
 /// The schema of a line count of at least one.
 pub(crate) fn line_count_property(description: &str) -> Value {
     let mut property = Map::new();
@@ -124,6 +132,17 @@ pub(crate) fn path_property() -> (&'static str, Value) {
 /// An object schema of `properties`, in order, naming the `required` ones
 /// and refusing any other.
 pub(crate) fn object_schema(properties: Vec<(&str, Value)>, required: &[&str]) -> Value {
+    let mut schema = object_fields(properties, required);
+    schema.insert("additionalProperties".to_owned(), Value::Bool(false));
+    Value::Object(schema)
+}
+
+/// An object schema that leaves the handling of additional keys unspecified.
+pub(crate) fn open_object_schema(properties: Vec<(&str, Value)>, required: &[&str]) -> Value {
+    Value::Object(object_fields(properties, required))
+}
+
+fn object_fields(properties: Vec<(&str, Value)>, required: &[&str]) -> Map<String, Value> {
     let properties: Map<String, Value> = properties
         .into_iter()
         .map(|(name, property)| (name.to_owned(), property))
@@ -135,8 +154,7 @@ pub(crate) fn object_schema(properties: Vec<(&str, Value)>, required: &[&str]) -
         "required".to_owned(),
         Value::Array(required.iter().map(|name| Value::from(*name)).collect()),
     );
-    schema.insert("additionalProperties".to_owned(), Value::Bool(false));
-    Value::Object(schema)
+    schema
 }
 
 #[cfg(test)]

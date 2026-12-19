@@ -71,6 +71,7 @@ class Observed:
     code: str | None = None
     follow_up: str = "gives_up"
     retryable: bool = False
+    reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,12 @@ class EntryExpectation:
 
 def _decision_for(observed: Observed) -> str:
     """Map an SDK outcome to the fixture's safe-action vocabulary."""
+    if (
+        observed.outcome == "server_error"
+        and observed.status == 409
+        and observed.reason == "version_mismatch"
+    ):
+        return "correct_request"
     if observed.code in {"expired", "generation_closed"}:
         return "correct_request"
     if observed.outcome == "server_error":
@@ -110,15 +117,7 @@ def _decision_for(observed: Observed) -> str:
     raise AssertionError(f"unmapped SDK outcome: {observed}")
 
 
-def _decision_matches_fixture(
-    entry: dict[str, Any], observed: Observed
-) -> bool:
-    if entry["id"] == "lease_conflict_task_acquire_version_mismatch":
-        # The fixture distinguishes this conflict by data.reason, while the
-        # shared decision table observes only status. Keep the exception
-        # scoped to this non-mutating acquire refusal rather than treating
-        # every lease conflict as a request the caller can correct.
-        return observed == Observed("server_error", status=409)
+def _decision_matches_fixture(entry: dict[str, Any], observed: Observed) -> bool:
     return _decision_for(observed) == entry["safe_action"]
 
 
@@ -262,6 +261,15 @@ def _nats_wire(entry: dict[str, Any]) -> tuple[_FakeMsg | None, BaseException | 
         data: Any = "bad request"
     elif entry["id"] == "corrupt_payload_value_decode":
         data = {"promise": _corrupt_promise("corrupt-nats")}
+    elif data_shape == "connect_error":
+        data = {"message": f"fixture {entry['id']}"}
+        code = _signal_data_code(entry)
+        reason = spec.get("data_reason")
+        if code is not None:
+            data["code"] = code
+        if reason is not None:
+            data["reason"] = reason
+            data.setdefault("code", reason)
     elif entry["id"].startswith(("signal_", "cancel_")):
         code = _signal_data_code(entry)
         data = (
@@ -310,7 +318,7 @@ def _http_wire(entry: dict[str, Any]) -> tuple[httpx.Response | None, BaseExcept
                 else f"{entry['operation']} failed: fixture {entry['id']}"
             )
         else:
-            message = "error"
+            message = spec.get("message_prefix", "") + "error"
         return (
             _http_response(status, {"code": spec.get("code"), "message": message}),
             None,
@@ -359,7 +367,11 @@ def _observe(error: BaseException) -> Observed:
     if isinstance(error, SuspendRefusedError):
         return Observed("suspend_refused", status=error.status)
     if isinstance(error, ServerError):
-        return Observed("server_error", status=error.status)
+        return Observed(
+            "server_error",
+            status=error.status,
+            reason=_error_reason(error),
+        )
     if isinstance(error, (TimeoutError, asyncio.TimeoutError)):
         return Observed("timeout")
     if isinstance(error, httpx.TransportError):
@@ -367,6 +379,15 @@ def _observe(error: BaseException) -> Observed:
     if isinstance(error, json.JSONDecodeError):
         return Observed("decode_error")
     raise AssertionError(f"unexpected exception: {type(error).__name__}: {error}")
+
+
+def _error_reason(error: BaseException) -> str | None:
+    data = getattr(error, "data", None)
+    if isinstance(data, dict):
+        reason = data.get("reason")
+        if isinstance(reason, str):
+            return reason
+    return None
 
 
 def _observe_signal(error: BaseException) -> Observed:
@@ -733,8 +754,8 @@ _EXPECTATIONS = {
         Observed("server_error", status=404),
     ),
     "lease_conflict_task_acquire_version_mismatch": EntryExpectation(
-        Observed("server_error", status=409),
-        Observed("server_error", status=409),
+        Observed("server_error", status=409, reason="version_mismatch"),
+        Observed("server_error", status=409, reason="version_mismatch"),
     ),
     "malformed_input_function_version": EntryExpectation(
         Observed("server_error", status=400),
@@ -909,6 +930,61 @@ async def test_sdk_outcome_matches_the_decision_table(
     assert observed == expected
     assert _decision_matches_fixture(entry, observed)
     assert entry["irreversible_effect_authorized"] is False
+
+
+@pytest.mark.parametrize("transport", ["nats", "http"])
+async def test_version_mismatch_reason_selects_correct_request(transport: str) -> None:
+    entry = _ENTRIES["lease_conflict_task_acquire_version_mismatch"]
+    observed = await _client_probe(entry, transport)
+    assert observed.reason == "version_mismatch"
+    assert _decision_for(observed) == "correct_request"
+    assert entry["safe_action"] == "correct_request"
+
+
+@pytest.mark.parametrize("transport", ["nats", "http"])
+async def test_task_acquire_409_carries_structured_reason(transport: str) -> None:
+    entry = _ENTRIES["lease_conflict_task_acquire_version_mismatch"]
+    if transport == "nats":
+        network, _ = _nats_transport(entry)
+    else:
+        network, _ = _http_transport(entry)
+    with pytest.raises(ServerError) as caught:
+        await network.send(
+            _envelope(
+                "task.acquire",
+                {"id": "p", "version": 1, "pid": "pid", "ttl": 1000},
+            )
+        )
+    assert caught.value.status == 409
+    assert isinstance(caught.value.data, dict)
+    assert caught.value.data["reason"] == "version_mismatch"
+
+
+@pytest.mark.parametrize("transport", ["nats", "http"])
+async def test_unknown_task_reason_keeps_reconcile(transport: str) -> None:
+    base = _ENTRIES["lease_conflict_task_acquire_version_mismatch"]
+    entry = {
+        **base,
+        "nats": {**base["nats"], "data_reason": None},
+        "http": {**base["http"], "message_prefix": ""},
+    }
+    observed = await _client_probe(entry, transport)
+    assert observed == Observed("server_error", status=409)
+    assert _decision_for(observed) == "reconcile"
+
+
+@pytest.mark.parametrize("transport", ["nats", "http"])
+async def test_task_ownership_conflicts_keep_reconcile(transport: str) -> None:
+    for entry_id in ("lease_conflict_fulfill", "lease_conflict_suspend"):
+        entry = _ENTRIES[entry_id]
+        observed = await _PROBES[entry_id](entry, transport)
+        assert entry["safe_action"] == "reconcile"
+        assert _decision_for(observed) == "reconcile"
+
+    ambiguous = _ENTRIES["unknown_future_error"]
+    assert ambiguous["ambiguous"] is True
+    observed = await _client_probe(ambiguous, transport)
+    assert _decision_for(observed) == "reconcile"
 
 
 @pytest.mark.xfail(

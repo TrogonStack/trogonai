@@ -9,7 +9,7 @@ use crate::{BindingError, LeaseBinding};
 #[derive(Debug, Default)]
 pub struct BindingState {
     current: RwLock<Option<Bound>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "native-workspace"))]
     workspace_startup: std::sync::Arc<tokio::sync::Mutex<Option<LeaseId>>>,
 }
 
@@ -31,7 +31,7 @@ impl BindingState {
         });
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "native-workspace"))]
     pub(crate) async fn prepare_workspace(
         &self,
         lease: &LeaseId,
@@ -44,7 +44,7 @@ impl BindingState {
         Some(startup)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "native-workspace"))]
     pub(crate) async fn allow_binding(&self, lease: &LeaseId) -> Option<tokio::sync::MutexGuard<'_, Option<LeaseId>>> {
         let startup = self.workspace_startup.lock().await;
         startup
@@ -98,5 +98,5 @@ impl BindingState {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, target_os = "macos", feature = "native-workspace"))]
 mod tests;

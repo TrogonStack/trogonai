@@ -15,6 +15,8 @@ pub(crate) struct ImageManifest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) module: Option<ImageArtifact>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) ram_template: Option<ImageArtifact>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) packed_disk_digest: Option<Digest>,
     pub(crate) boot_args: String,
     pub(crate) max_cpus: NonZeroU32,
@@ -42,6 +44,9 @@ impl ImageManifest {
             self.module.is_some() == self.packed_disk_digest.is_some(),
             "Wasm requires a packed disk content digest"
         );
+        if let Some(template) = &self.ram_template {
+            trogon_sandbox_darwin_runtime::validate_ram_template(&template.path, &self.boot_args)?;
+        }
         if self.module.is_none() {
             return Ok(());
         }

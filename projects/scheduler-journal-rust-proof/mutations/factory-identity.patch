@@ -1,0 +1,11 @@
+--- a/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
++++ b/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
+@@ -30,7 +30,7 @@
+                 .events
+                 .iter()
+                 .enumerate()
+-                .any(|(index, event)| event.id != command_id.event_id(index) || event.r#type.is_empty())
++                .any(|(_index, event)| false || event.r#type.is_empty())
+         {
+             return Err(WakeupJournalError::InvalidRecord);
+         }

@@ -5,7 +5,9 @@ use std::str::FromStr as _;
 use async_nats::jetstream::{self, kv, stream};
 use sha2::{Digest as _, Sha256};
 use trogon_connector_control::authorization_attempts::callback_gateway::{
-    AttemptProjectDirectory, KvAttemptProjectDirectory,
+    AttemptProjectDirectory, BrowserBindingKey, ConnectionsServiceXkey, ExchangeRoute, HmacCallbackBindings,
+    InitiatorBindingKeys, KvAttemptProjectDirectory, NatsAuthorizationCodeExchanger, RotatingStateVerifier,
+    SecretsServiceXkey, SharedStateAuthority, StateKeyring, StaticXkeyRegistration, XkeyCallbackSealer,
 };
 use trogon_connector_control::authorization_attempts::{
     AttemptStore, AuthorizationAttemptStore, BrowserProof, ConsentAction, ConsentAuthorizer, ConsentConnection,
@@ -13,6 +15,7 @@ use trogon_connector_control::authorization_attempts::{
     ConsentRedirect, ConsentService, KvConsentMutations, ResolvedStartConnect, StartConnectPrerequisites,
 };
 use trogon_connector_control::connections::{ReserveConnection, UpdateConnection};
+use trogon_connector_control::consent_redirect::{ConsentStateAudience, PinnedAuthorizationMetadata};
 use trogon_connector_control::consent_runtime::{ConsentRuntime, ConsentRuntimeConfig, ConsentRuntimeError};
 use trogon_connector_control::runtime::{ConnectorRuntime, RuntimeError};
 use trogon_decider_runtime::CommandId;
@@ -931,12 +934,6 @@ async fn exact_lost_ack_recovery_precedes_receipts() {
 
 #[tokio::test]
 async fn only_the_bound_consent_directory_tenant_can_route_to_custody() {
-    use trogon_connector_control::authorization_attempts::callback_gateway::{
-        BrowserBindingKey, ConnectionsServiceXkey, ExchangeRoute, HmacCallbackBindings, InitiatorBindingKeys,
-        NatsAuthorizationCodeExchanger, RotatingStateVerifier, SecretsServiceXkey, SharedStateAuthority, StateKeyring,
-        StaticXkeyRegistration, XkeyCallbackSealer,
-    };
-    use trogon_connector_control::consent_redirect::{ConsentStateAudience, PinnedAuthorizationMetadata};
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
     let (runtime, _) = provision(&js, connector_runtime(&js).await).await;

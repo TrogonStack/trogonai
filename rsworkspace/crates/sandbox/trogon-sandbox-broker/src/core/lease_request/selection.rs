@@ -1,3 +1,5 @@
+use trogon_sandbox_contract::ImageKind;
+
 use super::*;
 
 pub(super) struct SelectedLease {
@@ -156,6 +158,24 @@ impl BrokerCore {
         } else {
             required.and_then(egress_requirements_only)
         };
+        if !self.config.enforce_worker_registry {
+            // Unless capability selection runs below, the first listed provider gets the lease
+            // unchecked, so pass over one whose live workers are known unable to run it.
+            let mut fit = required.cloned().unwrap_or_default();
+            fit.lease_lifetime_seconds
+                .get_or_insert(crate::core::capability_inference::lease_lifetime_seconds(
+                    req.ttl_seconds,
+                    req.spec.no_ttl(),
+                ));
+            // An unstated registry image is most likely an OCI image, so skip providers whose
+            // workers only boot Wasm components. The all-dropped guard keeps a Wasm reference
+            // that names no kind routable.
+            if matches!(dispatch_req.spec.image(), SandboxImage::Registry { .. }) {
+                fit.image_kind.get_or_insert(ImageKind::Container);
+            }
+            crate::worker_registry::drop_known_unfit(self.worker_registry.as_ref(), &mut provider_pref, &fit).await;
+        }
+        let preferred_provider = provider_pref.first().copied().unwrap_or(preferred_provider);
         let snapshot_digest = tag_resolved_digest
             .as_ref()
             .or_else(|| dispatch_req.spec.image().snapshot_digest());

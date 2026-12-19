@@ -2,7 +2,7 @@
 
 `trogon-sandbox-wasm-machine` runs one ARM64 machine per process using Wasmtime. The worker supplies an emulator core, kernel, initial RAM disk and immutable sparse disk. The process reads these artifacts before boot, verifies the packed disk digest and applies a linear memory limit and instruction fuel budget. Guest writes belong to the current machine.
 
-Binary archive publication remains deferred. Console-firmware checkpoint checks and operator-supplied fixture measurements qualify those inputs. First-party Darwin cold startup, authenticated worker binding and complete SDK/CLI acceptance remain unverified.
+Binary archive publication remains deferred. Console-firmware checkpoint checks and operator-supplied fixture measurements qualify those inputs. Qualify authenticated startup and SDK/CLI operations against the exact boot assets deployed to the worker.
 
 ## Run a guest from your terminal
 
@@ -35,11 +35,27 @@ For scripted work, pass the machine options before `boot` or `restore`. Use `--w
 printf 'uname -s -m\r' | ./trogon-sandbox-console \
   --module "$CORE" --disk packed/disk.json --disk-sha256 "$DISK_SHA256" \
   --wait-for '# ' --expect 'Darwin arm64' --timeout-seconds 300 \
-  --save shell.checkpoint boot --kernel "$KERNEL" --initrd "$INITRD" \
+  --save shell.checkpoint boot --darwin-ram-clones --kernel "$KERNEL" --initrd "$INITRD" \
   --memory-mib 512 --boot-args 'serial=3 rd=disk0s2 -s'
 ```
 
 Piped input requires an expected result. A timeout or missing result fails the command. Saving requires a new path. Checkpoints contain guest RAM and disk changes and are saved with private permissions. Restore verifies the core, base disk and checkpoint contents by digest. Use a trusted source for each checkpoint.
+
+## Clone a Darwin RAM checkpoint
+
+Use a trusted single-CPU guest with a seed-scrubbing loader and the matching ARM64 core. In the guest build, after applying the platform patches and before compiling XNU, run this command from the machine host crate.
+
+```sh
+python3 guest/darwin/install.py "$GUEST_WORK/kernel/puredarwin"
+```
+
+Rebuild the kernel collection and initrd. For the interactive acceptance fixture, also compile [clone_probe.c](guest/darwin/clone_probe.c) against the guest libSystem with the same linker flags as the guest's `cksum`. Install it at `/usr/bin/clone-probe` before packing the test disk. The probe is unnecessary for normal console use.
+
+Start the console with `boot --darwin-ram-clones` as in the scripted example. This supplies host UTC, an independent XNU boot seed and `-trgclone`. Library callers should use `BootEntropy::DarwinXnuRandomSeed` and include `-trgclone` in the boot arguments. Close live network streams and release GPU work before saving. Restore the same checkpoint repeatedly to get independent machines.
+
+Saving advances the guest to a kernel thread call. The parent continues from that point. On each restore the host supplies 32 fresh CSPRNG bytes and UTC microseconds. XNU reseeds its kernel generator and updates the calendar before acknowledging the restore. The host refuses a missing checkpoint boundary or acknowledgement, an early return to user mode and old `TRGARM25` Darwin snapshots. Cold boot the updated image to create a new `TRGARM26` checkpoint. Legacy firmware and Linux snapshots keep their original format.
+
+RAM includes user-space generator state, keys and session credentials. Take checkpoints before starting authenticated applications. Keep managed lease restores on the disk-only cold boot path. Only restore private checkpoints from trusted custody, since a matching digest alone cannot authenticate the guest kernel.
 
 ## Worker launch
 
@@ -53,11 +69,11 @@ trogon-sandbox-wasm-machine \
 
 The supervisor holds stdin open during the lease. EOF retires the host. If the lease directory contains `owner.lock`, the host takes a shared lock before loading artifacts and keeps it until exit. The first stdout line contains `{"state":"running","control_port":PORT}`. The worker connects to that port on loopback and authenticates the guest over mTLS. The guest readiness check follows the process startup report.
 
-The guest uses DHCP or configures `10.0.2.15/24` with gateway `10.0.2.2`. The host delivers the private 64 KiB identity sector once to a guest connection to `192.0.2.1:8111`. Guest connections to `192.0.2.1:8110` carry HTTPS sessions from the worker. The host accepts IP literals for those destinations and rejects all other guest connections. Each guest needs the installed managed Darwin helper and actor reverse-control service. Follow [Wasmtime Darwin worker setup](../../../../docs/how-to/sandbox/run-a-wasm-darwin-worker.md) to install the helper, its launch plist and the actor, then pin the core and packed disk with the image CLI. The managed process always cold boots. Managed provider-native captures restore disk changes through a fresh boot; the full machine checkpoints described below separately include RAM and disk state.
+The guest uses DHCP or configures `10.0.2.15/24` with gateway `10.0.2.2`. The host delivers the private 64 KiB identity sector once to a guest connection to `192.0.2.1:8111`. Guest connections to `192.0.2.1:8110` carry HTTPS sessions from the worker. The host accepts IP literals for those destinations and rejects all other guest connections. Each guest needs the installed managed Darwin helper and actor reverse-control service. Follow [Wasmtime Darwin worker setup](../../../../docs/how-to/sandbox/run-a-wasm-darwin-worker.md) to install the helper, its launch plist and the actor, then pin the core and packed disk with the image CLI. New leases can start from a private, pinned kernel template captured with `--prepare-ram-template` before the first user instruction. Without a template the host cold boots. Managed provider-native captures always restore disk changes through a fresh boot.
 
 ## Host preflight
 
-Pass `--doctor` with the same module, kernel, initrd, packed disk digest, CPU, memory and boot arguments as a launch. Omit the lease directory and control sector. The host verifies the disk, compiles the core with the requested limits, initializes its cold machine state, checks the exported control ABI and prints a JSON capability report. A failed check returns a nonzero status. Guest authentication and execution require a subsequent lease launch.
+Pass `--doctor` with the same module, kernel, initrd, packed disk digest, CPU, memory and boot arguments as a launch. Omit the lease directory and control sector. The host verifies the disk, compiles the core with the requested limits, initializes its cold machine state or restores the pinned template, checks the exported control ABI and prints a JSON capability report. A failed check returns a nonzero status. Guest authentication and execution require a subsequent lease launch.
 
 ## Packed disk format
 

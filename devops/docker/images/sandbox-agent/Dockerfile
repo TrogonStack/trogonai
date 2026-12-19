@@ -6,7 +6,7 @@
 # lease image. The docker worker's default image is `sandbox-agent:dev`:
 #
 #   docker build -f devops/docker/images/sandbox-agent/Dockerfile -t sandbox-agent:dev .
-FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+FROM node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e
 
 LABEL org.opencontainers.image.source="https://github.com/TrogonStack/trogonai" \
     org.opencontainers.image.licenses="Apache-2.0"
@@ -14,8 +14,7 @@ LABEL org.opencontainers.image.source="https://github.com/TrogonStack/trogonai" 
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
-    GIT_TERMINAL_PROMPT=0 \
-    COREPACK_HOME=/opt/corepack
+    GIT_TERMINAL_PROMPT=0
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -37,10 +36,8 @@ RUN apt-get update \
       xz-utils \
  && rm -rf /var/lib/apt/lists/*
 
-RUN corepack enable pnpm \
- && corepack prepare pnpm@10.3.0 --activate \
- && chmod -R a+rX /opt/corepack \
- && node -e "const [major, minor] = process.versions.node.split('.').map(Number); if (major < 22 || (major === 22 && minor < 7)) process.exit(1)" \
+RUN npm install --global --ignore-scripts pnpm@11.5.1 \
+ && node --input-type=module -e "const [major, minor, patch] = process.versions.node.split('.').map(Number); if (major < 26 || (major === 26 && (minor < 15 || (minor === 15 && patch < 1)))) process.exit(1)" \
  && pnpm --version
 
 # Commits made inside a sandbox need an identity; override per lease with env.

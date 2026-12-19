@@ -294,8 +294,9 @@ impl SnapshotFixture {
                     image: Some(base_id.clone()),
                     entrypoint: Some(vec!["node".into()]),
                     cmd: Some(vec![
+                        "--input-type=module".into(),
                         "-e".into(),
-                        format!("require('fs').writeFileSync('{MARKER}','{marker}');setInterval(()=>{{}},1000)"),
+                        format!("import fs from 'node:fs';fs.writeFileSync('{MARKER}','{marker}');setInterval(()=>{{}},1000)"),
                     ]),
                     labels: Some(HashMap::from([
                         (OWNER.into(), owner.into()),

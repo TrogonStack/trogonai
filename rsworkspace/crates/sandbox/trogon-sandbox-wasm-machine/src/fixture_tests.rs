@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use trogon_sandbox_wasm_machine::{ColdBoot, Initrd, Machine, MachineDisposition, MachineLimits, Runtime, SparseDisk};
+use trogon_sandbox_wasm_machine::{
+    BootEntropy, ColdBoot, Initrd, Machine, MachineDisposition, MachineLimits, Runtime, SparseDisk,
+};
 use zeroize::Zeroizing;
 
 use crate::control_bridge::ControlBridge;
@@ -28,6 +30,7 @@ mod cold_exception;
 #[cfg(feature = "exception-retirement-observation")]
 mod cold_pc;
 mod cold_wait;
+mod ram_clone;
 use cold_wait::{ColdWait, ColdWaitJournal, WaitDriver, WaitEvidence};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -342,7 +345,8 @@ fn first_party_wasmtime_cold_shell_persists_a_file() -> TestResult {
                 memory_mib: NonZeroU32::new(512).ok_or("memory budget")?,
                 kernel: &read_limited(&dir.join("kernel"), 256 << 20)?,
                 initrd: Initrd::Gzip(&read_limited(&dir.join("initrd.cpio.gz"), 512 << 20)?),
-                arguments: "serial=3 rd=disk0s2 -s",
+                arguments: "serial=3 rd=disk0s2 -s -trgclone",
+                entropy: BootEntropy::DarwinXnuRandomSeed,
             },
         )?)
     })?;
@@ -397,8 +401,14 @@ fn first_party_wasmtime_cold_shell_persists_a_file() -> TestResult {
             await_receipt_observed(&mut guest, checksum, evidence)
         })
     })?;
+    ram_clone::verify_pair(&runtime, &disk, &mut guest)?;
     let saved = phases.run(ColdPhase::Capture, || Ok(guest.checkpoint()?))?;
     drop(guest);
+    let other_disk = changed_base_disk(&dir)?;
+    assert!(matches!(
+        runtime.restore_checkpoint(other_disk, &saved),
+        Err(trogon_sandbox_wasm_machine::MachineError::CheckpointIdentity)
+    ));
     let mut restored = phases.run(ColdPhase::Restore, || Ok(runtime.restore_checkpoint(disk, &saved)?))?;
     phases.run(ColdPhase::RestoreChecksum, || {
         waits.run(ColdWait::RestoreChecksum, |evidence| {
@@ -408,6 +418,26 @@ fn first_party_wasmtime_cold_shell_persists_a_file() -> TestResult {
             await_receipt_observed(&mut restored, checksum, evidence)
         })
     })
+}
+
+// Keep the manifest and geometry identical. Only the contents of one packed chunk differ.
+fn changed_base_disk(dir: &Path) -> Result<SparseDisk, Box<dyn Error>> {
+    let copy = tempfile::tempdir()?;
+    let manifest = read_limited(&dir.join("disk.json"), 8 << 20)?;
+    let parsed: serde_json::Value = serde_json::from_slice(&manifest)?;
+    let chunks = parsed["presentChunks"].as_array().ok_or("missing disk chunks")?;
+    std::fs::write(copy.path().join("disk.json"), &manifest)?;
+    std::fs::create_dir(copy.path().join("chunks"))?;
+    for (position, index) in chunks.iter().enumerate() {
+        let index = index.as_u64().ok_or("invalid disk chunk index")?;
+        let path = format!("chunks/{index}.bin");
+        let mut bytes = read_limited(&dir.join(&path), 8 << 20)?;
+        if position == 0 {
+            *bytes.first_mut().ok_or("empty disk chunk")? ^= 1;
+        }
+        std::fs::write(copy.path().join(path), bytes)?;
+    }
+    Ok(packed_disk::load(&copy.path().join("disk.json"))?)
 }
 
 #[test]
@@ -435,9 +465,40 @@ fn exchange_darwin_checkpoint() -> TestResult {
     };
     guest.write_console(format!("\rcksum {file}\r").as_bytes())?;
     await_receipt(&mut guest, &format!("\n{checksum} {file}\n"), |_| Ok(()))?;
-    guest.write_console(format!("printf 'managed-update' >{file} && sync && cat {file} && echo\r").as_bytes())?;
+    guest.write_console(format!("{}\r", darwin_checkpoint_update_command(file)).as_bytes())?;
     await_receipt(&mut guest, "\nmanaged-update\n", |_| Ok(()))?;
     std::fs::write(SystemEnv.var("SANDBOX_CHECKPOINT_OUT")?, guest.checkpoint()?)?;
+    Ok(())
+}
+
+fn darwin_checkpoint_update_command(file: &str) -> String {
+    format!(
+        r#"printf 'managed-update' >{file} && sync && while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line"; done <{file}"#
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn darwin_checkpoint_prints_updated_file_without_cat() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let script = format!(
+        "sync() {{ :; }}; PATH=; {}",
+        darwin_checkpoint_update_command("browser-state")
+    );
+    let output = std::process::Command::new("/bin/sh")
+        .current_dir(directory.path())
+        .args(["-c", &script])
+        .output()?;
+    assert!(
+        output.status.success(),
+        "checkpoint command exited unsuccessfully: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"managed-update\n");
+    assert_eq!(
+        std::fs::read(directory.path().join("browser-state"))?,
+        b"managed-update"
+    );
     Ok(())
 }
 

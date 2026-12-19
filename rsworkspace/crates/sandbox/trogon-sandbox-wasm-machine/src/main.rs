@@ -19,7 +19,7 @@ use std::thread;
 
 use clap::Parser as _;
 use trogon_sandbox_wasm_machine::{
-    ArtifactError, Machine, MachineAssets, MachineDisposition, MachineError, read_limited,
+    ArtifactError, Machine, MachineAssets, MachineDisposition, MachineError, ManagedTemplate, read_limited,
 };
 use zeroize::Zeroizing;
 
@@ -38,13 +38,20 @@ struct Args {
     disk: PathBuf,
     #[arg(long)]
     disk_sha256: String,
+    /// Create a private kernel template before the first user instruction.
+    #[arg(long, conflicts_with_all = ["doctor", "control_disk", "state_dir", "disk_snapshot", "snapshot_dir", "ram_template"])]
+    prepare_ram_template: Option<PathBuf>,
+    #[arg(long, requires = "ram_template_sha256", conflicts_with = "disk_snapshot")]
+    ram_template: Option<PathBuf>,
+    #[arg(long, requires = "ram_template")]
+    ram_template_sha256: Option<String>,
     #[arg(long)]
     disk_snapshot: Option<PathBuf>,
     #[arg(long)]
     snapshot_dir: Option<PathBuf>,
-    #[arg(long, required_unless_present = "doctor")]
+    #[arg(long, required_unless_present_any = ["doctor", "prepare_ram_template"])]
     control_disk: Option<PathBuf>,
-    #[arg(long, required_unless_present = "doctor")]
+    #[arg(long, required_unless_present_any = ["doctor", "prepare_ram_template"])]
     state_dir: Option<PathBuf>,
     #[arg(long, default_value = "")]
     boot_args: String,
@@ -113,16 +120,40 @@ fn supervise(state_dir: &Path) -> Result<(Option<File>, Receiver<managed_snapsho
     Ok((lock, receiver))
 }
 
-fn load_machine(args: &Args) -> Result<Machine, HostError> {
+fn assets(args: &Args) -> Result<MachineAssets, HostError> {
     if args.cpus.get() != 1 || args.guest_agent_port.get() == u16::MAX || args.memory_mib.get() > 2048 {
         return Err(HostError::Configuration);
     }
-    let mut machine = MachineAssets::load(&args.module, &args.disk, &args.disk_sha256)?.cold_boot(
+    Ok(MachineAssets::load(&args.module, &args.disk, &args.disk_sha256)?)
+}
+
+fn template(args: &Args) -> Result<ManagedTemplate, HostError> {
+    Ok(ManagedTemplate::load(
+        assets(args)?,
         &args.kernel,
         &args.initrd,
         args.memory_mib,
         &args.boot_args,
-    )?;
+    )?)
+}
+
+fn prepare_template(args: &Args, path: &Path) -> Result<(), HostError> {
+    let bytes = template(args)?.prepare()?;
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or(HostError::Configuration)?)?;
+    file.write_all(&bytes)?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+fn load_machine(args: &Args) -> Result<Machine, HostError> {
+    let mut machine = match (&args.ram_template, &args.ram_template_sha256) {
+        (Some(path), Some(pin)) if args.disk_snapshot.is_none() => template(args)?.restore(path, pin)?,
+        (None, None) => {
+            assets(args)?.cold_boot_managed(&args.kernel, &args.initrd, args.memory_mib, &args.boot_args)?
+        }
+        _ => return Err(HostError::Configuration),
+    };
     machine.verify_managed_abi()?;
     if let Some(path) = &args.disk_snapshot {
         let overlay = Zeroizing::new(read_limited(path, 160 << 20)?);
@@ -132,6 +163,9 @@ fn load_machine(args: &Args) -> Result<Machine, HostError> {
 }
 
 fn run(args: &Args) -> Result<(), HostError> {
+    if let Some(path) = &args.prepare_ram_template {
+        return prepare_template(args, path);
+    }
     if args.doctor {
         let mut machine = load_machine(args)?;
         let snapshots = machine.supports_disk_checkpoints() && machine.disk_checkpoint().is_ok();

@@ -1011,7 +1011,7 @@ fn a_host_that_cannot_report_its_ceiling_is_left_with_the_one_it_has() {
 #[test]
 fn note_test_ordered_admission_creates_the_admitted_marker() {
     let environment = MapEnvironment::new().with("TROGONAI_AGENT_TERMINAL_TEST_ORDER_BARRIER", "/tmp/b");
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/tmp");
 
     futures_executor::block_on(note_test_ordered_admission(correlation(7), &environment, &files))
         .expect("write should succeed");
@@ -1064,7 +1064,7 @@ fn await_test_ordered_boundary_stops_waiting_once_cancelled() {
     let environment = MapEnvironment::new()
         .with("TROGONAI_AGENT_TERMINAL_TEST_ORDER_BARRIER", "/tmp/b")
         .with("TROGONAI_AGENT_TERMINAL_TEST_ORDER_HOLD_CORRELATION_2", "3");
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/tmp");
     let cancelled = CancelToken::new();
     cancelled.cancel();
 

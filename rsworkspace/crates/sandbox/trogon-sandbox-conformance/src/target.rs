@@ -8,8 +8,8 @@ use bytes::Bytes;
 use trogon_sandbox_contract::{
     CancelIntent, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, LeasePersistence, LeasePrewarm,
     LeaseRequest, NetworkPolicy, OciImageRef, ProviderCleanupRequest, ProviderCleanupResponse, ProviderKind,
-    ProviderLease, SandboxImage, SandboxSpec, SandboxSpecParts, SandboxTags, WorkerDispatchProtocol, WorkerHeartbeat,
-    WorkspaceSource,
+    ProviderLease, SandboxFileWrite, SandboxImage, SandboxSpec, SandboxSpecParts, SandboxTags, WorkerDispatchProtocol,
+    WorkerHeartbeat, WorkspaceSource,
 };
 use trogon_sandbox_protocol::subjects::{provider_cancel, provider_dispatch, worker_cleanup, worker_dispatch};
 use trogon_sandbox_protocol::{
@@ -20,7 +20,8 @@ use crate::selected_worker::SelectedWorker;
 use trogon_std::env::ReadEnv;
 
 use crate::{
-    AssignmentFaultError, CheckFailureError, ExecModel, GrantLedger, NativeCleanupAuthority, ids, signer_from_env,
+    AssignmentFaultError, CheckFailureError, CommandProfile, ExecModel, GrantLedger, NativeCleanupAuthority, ids,
+    signer_from_env,
 };
 
 #[cfg(test)]
@@ -55,6 +56,10 @@ pub struct Target {
     pub named_processes: bool,
     /// The worker declares `supports_process_readiness`. Enables the readiness checks.
     pub process_readiness: bool,
+    /// Argv for the POSIX utilities the shell checks run. The default is the historical names.
+    pub command_profile: CommandProfile,
+    /// Files written into every lease after grant and verified by readback. Empty by default.
+    pub lease_files: Vec<SandboxFileWrite>,
     /// A command that prints [`Target::process_needle`] and then runs until killed, used by the process checks.
     pub process_command: Vec<String>,
     /// What [`Target::process_command`] prints once it is up.
@@ -111,6 +116,8 @@ impl Target {
             command_restart: false,
             named_processes: false,
             process_readiness: false,
+            command_profile: CommandProfile::posix(),
+            lease_files: Vec::new(),
             process_command: ["sh", "-c", "echo process-ready; sleep 300"].map(String::from).to_vec(),
             process_needle: "process-ready".to_string(),
             process_listener: None,
@@ -153,6 +160,18 @@ impl Target {
     pub fn signed_from_env(mut self, env: &impl ReadEnv) -> Result<Self, CheckFailureError> {
         self.signer = signer_from_env(env)?;
         Ok(self)
+    }
+
+    /// Uploads `bytes` to `path` on every lease and sends the shell-check utilities through that executable.
+    pub fn with_uploaded_utils(mut self, path: impl Into<String>, bytes: Vec<u8>) -> Self {
+        let path = path.into();
+        self.command_profile = CommandProfile::uploaded(&path);
+        self.lease_files.push(SandboxFileWrite {
+            path,
+            content: bytes,
+            mode: Some(0o755),
+        });
+        self
     }
 
     fn assigned(&self) -> Option<&SelectedWorker> {

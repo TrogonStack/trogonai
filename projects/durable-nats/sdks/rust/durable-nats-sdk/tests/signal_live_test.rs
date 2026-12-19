@@ -80,11 +80,13 @@ async fn signal_inbox_round_trip_over_connect() {
         ClientError::ServerReply { code, data, .. } => {
             assert_eq!(*code, 409, "{conflict:?}");
             assert_eq!(data["code"], "conflict", "{conflict:?}");
+            assert_eq!(data["receipt"]["sequence"], 1, "{conflict:?}");
+            assert_eq!(data["receipt"]["messageId"], "m-1", "{conflict:?}");
         }
         other => panic!("expected structured conflict, got {other:?}"),
     }
-    // Connect errors carry only the code and message, so the original
-    // receipt is read back through the receipt operation.
+    // The typed Connect detail carries the original receipt; the receipt
+    // operation remains the explicit read path.
     let conflict_receipt = signals
         .receipt("order-42", "approval", "m-1")
         .await
@@ -151,6 +153,7 @@ async fn signal_inbox_round_trip_over_connect() {
         ClientError::ServerReply { code, data, .. } => {
             assert_eq!(*code, 409, "{terminal_bind:?}");
             assert_eq!(data["code"], "workflow_finished", "{terminal_bind:?}");
+            assert_eq!(data["activeGeneration"], 1, "{terminal_bind:?}");
         }
         other => panic!("expected structured terminal refusal, got {other:?}"),
     }
@@ -172,6 +175,8 @@ async fn signal_inbox_round_trip_over_connect() {
         ClientError::ServerReply { code, data, .. } => {
             assert_eq!(*code, 429, "{full:?}");
             assert_eq!(data["code"], "inbox_full", "{full:?}");
+            assert_eq!(data["retryable"], true, "{full:?}");
+            assert!(data.get("activeGeneration").is_some(), "{full:?}");
         }
         other => panic!("expected structured capacity refusal, got {other:?}"),
     }

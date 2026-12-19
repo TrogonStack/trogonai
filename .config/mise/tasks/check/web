@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 #MISE dir="tsworkspace"
 
-pnpm fmt:check && pnpm lint && pnpm typecheck "$@"
+../.config/mise/tasks/check/esm && pnpm fmt:check && pnpm lint && pnpm typecheck "$@"

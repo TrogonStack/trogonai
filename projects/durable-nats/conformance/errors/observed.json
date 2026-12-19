@@ -8,7 +8,7 @@
     "protocol_version": "2026-04-01"
   },
   "format_version": "1.0",
-  "generated_at": "2026-12-09T11:52:45Z",
+  "generated_at": "2026-12-14T14:11:25Z",
   "observations": [
     {
       "id": "malformed_input_request",
@@ -62,7 +62,7 @@
       "id": "quota_state_payload_limit",
       "reply": {
         "corrId": "quota-nats-10",
-        "data": "resulting state of 1083583 bytes exceeds the 1048320 byte payload limit",
+        "data": "resulting state of 1083604 bytes exceeds the 1048320 byte payload limit",
         "data_shape": "string",
         "kind": "promise.create",
         "status": 400
@@ -74,7 +74,7 @@
       "reply": {
         "body": {
           "code": "invalid_argument",
-          "message": "resulting state of 1083582 bytes exceeds the 1048320 byte payload limit"
+          "message": "resulting state of 1083604 bytes exceeds the 1048320 byte payload limit"
         },
         "body_shape": "connect_error",
         "code": "invalid_argument",
@@ -127,6 +127,36 @@
         "body_shape": "connect_error",
         "code": "not_found",
         "status": 404
+      },
+      "transport": "http"
+    },
+    {
+      "id": "lease_conflict_task_acquire_version_mismatch",
+      "reply": {
+        "corrId": "err-version-mismatch",
+        "data": {
+          "code": "version_mismatch",
+          "function": "work",
+          "message": "worker does not serve the recorded function version",
+          "reason": "version_mismatch",
+          "version": "v2"
+        },
+        "data_shape": "connect_error",
+        "kind": "task.acquire",
+        "status": 409
+      },
+      "transport": "nats"
+    },
+    {
+      "id": "lease_conflict_task_acquire_version_mismatch",
+      "reply": {
+        "body": {
+          "code": "already_exists",
+          "message": "task.acquire failed: version_mismatch: worker does not serve the recorded function version"
+        },
+        "body_shape": "connect_error",
+        "code": "already_exists",
+        "status": 409
       },
       "transport": "http"
     },
@@ -207,14 +237,14 @@
         "corrId": "err-corrupt-nats",
         "data": {
           "promise": {
-            "createdAt": 1796817164258,
+            "createdAt": 1797257484095,
             "id": "corrupt-nats",
             "param": {
               "data": "bm90IGpzb24"
             },
             "state": "pending",
             "tags": {},
-            "timeoutAt": 1796820762537,
+            "timeoutAt": 1797261082026,
             "value": {}
           }
         },
@@ -229,13 +259,13 @@
       "reply": {
         "body": {
           "promise": {
-            "createdAt": "1796817164260",
+            "createdAt": "1797257484101",
             "id": "corrupt-http",
             "param": {
               "data": "bm90IGpzb24"
             },
             "state": "pending",
-            "timeoutAt": "1796820762537",
+            "timeoutAt": "1797261082026",
             "value": {}
           }
         },

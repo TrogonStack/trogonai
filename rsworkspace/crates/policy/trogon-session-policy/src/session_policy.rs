@@ -41,7 +41,7 @@ impl SessionPolicy {
             return Err(PolicyError::Version);
         }
         if input.destinations.len() > 64
-            || input.model_routes.len() > 7
+            || input.model_routes.len() > 8
             || input.execution.wasm_tools.len() > 64
             || input.privacy.allowed_destinations.len() > 64
             || input.execution.network_allowlist.len() > 64

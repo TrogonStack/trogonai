@@ -4,7 +4,7 @@
  * `Client.local()`), so execution is gated behind DURABLE_NATS_E2E.
  * It still type-checks on its own via `pnpm run typecheck:samples`.
  *
- * Run: DURABLE_NATS_E2E=1 node --experimental-transform-types docs/samples/worker-processOrder.ts
+ * Run: DURABLE_NATS_E2E=1 node docs/samples/worker-processOrder.ts
  */
 import { Worker, Exponential } from "@durable-nats/sdk";
 import type { Context } from "@durable-nats/sdk";

@@ -7,6 +7,8 @@ use tokio::sync::OnceCell;
 
 use super::{Architecture, CommandRuntime, RuntimeMount, elf_architecture, labels};
 use crate::adapter::constants::{DIGEST_LABEL, NONCE_LABEL, OWNER_LABEL};
+use crate::stalled_daemon::constants::GIVE_UP;
+use crate::stalled_daemon::stalled_docker;
 
 mod seed_writer_tests;
 
@@ -179,5 +181,23 @@ async fn a_seed_writer_podman_loses_mid_lookup_counts_as_removed() -> TestResult
     runtime.remove_seed_writer(&docker).await?;
 
     api.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_verification_download_that_stalls_mid_body_fails_naming_the_call() -> TestResult {
+    let docker = stalled_docker("head").await?;
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("supervisor");
+    std::fs::write(&path, elf(MACHINE_X86_64, PT_LOAD))?;
+    let runtime = CommandRuntime::load(&path, "owner".into())?;
+
+    let verified = tokio::time::timeout(
+        GIVE_UP,
+        runtime.verify_bytes(&docker, "container", "/runtime/supervisor"),
+    )
+    .await?;
+
+    assert!(verified.is_err_and(|error| error.to_string().starts_with("download_from_container sent no data")));
     Ok(())
 }

@@ -30,8 +30,8 @@ use trogonai_harness_permissions::command_effect::TargetOs;
 use trogonai_harness_permissions::mutation::FileTargetPreparer;
 use trogonai_harness_permissions::target::WorkspaceTargets;
 use trogonai_harness_skills::{
-    Catalog, LoadEnv, SkillExecution, SkillOutput, SkillRequest, explicit_binding_plan, explicit_prompt_section,
-    load_skill,
+    Catalog, LoadEnv, SkillExecution, SkillHost, SkillOutput, SkillRequest, explicit_binding_plan,
+    explicit_prompt_section, load_skill,
 };
 use trogonai_harness_subagent::execution::recovery::RunOutcome;
 use trogonai_harness_subagent::execution::services::ServiceError;
@@ -323,7 +323,7 @@ where
             };
             let execution = load_skill(
                 LoadEnv {
-                    files: handles.host.files.as_ref(),
+                    host: SkillHost::new(handles.host.files.as_ref(), handles.host.platform.directories()),
                     tracer: &handles.host.tracer,
                     catalog,
                     limits: &limits,

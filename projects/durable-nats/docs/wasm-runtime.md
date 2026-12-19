@@ -228,9 +228,27 @@ tags. The digest gates live execution. The runtime tag provides
 and does not constrain replacement workers.
 
 - Before instantiating, the worker reads the root and compares its tag with the hash of the module it holds. A mismatch is refused with a transient error: the task is released without consuming a retry, so a worker that holds the right module can pick it up, and the journal is untouched. A failure to read the root for the check is also transient, so a resumed run is released for retry and never reported as a divergence. This is proven by the prototype.
-- A root without the tag is accepted, so runs started by other means still work. Whether that should instead be refused is an open question.
+- A root without the tag is accepted, so runs started by other means still work. Keep legacy roots on their original deployment until they finish. The local digest router admits only pinned roots.
 - Only the [offline debugger](how-to/replay-a-wasm-run.md) accepts a patch. The live worker has no pin override. The debugger checks the original hash, replays the original, and compares the patch only after a matching result, reproduced failure or pending wait.
-- Worker deployment needs a module store keyed by hash so that old runs can be served by the module they started with while new runs use a new one. A hash on the root also gives versioning a place to hang the policy: finish old runs on the old module, or migrate through `version` markers when the new module is replay-compatible.
+- The operator supplies the module store and selects the bytes for each worker. A version marker preserves a recorded branch choice within a guest. It cannot authorize a different digest for a pinned run.
+
+### Roll out and roll back a guest
+
+Keep the exact guest bytes for each release in a store keyed by SHA-256.
+Retain the compatible host and its configuration alongside each guest.
+Verify the digest after retrieval, before starting the worker. Keep both
+releases available while either has runs that can resume.
+
+When rolling back, direct new starts to the prior release. Runs started
+during the rollout still need the newer guest. If a worker releases a task
+because its digest differs, read `workflow:module` on the root and restore
+capacity for that digest. Repeated delivery to the wrong worker cannot
+make progress. Leave the original pin and journal intact.
+
+Before retiring an artifact, check for pending runs that reference it,
+including suspended runs. Keep a copy for as long as retained histories
+need offline replay. Use the [release rehearsal](release-gate.md#verify-opt-in-wasm-support)
+to check recovery in both directions.
 
 ## Host choice
 
@@ -270,6 +288,7 @@ skipped by default. From `runtimes/wasm-worker`:
 ```sh
 cargo test --test live_wasm_test -- --include-ignored
 cargo test --test live_child_runs_test -- --ignored --test-threads=1
+cargo test --test guest_rollback_test -- --ignored --test-threads=1
 cargo test --test batch_limits_test -- --ignored --nocapture --test-threads=1
 ```
 
@@ -285,7 +304,15 @@ The limits run starts a server per probe and takes about eleven minutes.
 
 The SDK tests cover the header-bearing `step_with`, `sleep_with`, and `flush`, their replay and divergence, the transient error on a header mismatch, and `Terminal` rejecting without a retry.
 
-The live tests export real NATS and Connect-RPC runs and replay the captures after the server fixture is dropped.
+`live_wasm_test` and `live_child_runs_test` export real NATS and Connect-RPC runs and replay the captures after the server fixture is dropped.
+
+The [guest rollback test](../runtimes/wasm-worker/tests/guest_rollback_test.rs)
+suspends two WIT components on the same external promise over each transport.
+It delivers each resumed task to the wrong guest first. The task returns to
+pending with a new version, no charged retry and an unchanged journal. Each
+pinned guest then returns its own result. Offline replay matches the original
+bytes and rejects the other digest. The test selects workers through the SDK,
+so deployment routing still needs a separate rehearsal.
 
 The [concurrent batch test](../runtimes/wasm-worker/tests/batch_race_test.rs)
 holds two creates for the same child until each guest has sampled its own
@@ -294,13 +321,35 @@ and stops before the effect. A fresh worker reuses the retained batch and
 result. This test controls SDK delivery in process. Broker redelivery and
 lease races require separate evidence.
 
-## Open questions
+## Release policy for this prototype
 
-- Should a root without `workflow:module` be refused, and should the pin apply to child runs a guest starts?
-- Large HTTP bodies: responses over the cap are refused today. Should they instead go to an external store with the promise holding a reference?
-- Guest-visible resource errors: a guest cannot catch fuel or memory exhaustion today. Is a soft limit that lets the guest finish worth the nondeterminism risk?
-- How much fuel headroom do retained runs need across Wasmtime upgrades? Compare both debugger builds on the same histories, including runs close to exhaustion.
-- Module size and instantiation cost per resume: the compiled module is cached, but instantiate-and-replay time for long journals is not measured.
-- External promises are created with the longest timeout. Should a guest be able to give a deadline, or cancel a wait?
-- Children are addressed only to the task's own worker group. Targeting another group (`group/fn`) is not supported. Should the guest name a group, and how does the host validate it?
-- A worker that does not register a function ignores its task, so a task for a function no worker in the group registers is never run and never fails. Should the server or the SDK surface it?
+Use these constraints when qualifying the local deployment. They preserve the
+existing guest ABI. See the [rehearsal and measurements](wasm-release-evidence.md)
+for the tested limits.
+
+- Start new Wasm roots with a pin. Isolate older unpinned roots on their
+  original worker and retain its bytes. If the bytes cannot be identified,
+  stop routing that run and reconcile its effects before migration.
+- A function child can run different code from its caller. It keeps its
+  function, arguments and group, without inheriting the caller's module
+  digest. To run another independently pinned guest, start a separate pinned
+  root. Never repoint a pending run on the strength of a version marker.
+- Keep fuel and memory limits hard. Preserve recorded effects on rejection.
+  Qualify each runtime against retained histories at the same limits before
+  changing engines. A single passing boundary gives no universal fuel margin.
+- Keep HTTP responses bounded. After an oversized write response, look up
+  the provider receipt before any retry. Do not copy a large body to external
+  storage implicitly. HTTP arguments use sorted JSON keys. Replay also checks
+  the earlier method, URL and body order against the same request.
+  Before writing sorted HTTP records, retain a rollback worker and debugger
+  that read both orders. An older build that only reads declaration order
+  can reject a sorted record even with the correct guest. Route affected
+  runs to a compatible worker and keep the journal intact.
+- External waits use the existing promise deadline. Guests have no operation
+  to cancel a wait or choose its deadline. The first settlement wins, even
+  when a late reply arrives after worker replacement. Ending the root does
+  not undo a provider operation.
+- Keep remote children in the caller's group. Inspect the function, subject,
+  version and dispatch count in the observed `version_unavailable` reason
+  for a parked task. Check the deployment registry and live capacity before
+  diagnosing a missing handler. A pending task alone proves neither.

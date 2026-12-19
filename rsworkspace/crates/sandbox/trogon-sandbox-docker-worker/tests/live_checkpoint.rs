@@ -20,7 +20,7 @@ use trogon_sandbox_contract::{ArtifactType, BootMode, OciArtifactRef, OciImageRe
 use trogon_sandbox_docker_worker::snapshot::{layer_is_checkpoint, pull_snapshot_layer, push_checkpoint_artifact};
 use trogon_sandbox_docker_worker::{checkpoint_name_from_annotations, gzip_checkpoint, tar_checkpoint_dir};
 use trogon_sandbox_protocol::{FreezeOutcome, HeldLease, Provider, ThawOutcome};
-use trogon_sandbox_providers::{BollardEngine, ContainerRunSpec, DockerEngine, InspectStatus, LocalDockerProvider};
+use trogon_sandbox_providers::{ContainerRunSpec, DockerEngine, InspectStatus, LocalDockerProvider};
 use zot_support::{Zot, build_registry_provider, sleeper_spec, snapshot_lease_with_parent};
 
 // The UUID is generated in PID 1 and survives only in the process environment.
@@ -73,7 +73,7 @@ async fn live_checkpoint_keeps_container_running() -> TestResult {
     if !docker_support::engine_has_checkpoint_endpoint().await? {
         return Ok(());
     }
-    let engine = Arc::new(BollardEngine::connect()?);
+    let engine = Arc::new(docker_support::engine().await?);
     if !engine.experimental_enabled().await? {
         return Err("enable the Docker daemon experimental mode to checkpoint a running container".into());
     }

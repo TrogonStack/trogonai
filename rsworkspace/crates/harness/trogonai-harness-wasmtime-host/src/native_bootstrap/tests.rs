@@ -6,6 +6,16 @@ use trogonai_harness_host::background_process::BackgroundProcesses as _;
 use trogonai_harness_types::process_token::TokenMatch;
 
 #[test]
+fn file_tool_components_are_in_the_shared_list() {
+    for name in FILE_TOOL_COMPONENTS {
+        assert!(
+            constants::shared::TOOL_COMPONENTS.contains(&name),
+            "{name} is not one of the shared file-tool components"
+        );
+    }
+}
+
+#[test]
 fn command_capture_is_bounded_and_reports_original_size() {
     let mut capture = BoundedCapture::default();
     capture.take(&vec![b'x'; MAX_CAPTURE_BYTES - 1]);

@@ -16,6 +16,12 @@ defmodule DurableNats.WireTest do
     end
   end
 
+  test "invalid UTF-8 cannot truncate a worker group to another group's subject" do
+    assert_raise UnicodeConversionError, fn ->
+      DurableNats.Client.worker_subject(<<"ops", 255, "east">>)
+    end
+  end
+
   describe "version/0" do
     test "returns the correct version string" do
       assert Wire.version() == "2026-04-01"

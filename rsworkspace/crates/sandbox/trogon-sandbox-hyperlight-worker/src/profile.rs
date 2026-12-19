@@ -1,7 +1,8 @@
 use trogon_sandbox_contract::{
     ArtifactType, CapabilitySupport, DormancyCapability, EgressCapability, EgressEnforcementLevel, IngressCapability,
-    IsolationCapability, IsolationTier, LifecycleCapability, PerformanceProfile, ProviderCapabilityProfile,
-    ProviderKind, ResourceCapability, ResourceLimitMechanism, SnapshotCapability, VolumeCapability, VolumeMode,
+    IsolationCapability, IsolationTier, LifecycleCapability, PerformanceProfile, PlacementCapability,
+    ProviderCapabilityProfile, ProviderKind, ResourceCapability, ResourceLimitMechanism, SnapshotCapability,
+    VolumeCapability, VolumeMode,
 };
 
 /// What the Hyperlight worker advertises: guests restore from and publish to Hyperlight
@@ -89,7 +90,7 @@ pub fn capability_profile(max_warm_sandboxes: u32, max_concurrent_leases: u32) -
             max_concurrent_sandboxes: Some(max_concurrent_leases),
         },
         resources: ResourceCapability::default(),
-        placement: Default::default(),
+        placement: PlacementCapability::wasm_component_only(),
         ingress: IngressCapability::default(),
     }
 }
