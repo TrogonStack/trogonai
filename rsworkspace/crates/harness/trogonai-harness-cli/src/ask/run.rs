@@ -83,8 +83,8 @@ use trogonai_harness_session::runtime::SessionRuntime;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::store_types::ResumeTarget;
 use trogonai_harness_skills::{
-    Catalog, LoadEnv, PromptSection, SkillExecution, SkillOutput, SkillRequest, build_prompt_section, discovery_notice,
-    explicit_binding_plan, explicit_prompt_section, load_skill,
+    Catalog, LoadEnv, PromptSection, SkillExecution, SkillHost, SkillOutput, SkillRequest, build_prompt_section,
+    discovery_notice, explicit_binding_plan, explicit_prompt_section, load_skill,
 };
 
 use super::skill_call::RetainedStartupSkills;
@@ -2663,7 +2663,7 @@ fn build_native_run_deps(
         Box::pin(async move {
             load_skills(
                 environment.as_ref(),
-                files.as_ref(),
+                SkillHost::new(files.as_ref(), Some(&NativeDirectoryTree::new())),
                 &root,
                 &trogonai_harness_skills::ROOT_POLICY,
                 &authorities,
@@ -3361,7 +3361,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         for binding in &plan {
             let execution = load_skill(
                 LoadEnv {
-                    files: ctx.files.as_ref(),
+                    host: SkillHost::new(ctx.files.as_ref(), ctx.deps.host.directories()),
                     tracer: ctx.tracer.as_ref(),
                     catalog,
                     limits: &ctx.context_limits,

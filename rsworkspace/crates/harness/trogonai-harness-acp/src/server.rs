@@ -54,7 +54,7 @@ use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_session::writable::commit::CommitError;
 use trogonai_harness_session::{DurableHistory, ReplacementReason};
-use trogonai_harness_skills::{ROOT_POLICY, SkillRuntime, trace_diagnostics};
+use trogonai_harness_skills::{ROOT_POLICY, SkillHost, SkillRuntime, trace_diagnostics};
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::{
     CacheLimits, HookRuntime, HookRuntimeView, Modes, SearchProvider, WebFetchCache, WebSearchRuntime,
@@ -2254,7 +2254,7 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         .replace(startup.skill_symlink_authorities.clone());
     let loaded_skills = load_skills(
         state.host.environment.as_ref(),
-        state.host.files.as_ref(),
+        SkillHost::new(state.host.files.as_ref(), state.host.platform.directories()),
         startup.workspace_root.as_path(),
         &ROOT_POLICY,
         &startup.skill_symlink_authorities,

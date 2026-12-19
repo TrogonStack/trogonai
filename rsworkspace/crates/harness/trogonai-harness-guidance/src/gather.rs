@@ -14,8 +14,8 @@
 //! skills and the manifests facts are read from alike, and it is judged on the
 //! file that was opened, so a link changed while lint runs cannot lead the read
 //! outside those bounds. An `AGENTS.md` that is a link is read only when the agent's
-//! instruction loader would follow it. The skill loader's own checks, which
-//! lint asks for skill verdicts, still read by name.
+//! instruction loader would follow it. The skill loader, which lint asks for
+//! skill verdicts, judges the files it opens the same way.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -24,9 +24,9 @@ use trogonai_harness_host::fs::{FileSystem, FsError, contained_link_target};
 use trogonai_harness_host::{DirectoryTree, FinalSymlinkPolicy, OpenedRegularFile};
 use trogonai_harness_skills::roots::WORKSPACE_ROOTS;
 use trogonai_harness_skills::{
-    DEFAULT_SKILL_RESOURCE, RootPolicy, SkillDiagnosticCause, SymlinkAuthorities, canonical_path_has_read_authority,
-    linked_candidate_refusal, load_visible_skills_with_authorities, skill_file_refusal, workspace_skill_file_source,
-    workspace_skill_root_of,
+    DEFAULT_SKILL_RESOURCE, RootPolicy, SkillDiagnosticCause, SkillDirectory, SkillHost, SymlinkAuthorities,
+    canonical_path_has_read_authority, linked_candidate_refusal, load_visible_skills_with_authorities,
+    skill_file_refusal, workspace_skill_file_source, workspace_skill_root_of,
 };
 
 use crate::check::{Options, Report, fold, lint, probes};
@@ -180,7 +180,10 @@ pub async fn gather(
         // A catalog cut short by the budget cannot say which names repeat, so
         // the report checks no duplicates rather than half of them, and says so.
         match &catalog.cut_at {
-            None => facts.duplicate_skills = duplicate_skills(fs, root, authorities, &named_skills).await,
+            None => {
+                facts.duplicate_skills =
+                    duplicate_skills(SkillHost::new(fs, Some(tree)), root, authorities, &named_skills).await
+            }
             Some(cut) => {
                 facts.skill_catalog_cut.get_or_insert_with(|| SkillCatalogCut {
                     root: cut.clone(),
@@ -218,7 +221,7 @@ pub async fn gather(
         }
         // A `SKILL.md` the loader never opens has no loader verdict.
         let refused = if loader_reads {
-            skill_refusal(fs, root, &relative).await
+            skill_refusal(SkillHost::new(fs, Some(tree)), root, &relative).await
         } else {
             None
         };
@@ -688,7 +691,7 @@ async fn loader_skill_files(fs: &dyn FileSystem, root: &Path, budget: usize) -> 
 /// finds the same skill. Only the workspace's own skill roots count, so the
 /// walk stops at `root`.
 async fn duplicate_skills(
-    fs: &dyn FileSystem,
+    host: SkillHost<'_>,
     root: &Path,
     authorities: &SymlinkAuthorities,
     named: &[PathBuf],
@@ -699,7 +702,7 @@ async fn duplicate_skills(
         global_roots: &[],
     };
     let discovery =
-        load_visible_skills_with_authorities(fs, Some(root), root.parent(), root, &policy, authorities).await;
+        load_visible_skills_with_authorities(host, Some(root), root.parent(), root, &policy, authorities).await;
     // One entry per kept skill: its name, the directory it really is, and
     // every spelling of its `SKILL.md` the lint may be asked about.
     let mut kept: Vec<(String, PathBuf, Vec<PathBuf>)> = Vec::new();
@@ -707,7 +710,8 @@ async fn duplicate_skills(
         let Ok(directory) = skill.path().strip_prefix(root) else {
             continue;
         };
-        let canonical = fs
+        let canonical = host
+            .files()
             .canonicalize(skill.path())
             .await
             .unwrap_or_else(|_| skill.path().to_path_buf());
@@ -728,7 +732,7 @@ async fn duplicate_skills(
         let Some(directory) = spelling.parent() else {
             continue;
         };
-        let Ok(canonical) = fs.canonicalize(&root.join(directory)).await else {
+        let Ok(canonical) = host.files().canonicalize(&root.join(directory)).await else {
             continue;
         };
         if let Some(&index) = by_directory.get(&canonical) {
@@ -773,13 +777,14 @@ async fn duplicate_skills(
 /// Why the skill loader would skip the `SKILL.md` at `relative`, judged from
 /// the entry itself before its body is read. Like the loader, it looks at the
 /// file inside the skill directory's resolved path.
-async fn skill_refusal(fs: &dyn FileSystem, root: &Path, relative: &Path) -> Option<SkillDiagnosticCause> {
+async fn skill_refusal(host: SkillHost<'_>, root: &Path, relative: &Path) -> Option<SkillDiagnosticCause> {
     let skill_dir = relative.parent().unwrap_or(Path::new(""));
-    let resolved = fs
+    let resolved = host
+        .files()
         .canonicalize(&root.join(skill_dir))
         .await
         .unwrap_or_else(|_| root.join(skill_dir));
-    skill_file_refusal(fs, &resolved.join(file_name(relative)), &file_name(skill_dir)).await
+    skill_file_refusal(host, &SkillDirectory::resolved(resolved), &file_name(skill_dir)).await
 }
 
 /// The loader's reason for skipping a skill file that leads out of what it may

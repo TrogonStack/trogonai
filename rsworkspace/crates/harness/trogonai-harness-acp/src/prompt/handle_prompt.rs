@@ -38,8 +38,8 @@ use trogonai_harness_mcp::runtime::DynamicToolCaller;
 use trogonai_harness_session::durable_state::RecoveryCheckpoint;
 use trogonai_harness_session::loaded_writable::LoadedWritableError;
 use trogonai_harness_skills::{
-    Catalog, LoadEnv, SkillExecution, SkillOutput, SkillRequest, explicit_binding_plan, explicit_prompt_section,
-    load_skill,
+    Catalog, LoadEnv, SkillExecution, SkillHost, SkillOutput, SkillRequest, explicit_binding_plan,
+    explicit_prompt_section, load_skill,
 };
 use trogonai_harness_text::diff::DiffEntryPayload;
 use trogonai_harness_types::history::{FinishedPrompt, HistoryTurn};
@@ -1096,7 +1096,7 @@ impl AcpPromptHandler {
             };
             let execution = load_skill(
                 LoadEnv {
-                    files: handles.host.files.as_ref(),
+                    host: SkillHost::new(handles.host.files.as_ref(), handles.host.platform.directories()),
                     tracer: &handles.host.tracer,
                     catalog,
                     limits: &limits,

@@ -188,7 +188,7 @@ fn a_skill_file_that_is_a_link_is_an_error_because_the_loader_reads_only_regular
     );
 
     let discovery = block_on(trogonai_harness_skills::load_visible_skills(
-        &fs,
+        trogonai_harness_skills::SkillHost::new(&fs, Some(&fs)),
         Some(Path::new("/w")),
         None,
         Path::new("/managed"),
@@ -308,7 +308,7 @@ fn two_skills_with_one_name_are_both_reported_the_way_the_loader_treats_them() {
 
     // The loader agrees: both are in its catalog and the name is ambiguous.
     let discovery = block_on(trogonai_harness_skills::load_visible_skills(
-        &fs,
+        trogonai_harness_skills::SkillHost::new(&fs, Some(&fs)),
         Some(Path::new("/w")),
         None,
         Path::new("/managed"),
@@ -328,7 +328,7 @@ fn a_skill_root_linked_to_another_is_not_a_duplicate_of_itself() {
     assert_eq!(codes(&lint_memory(&fs)), []);
 
     let discovery = block_on(trogonai_harness_skills::load_visible_skills(
-        &fs,
+        trogonai_harness_skills::SkillHost::new(&fs, Some(&fs)),
         Some(Path::new("/w")),
         None,
         Path::new("/managed"),
@@ -384,7 +384,7 @@ fn a_skill_link_the_loader_refuses_is_not_a_duplicate() {
         .with_directory("/w/.claude/skills")
         .with_link("/w/.claude/skills/ship", "/elsewhere/ship");
     let discovery = block_on(trogonai_harness_skills::load_visible_skills(
-        &fs,
+        trogonai_harness_skills::SkillHost::new(&fs, Some(&fs)),
         Some(Path::new("/w")),
         None,
         Path::new("/managed"),
@@ -407,7 +407,7 @@ fn a_skill_directory_linked_out_of_the_workspace_gets_the_loaders_reason() {
         .with_directory("/w/.agents/skills")
         .with_link("/w/.agents/skills/ship", "/elsewhere/ship");
     let discovery = block_on(trogonai_harness_skills::load_visible_skills(
-        &fs,
+        trogonai_harness_skills::SkillHost::new(&fs, Some(&fs)),
         Some(Path::new("/w")),
         None,
         Path::new("/managed"),
@@ -848,7 +848,7 @@ fn a_skill_linked_into_an_authorized_directory_is_linted_the_way_the_loader_load
     let authorized = SymlinkAuthorities::from_directories([PathBuf::from("/shared")]);
     let loaded = |authorities: &SymlinkAuthorities| {
         block_on(trogonai_harness_skills::load_visible_skills_with_authorities(
-            &fs,
+            trogonai_harness_skills::SkillHost::new(&fs, Some(&fs)),
             Some(Path::new("/w")),
             None,
             Path::new("/managed"),
