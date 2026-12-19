@@ -35,12 +35,13 @@ test('Bazel result runs fast validation by default and gates the full suites on 
   assert.equal(gate.if, '${{ always() }}');
   assert.ok(bazel.on.pull_request.types.includes('labeled'));
   const fast = gate.steps.find((step) => step.run?.endsWith(':validate-pr'));
+  const build = gate.steps.find((step) => step.run?.includes(':build-affected'));
   const full = gate.steps.find((step) => step.run?.endsWith('ci-bazel:result'));
   for (const [event, labels, mode] of [
     ['pull_request', [], false], ['pull_request', ['dependencies'], false],
     ['pull_request', ['ci:full'], true], ['push', [], true], ['merge_group', [], true],
   ]) {
-    const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } } };
+    const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } }, needs: {} };
     context.env = { FULL_BAZEL: evaluate(bazel.env.FULL_BAZEL, context) };
     // Nothing chooses a runner in front of the jobs: trusted runs, reruns
     // included, go straight to the self-hosted label because a full verify
@@ -71,6 +72,8 @@ test('Bazel result runs fast validation by default and gates the full suites on 
     }
     assert.equal(evaluate(bazel.jobs.verify.if, context), String(mode));
     assert.equal(evaluate(fast.if, context), String(!mode));
+    assert.equal(evaluate(build.if, context), String(!mode));
+    assert.equal(evaluate(build.if, { ...context, needs: { dylint: { result: 'cancelled' } } }), 'false');
     assert.equal(evaluate(full.if, context), String(mode));
     assert.equal(evaluate(bazel['run-name'], context), mode ? 'Full Bazel verification' : 'Bazel PR validation');
     for (const id of supplemental) {
