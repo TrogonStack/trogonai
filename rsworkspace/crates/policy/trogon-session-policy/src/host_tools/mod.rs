@@ -5,11 +5,13 @@
 //! This module creates no transport, credential store, telemetry sink, or native executor.
 
 mod broker;
+mod ports;
 mod reports;
 mod selection;
 mod types;
 
 pub use broker::HostToolBroker;
+pub use ports::*;
 pub use reports::*;
 pub use selection::ReviewSelection;
 pub use types::*;

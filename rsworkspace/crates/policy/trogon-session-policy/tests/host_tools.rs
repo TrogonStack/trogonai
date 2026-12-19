@@ -43,7 +43,7 @@ struct Observed {
     prepares: usize,
     effects: usize,
     reviews: Vec<(ReviewStage, String)>,
-    replies: VecDeque<Result<SafetyVerdict, ToolFault>>,
+    replies: VecDeque<Result<SafetyVerdict, ToolError>>,
     bindings: Vec<CallBinding>,
     human: Human,
     output: Output,
@@ -119,14 +119,14 @@ impl PreparedCall for Prepared {
 #[async_trait::async_trait]
 impl ToolExecutor for Backend {
     type Prepared = Prepared;
-    async fn prepare(&mut self, _: &ToolGrant, arguments: &Value) -> Result<Prepared, ToolFault> {
+    async fn prepare(&mut self, _: &ToolGrant, arguments: &Value) -> Result<Prepared, ToolError> {
         let mut state = self.observed.lock().expect("state");
         state.prepares += 1;
         if arguments
             .as_object()
             .is_none_or(|a| a.len() != 1 || a.get("target").and_then(Value::as_str).is_none())
         {
-            return Err(ToolFault::Unavailable);
+            return Err(ToolError::Unavailable);
         }
         Ok(Prepared {
             target: state.target,
@@ -140,7 +140,7 @@ impl ToolExecutor for Backend {
             },
         })
     }
-    async fn revalidate(&mut self, prepared: &Prepared) -> Result<Revalidation, ToolFault> {
+    async fn revalidate(&mut self, prepared: &Prepared) -> Result<Revalidation, ToolError> {
         Ok(if self.observed.lock().expect("state").target == prepared.target {
             Revalidation::Current
         } else {
@@ -177,7 +177,7 @@ impl SafetyReviewer for Backend {
         stage: ReviewStage,
         route: &ModelRoute,
         request: &SafetyRequest<'_>,
-    ) -> Result<SafetyReport, ToolFault> {
+    ) -> Result<SafetyReport, ToolError> {
         assert_eq!(request.prepared.effects, [Effect::Modify].into());
         assert_eq!(request.context.user_intent, "Save the synthetic note");
         assert_eq!(route.destination().host(), "192.0.2.10");
@@ -202,7 +202,7 @@ impl SafetyReviewer for Backend {
 
 #[async_trait::async_trait]
 impl HumanApprover for Backend {
-    async fn show_review(&mut self, review: &ReviewRecord) -> Result<(), ToolFault> {
+    async fn show_review(&mut self, review: &ReviewRecord) -> Result<(), ToolError> {
         let mut state = self.observed.lock().expect("state");
         state.visible_reviews.push(review.clone());
         state.order.push("shown");
@@ -210,12 +210,12 @@ impl HumanApprover for Backend {
             self.clock.0.store(1000, Ordering::SeqCst);
         }
         if state.fail_review_display || state.fail_display_status == Some(review.status) {
-            Err(ToolFault::Unavailable)
+            Err(ToolError::Unavailable)
         } else {
             Ok(())
         }
     }
-    async fn approve(&mut self, request: &ApprovalRequest<'_>) -> Result<Approval, ToolFault> {
+    async fn approve(&mut self, request: &ApprovalRequest<'_>) -> Result<Approval, ToolError> {
         let mut state = self.observed.lock().expect("state");
         state.order.push("approval");
         assert_eq!(
@@ -251,7 +251,7 @@ impl HumanApprover for Backend {
 }
 
 impl OutputScanner for Backend {
-    fn scan(&mut self, _: &ToolId, mut output: Value) -> Result<OutputDecision, ToolFault> {
+    fn scan(&mut self, _: &ToolId, mut output: Value) -> Result<OutputDecision, ToolError> {
         let mut state = self.observed.lock().expect("state");
         state.scans += 1;
         match state.output {
@@ -260,7 +260,7 @@ impl OutputScanner for Backend {
                 Ok(OutputDecision::Release(output))
             }
             Output::Withhold => Ok(OutputDecision::Withhold),
-            Output::Unavailable => Err(ToolFault::Unavailable),
+            Output::Unavailable => Err(ToolError::Unavailable),
             Output::Expand => Ok(OutputDecision::Release(json!({"expanded":"x".repeat(4096)}))),
         }
     }
@@ -268,21 +268,21 @@ impl OutputScanner for Backend {
 
 #[async_trait::async_trait]
 impl ToolAudit for Backend {
-    async fn record_review(&mut self, review: &ReviewRecord) -> Result<(), ToolFault> {
+    async fn record_review(&mut self, review: &ReviewRecord) -> Result<(), ToolError> {
         let mut state = self.observed.lock().expect("state");
         state.stored_reviews.push(review.clone());
         state.order.push("stored");
         if state.fail_review_storage {
-            Err(ToolFault::Unavailable)
+            Err(ToolError::Unavailable)
         } else {
             Ok(())
         }
     }
-    async fn record_feedback(&mut self, feedback: &ReviewFeedback) -> Result<(), ToolFault> {
+    async fn record_feedback(&mut self, feedback: &ReviewFeedback) -> Result<(), ToolError> {
         self.observed.lock().expect("state").feedback.push(feedback.clone());
         Ok(())
     }
-    async fn record(&mut self, record: AuditRecord) -> Result<(), ToolFault> {
+    async fn record(&mut self, record: AuditRecord) -> Result<(), ToolError> {
         let mut state = self.observed.lock().expect("state");
         state.audits.push(record);
         if record.phase == AuditPhase::Admitted
@@ -296,7 +296,7 @@ impl ToolAudit for Backend {
             control.revoke();
         }
         if state.fail_audit == Some(record.phase) {
-            Err(ToolFault::Unavailable)
+            Err(ToolError::Unavailable)
         } else {
             Ok(())
         }
@@ -475,7 +475,7 @@ fn uncertainty_can_escalate_but_a_veto_cannot_be_overridden() {
 fn low_probability_and_unavailable_reviews_refuse_execution() {
     for reply in [
         Ok(SafetyVerdict::NoVeto(probability(8999))),
-        Err(ToolFault::Unavailable),
+        Err(ToolError::Unavailable),
     ] {
         let (mut broker, backend) = fixture(ReviewPlan::DecisionModel, HumanReview::Required);
         let reason = if reply.is_err() {
@@ -964,10 +964,15 @@ fn expiry_during_approval_is_never_stored_as_approved() {
             .chain(&state.visible_reviews)
             .all(|review| review.status != ReviewStatus::Approved)
     );
-    assert_eq!(
-        state.stored_reviews.last().expect("stored").status,
-        ReviewStatus::Blocked
-    );
+    let stored = state.stored_reviews.last().expect("stored");
+    assert_eq!(stored.status, ReviewStatus::Blocked);
+    let human = stored
+        .checks
+        .iter()
+        .find(|check| check.stage == CheckStage::Human)
+        .expect("human decision");
+    assert_eq!(human.outcome, CheckOutcome::Approved);
+    assert_eq!(human.reason, Some(Refusal::Expired));
 }
 
 #[test]
@@ -1018,7 +1023,7 @@ fn a_faulted_reviewer_still_records_its_route_and_threshold() {
         .lock()
         .expect("state")
         .replies
-        .push_back(Err(ToolFault::Unavailable));
+        .push_back(Err(ToolError::Unavailable));
     refused(run(&mut broker), Refusal::ReviewUnavailable);
     let state = backend.observed.lock().expect("state");
     let check = state

@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
+use super::ports::*;
 use super::reports::*;
 use super::types::*;
 use crate::{ModelPurpose, SessionId, SessionPolicy, ToolId};
@@ -49,9 +51,9 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
         clock: Arc<dyn Clock>,
         decision_threshold: Probability,
         language_threshold: Probability,
-    ) -> Result<Self, ToolFault> {
+    ) -> Result<Self, ToolError> {
         if grants.len() > 64 {
-            return Err(ToolFault::InvalidConfiguration);
+            return Err(ToolError::InvalidConfiguration);
         }
         let mut registered = BTreeMap::new();
         let mut schemas = BTreeMap::new();
@@ -59,20 +61,20 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
             if grant.result_bytes > policy.limits().payload_bytes() as usize
                 || serialized_len(&grant.input_schema) > policy.limits().payload_bytes() as usize
             {
-                return Err(ToolFault::InvalidConfiguration);
+                return Err(ToolError::InvalidConfiguration);
             }
-            let id = ToolId::new(&grant.id).map_err(|_| ToolFault::InvalidConfiguration)?;
+            let id = ToolId::new(&grant.id).map_err(|_| ToolError::InvalidConfiguration)?;
             let schema = jsonschema::options()
                 .with_retriever(NoExternalSchemas)
                 .build(&grant.input_schema)
-                .map_err(|_| ToolFault::InvalidConfiguration)?;
+                .map_err(|_| ToolError::InvalidConfiguration)?;
             schemas.insert(id.clone(), schema);
             if registered.insert(id, grant).is_some() {
-                return Err(ToolFault::InvalidConfiguration);
+                return Err(ToolError::InvalidConfiguration);
             }
         }
         let bytes = serde_json::to_vec(&registered.values().collect::<Vec<_>>())
-            .map_err(|_| ToolFault::InvalidConfiguration)?;
+            .map_err(|_| ToolError::InvalidConfiguration)?;
         Ok(Self {
             session,
             policy,
@@ -363,17 +365,25 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
             if let Some(reason) = reason {
                 return self.refuse(call, reason).await;
             }
+            let overridden = approval_reason == ApprovalReason::ModelRejected;
+            let decision = if overridden {
+                CheckOutcome::Overridden
+            } else {
+                CheckOutcome::Approved
+            };
+            // A late decision stays on the record beside the refusal that kept it from taking effect.
             if let Err(reason) = self.current(cancel, deadline) {
+                self.put(finding(
+                    CheckStage::Human,
+                    decision,
+                    Some(reason),
+                    "The user responded after the action was stopped or expired, so the response was not accepted.",
+                ));
                 return self.refuse(call, reason).await;
             }
-            let overridden = approval_reason == ApprovalReason::ModelRejected;
             self.put(finding(
                 CheckStage::Human,
-                if overridden {
-                    CheckOutcome::Overridden
-                } else {
-                    CheckOutcome::Approved
-                },
+                decision,
                 None,
                 if overridden {
                     "The user overrode the model rejection for this exact action."
@@ -673,12 +683,34 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
         context: &HostContext,
         info: &PreparedInfo,
     ) -> Result<CallBinding, Refusal> {
-        let value = canonical(json!({"session":self.session.as_str(),"call":call.get(),
-            "policy":self.policy.fingerprint().bytes(),"registry":self.registry_fingerprint,
-            "deadline":deadline,"grant":grant,"arguments":arguments,"context":context,"prepared":info}));
+        let input = BindingInput {
+            session: self.session.as_str(),
+            call: call.get(),
+            policy: self.policy.fingerprint().bytes(),
+            registry: self.registry_fingerprint,
+            deadline,
+            grant,
+            arguments,
+            context,
+            prepared: info,
+        };
+        let value = canonical(serde_json::to_value(input).map_err(|_| Refusal::InvalidArguments)?);
         let bytes = serde_json::to_vec(&value).map_err(|_| Refusal::InvalidArguments)?;
         Ok(CallBinding(Sha256::digest(bytes).into()))
     }
+}
+
+#[derive(Serialize)]
+struct BindingInput<'a> {
+    session: &'a str,
+    call: u64,
+    policy: [u8; 32],
+    registry: [u8; 32],
+    deadline: u64,
+    grant: &'a ToolGrant,
+    arguments: &'a Value,
+    context: &'a HostContext,
+    prepared: &'a PreparedInfo,
 }
 
 fn finding(stage: CheckStage, outcome: CheckOutcome, reason: Option<Refusal>, explanation: &str) -> CheckFinding {
@@ -703,7 +735,7 @@ fn serialized_len(value: &impl serde::Serialize) -> usize {
 struct NoExternalSchemas;
 impl jsonschema::Retrieve for NoExternalSchemas {
     fn retrieve(&self, _: &jsonschema::Uri<String>) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
-        Err(Box::new(ToolFault::InvalidConfiguration))
+        Err(Box::new(ToolError::InvalidConfiguration))
     }
 }
 

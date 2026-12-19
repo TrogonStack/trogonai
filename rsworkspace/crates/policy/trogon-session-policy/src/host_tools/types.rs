@@ -5,8 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ReviewFeedback, ReviewRecord, SafetyReport};
-use crate::{ModelRoute, SessionId, ToolId};
+use crate::ToolId;
 
 /// An exact resource handle registered by the host, never a model-selected path or URL.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -14,7 +13,7 @@ use crate::{ModelRoute, SessionId, ToolId};
 pub struct ResourceId(String);
 
 impl ResourceId {
-    pub fn new(value: impl Into<String>) -> Result<Self, ToolFault> {
+    pub fn new(value: impl Into<String>) -> Result<Self, ToolError> {
         let value = value.into();
         if value.is_empty()
             || value.len() > 128
@@ -22,7 +21,7 @@ impl ResourceId {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
         {
-            return Err(ToolFault::InvalidConfiguration);
+            return Err(ToolError::InvalidConfiguration);
         }
         Ok(Self(value))
     }
@@ -33,7 +32,7 @@ impl ResourceId {
 }
 
 impl TryFrom<String> for ResourceId {
-    type Error = ToolFault;
+    type Error = ToolError;
     fn try_from(value: String) -> Result<Self, Self::Error> {
         Self::new(value)
     }
@@ -108,7 +107,7 @@ impl ToolGrant {
         human: HumanReview,
         lifetime_millis: u64,
         result_bytes: usize,
-    ) -> Result<Self, ToolFault> {
+    ) -> Result<Self, ToolError> {
         if revision == [0; 32]
             || resources.is_empty()
             || resources.len() > 64
@@ -117,7 +116,7 @@ impl ToolGrant {
             || lifetime_millis > 300_000
             || result_bytes == 0
         {
-            return Err(ToolFault::InvalidConfiguration);
+            return Err(ToolError::InvalidConfiguration);
         }
         Ok(Self {
             id: id.as_str().into(),
@@ -265,8 +264,8 @@ pub enum ExecutionRefusal {
 #[async_trait::async_trait]
 pub trait ToolExecutor: Send {
     type Prepared: PreparedCall;
-    async fn prepare(&mut self, grant: &ToolGrant, arguments: &Value) -> Result<Self::Prepared, ToolFault>;
-    async fn revalidate(&mut self, prepared: &Self::Prepared) -> Result<Revalidation, ToolFault>;
+    async fn prepare(&mut self, grant: &ToolGrant, arguments: &Value) -> Result<Self::Prepared, ToolError>;
+    async fn revalidate(&mut self, prepared: &Self::Prepared) -> Result<Revalidation, ToolError>;
     async fn execute_if_current(&mut self, prepared: Self::Prepared, guard: ExecutionGuard<'_>) -> Execution;
 }
 
@@ -274,9 +273,9 @@ pub trait ToolExecutor: Send {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Probability(u16);
 impl Probability {
-    pub fn from_basis_points(value: u16) -> Result<Self, ToolFault> {
+    pub fn from_basis_points(value: u16) -> Result<Self, ToolError> {
         if value > 10_000 {
-            return Err(ToolFault::InvalidConfiguration);
+            return Err(ToolError::InvalidConfiguration);
         }
         Ok(Self(value))
     }
@@ -306,27 +305,6 @@ pub struct SafetyRequest<'a> {
     pub prepared: &'a PreparedInfo,
 }
 
-/// Use the supplied route only. Bound requests, reject malformed replies, and grant no tools to the reviewer.
-#[async_trait::async_trait]
-pub trait SafetyReviewer: Send {
-    async fn review(
-        &mut self,
-        stage: ReviewStage,
-        route: &ModelRoute,
-        request: &SafetyRequest<'_>,
-    ) -> Result<SafetyReport, ToolFault>;
-}
-
-pub struct ApprovalRequest<'a> {
-    pub session: &'a SessionId,
-    pub call: CallId,
-    pub binding: CallBinding,
-    pub expires_at_millis: u64,
-    pub reason: ApprovalReason,
-    pub review: &'a ReviewRecord,
-    pub action: SafetyRequest<'a>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalReason {
     PolicyRequired,
@@ -342,15 +320,6 @@ pub enum Approval {
     Rejected,
 }
 
-/// Display the exact action through an authenticated host UI. Agent text is never an approval.
-/// Automatic or session-wide grants cannot satisfy this interface.
-#[async_trait::async_trait]
-pub trait HumanApprover: Send {
-    /// Use the existing host tool display before its approval prompt, including for blocked calls.
-    async fn show_review(&mut self, review: &ReviewRecord) -> Result<(), ToolFault>;
-    async fn approve(&mut self, request: &ApprovalRequest<'_>) -> Result<Approval, ToolFault>;
-}
-
 pub enum OutputDecision {
     Release(Value),
     Withhold,
@@ -358,7 +327,7 @@ pub enum OutputDecision {
 
 /// A local deterministic scanner. It must not send output to another service.
 pub trait OutputScanner: Send {
-    fn scan(&mut self, tool: &ToolId, output: Value) -> Result<OutputDecision, ToolFault>;
+    fn scan(&mut self, tool: &ToolId, output: Value) -> Result<OutputDecision, ToolError>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -375,16 +344,6 @@ pub enum AuditPhase {
 pub struct AuditRecord {
     pub call: CallId,
     pub phase: AuditPhase,
-}
-
-/// Commit receipts to protected local storage. Failure before execution refuses the call.
-#[async_trait::async_trait]
-pub trait ToolAudit: Send {
-    async fn record(&mut self, record: AuditRecord) -> Result<(), ToolFault>;
-    /// Persist detailed outputs in protected local storage before an approval request.
-    async fn record_review(&mut self, review: &ReviewRecord) -> Result<(), ToolFault>;
-    /// Feedback never changes live grants or automatically becomes a training label.
-    async fn record_feedback(&mut self, feedback: &ReviewFeedback) -> Result<(), ToolFault>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -439,7 +398,7 @@ impl Refusal {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum ToolFault {
+pub enum ToolError {
     #[error("invalid host-tool configuration")]
     InvalidConfiguration,
     #[error("host-tool service unavailable")]
