@@ -288,6 +288,27 @@ async fn only_a_host_path_stays_on_a_first_subprocess_worker() -> TestResult {
     Ok(())
 }
 
+/// Answers a targeted dispatch as its assigned worker and a shared-queue dispatch as any worker.
+struct AssignedWorkerBus;
+
+#[async_trait::async_trait]
+impl crate::bus::BrokerBus for AssignedWorkerBus {
+    async fn request(&self, _subject: &str, payload: Bytes) -> anyhow::Result<Bytes> {
+        let dispatch: trogon_sandbox_contract::ProviderDispatchPayload = serde_json::from_slice(&payload)?;
+        let mut lease = provider_lease("sandbox-abc", "sandbox.evidence.abc.>")?;
+        if let Some(target) = dispatch.target {
+            lease.worker_id = Some(target.worker_id);
+            lease.attempt_id = Some(target.attempt_id);
+            lease.epoch = target.epoch;
+        }
+        Ok(serde_json::to_vec(&lease)?.into())
+    }
+
+    async fn publish(&self, _subject: &str, _payload: Bytes) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
 #[tokio::test]
 async fn a_provider_whose_worker_advertises_the_image_as_its_template_keeps_its_place() -> TestResult {
     let docker = ProviderKind::LocalDocker;
@@ -300,9 +321,9 @@ async fn a_provider_whose_worker_advertises_the_image_as_its_template_keeps_its_
                 template: Some("seed:latest".to_owned()),
                 ..PlacementCapability::provider_image_only()
             };
-            registry
-                .inject(worker_heartbeat("space-w1", ProviderKind::Space, profile)?)
-                .await;
+            let mut space = worker_heartbeat("space-w1", ProviderKind::Space, profile)?;
+            space.dispatch_protocol = trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1;
+            registry.inject(space).await;
             inject_live(
                 &registry,
                 docker,
@@ -310,7 +331,15 @@ async fn a_provider_whose_worker_advertises_the_image_as_its_template_keeps_its_
                 &PlacementCapability::container_only().image_kinds,
             )
             .await?;
-            let core = make_core_with_registry(mock_provider_response()?, registry, enforced)?;
+            let core = CoreParts {
+                worker_registry: registry,
+                config: BrokerConfig {
+                    enforce_worker_registry: enforced,
+                    ..default_config()
+                },
+                ..CoreParts::new(Arc::new(AssignedWorkerBus))
+            }
+            .build()?;
             let request = make_request(vec![ProviderKind::Space, docker])?;
             let request = edit_request_spec(request, |parts| parts.image = registry_image(image))?;
 
