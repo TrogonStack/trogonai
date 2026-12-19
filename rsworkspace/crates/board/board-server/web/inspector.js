@@ -19,7 +19,7 @@ const newChannelEvents = ["message.posted", "task.created", "channel.created"];
 const taskEvents = [
   "task.created", "task.attached", "task.ready", "task.claimed", "task.renewed", "task.released", "task.completed",
   "task.failed", "task.blocked", "task.unblocked", "task.canceled", "task.reopened", "task.assigned",
-  "task.needs_changed", "task.expired",
+  "task.needs_changed", "task.expired", "task.session_recorded",
 ];
 const workspaceFilter = {kinds: [...new Set([...activityFilter.kinds, ...newChannelEvents, "labels.changed", ...taskEvents])], includeBookkeeping: true};
 const destination = new URLSearchParams(location.search);
