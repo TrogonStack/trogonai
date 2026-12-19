@@ -1,43 +1,9 @@
 //! Local operator approval lives on the backend's private filesystem.
 //! The browser can select a request, but only this socket can approve one.
 use super::*;
+use approval::Request;
+use request::slot;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-
-pub(super) struct Request {
-    id: String,
-    revision: u64,
-    deadline: Instant,
-}
-
-impl Request {
-    pub fn issue(pending: &mut Option<Self>, revision: u64) -> &str {
-        let now = Instant::now();
-        if pending
-            .as_ref()
-            .is_some_and(|p| p.revision != revision || p.deadline <= now)
-        {
-            *pending = None;
-        }
-        &pending
-            .get_or_insert_with(|| {
-                let mut bytes = [0; 12];
-                OsRng.fill_bytes(&mut bytes);
-                Self {
-                    id: hex::encode(bytes),
-                    revision,
-                    deadline: now + Duration::from_secs(300),
-                }
-            })
-            .id
-    }
-
-    fn take(pending: &mut Option<Self>, id: &str) -> Option<Self> {
-        if pending.as_ref()?.id != id {
-            return None;
-        }
-        pending.take().filter(|p| p.deadline > Instant::now())
-    }
-}
 
 pub async fn listen() -> std::io::Result<(UnixListener, PathBuf)> {
     let dir = Path::new("/tmp/trogonai-owner");
@@ -66,14 +32,6 @@ pub fn router(host: &Arc<Host>) -> Router {
         .route("/expire", post(expire))
         .route("/expire-executor", post(expire_executor));
     app.layer(DefaultBodyLimit::max(1024)).with_state(host.clone())
-}
-
-pub fn slot(form: &Form) -> Result<usize, Code> {
-    match form.get("slot") {
-        Some("personal") => Ok(0),
-        Some("work") => Ok(1),
-        _ => Err(constants::BAD),
-    }
 }
 
 async fn unlock(State(host): State<Arc<Host>>, body: axum::body::Bytes) -> Result<Code, Code> {
@@ -193,22 +151,4 @@ async fn expire(State(host): State<Arc<Host>>, body: axum::body::Bytes) -> Resul
     session.lock().await.expires = Instant::now();
     host.reap(false).await;
     Ok(Code::NO_CONTENT)
-}
-
-#[test]
-fn operator_requests_are_short_lived_single_use_and_pinned_to_history() {
-    let mut pending = None;
-    let first = Request::issue(&mut pending, 1).to_owned();
-    assert_eq!(first.len(), 24);
-    assert_eq!(Request::issue(&mut pending, 1), first);
-    assert!(Request::take(&mut pending, "unknown").is_none());
-    let second = Request::issue(&mut pending, 2).to_owned();
-    assert_ne!(first, second);
-    assert!(Request::take(&mut pending, &first).is_none());
-    pending.as_mut().unwrap().deadline = Instant::now();
-    assert!(Request::take(&mut pending, &second).is_none());
-    let third = Request::issue(&mut pending, 2).to_owned();
-    assert_ne!(second, third);
-    assert_eq!(Request::take(&mut pending, &third).unwrap().revision, 2);
-    assert!(Request::take(&mut pending, &third).is_none());
 }

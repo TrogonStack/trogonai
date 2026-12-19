@@ -1,17 +1,6 @@
 use super::*;
-use auth::Authorization;
-use host::conflict;
 use local_gateway_tests::{Recovery, RequestError};
-
-pub(super) struct Connection {
-    pub id: String,
-    pub service: Managed,
-    pub broker: NativeBrokerFixture,
-    pub ledger: ledger::Ledger,
-    pub until: Instant,
-    pub link: Option<durable::Link>,
-    pub _bus: Option<TlsTestServer>,
-}
+use request::conflict;
 
 pub(super) async fn limited(mut reply: reqwest::Response, limit: usize) -> Result<Vec<u8>, ()> {
     let mut bytes = Vec::new();
@@ -25,16 +14,8 @@ pub(super) async fn limited(mut reply: reqwest::Response, limit: usize) -> Resul
 }
 
 impl Connection {
-    pub async fn start(
-        host: &Host,
-        auth: Authorization,
-        binding: Binding,
-        index: usize,
-        expires: Instant,
-    ) -> Result<Self, ()> {
-        if let Some(storage) = &host.storage {
-            return Box::pin(durable::create(host, storage, auth, binding, index, expires)).await;
-        }
+    /// An in-memory connection with its own isolated broker and bus.
+    pub async fn start(host: &Host, auth: Authorization) -> Result<Self, ()> {
         let tenant = host.tenant.clone();
         let person = host.person.clone();
         let provider = host.provider.clone();
@@ -112,7 +93,7 @@ impl Connection {
             return;
         }
         if self.close().await.is_err() {
-            eprintln!("Unable to finish provider credential cleanup.");
+            terminal::error("Unable to finish provider credential cleanup.");
         }
     }
     async fn close(self) -> Result<(), ()> {
@@ -144,7 +125,7 @@ impl Slot {
             && (!c.service.active().await.map_err(|_| constants::DOWN)?
                 || !plan && !c.verify().await.map_err(|_| constants::DOWN)?)
         {
-            if c.link.as_ref().is_some_and(durable::Link::browser_expired) {
+            if c.link.as_ref().is_some_and(Link::browser_expired) {
                 return Ok(conflict("reconnect"));
             }
             self.expire().await;

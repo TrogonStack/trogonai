@@ -1,20 +1,6 @@
 //! Single-user development host. The HTTPS Console is a separate process.
 //! Compose persists custody and browser bindings. Tests can also run isolated fixtures.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-#![cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        acyclic_modules,
-        reason = "the example's modules are one mutually recursive host: Host owns Installation and Slot, Slot drives Connection, and Connection, durable state, owner/service routers and the audit trail call back into Host; splitting that into a one-way layering would be a rewrite of a development-only binary"
-    )
-)]
-#![cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    allow(
-        debug_remnants,
-        reason = "this example is a command-line program: its eprintln!/println! lines are its own user-facing output (readiness line and startup failure messages), and no tracing subscriber exists before telemetry init or when not composed"
-    )
-)]
 use async_nats::jetstream;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use nkeys::KeyPair;
@@ -41,6 +27,8 @@ fn random() -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
+#[path = "local-console/approval.rs"]
+mod approval;
 #[path = "local-console/audit.rs"]
 mod audit;
 #[path = "local-console/auth.rs"]
@@ -57,24 +45,35 @@ mod gateway_tests;
 mod host;
 #[path = "local-console/identity.rs"]
 mod identity;
+#[path = "local-console/installation.rs"]
+mod installation;
 #[path = "local-console/ledger/mod.rs"]
 mod ledger;
+#[path = "local-console/link.rs"]
+mod link;
 #[path = "local-console/local_stack_tests.rs"]
 mod local_stack_tests;
 #[path = "local-console/model_policy.rs"]
 mod model_policy;
 #[path = "local-console/owner.rs"]
 mod owner;
+#[path = "local-console/permission_store.rs"]
+mod permission_store;
 #[path = "local-console/permissions.rs"]
 mod permissions;
+#[path = "local-console/request.rs"]
+mod request;
+#[path = "local-console/server.rs"]
+mod server;
 #[path = "local-console/service.rs"]
 mod service;
 #[path = "local-console/storage.rs"]
 mod storage;
+#[path = "local-console/terminal.rs"]
+mod terminal;
 #[path = "local-console/wire.rs"]
 mod wire;
 
-use auth::{Installation, Pending};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, State},
@@ -82,11 +81,12 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::post,
 };
-use connection::Connection;
 use futures_util::FutureExt as _;
-use host::{Binding, Form, Host, Reply, Session, Slot};
+use host::{Authorization, Connection, Flow, Host, Installation, Pending, Plan, Session, Slot};
+use link::Link;
 use local_gateway_tests::{Managed, Provider, bus};
 use managed_broker::NativeBrokerFixture;
+use request::{Access, Binding, Form, Operation, Reply};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -150,7 +150,7 @@ fn compose() -> bool {
 
 async fn run() -> Result<(), ()> {
     if !compose() {
-        eprintln!("Start the durable local gateway with mise run provider-demo:up.");
+        terminal::error("Start the durable local gateway with mise run provider-demo:up.");
         return Err(());
     }
     if std::env::args().nth(1).as_deref() == Some("provision") {
@@ -166,11 +166,11 @@ async fn serve(provider: ChatGpt, simulated: bool) -> Result<(), ()> {
             &trogon_std::env::SystemEnv,
             std::time::Duration::from_secs(5),
         )
-        .map_err(|_| eprintln!("Cannot initialize gateway telemetry."))?;
+        .map_err(|_| terminal::error("Cannot initialize gateway telemetry."))?;
     }
     let result = run_server(provider, simulated).await;
     if compose() && trogon_telemetry::shutdown_otel().is_err() {
-        eprintln!("Gateway telemetry export did not finish during shutdown.");
+        terminal::error("Gateway telemetry export did not finish during shutdown.");
     }
     result
 }
@@ -188,7 +188,7 @@ async fn run_server(provider: ChatGpt, simulated: bool) -> Result<(), ()> {
         .iter()
         .any(|name| SystemEnv.var_os(name).is_some())
     {
-        eprintln!("Unset HTTP proxy variables before starting local custody.");
+        terminal::error("Unset HTTP proxy variables before starting local custody.");
         return Err(());
     }
     if !compose()
@@ -200,12 +200,12 @@ async fn run_server(provider: ChatGpt, simulated: bool) -> Result<(), ()> {
             .await
             .is_ok_and(|status| status.success())
     {
-        eprintln!("OpenBao must be available on PATH before connecting an account.");
+        terminal::error("OpenBao must be available on PATH before connecting an account.");
         return Err(());
     }
     let home = PathBuf::from(SystemEnv.var_os("HOME").ok_or(())?);
     if !compose() {
-        auth::metadata(&home, 0, None).await?;
+        installation::metadata(&home, 0, None).await?;
     }
     let (socket, path) = listen(&home, port).await.map_err(|_| ())?;
     let host = Host::start(home, port, provider, simulated).await?;
@@ -226,14 +226,14 @@ async fn run_server(provider: ChatGpt, simulated: bool) -> Result<(), ()> {
                 .into_make_service_with_connect_info::<service::Peer>(),
         )
         .with_graceful_shutdown(shutdown);
-        println!("Local provider backend ready for {}", host.origin);
+        terminal::announce(format_args!("Local provider backend ready for {}", host.origin));
         let result =
             tokio::try_join!(async { web.await }, async { control.await }, async { gateway.await }).map(|_| ());
         let _ = std::fs::remove_file(worker_path);
         let _ = std::fs::remove_file(control_path);
         result
     } else {
-        println!("Local provider backend ready for {}", host.origin);
+        terminal::announce(format_args!("Local provider backend ready for {}", host.origin));
         web.await
     };
     let _ = std::fs::remove_file(path);
@@ -245,12 +245,12 @@ async fn run_server(provider: ChatGpt, simulated: bool) -> Result<(), ()> {
 async fn main() -> std::process::ExitCode {
     std::panic::set_hook(Box::new(|info| {
         if let Some(location) = info.location() {
-            eprintln!("Local backend service failed at {location}");
+            terminal::error(format_args!("Local backend service failed at {location}"));
         }
     }));
     trogon_std::tls::install_default_crypto_provider();
     if run().await.is_err() {
-        eprintln!("Local backend unavailable. Check the private socket, installation, Docker and OpenBao.");
+        terminal::error("Local backend unavailable. Check the private socket, installation, Docker and OpenBao.");
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS
