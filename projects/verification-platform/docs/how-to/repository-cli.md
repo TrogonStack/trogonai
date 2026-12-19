@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/test-verification-mixed-publication https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-confirm-receipt https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:bytecodealliance/wasm-tools github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -274,10 +274,13 @@ Once every claim has a reusable publication, export a receipt to a new file outs
 
 ```sh
 "$TROGON" verify release --output "$RECEIPT"
+"$TROGON" verify confirm "$RECEIPT"
 "$TROGON" verify stop
 ```
 
-The CLI rechecks the journal, signed decisions and retained evidence. The receipt records the commit, tree, report, journal head and publication references. It describes the decision at that head. Check the current journal again before relying on an older export.
+The CLI rechecks the journal, signed decisions and retained evidence. The receipt records the commit, tree, report, journal head and publication references. It describes the decision at that head.
+
+Before relying on an older checks receipt, return to the original clean checkout and commit. Run `submit` if the dashboard is stopped, then `confirm "$RECEIPT"`. The command compares the original file byte for byte with a fresh reading of the release. A changed publication, stale journal head or reformatted file fails confirmation. A receipt alone cannot establish current approval from another clone. For the Scheduler profile, use `release` to check the active route.
 
 ## Run the signed Scheduler path
 

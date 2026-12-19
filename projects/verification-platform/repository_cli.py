@@ -16,6 +16,7 @@ import dashboard
 import repository_explain
 import repository_impact
 import repository_preflight
+import repository_receipt
 import repository_reproduce
 import repository_service as service
 from repository_project import (
@@ -112,13 +113,15 @@ def parse():
     )
     release.add_argument("--merged", type=Path, help="Qualify a separate merged Scheduler checkout")
     release.add_argument("--output", type=Path, help="Also write the receipt to a new file")
+    confirm = command("confirm", "Compare an exported checks receipt with the current reviewed journal")
+    confirm.add_argument("receipt", type=Path, help="Unmodified file from release --output")
     command("stop", "Stop this checkout's managed service and retain its journal")
     if "_serve" in sys.argv or "_operator" in sys.argv:
         for action in ("_serve", "_operator"):
             internal = command(action, "Internal service process")
             internal.add_argument("--port", type=int, required=True)
     args = parser.parse_args()
-    for field in ("repo", "trust", "signature", "merged", "output"):
+    for field in ("repo", "trust", "signature", "merged", "output", "receipt"):
         if value := getattr(args, field, None):
             setattr(args, field, (args.cwd / value).absolute())
     if args.action == "check" and args.markdown and (args.only is not None or args.affected_since is not None):
@@ -319,7 +322,7 @@ def dispatch(args):
             raise ValueError(service.stopped_message(repo))
         require(all(current[k] == v for k, v in settings.items()), "Service identity changed")
         instance = service.client(repo, current)
-        if args.action in ("release", "approve", "build"):
+        if args.action in ("release", "confirm", "approve", "build"):
             repo.clean()
         if args.action == "review":
             request = instance.status().get("review")
@@ -331,9 +334,17 @@ def dispatch(args):
         elif args.action == "build":
             require(repo.profile == "scheduler", "Build applies to the signed Scheduler profile")
             result = instance.build()
+        elif args.action == "confirm":
+            require(repo.profile == "checks", "Receipt confirmation requires the checks profile")
+            require(
+                current["trusted"] and instance.status()["stage"] == "complete",
+                "Complete independent review before confirming a receipt",
+            )
+            result = repository_receipt.compare(repo, args.receipt, instance.release())
+            repo.clean()
         elif args.action == "release":
             result = instance.release(args.merged)
-            payload = encode(result) + b"\n"
+            payload = repository_receipt.export(result)
             save(repo.session / "release.json", payload)
             if args.output:
                 with args.output.open("xb") as output:
@@ -377,6 +388,11 @@ def show(result, machine):
             print(name.replace("_", " ").capitalize(), result[name])
     if result.get("stage") == "instructions":
         repository_reproduce.show(result)
+        return
+    if result.get("stage") == "verified":
+        print("Receipt matches the live journal at head", result["head"])
+        for name, publication in result["guarantees"].items():
+            print("Published", name, publication)
         return
     if result.get("stage") == "evidence":
         repository_explain.show(result)
