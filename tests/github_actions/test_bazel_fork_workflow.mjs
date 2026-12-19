@@ -326,7 +326,7 @@ test('light jobs ask RelayRunner for a runner so they never queue behind a Bazel
     'ci-sandbox-deploy-checks.yml': ['check-charts'],
     'ci-sandbox-ratchets.yml': ['ratchets', 'substrate-bindings'],
     'ci-dylint.yml': ['scope'],
-    'ci-harness.yml': ['checks', 'wasm', 'fuzz-check', 'bench', 'tla-traces'],
+    'ci-harness.yml': ['checks', 'wasm', 'agent-tests', 'sdk-consumer', 'fuzz-check', 'bench', 'tla-traces'],
     'pr-title.yml': ['lint-pr-title'],
   };
   for (const [file, ids] of Object.entries(light)) {

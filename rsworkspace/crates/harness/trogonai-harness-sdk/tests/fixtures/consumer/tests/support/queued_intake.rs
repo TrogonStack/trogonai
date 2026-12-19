@@ -24,6 +24,7 @@ pub(crate) use trogonai::{
     Error, ModelId, Prompt, RequestId, SessionEvent, SessionId, SessionReopenError, StopReason,
     System, TurnPresentationOutcome,
 };
+pub(crate) use trogonai_harness_sdk_external_consumer_acceptance::typed_prompt;
 pub(crate) use trogonai_native::LocalHost;
 
 pub(crate) const FIRST: &str = "Read proof.txt once and retain the completed conversation.";
@@ -298,7 +299,7 @@ impl StreamProvider for Provider {
             (ProviderMode::Create, 0) => {
                 assert_eq!(messages.len(), 1);
                 assert!(
-                    matches!(messages[0],Message::User{content,images} if content==FIRST&&images.is_empty())
+                    matches!(messages[0],Message::User{content,images} if typed_prompt(content)==FIRST&&images.is_empty())
                 );
                 let call = ToolCall::local(
                     ToolCallId::new("canonical-read").unwrap(),
@@ -355,7 +356,7 @@ impl StreamProvider for Provider {
                     if content==FIRST_FINAL&&tool_calls.is_empty())
                 );
                 assert!(
-                    matches!(messages[5],Message::User{content,images} if content==SECOND&&images.is_empty())
+                    matches!(messages[5],Message::User{content,images} if typed_prompt(content)==SECOND&&images.is_empty())
                 );
                 Ok(text(SECOND_FINAL))
             }

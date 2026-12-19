@@ -19,6 +19,7 @@ use trogonai::{
     PermissionRuleSet, Prompt, RequestId, Run, Session, SessionEvent, StopReason, System,
     TurnOutcome, TurnPresentationOutcome,
 };
+use trogonai_harness_sdk_external_consumer_acceptance::typed_prompt;
 use trogonai_native::LocalHost;
 
 const BEFORE: &str = "permission-read-before-question";
@@ -120,7 +121,7 @@ impl StreamProvider for Provider {
             .iter()
             .rev()
             .find_map(|message| match message {
-                Message::User { content, .. } => Some(content.as_str()),
+                Message::User { content, .. } => Some(typed_prompt(content)),
                 _ => None,
             })
             .unwrap();
