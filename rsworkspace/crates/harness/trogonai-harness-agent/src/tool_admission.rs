@@ -27,7 +27,7 @@ use trogonai_harness_tooling::mutation_call::FileMutationActionIdentity;
 use trogonai_harness_tooling::target_resolution::resolution_failure_message;
 use trogonai_harness_tooling::tool_admission::CallPermissionIdentity;
 use trogonai_harness_types::ToolName;
-use trogonai_harness_types::chat::{ArgumentIntegrity, ToolCall};
+use trogonai_harness_types::chat::{ArgumentIntegrity, Message, ToolCall};
 use trogonai_harness_types::path::path_inside;
 use trogonai_harness_types::persisted_result::PersistedToolStatus;
 use trogonai_harness_types::{Disposition, IdentityField, ProviderCompletion, ProviderResultFault, ToolAdmission};

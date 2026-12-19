@@ -1161,9 +1161,11 @@ impl StreamObserver for AssistantStreamObserver<'_, '_> {
             }
             StreamEvent::ToolCallStarted { id, name } => {
                 // A call the provider ran keeps its id, so a row that may be one does too.
-                let ran_there =
-                    stream_start_may_have_executed_at_provider(self.stream.surfaces.registry, name.as_str());
-                let id = self.call_ids.renamed(&id).filter(|_| !ran_there).unwrap_or(id);
+                let id = if stream_start_may_have_executed_at_provider(self.stream.surfaces.registry, name.as_str()) {
+                    id
+                } else {
+                    self.call_ids.renamed(&id).unwrap_or(id)
+                };
                 if self.vision == VisionMode::Required {
                     self.stream
                         .on_required_vision_tool_start(id.as_str(), &name, None)

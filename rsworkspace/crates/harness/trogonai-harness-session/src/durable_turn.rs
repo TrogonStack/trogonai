@@ -5,6 +5,7 @@
 //! call did to a file.
 
 use crate::constants::RESULT_KEYS_V1;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use trogonai_harness_contracts::is_captured_command_call;
 use trogonai_harness_types::chat::{ArgumentIntegrity, ImageAttachment, IssuedCallId, ProviderReplay, ToolCall};

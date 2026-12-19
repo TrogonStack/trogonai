@@ -525,7 +525,10 @@ fn a_renamed_call_is_read_back_with_the_id_its_provider_issued() {
 
 #[test]
 fn an_issued_id_no_record_can_hold_is_malformed() {
-    for id in [String::new(), "n".repeat(MAX_CONVERSATION_IDENTITY_BYTES + 1)] {
+    for id in [
+        String::new(),
+        "n".repeat(trogonai_harness_types::MAX_CONVERSATION_IDENTITY_BYTES + 1),
+    ] {
         assert_eq!(
             parse_stored_session(&renamed_call_session(&id)),
             Err(SessionFormatError::Malformed)

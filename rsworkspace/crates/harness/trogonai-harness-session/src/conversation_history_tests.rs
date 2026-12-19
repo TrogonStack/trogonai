@@ -356,7 +356,12 @@ fn a_renamed_call_keeps_the_id_its_provider_issued_through_the_conversation_log(
         provenance: ToolExecutionProvenance::TrogonaiLocal,
     };
     let written = frame(1, ConversationEvent::ToolCall(call.clone()));
-    let read = crate::conversation_event::parse_conversation_frame(&written).expect("a frame");
-    assert_eq!(read.event, ConversationEvent::ToolCall(call));
+    let ConversationEvent::ToolCall(read) = crate::conversation_event::decode_conversation_envelope(&written)
+        .expect("a frame")
+        .event
+    else {
+        panic!("a tool call is read back as one");
+    };
+    assert_eq!(read, call);
     assert!(!call_frame(1, "call_0").contains("issued_as"));
 }

@@ -1,5 +1,6 @@
 //! Conversation frames a session log writes beside its metadata record.
 
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use trogonai_harness_types::chat::{
     ArgumentIntegrity, ImageAttachment, IssuedCallId, Provenance, ProviderReplay, ToolCall,

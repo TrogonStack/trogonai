@@ -49,7 +49,7 @@ impl TurnCallIds {
                 let suffix = format!("-r{occurrence}");
                 let room = MAX_CONVERSATION_IDENTITY_BYTES.saturating_sub(suffix.len());
                 let base = id.as_str();
-                let base = &base[..base.floor_char_boundary(room)];
+                let base = (0..=room.min(base.len())).rev().find_map(|end| base.get(..end))?;
                 ToolCallId::new(format!("{base}{suffix}")).ok()
             })
             .find(|candidate| !self.taken.contains(candidate))
