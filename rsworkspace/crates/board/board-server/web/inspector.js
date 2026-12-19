@@ -626,6 +626,7 @@ function renderTaskDetails(task) {
     ["Dependencies", task.needs?.join(", ")],
     ["Lease holder", task.lease?.holder],
     ["Lease expires", task.lease?.expiresAtMs && new Date(Number(task.lease.expiresAtMs)).toLocaleString()],
+    ["Recorded agent session", task.session],
     ["Reason", task.reason],
   ];
   for (const [name, value] of fields) {

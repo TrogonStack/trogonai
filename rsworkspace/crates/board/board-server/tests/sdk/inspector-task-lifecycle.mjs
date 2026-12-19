@@ -113,6 +113,9 @@ async function verify() {
     await idle(owner);
     const secondLease = (await request(path)).task.lease;
     assert.ok(BigInt(secondLease.epoch) > BigInt(firstLease.epoch));
+    await request(mutation, {recordSession: {epoch: secondLease.epoch, session: "session-inspector-fixture"}});
+    await owner.locator("#task-metadata").getByText("Recorded agent session", {exact: true}).waitFor();
+    await owner.locator("#task-metadata").getByText("session-inspector-fixture", {exact: true}).waitFor();
     await button(owner, "Fail task").click();
     await owner.getByLabel("Failure reason", {exact: true}).fill("The fixture check failed.");
     const attempts = [];
