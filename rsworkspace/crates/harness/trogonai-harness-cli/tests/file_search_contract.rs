@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt as _;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -69,11 +71,11 @@ fn local_command(profile: &terminal_acceptance_tests::Profile, served: &Served, 
     let mut command = {
         let mut command = Command::new("/usr/bin/sandbox-exec");
         command.args(["-p", &terminal_acceptance_tests::sandbox_policy(profile.home())]);
-        command.arg(terminal_acceptance_tests::agent_binary());
+        command.arg(agent_binary::path());
         command
     };
     #[cfg(not(target_os = "macos"))]
-    let mut command = Command::new(terminal_acceptance_tests::agent_binary());
+    let mut command = Command::new(agent_binary::path());
     command
         .args(args)
         .env_clear()

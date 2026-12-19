@@ -31,6 +31,11 @@ use trogonai_harness_types::{SessionId, ToolCallId, ToolName};
 
 use selected_profile_provider_tests::private_modes;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
+
 /// A limit a test asserts, or a budget it hands to the product (not a hang guard; those use `HANG_GUARD`).
 const WAIT: Duration = Duration::from_secs(5);
 /// Hang guard for every wait on a reply or event that will come. Frame waits on a peer fail at once
@@ -318,7 +323,7 @@ fn wait_until(what: &str, peers: &[Watch], mut ready: impl FnMut() -> bool) {
 }
 
 fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_wire_server.py")
+    fixture::path("mcp_wire_server.py")
 }
 
 #[derive(Clone, Copy)]
@@ -981,7 +986,7 @@ fn native_legacy_sse_cancels_a_received_post_before_its_acknowledgement() {
 }
 
 fn acp_command(scratch: &Scratch) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .args(["acp", "--model", "openai/gpt-5.6-luna"])
         .current_dir(&scratch.0)
@@ -1381,7 +1386,7 @@ impl Drop for ProtocolModel {
     )
 )]
 fn controlled_acp_command(scratch: &Scratch) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .args(["acp", "--model", "wire/model"])
         .env_clear()
@@ -2658,7 +2663,7 @@ fn selected_profile_acp_read_home(with_home: bool, components: Option<&Path>) {
         "context_window":65536,"max_output_tokens":4096,"supports_tool_use":true
     }});
     private_json(&selected.join("settings.json"), &settings);
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .args(["acp", "--model", "pty/model"])
         .env_clear()
@@ -2813,7 +2818,7 @@ fn selected_profile_acp_spends_no_title_call_on_a_configured_provider_whatever_t
             json!({"pty/model":{"context_window":65536,"max_output_tokens":4096,"supports_tool_use":true}});
         std::fs::remove_file(fixture.home().join(".trogonai-agent/settings.json")).unwrap();
         private_json(&fixture.home().join(".trogonai-agent/settings.json"), &settings);
-        let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+        let mut command = Command::new(agent_binary::path());
         command.args(["acp", "--model", "pty/model"]);
         if let Some(value) = run {
             command.args(["--config", &format!("session_titles={value}")]);

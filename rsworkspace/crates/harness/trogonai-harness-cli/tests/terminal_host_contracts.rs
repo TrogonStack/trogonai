@@ -48,6 +48,9 @@ use trogonai_harness_terminal::shell::{Backend, ReturnCondition, ShellSpec};
 use trogonai_harness_terminal::text::{AbsolutePath, AuthorityText, CommandText, MatchPattern, ShellPath};
 use trogonai_harness_types::SessionId;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+
 const OWNER_SESSION: &str = "durable-terminal-contract";
 const HOST_WAIT: Duration = Duration::from_secs(10);
 
@@ -200,7 +203,7 @@ impl HostProcesses {
     }
 
     fn spawn(&self) {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+        let mut command = Command::new(agent_binary::path());
         command
             .arg(INTERNAL_MODE)
             .env("HOME", &self.home)

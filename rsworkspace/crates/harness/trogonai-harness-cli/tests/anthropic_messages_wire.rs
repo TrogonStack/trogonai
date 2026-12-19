@@ -13,6 +13,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
 #[path = "support/private_modes.rs"]
 mod private_modes;
 
@@ -273,7 +277,7 @@ impl Profile {
         )
     )]
     fn command(&self, keys: &[(&str, &str)]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+        let mut command = Command::new(agent_binary::path());
         command
             .env_clear()
             .env("HOME", &self.0)
@@ -1626,7 +1630,7 @@ fn a_resumed_session_resends_its_cached_prefix_unchanged() {
 fn a_session_loaded_again_with_its_mcp_server_keeps_its_cached_prefix() {
     let server = Messages::start();
     let profile = cached_profile(&server);
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_wire_server.py");
+    let fixture = fixture::path("mcp_wire_server.py");
     let wire = profile.0.join("mcp-wire.log");
     let mcp_servers = json!([{"name": "client-tools", "command": "/usr/bin/python3",
         "args": ["-I", "-S", fixture, "stdio", wire], "env": []}]);
