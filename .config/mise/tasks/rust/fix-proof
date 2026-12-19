@@ -149,7 +149,9 @@ def usage(message: str) -> int:
 def capped_wrapper(directory: str) -> str:
     """A rustc wrapper that caps lints to warnings. Cargo runs it for workspace crates only."""
     path = Path(directory) / "cap-lints-rustc"
-    path.write_text('#!/bin/sh\nexec "$@" --cap-lints=warn\n')
+    # bash, not sh: dash drops variables whose names are not shell identifiers,
+    # and Cargo sets CARGO_BIN_EXE_<name> for binaries with hyphenated names.
+    path.write_text('#!/usr/bin/env bash\nexec "$@" --cap-lints=warn\n')
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
     return str(path)
 
