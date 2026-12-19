@@ -246,14 +246,21 @@ where
     ) -> Result<(), PipelineError> {
         for (session_id, required) in self.projection.pending_views() {
             self.ensure_current(&current)?;
-            let Ok(Some(view)) = source.session_view(&session_id).await else {
-                continue;
-            };
-            let Some(revision) = view.revision.filter(|revision| *revision >= required) else {
-                continue;
-            };
+            let result = source.session_view(&session_id).await;
             let _gate = self.write_gate.lock().await;
+            self.ensure_current(&current)?;
             if self.projection.required_view_revision(&session_id) != Some(required) {
+                continue;
+            }
+            // Only a fresh inventory can confirm that a missing session is gone.
+            // A valid older view can still catch up without changing the epoch.
+            let view = result
+                .map_err(|error| StateSourceError(error.to_string()))?
+                .ok_or_else(|| StateSourceError("missing or invalid session view during resync".to_owned()))?;
+            let revision = view
+                .revision
+                .ok_or_else(|| StateSourceError("missing session revision during resync".to_owned()))?;
+            if revision < required {
                 continue;
             }
             let key = SessionKey::new(key_part(&session_id)).map_err(|_| NormalizeError::InvalidTargetId {

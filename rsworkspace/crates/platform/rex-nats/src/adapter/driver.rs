@@ -210,8 +210,11 @@ where
                     }
                     _ = recovery.tick() => {
                         if let Err(error) = self.pipeline.recover_views(&source, current).await {
-                            tracing::warn!(%error, "could not publish recovered view; rebuilding state");
-                            reason = RebuildReason::PublishFailure;
+                            tracing::warn!(%error, "could not recover session view; rebuilding state");
+                            reason = match error {
+                                PipelineError::StateSource(_) => RebuildReason::RexEventGap,
+                                _ => RebuildReason::PublishFailure,
+                            };
                             continue 'rebuild;
                         }
                     }

@@ -1225,7 +1225,7 @@ async fn round3_session_recovery_keeps_unaffected_snapshots_available() {
     let available = fresh.clone();
     rex.set_handler(move |request| match request.method.as_str() {
         "session.view" if available.load(Ordering::SeqCst) => Ok(view_payload(SESSION_ID, 2)),
-        "session.view" => Ok(json!({})),
+        "session.view" => Ok(view_payload(SESSION_ID, 1)),
         _ => Err(RexClientError::Timeout),
     });
     rex.send(
@@ -1263,4 +1263,64 @@ async fn round3_session_recovery_keeps_unaffected_snapshots_available() {
     assert_eq!(host.state_epoch, epoch);
     assert_eq!(sink.count("adapter.started"), 1);
     running.stop().await.expect("stop");
+}
+
+async fn assert_pending_view_rebuilds(recovery_reply: fn() -> Result<Value, RexClientError>) {
+    let rex = FakeRex::new();
+    let sink = Arc::new(FakeSink::default());
+    let running = start(rex.clone(), sink.clone());
+    running.wait_live().await;
+    let epoch = running.projection.state_epoch();
+
+    let reads = Arc::new(AtomicU64::new(0));
+    let session_reads = reads.clone();
+    rex.set_handler(move |request| match request.method.as_str() {
+        "session.view" if request.payload["session_id"] == SESSION_ID => {
+            if session_reads.fetch_add(1, Ordering::SeqCst) == 0 {
+                Ok(view_payload(SESSION_ID, 1))
+            } else {
+                recovery_reply()
+            }
+        }
+        "session.list" => Ok(json!({"sessions": [{"session_id": OTHER_SESSION_ID, "label": "work"}]})),
+        "session.view" => Ok(view_payload(OTHER_SESSION_ID, 1)),
+        "session.list_blocks" => Ok(json!({"blocks": []})),
+        _ => Ok(json!({})),
+    });
+    rex.send(
+        1,
+        session_event(SESSION_ID, "session_view_changed", json!({"revision": 2})),
+    );
+    running
+        .wait_until("a fresh baseline after the failed session repair", |projection| {
+            projection.state() == ProjectionState::Live && projection.state_epoch() != epoch
+        })
+        .await;
+    assert_eq!(reads.load(Ordering::SeqCst), 2, "initial enrichment and one repair");
+    assert_eq!(sink.count("resync_required"), 1);
+    assert_eq!(sink.count("destroyed"), 0);
+    assert_eq!(reset_reasons(&sink), ["adapter_start", "rex_event_gap"]);
+    assert_eq!(running.projection.session_ids(), [OTHER_SESSION_ID]);
+    let host = running
+        .projection
+        .snapshot(SnapshotRequest::first_page())
+        .await
+        .expect("the missing session no longer blocks host snapshots");
+    assert_eq!(host.state_epoch, running.projection.state_epoch());
+    running.stop().await.expect("stop");
+}
+
+#[tokio::test]
+async fn round4_pending_view_rebuilds_when_session_disappears_without_a_destroy_event() {
+    assert_pending_view_rebuilds(|| Err(not_found())).await;
+}
+
+#[tokio::test]
+async fn round4_pending_view_rebuilds_on_malformed_reply() {
+    assert_pending_view_rebuilds(|| Ok(json!({}))).await;
+}
+
+#[tokio::test]
+async fn round4_pending_view_rebuilds_on_failed_read() {
+    assert_pending_view_rebuilds(|| Err(RexClientError::Timeout)).await;
 }
