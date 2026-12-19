@@ -93,3 +93,36 @@ pub fn external_guest(id: &str, with_now: bool) -> String {
         ),
     )
 }
+
+// Both releases wait on the same external approval. Their outputs identify
+// which component resumed each run, even though the function name is unchanged.
+pub fn rollback_component(release: i64) -> Vec<u8> {
+    wat::parse_str(format!(
+        r#"
+(component
+  (import "durable:nats/workflow@1.0.0" (instance $host
+    (export "external" (func (param "id" string) (result (result string (error string)))))))
+  (core module $heap
+    (memory (export "memory") 1)
+    (func (export "realloc") (param i32 i32 i32 i32) (result i32) i32.const 128))
+  (core instance $mem (instantiate $heap))
+  (alias core export $mem "memory" (core memory $memory))
+  (alias core export $mem "realloc" (core func $realloc))
+  (core func $external (canon lower (func $host "external")
+    (memory $memory) (realloc $realloc)))
+  (core module $guest
+    (import "m" "memory" (memory 1))
+    (import "m" "external" (func $wait (param i32 i32 i32)))
+    (data (i32.const 0) "gate")
+    (func (export "run") (param i64) (result i64)
+      (call $wait (i32.const 0) (i32.const 4) (i32.const 32))
+      (if (i32.load8_u (i32.const 32)) (then unreachable))
+      (i64.const {release})))
+  (core instance $app (instantiate $guest (with "m" (instance
+    (export "memory" (memory $memory))
+    (export "external" (func $external))))))
+  (func (export "run") (param "input" s64) (result s64)
+    (canon lift (core func $app "run"))))"#
+    ))
+    .unwrap()
+}
