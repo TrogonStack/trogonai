@@ -13,7 +13,7 @@ use trogon_sandbox_contract::{
     WriteStdinResponse,
 };
 
-use super::{GuestControl, credentials::LeaseCredentials};
+use super::{GuestControl, credentials::LeaseCredentials, preflight::Backend};
 
 #[tokio::test]
 async fn wasm_control_reuses_one_authenticated_reverse_connection() -> Result<()> {
@@ -46,7 +46,7 @@ async fn wasm_control_reuses_one_authenticated_reverse_connection() -> Result<()
         let (mut guest, _) = reverse.accept().await?;
         tokio::io::copy_bidirectional(&mut worker, &mut guest).await
     };
-    let control = GuestControl::new(port, &keys)?;
+    let control = GuestControl::new(port, &keys, Backend::Wasmtime)?;
     let operations = async {
         control.bind(&binding).await?;
         let sibling = control.clone();
@@ -86,7 +86,7 @@ async fn lease_bound_https_exec_and_binary_files() -> Result<()> {
         config,
         cancel.clone(),
     ));
-    let control = GuestControl::new(port, &keys)?;
+    let control = GuestControl::new(port, &keys, Backend::AppleVirtualization)?;
     let binding = BindLeaseRequest {
         lease_id: LeaseId::new("control-test"),
         entropy_seed: None,
