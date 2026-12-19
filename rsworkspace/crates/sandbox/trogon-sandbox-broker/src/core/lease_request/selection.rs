@@ -1,3 +1,5 @@
+use trogon_sandbox_contract::ImageKind;
+
 use super::*;
 
 pub(super) struct SelectedLease {
@@ -165,6 +167,12 @@ impl BrokerCore {
                     req.ttl_seconds,
                     req.spec.no_ttl(),
                 ));
+            // An unstated registry image is most likely an OCI image, so skip providers whose
+            // workers only boot Wasm components. The all-dropped guard keeps a Wasm reference
+            // that names no kind routable.
+            if matches!(dispatch_req.spec.image(), SandboxImage::Registry { .. }) {
+                fit.image_kind.get_or_insert(ImageKind::Container);
+            }
             crate::worker_registry::drop_known_unfit(self.worker_registry.as_ref(), &mut provider_pref, &fit).await;
         }
         let preferred_provider = provider_pref.first().copied().unwrap_or(preferred_provider);
