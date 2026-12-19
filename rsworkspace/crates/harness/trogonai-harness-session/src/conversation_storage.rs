@@ -1389,7 +1389,7 @@ async fn load_conversation_state_core_with_history(
     .await?;
     Ok(match read {
         ConversationRead::State(state) => Some(*state),
-        ConversationRead::Absent | ConversationRead::Unsettled => None,
+        ConversationRead::Absent | ConversationRead::Unsettled(_) => None,
     })
 }
 
@@ -1421,7 +1421,11 @@ pub(crate) enum ConversationRead {
     Absent,
     /// The next writable open has something to settle: an import that stopped
     /// part way, or a log that does not end on a closed boundary.
-    Unsettled,
+    ///
+    /// For a log that does not end on a closed boundary the read has already
+    /// found where a recovery would cut it back to, and says so here, so
+    /// nobody has to scan the log again to learn it.
+    Unsettled(Option<crate::conversation_recovery::ConversationRecoveryBoundary>),
     /// The log reads back as this state.
     State(Box<DurableSessionState>),
 }
@@ -1447,7 +1451,7 @@ pub(crate) async fn inspect_conversation_state(
     known: AlreadyKnown,
 ) -> Result<ConversationRead, ConversationStorageError> {
     if legacy_import_recovery_needed(store).await? {
-        return Ok(ConversationRead::Unsettled);
+        return Ok(ConversationRead::Unsettled(None));
     }
     read_conversation_state(
         store,
@@ -1559,7 +1563,8 @@ async fn read_conversation_state(
                 .map_err(|_| ConversationStorageError::InvalidMetadata)?;
             let checkpoint = select_recovery_checkpoint_given(store, last_seq, &canonical, manifest.as_deref()).await?;
             if crate::conversation_recovery::OpenTurnFate::of(checkpoint.as_ref()).settles() {
-                return Ok(ConversationRead::Unsettled);
+                // A recovery copies only a log that does not end on a closed boundary.
+                return Ok(ConversationRead::Unsettled((!scan.complete).then_some(scan.boundary)));
             }
             open_turn_look = Some(OpenTurnLook {
                 canonical,
@@ -1567,7 +1572,7 @@ async fn read_conversation_state(
                 checkpoint,
             });
         } else if !scan.complete {
-            return Ok(ConversationRead::Unsettled);
+            return Ok(ConversationRead::Unsettled(Some(scan.boundary)));
         }
     }
     let reads_any = metadata.read_projection.is_some();
