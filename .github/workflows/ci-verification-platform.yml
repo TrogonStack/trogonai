@@ -63,7 +63,7 @@ jobs:
       - name: Install verification tools
         uses: ./.github/actions/setup-rust
         with:
-          install-args: rust python buf cargo:cargo-component github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4 node pnpm
+          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4 node pnpm
 
       - name: Check the catalog, platform and Lean controls
         env:
