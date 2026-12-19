@@ -192,8 +192,9 @@ answered, without calling the tools again. The first request that differs from
 the record, and every request past it, runs live. `script-runs` carries no
 such inputs, so a WebAssembly host chooses them itself.
 
-A model resumed after the process died cannot use the interrupted call's id
-again, so it reruns the script under a new one. In a session with a journal,
+A model resumed after the process died reruns the script as a new call. If the
+provider gives that call an id the turn has already used, the harness renames
+it, so the two are never confused. In a session with a journal,
 the first call with the same script counts as that rerun: it draws the
 interrupted run's `Math.random` values, and each MCP call it makes carries the
 idempotency key the interrupted run's call carried. A key names every call the

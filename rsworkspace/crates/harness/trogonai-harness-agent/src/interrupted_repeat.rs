@@ -2,7 +2,7 @@
 //!
 //! A turn that dies while an MCP call runs is resumed with that call answered as possibly
 //! executed, and a model that still wants the effect asks for it again under a new call id,
-//! because a call id that already has an answer is refused. An idempotency key made from the new
+//! because a call id that already has an answer is never given to another call. An idempotency key made from the new
 //! id would tell the server this is a different action, and the server could apply it twice.
 //!
 //! Which call repeats which is read from the turn's own messages, so it needs no record of its

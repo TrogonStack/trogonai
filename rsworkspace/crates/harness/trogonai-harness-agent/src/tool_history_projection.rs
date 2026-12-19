@@ -501,7 +501,10 @@ pub fn project_subagent_request_messages(
                 }
                 let arguments_json = normalize_subagent_request_arguments(&call.arguments_json)
                     .unwrap_or_else(|| call.arguments_json.clone());
-                projected_calls.push(ToolCall::local(call.id.clone(), call.name.clone(), arguments_json));
+                projected_calls.push(ToolCall {
+                    arguments_json,
+                    ..call.clone()
+                });
                 continue;
             }
             projected_calls.push(call.clone());

@@ -1058,6 +1058,110 @@ fn restart_after_the_first_of_two_effects_finishes_answers_it_with_its_real_resu
     assert!(ambiguous.output.contains("may have executed"));
 }
 
+/// Every step asks for `effect-1`, as a server that numbers its calls per response does, and the
+/// process dies while the second step's call runs.
+fn restored_after_a_reused_id_was_interrupted(
+    model: Arc<Model>,
+) -> (
+    SessionRuntime<trogonai_harness_host::memory::OfflineTransport>,
+    Arc<Effect>,
+) {
+    let store = IntentStore::new(false);
+    let effect = Effect::new(store.clone());
+    *effect.hold_call.lock().unwrap() = Some(ToolCallId::new("effect-1-r2").unwrap());
+    let reused = || Some(vec![effect_call_named("effect-1")]);
+    let runtime = production_runtime(Model::new([reused(), reused()]), effect.clone());
+    block_on(runtime.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "run effects", &[]));
+    poll_once(&mut task.unwrap());
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 2);
+    drop(runtime);
+    *effect.hold_call.lock().unwrap() = None;
+
+    let restored = production_runtime(model, effect.clone());
+    block_on(restored.attach_journal(store, journal_id())).unwrap();
+    let state = block_on(restored.journal_state()).unwrap();
+    let ambiguous = state.open_turn().unwrap().ambiguous_calls().collect::<Vec<_>>();
+    assert_eq!(ambiguous.len(), 1);
+    assert_eq!(ambiguous[0].id.as_str(), "effect-1-r2");
+    assert_eq!(ambiguous[0].wire_id().as_str(), "effect-1");
+    (restored, effect)
+}
+
+/// The ids a request names its calls by, then the ids its results answer.
+fn ids_on_the_wire(request: &ProviderRequest) -> (Vec<String>, Vec<String>) {
+    let calls = request.messages.iter().flat_map(TranscriptMessage::tool_calls);
+    let results = request.messages.iter().filter_map(|message| match message {
+        TranscriptMessage::ToolResult { tool_call_id, .. } => Some(tool_call_id.to_string()),
+        _ => None,
+    });
+    (calls.map(|call| call.id.to_string()).collect(), results.collect())
+}
+
+#[test]
+fn a_reused_call_id_survives_a_restart_and_the_provider_still_sees_its_own() {
+    let model = Model::new([Some(vec![effect_call_named("effect-1")]), Some(Vec::new())]);
+    let (restored, effect) = restored_after_a_reused_id_was_interrupted(model.clone());
+    let (_, task) = block_on(restored.resume("resume"));
+    block_on(task.unwrap());
+    assert_eq!(
+        restored.result("resume").disposition,
+        Disposition::Accepted,
+        "{:?}",
+        restored.result("resume")
+    );
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 3);
+    let requests = model.requests.lock().unwrap();
+    for (request, steps) in requests.iter().zip([2, 3]) {
+        let (calls, results) = ids_on_the_wire(request);
+        assert_eq!(calls, vec!["effect-1"; steps]);
+        assert_eq!(results, calls);
+    }
+    let state = block_on(restored.journal_state()).unwrap();
+    let recorded = state.history()[0]
+        .execution()
+        .unwrap()
+        .tool_steps
+        .iter()
+        .flat_map(|step| &step.tool_calls)
+        .map(|call| call.id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(recorded, ["effect-1", "effect-1-r2", "effect-1-r3"]);
+    block_on(restored.snapshot_journal()).unwrap();
+}
+
+#[test]
+fn an_explicit_rerun_of_a_renamed_call_keeps_its_id() {
+    let model = Model::new([Some(Vec::new())]);
+    let (restored, effect) = restored_after_a_reused_id_was_interrupted(model.clone());
+    restored.active.settings_mut().permission_rules = trogonai_harness_permissions::rule::PermissionRuleSet::new(vec![
+        trogonai_harness_permissions::rule::PermissionRule::new(
+            "effect",
+            "*",
+            trogonai_harness_contracts::PermissionAction::Allow,
+        ),
+    ]);
+    let renamed = ToolCallId::new("effect-1-r2").unwrap();
+    let (_, task) = block_on(restored.rerun_tool("rerun", &renamed));
+    block_on(task.unwrap());
+    assert_eq!(
+        restored.result("rerun").disposition,
+        Disposition::Accepted,
+        "{:?}",
+        restored.result("rerun")
+    );
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 3);
+    let state = block_on(restored.journal_state()).unwrap();
+    let steps = &state.history()[0].execution().unwrap().tool_steps;
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[1].tool_calls[0].id, renamed);
+    assert_eq!(steps[1].tool_results[0].call, renamed);
+    assert_eq!(
+        ids_on_the_wire(&model.requests.lock().unwrap()[0]),
+        (vec!["effect-1".to_owned(); 2], vec!["effect-1".to_owned(); 2])
+    );
+}
+
 const SMALL_SCREENSHOT: &str = "c2NyZWVuc2hvdC1ieXRlcw==";
 
 fn declare_native_vision(runtime: &SessionRuntime<trogonai_harness_host::memory::OfflineTransport>) {

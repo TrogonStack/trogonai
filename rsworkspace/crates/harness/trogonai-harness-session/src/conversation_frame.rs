@@ -279,6 +279,10 @@ fn validate_tool_call(payload: &Value) -> Result<(), ConversationFrameError> {
     if let Some(value) = optional_field(payload, "provisional_id") {
         validate_identity(value.as_str())?;
     }
+    if let Some(issued) = payload.get("issued_as") {
+        validate_identity(issued.get("id").and_then(Value::as_str))?;
+        validate_identity(issued.pointer("/source/model").and_then(Value::as_str))?;
+    }
     if let Some(value) = optional_field(payload, "provider_result") {
         let text = value.as_str().ok_or(ConversationFrameError::InvalidFrame)?;
         if text.len() > MAX_CONVERSATION_ARGUMENTS_BYTES {

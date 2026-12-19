@@ -17,7 +17,9 @@ use trogonai_harness_host::{CancelToken, Clock, Timer, trace_log};
 use trogonai_harness_types::UnixMillis;
 use trogonai_harness_types::completion::{Disposition, ProviderCompletion};
 use trogonai_harness_types::execution::UserTurn;
-use trogonai_harness_types::{Attempt, CredentialSource, FinishReason, HttpStatus, Message, ModelFailureDiagnostic};
+use trogonai_harness_types::{
+    Attempt, CredentialSource, FinishReason, HttpStatus, Message, ModelFailureDiagnostic, ProviderSelection,
+};
 
 use crate::assistant_stream::{AssistantStreamObserver, StreamChunkContext};
 use crate::attempt_failure::{
@@ -79,6 +81,7 @@ use crate::stream_settled::{
 use crate::telemetry::{TokenProgressUpdate, TurnSummaryAccumulator};
 use crate::tool_batch::{BatchRecording, OutputPreparation, TurnSuffix, materialize_confirmed_provider_tools};
 use crate::tool_presentation::{LifecycleDeliveryFailedError, StatusRowContext};
+use crate::turn_call_ids::TurnCallIds;
 use crate::turn_interrupted::{InterruptSeams, interrupt_turn};
 use crate::turn_loop::{AttemptHold, HeldTurn, hold_before_attempt};
 use crate::turn_pause::{PauseFailedError, PauseSeams, pause_turn};
@@ -778,8 +781,9 @@ pub async fn run_attempt_loop(
             .steering
             .as_deref_mut()
             .and_then(|steering| steering.open_model_call(turn.turn_id.get()));
+        let call_ids = TurnCallIds::of(seams.suffix.messages());
         let outcome = {
-            let mut observer = AssistantStreamObserver::watching(&mut *seams.stream, mode, seams.summary);
+            let mut observer = AssistantStreamObserver::watching(&mut *seams.stream, mode, seams.summary, &call_ids);
             let mut announcing = ToolAnnouncements {
                 inner: &mut observer,
                 steering: seams.steering.as_deref_mut(),
@@ -993,7 +997,17 @@ pub async fn run_attempt_loop(
 
         let refusal = outcome.as_ref().err().and_then(HttpRefusal::of);
         let settled = match outcome {
-            Ok(settled) => Some(settled),
+            Ok(mut settled) => {
+                // First, so that nothing which hears of the calls meets one id twice.
+                call_ids.claim(
+                    &mut settled.completion.tool_calls,
+                    &ProviderSelection {
+                        provider: turn.job.provider,
+                        model: route.model.clone(),
+                    },
+                );
+                Some(settled)
+            }
             Err(failure) => {
                 if refusal.is_none() {
                     let account = FailedAttemptAccount::of(
