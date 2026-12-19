@@ -390,6 +390,7 @@ impl ActiveAgent {
                 subagent_status_renderer: None,
                 model_call: None,
                 adoptions: None,
+                history_recovery: None,
             };
             let result = run_prompt(
                 seams,

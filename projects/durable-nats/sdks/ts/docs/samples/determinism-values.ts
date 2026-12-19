@@ -1,7 +1,7 @@
 /**
  * Mirrors docs/determinism.md § "Safe: recorded values".
  * Type-check with: pnpm run typecheck:samples
- * Run: node --experimental-transform-types docs/samples/determinism-values.ts
+ * Run: node docs/samples/determinism-values.ts
  */
 import { Client } from "@durable-nats/sdk";
 import type { Context } from "@durable-nats/sdk";

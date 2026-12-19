@@ -4,6 +4,9 @@ The `Client` class is the main entry point. It manages the network
 connection, function registry, and the `promises` / `waits` / `signals` /
 `schedules` / `workflows` namespaces.
 
+Use `client.object(definition, key)` for [durable object state](../../../docs/durable-objects.md)
+that spans multiple runs.
+
 ## Creating a client
 
 ### `Client.connect(opts)`: networked backend

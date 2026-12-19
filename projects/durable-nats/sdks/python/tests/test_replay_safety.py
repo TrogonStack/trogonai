@@ -542,6 +542,38 @@ class TestReplay:
         ]
         assert report.calls[0].outcome.value == 2
 
+    async def test_external_wait_and_timer_replay_labels(self):
+        network = LocalNetwork()
+        await _root(network, "root", "wf")
+        await _promise_create(
+            network,
+            CODEC,
+            "approval",
+            {},
+            tags={"workflow:external": "true"},
+        )
+        await _settle_promise(
+            network, CODEC, "approval", "resolved", {"approved": True}
+        )
+        await _seed(network, "root/0", timer=True, pending=True)
+
+        def wf(ctx: Context):
+            yield ctx.external("approval")
+            yield ctx.sleep(60.0)
+            return "done"
+
+        report = await replay(network, {"wf": wf}, "root")
+
+        assert [(call.seq, call.kind, call.child_id) for call in report.calls] == [
+            (None, CallKind.EXTERNAL, "approval"),
+            (0, CallKind.SLEEP, "root/0"),
+        ]
+        assert [call.outcome.state for call in report.calls] == [
+            OutcomeState.RESOLVED,
+            OutcomeState.PENDING,
+        ]
+        assert report.outcome == Frontier("root/0")
+
     async def test_malformed_root_param_returns_corrupt_outcome(self):
         network = LocalNetwork()
         await _root(network, "root", "wf")

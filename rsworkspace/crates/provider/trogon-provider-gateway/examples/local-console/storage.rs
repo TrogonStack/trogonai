@@ -19,7 +19,7 @@ pub struct Storage {
     pub links: jetstream::kv::Store,
     pub audit: audit::Audit,
     pub identities: Arc<identity::Identities>,
-    pub permissions: permissions::Permissions,
+    pub permissions: permission_store::Permissions,
     pub models: model_policy::ModelPolicy,
     pub claims: jetstream::kv::Store,
     pub policy: tokio::sync::RwLock<()>,
@@ -31,7 +31,7 @@ pub struct Storage {
 impl Authority {
     async fn load(provision: bool) -> Result<Self, ()> {
         let output = Command::new("node")
-            .arg("/app/bootstrap.cjs")
+            .arg("/app/bootstrap.mjs")
             .arg(if provision { "provision" } else { "open" })
             .stdin(Stdio::null())
             .stderr(Stdio::inherit())
@@ -145,12 +145,12 @@ impl Storage {
             audit: audit::Audit::open(js.clone(), &tenant).await?,
             identities: identity::Identities::open(&tenant)
                 .await
-                .map_err(|_| eprintln!("Workload identity unavailable."))?,
+                .map_err(|_| terminal::error("Workload identity unavailable."))?,
             tenant,
             authority,
             boot: Mutex::new(()),
             links: bucket("CONSOLE_LINKS").await.map_err(|_| ())?,
-            permissions: permissions::Permissions::open(js.clone()).await?,
+            permissions: permission_store::Permissions::open(js.clone()).await?,
             models: model_policy::ModelPolicy::open(js.clone()).await?,
             claims: ensure_bucket(
                 &js,

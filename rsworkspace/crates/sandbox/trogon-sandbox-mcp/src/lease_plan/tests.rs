@@ -63,6 +63,18 @@ fn the_caller_overrides_the_defaults() -> TestResult {
 }
 
 #[test]
+fn the_image_shorthand_asks_for_a_worker_that_boots_containers() -> TestResult {
+    let plain = request(json!({"image": "python:3-slim"}))?;
+    assert_eq!(plain["required_capabilities"]["image_kind"], json!("container"));
+    let with_needs = request(json!({"image": "alpine", "required_capabilities": {"needs_browser": true}}))?;
+    assert_eq!(with_needs["required_capabilities"]["image_kind"], json!("container"));
+    assert_eq!(with_needs["required_capabilities"]["needs_browser"], json!(true));
+    let wasm = request(json!({"image": "js", "required_capabilities": {"image_kind": "wasm_component"}}))?;
+    assert_eq!(wasm["required_capabilities"]["image_kind"], json!("wasm_component"));
+    Ok(())
+}
+
+#[test]
 fn a_registry_image_can_come_from_spec_alone() -> TestResult {
     let request = request(json!({
         "spec": {"image": {"kind": "registry", "reference": {"registry": "", "repository": "ubuntu"}}},

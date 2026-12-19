@@ -8,12 +8,12 @@ use std::path::Path;
 
 use anyhow::{Context, ensure};
 use bollard::Docker;
-use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 use trogon_sandbox_contract::Digest;
+use trogon_sandbox_providers::next_within_idle;
 
 use super::images::{ImageLoads, LoadedImage};
 
@@ -44,11 +44,21 @@ struct Manifest {
     repo_tags: Option<Vec<String>>,
 }
 
+async fn load_image(docker: &Docker, image: File) -> anyhow::Result<()> {
+    let stream = ReaderStream::new(tokio::fs::File::from_std(image));
+    let options = bollard::query_parameters::ImportImageOptions::default();
+    let mut response = std::pin::pin!(docker.import_image_stream(options, stream, None));
+    while let Some(progress) = next_within_idle(&mut response, "import_image_stream", docker.timeout()).await? {
+        progress?;
+    }
+    Ok(())
+}
+
 async fn save_image(docker: &Docker, image: &str) -> anyhow::Result<File> {
     let mut file = tokio::fs::File::from_std(tempfile::tempfile()?);
-    let mut chunks = docker.export_image(image);
-    while let Some(chunk) = chunks.try_next().await? {
-        file.write_all(&chunk).await?;
+    let mut chunks = std::pin::pin!(docker.export_image(image));
+    while let Some(chunk) = next_within_idle(&mut chunks, "export_image", docker.timeout()).await? {
+        file.write_all(&chunk?).await?;
     }
     file.rewind().await?;
     Ok(file.into_std().await)
@@ -212,10 +222,7 @@ pub(crate) async fn restore(
             let name = tag.name.clone();
             let dir = dir.to_owned();
             let image = tokio::task::spawn_blocking(move || rebuild(archive, &dir, &fs, name)).await??;
-            let stream = ReaderStream::new(tokio::fs::File::from_std(image));
-            let options = bollard::query_parameters::ImportImageOptions::default();
-            let mut response = docker.import_image_stream(options, stream, None);
-            while response.try_next().await?.is_some() {}
+            load_image(docker, image).await?;
             let image = docker
                 .inspect_image(&tag.name)
                 .await?
@@ -226,3 +233,6 @@ pub(crate) async fn restore(
         .await?;
     Ok(loaded.image.clone())
 }
+
+#[cfg(test)]
+mod tests;

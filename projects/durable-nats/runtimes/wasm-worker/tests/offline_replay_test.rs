@@ -76,12 +76,8 @@ async fn tail_only_replay_checks_kind_count_and_exact_result() {
     assert!(report.patch.is_none());
 }
 
-#[tokio::test]
-async fn patched_effects_stop_before_http_delivery_or_any_write() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
-    let http = format!(
+fn http_guest(url: &str) -> String {
+    format!(
         r#"(module
         (import "durable" "http" (func $http (param i32 i32 i32 i32 i32 i32) (result i32)))
         (memory (export "memory") 1) (data (i32.const 0) "GET{url}")
@@ -89,7 +85,50 @@ async fn patched_effects_stop_before_http_delivery_or_any_write() {
         (i64.extend_i32_s (call $http (i32.const 0) (i32.const 3) (i32.const 3)
           (i32.const {}) (i32.const 0) (i32.const 0)))))"#,
         url.len()
+    )
+}
+
+#[tokio::test]
+async fn settled_legacy_http_child_matches_only_the_recorded_url() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use durable_nats_wasm_worker::{Body, HttpOutcome, HttpResponse, HttpStatus, HTTP_FUNCTION};
+
+    let guest = http_guest("http://example.test/a");
+    let patch = http_guest("http://example.test/b");
+    // Pin the historical wire order independently of serde_json's map features.
+    let args = [durable_nats_sdk::wire::Value {
+        headers: None,
+        data: Some(STANDARD.encode(br#"{"method":"GET","url":"http://example.test/a","body":""}"#)),
+    }];
+    let digest = ArgsDigest::of(&args).unwrap();
+    let response = HttpOutcome::Response(HttpResponse {
+        status: HttpStatus::new(200),
+        body: Body::default(),
+    });
+    let mut data = snapshot(&guest);
+    data["root"]["value"] = json!(codec::encode(&200).unwrap());
+    data["children"] = json!([{
+        "id":"run/0", "state":"resolved", "createdAt":1, "timeoutAt":999, "settledAt":4,
+        "tags":{"workflow:fn":HTTP_FUNCTION,"workflow:branch":"run","workflow:args":digest.as_str()},
+        "param":{"data":codec::encode(&args).unwrap().data, "headers":{"workflow:wasm-call":"http"}},
+        "value":codec::encode(&response).unwrap()
+    }]);
+    let report = capture(&data)
+        .replay(guest.as_bytes(), Some(patch.as_bytes()))
+        .await;
+    assert_eq!(report.original.outcome, Outcome::Match);
+    assert!(
+        matches!(report.patch.unwrap().outcome, Outcome::Diverged{position,expected,observed}
+        if position == "run/0" && expected.contains(digest.as_str()) && expected != observed)
     );
+}
+
+#[tokio::test]
+async fn patched_effects_stop_before_http_delivery_or_any_write() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let http = http_guest(&url);
     let timer = r#"(module (import "durable" "sleep" (func $sleep (param i64)))
         (func (export "run") (param i64) (result i64) (call $sleep (i64.const 1)) local.get 0))"#;
     let recorded = capture(&snapshot(IDENTITY));

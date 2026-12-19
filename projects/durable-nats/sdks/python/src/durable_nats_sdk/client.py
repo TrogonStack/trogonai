@@ -16,8 +16,9 @@ import secrets
 import uuid
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
+from durable_nats_sdk.actors import ActorClient, ActorWorker
 from durable_nats_sdk.cancellation import Cancellations
 from durable_nats_sdk.codec import (
     NO_VALUE,
@@ -62,6 +63,7 @@ from durable_nats_sdk.network import (
     worker_address,
     worker_subject,
 )
+from durable_nats_sdk.objects import DurableObject, ObjectHandle
 from durable_nats_sdk.protection import PayloadProtection
 from durable_nats_sdk.schedules import Schedules
 from durable_nats_sdk.signals import Signals
@@ -716,6 +718,9 @@ class Workflows:
         return await self._client.promises.get(id)
 
 
+_ObjectState = TypeVar("_ObjectState")
+
+
 class Client:
     """Main entry point for the durable-nats Python SDK.
 
@@ -846,6 +851,28 @@ class Client:
             resolved_pid,
             payload_protection=payload_protection,
         )
+
+    def actor(self, name: str) -> ActorClient:
+        """Submit, inspect and cancel durable invocations for this object name."""
+        return ActorClient(
+            self._network, name, codec=self._codec,
+            workflow_target=worker_address(self._group),
+        )
+
+    def actor_worker(
+        self, name: str, initial_state: _ObjectState, *, lease_ms: int = 30_000
+    ) -> ActorWorker[_ObjectState]:
+        """Create a worker for registered actor methods in this client's origin."""
+        return ActorWorker(
+            self._network, name, initial_state, lease_ms=lease_ms, codec=self._codec,
+            workflow_target=worker_address(self._group),
+        )
+
+    def object(
+        self, definition: DurableObject[_ObjectState], key: str
+    ) -> ObjectHandle[_ObjectState]:
+        """Bind application state to one key in this client's origin."""
+        return ObjectHandle(self._network, definition, key, self._codec)
 
     def with_dependency(self, key: str, value: Any) -> Client:
         """Register a dependency available via `ctx.get_dependency(key)`.

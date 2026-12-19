@@ -135,6 +135,17 @@ pub(crate) fn stamp<T: Leased>(entries: &mut [T], lease: &OutboxLease, now: i64)
 
 /// Whether a request could claim any outbox entry of `state` at `now`.
 pub(crate) fn has_sendable(state: &crate::store::OriginState, now: i64) -> bool {
+    // Actor message intents are durable work even though their recipient
+    // enqueue happens inside the origin CAS rather than on the NATS outbox.
+    // Include them in recovery scans so a process restart does not require a
+    // fresh client request to deliver a committed message.
+    if state
+        .actor_messages
+        .values()
+        .any(|intent| !intent.delivered)
+    {
+        return true;
+    }
     if crate::timer_migration::pending(state) {
         return true;
     }
@@ -428,6 +439,11 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             opts.debug,
             schedule_batch,
         );
+        // Actor checkpoints and completions persist outgoing intents in the
+        // same origin mutation. Accept those intents into recipient inboxes
+        // before the CAS save so a retry can recover exactly the same
+        // messageId without publishing a duplicate.
+        crate::invocations::dispatch_messages(&mut entry.state, now);
         drop(transport_guard);
         let attempt_events = events::end_capture();
 
@@ -497,6 +513,11 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
         pending_tasks: u64::try_from(pending_tasks).unwrap_or(u64::MAX),
     });
 
+    let pending_actor_messages = state
+        .actor_messages
+        .values()
+        .any(|intent| !intent.delivered);
+
     if opts.publish_outbox {
         let delivery =
             publish_claimed(io, cache, origin, &state, final_revision, lease.owner).await;
@@ -510,7 +531,7 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
                     || flush_outbox(io, cache, origin, opts.clock).await != OutboxStatus::Stalled
             }
         };
-        if !drained {
+        if !drained || pending_actor_messages {
             opts.recovery.schedule(origin);
         }
     }
@@ -665,6 +686,10 @@ async fn claim_outbox<IO: PipelineIo>(
         let (catching_up, catch_up_events) =
             crate::schedules::resume_catch_up(&mut state, schedule_batch)?;
         let now = clock.now();
+        // A committed actor message may predate the current process. Accept it
+        // into the recipient inbox during recovery even when no NATS outbox
+        // entry was written for the original request.
+        let actor_messages = crate::invocations::dispatch_messages(&mut state, now) > 0;
         let lease = OutboxLease {
             owner: rand::random(),
             until: now + crate::constants::OUTBOX_LEASE_MS,
@@ -672,6 +697,7 @@ async fn claim_outbox<IO: PipelineIo>(
         if stamp(&mut state.messages, &lease, now) + stamp(&mut state.timeouts, &lease, now) == 0
             && !migrating
             && !catching_up
+            && !actor_messages
         {
             let status = if state.messages.is_empty() && state.timeouts.is_empty() {
                 OutboxStatus::Empty

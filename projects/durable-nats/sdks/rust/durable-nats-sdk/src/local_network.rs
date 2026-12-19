@@ -23,6 +23,8 @@
 //! - Settling a promise fulfills a same-id task unconditionally, regardless
 //!   of whether the promise carries a `workflow:target` tag.
 
+mod actors;
+
 use std::collections::HashMap;
 use std::fmt;
 use std::pin::Pin;
@@ -451,6 +453,12 @@ fn begin_attempt(task: &mut StoredTask) {
 
 #[derive(Default, Clone)]
 struct LocalState {
+    objects: HashMap<String, LocalObject>,
+    actors: HashMap<String, actors::Inbox>,
+    actor_messages: HashMap<String, serde_json::Value>,
+    object_turns: HashMap<String, LocalTurn>,
+    object_waiters: HashMap<String, Vec<LocalWaiter>>,
+    last_turn_token: u64,
     promises: HashMap<String, StoredPromise>,
     tasks: HashMap<String, StoredTask>,
     /// Last settlement sequence assigned in this local origin.
@@ -568,6 +576,9 @@ impl LocalState {
     }
 
     fn apply_timeouts(&mut self, now: i64) -> Vec<(String, Vec<u8>)> {
+        for inbox in self.actors.values_mut() {
+            inbox.expire(now);
+        }
         let mut due: Vec<(i64, String)> = self
             .promises
             .iter()
@@ -698,7 +709,12 @@ type SubjectSenders = Arc<std::sync::Mutex<HashMap<String, Vec<mpsc::Sender<Vec<
 fn is_mutating_kind(kind: &str) -> bool {
     !matches!(
         kind,
-        "engine.info" | "promise.get" | "promise.search" | "task.get" | "schedule.get"
+        "engine.info"
+            | "object.get"
+            | "promise.get"
+            | "promise.search"
+            | "task.get"
+            | "schedule.get"
     )
 }
 
@@ -706,6 +722,11 @@ fn is_supported_operation(kind: &str) -> bool {
     matches!(
         kind,
         "engine.info"
+            | "object.get"
+            | "object.invoke"
+            | "object.commit"
+            | "object.turn"
+            | "object.turn.commit"
             | "promise.get"
             | "promise.search"
             | "promise.create"
@@ -740,17 +761,322 @@ fn response_status(response: &str) -> i32 {
         .unwrap_or(500) as i32
 }
 
+#[derive(Clone, Default, serde::Serialize)]
+struct LocalObject {
+    version: u64,
+    state: Value,
+    receipts: HashMap<String, serde_json::Value>,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct LocalTurn {
+    token: String,
+    expires_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waiter_id: Option<String>,
+}
+
+const WAITER_TTL_MS: i64 = 5_000;
+
+#[derive(Clone, serde::Serialize)]
+struct LocalWaiter {
+    after_sequence: u32,
+    id: String,
+    expires_at: i64,
+}
+
+impl LocalState {
+    fn remove_waiter(&mut self, address: &str, id: &str) -> bool {
+        let Some(queue) = self.object_waiters.get_mut(address) else {
+            return false;
+        };
+        let len = queue.len();
+        queue.retain(|w| w.id != id);
+        let removed = queue.len() < len;
+        if queue.is_empty() {
+            self.object_waiters.remove(address);
+        }
+        removed
+    }
+}
+
+fn turn_request(
+    local: &mut LocalState,
+    address: String,
+    corr_id: &str,
+    data: &serde_json::Value,
+    now: i64,
+) -> String {
+    use serde_json::json;
+
+    let kind = "object.turn";
+    let invalid = || err(kind, corr_id, 400, "invalid object turn");
+    let denied = || ok(kind, corr_id, json!({"granted":false}));
+    let action = data["action"].as_str();
+    let token = data["turnToken"]
+        .as_str()
+        .filter(|s| !s.is_empty() && !s.contains('\0'));
+    let lease = data["leaseMs"]
+        .as_i64()
+        .filter(|n| (1_000..=300_000).contains(n));
+    let waiter = data["waiterId"]
+        .as_str()
+        .filter(|s| !s.is_empty() && !s.contains('\0') && s.chars().count() <= 128);
+    if (!data["turnToken"].is_null() && token.is_none())
+        || (!data["leaseMs"].is_null() && lease.is_none())
+        || (!data["waiterId"].is_null() && waiter.is_none())
+    {
+        return invalid();
+    }
+    local.object_turns.retain(|_, turn| turn.expires_at > now);
+    local.object_waiters.retain(|_, queue| {
+        queue.retain(|w| w.expires_at > now);
+        !queue.is_empty()
+    });
+    let (last_sequence, pending) = local
+        .actors
+        .get(&address)
+        .map_or((0, None), actors::Inbox::barrier);
+    let mut active = local.object_turns.get_mut(&address);
+    let granted = |token: &str| ok(kind, corr_id, json!({"granted":true,"turnToken":token}));
+    let duration = match (action, token, lease, waiter) {
+        (Some("withdraw"), None, None, Some(id)) => {
+            let removed = local.remove_waiter(&address, id);
+            return ok(kind, corr_id, json!({"granted":removed}));
+        }
+        (Some("renew"), Some(token), Some(duration), None) => {
+            let Some(turn) = active.filter(|turn| turn.token == token) else {
+                return denied();
+            };
+            turn.expires_at = now.saturating_add(duration);
+            return granted(token);
+        }
+        (Some("release"), Some(token), None, None) => {
+            if active.is_none_or(|turn| turn.token != token) {
+                return denied();
+            }
+            local.object_turns.remove(&address);
+            return ok(kind, corr_id, json!({"granted":true}));
+        }
+        (Some("acquire"), None, Some(duration), None) => {
+            if active.is_some() || local.object_waiters.contains_key(&address) || pending.is_some()
+            {
+                return denied();
+            }
+            duration
+        }
+        (Some("enqueue" | "poll"), None, Some(duration), Some(id)) => {
+            if let Some(turn) = active
+                .as_mut()
+                .filter(|turn| turn.waiter_id.as_deref() == waiter)
+            {
+                turn.expires_at = now.saturating_add(duration);
+                return granted(&turn.token);
+            }
+            let index = local
+                .object_waiters
+                .get(&address)
+                .and_then(|queue| queue.iter().position(|w| w.id == id));
+            if action == Some("poll") && index.is_none() {
+                return denied();
+            }
+            if active.is_some()
+                || (local.object_waiters.contains_key(&address) && index != Some(0))
+                || pending.is_some_and(|seq| {
+                    seq <= index.map_or(last_sequence, |i| {
+                        local.object_waiters[&address][i].after_sequence
+                    })
+                })
+            {
+                let queue = local.object_waiters.entry(address).or_default();
+                let expires_at = now.saturating_add(WAITER_TTL_MS);
+                let position = match index {
+                    Some(index) => {
+                        if queue[index].expires_at.saturating_sub(now) <= WAITER_TTL_MS / 2 {
+                            queue[index].expires_at = expires_at;
+                        }
+                        index + 1
+                    }
+                    None => {
+                        queue.push(LocalWaiter {
+                            after_sequence: last_sequence,
+                            id: id.to_owned(),
+                            expires_at,
+                        });
+                        queue.len()
+                    }
+                };
+                return ok(kind, corr_id, json!({"granted":false,"position":position}));
+            }
+            duration
+        }
+        _ => return invalid(),
+    };
+    let Some(next) = local.last_turn_token.checked_add(1) else {
+        return err(kind, corr_id, 409, "turn tokens exhausted");
+    };
+    if let Some(id) = waiter {
+        local.remove_waiter(&address, id);
+    }
+    local.last_turn_token = next;
+    let owner = next.to_string();
+    local.object_turns.insert(
+        address,
+        LocalTurn {
+            token: owner.clone(),
+            expires_at: now.saturating_add(duration),
+            waiter_id: waiter.map(str::to_owned),
+        },
+    );
+    granted(&owner)
+}
+
+fn object_request(
+    local: &mut LocalState,
+    origin: &str,
+    kind: &str,
+    corr_id: &str,
+    data: &serde_json::Value,
+    now: i64,
+) -> String {
+    use crate::canonical::MAX_SAFE_INTEGER;
+    use serde_json::json;
+
+    let invalid = || err(kind, corr_id, 400, "invalid object request");
+    let valid = |s: &str| !s.is_empty() && !s.contains('\0');
+    let (Some(name), Some(key)) = (data["name"].as_str(), data["key"].as_str()) else {
+        return invalid();
+    };
+    let id = data["commandId"].as_str();
+    if !valid(name) || !valid(key) || (!data["commandId"].is_null() && !id.is_some_and(valid)) {
+        return invalid();
+    }
+    let address = json!([origin, name, key]).to_string();
+    if kind == "object.turn" {
+        return turn_request(local, address, corr_id, data, now);
+    }
+    let object = local.objects.get(&address);
+    let version = object.map_or(0, |o| o.version);
+    let previous = object.and_then(|o| o.receipts.get(id?));
+    if kind == "object.get" {
+        let mut snapshot = json!({"version":version});
+        if let Some(object) = object {
+            snapshot["state"] = json!(object.state);
+        }
+        if let Some(receipt) = previous {
+            snapshot["receipt"] = receipt.clone();
+        }
+        return ok(kind, corr_id, snapshot);
+    }
+
+    let turn_token = data["turnToken"].as_str();
+    match kind {
+        "object.commit" if data["turnToken"].is_null() => (),
+        "object.turn.commit" if turn_token.is_some_and(valid) => (),
+        _ => return invalid(),
+    }
+    let Some(expected) = data["expectedVersion"]
+        .as_u64()
+        .filter(|v| *v <= MAX_SAFE_INTEGER)
+    else {
+        return invalid();
+    };
+    let Ok(state) = serde_json::from_value::<Value>(data["state"].clone()) else {
+        return invalid();
+    };
+    let hash = data["fingerprint"].as_str();
+    if id.is_some() {
+        if !hash.is_some_and(crate::objects::valid_fingerprint)
+            || (!data["result"].is_null()
+                && serde_json::from_value::<Value>(data["result"].clone()).is_err())
+        {
+            return invalid();
+        }
+    } else if !data["fingerprint"].is_null() || !data["result"].is_null() {
+        return invalid();
+    }
+    if let Some(receipt) = previous {
+        if receipt["fingerprint"] != data["fingerprint"] {
+            return err(kind, corr_id, 409, "command_conflict");
+        }
+        return ok(
+            kind,
+            corr_id,
+            json!({"version":receipt["version"],"committed":true,"duplicate":true,"receipt":receipt}),
+        );
+    }
+    let active = local
+        .object_turns
+        .get(&address)
+        .filter(|t| t.expires_at > now);
+    let waiting = local
+        .actors
+        .get(&address)
+        .is_some_and(|inbox| inbox.barrier().1.is_some())
+        || local
+            .object_waiters
+            .get(&address)
+            .is_some_and(|queue| queue.iter().any(|w| w.expires_at > now));
+    match (turn_token, active) {
+        (None, _) if waiting || active.is_some() => return err(kind, corr_id, 409, "turn_busy"),
+        (Some(token), Some(turn)) if turn.token == token => (),
+        (Some(_), _) => return err(kind, corr_id, 409, "turn_lost"),
+        (None, _) => (),
+    }
+    if expected != version {
+        return ok(
+            kind,
+            corr_id,
+            json!({"version":version,"committed":false,"duplicate":false}),
+        );
+    }
+    if version == MAX_SAFE_INTEGER {
+        return err(kind, corr_id, 409, "version_exhausted");
+    }
+    local.object_turns.remove(&address);
+    let object = local.objects.entry(address).or_default();
+    object.version += 1;
+    object.state = state;
+    let mut outcome = json!({"version":object.version,"committed":true,"duplicate":false});
+    if let Some(id) = id {
+        let mut receipt = json!({"version":object.version,"fingerprint":hash});
+        if !data["result"].is_null() {
+            receipt["result"] = data["result"].clone();
+        }
+        object.receipts.insert(id.to_owned(), receipt.clone());
+        outcome["receipt"] = receipt;
+    }
+    ok(kind, corr_id, outcome)
+}
+
 fn state_size_bytes(state: &LocalState) -> usize {
-    serde_json::to_vec(&serde_json::json!({
+    let mut record = serde_json::json!({
         "promises": state.promises,
         "tasks": state.tasks,
         "schedules": state.schedules,
         "lastSettlementSeq": state.last_settlement_seq,
         "callbacks": state.callbacks,
         "listeners": state.listeners,
-    }))
-    .map(|bytes| bytes.len())
-    .unwrap_or(usize::MAX)
+    });
+    if !state.actors.is_empty() {
+        record["actors"] = serde_json::json!(state.actors);
+    }
+    if !state.actor_messages.is_empty() {
+        record["actorMessages"] = serde_json::json!(state.actor_messages);
+    }
+    if state.last_turn_token != 0 || !state.object_waiters.is_empty() {
+        record["objectTurns"] =
+            serde_json::json!({"lastToken":state.last_turn_token, "leases":state.object_turns});
+        if !state.object_waiters.is_empty() {
+            record["objectTurns"]["waiters"] = serde_json::json!(state.object_waiters);
+        }
+    }
+    if !state.objects.is_empty() {
+        record["objects"] = serde_json::json!(state.objects);
+    }
+    serde_json::to_vec(&record)
+        .map(|bytes| bytes.len())
+        .unwrap_or(usize::MAX)
 }
 
 fn execute_payload(task_id: &str, version: i32) -> Vec<u8> {
@@ -1056,6 +1382,7 @@ impl LocalNetwork {
             let mut probe = state.clone();
             let (resp, mut extra) = Self::dispatch_inner(
                 &mut probe,
+                req["head"]["workflow:origin"].as_str().unwrap_or(""),
                 &kind,
                 &corr_id,
                 &data,
@@ -1141,6 +1468,7 @@ impl LocalNetwork {
 
     fn dispatch_inner(
         state: &mut LocalState,
+        origin: &str,
         kind: &str,
         corr_id: &str,
         data: &serde_json::Value,
@@ -1165,6 +1493,10 @@ impl LocalNetwork {
                     crate::engine::ENGINE_INFO_CAPABILITY,
                     crate::engine::SETTLEMENT_SEQUENCE_CAPABILITY,
                     "task.attempt.v1",
+                    crate::objects::OBJECT_STATE_CAPABILITY,
+                    crate::objects::OBJECT_TURN_CAPABILITY,
+                    crate::objects::OBJECT_TURN_FIFO_CAPABILITY,
+                    crate::objects::OBJECT_INVOKE_CAPABILITY,
                 ];
                 if retry_accounting {
                     capabilities.push(crate::engine::TASK_RETRY_ACCOUNTING_CAPABILITY);
@@ -1178,6 +1510,15 @@ impl LocalNetwork {
                 });
                 ok_p!(kind, corr_id, info)
             }
+
+            "object.invoke" => (
+                actors::invoke(state, origin, corr_id, data, now),
+                Vec::new(),
+            ),
+            "object.get" | "object.commit" | "object.turn" | "object.turn.commit" => (
+                object_request(state, origin, kind, corr_id, data, now),
+                Vec::new(),
+            ),
 
             "worker.announce" => {
                 let group = data["group"].as_str().unwrap_or("");

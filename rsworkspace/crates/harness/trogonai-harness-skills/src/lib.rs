@@ -14,6 +14,8 @@ pub mod contract;
 pub mod diagnostic;
 pub mod discovery;
 pub mod display;
+#[cfg(test)]
+pub(crate) mod hooked_directories;
 pub mod install;
 pub mod install_source;
 pub mod invocation;
@@ -25,11 +27,13 @@ pub mod preparation;
 pub mod prompt_section;
 pub mod reference;
 pub mod resource;
+pub mod resource_error;
 pub mod resource_limit;
 pub mod roots;
 pub mod runtime;
 pub mod skill;
 pub(crate) mod skill_files;
+pub mod skill_host;
 pub mod skill_prompt;
 pub mod skill_use;
 pub mod summary;
@@ -56,8 +60,9 @@ pub use diagnostic::{
     resource_is_skill_file, skill_resource_segments, trace_diagnostics,
 };
 pub use discovery::{
-    SkillCandidateOpening, SkillDiscovery, load_visible_skills, load_visible_skills_with_authorities,
-    open_validated_skill_candidate, open_validated_skill_candidate_with_authorities, skill_file_refusal,
+    SkillCandidateOpening, SkillDiscovery, linked_candidate_refusal, load_visible_skills,
+    load_visible_skills_with_authorities, open_validated_skill_candidate,
+    open_validated_skill_candidate_with_authorities, skill_file_refusal,
 };
 pub use display::{CONTENT_NAME_PREFIX, display_name_from_output};
 pub use install::{
@@ -83,19 +88,20 @@ pub use preparation::{
 pub use prompt_section::{PromptSection, build_prompt_section};
 pub use reference::{ExplicitSelection, collect_explicit_skill_selections, match_explicit_skill_indices};
 pub use resource::{
-    SkillResourceError, open_skill_resource, read_skill_resource, read_skill_resource_with_ceiling,
-    revalidate_primary_skill_identity, skill_resource_path,
+    read_skill_resource, read_skill_resource_with_ceiling, revalidate_primary_skill_identity, skill_resource_path,
 };
+pub use resource_error::SkillResourceError;
 pub use resource_limit::{
     skill_chunk_blocked_marker, skill_chunk_notice, skill_file_blocked_marker, skill_file_blocked_notice,
     write_skill_file_blocked_marker,
 };
 pub use roots::{
     GLOBAL_ROOTS, ROOT_POLICY, SkillRoot, WORKSPACE_ROOTS, visible_skill_roots, visible_skill_roots_within,
-    workspace_skill_file_source,
+    workspace_skill_file_source, workspace_skill_root_of,
 };
 pub use runtime::SkillRuntime;
 pub use skill::{Skill, SkillGroup, SkillName, SkillResolution, display_source, resolve_skill};
+pub use skill_host::{SkillDirectory, SkillHost};
 pub use skill_prompt::{
     SkillPromptLocations, SkillPromptSection, build_skill_prompt, build_skills_system_prompt_section_with_limits,
 };

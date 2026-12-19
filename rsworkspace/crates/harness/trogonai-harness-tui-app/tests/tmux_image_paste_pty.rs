@@ -5,6 +5,9 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -85,7 +88,7 @@ impl Tmux {
             "-e",
             "TERM=xterm-256color",
             "-e",
-            &format!("TROGONAI_AGENT_FIXTURE_BINARY={}", env!("CARGO_BIN_EXE_trogonai-tui")),
+            &format!("TROGONAI_AGENT_FIXTURE_BINARY={}", tui_binary::path()),
             "read -r ready; exec \"$TROGONAI_AGENT_FIXTURE_BINARY\" tui",
         ]);
         tmux.run(&[

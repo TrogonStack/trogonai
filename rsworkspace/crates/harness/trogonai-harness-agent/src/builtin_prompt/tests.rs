@@ -157,3 +157,15 @@ fn an_empty_definition_gives_no_prompt_and_no_turn_guidance() {
     assert_eq!(policy.shared().system_prompt(), "");
     assert_eq!(policy.shared().turn_guidance(), "");
 }
+
+#[test]
+fn a_verbatim_prompt_preserves_its_terminator_independently_of_turn_guidance() {
+    let text = "first line\nsecond line\n";
+    let definition =
+        AgentDefinition::verbatim_system_prompt(text).with_part(DefinitionPart::TurnGuidance, "guidance\n");
+    assert_eq!(definition.system_prompt(), text);
+    assert_eq!(definition.policy().shared().system_prompt(), text);
+    assert_eq!(definition.policy().shared().turn_guidance(), "guidance");
+    let edited = definition.with_part(DefinitionPart::Identity, "replacement\n");
+    assert_eq!(edited.system_prompt(), "replacement");
+}

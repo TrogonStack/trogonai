@@ -81,6 +81,9 @@ pub(crate) const LOG_EVENT_NAME: &str = "log";
 
 pub(crate) const PROVIDER_DETAIL_PREVIEW_BYTES: usize = 240;
 
+/// Unicode scalars or UTF-16 code units per tool result, depending on the transcript format.
+pub(crate) const SUMMARY_TOOL_RESULT_UNITS: usize = 2_000;
+
 /// Tokens reserved for the summary system prompt when chunking source text.
 pub(crate) const SUMMARY_PROMPT_RESERVE_TOKENS: usize = 512;
 
@@ -848,19 +851,19 @@ pub(crate) const NOT_OK_MARKER: &str = "\"ok\":false";
 ///
 /// It is fixed, not journaled: every turn of every child of a session runs as turn 1, and a
 /// child's tool calls carry its parent's session id (the child's tool context is cut from the
-/// parent's). So the turn and session parts of an MCP idempotency key cannot tell one child
-/// turn from another, and the key names the run instead; see [`CHILD_TURN_SOURCE`].
+/// parent's). So an MCP idempotency key also names the child and the queued work its turn runs
+/// ([`trogonai_harness_tooling::mcp_registry::ChildTurn`]), which tells one child turn from
+/// another and from a parent turn with the same number.
 pub const CHILD_TURN_ID: TurnId = TurnId::new(1);
 
 /// Where [`CHILD_TURN_ID`] comes from, for the MCP keys of a child's calls.
 ///
 /// [`TurnSource::Process`], so a child's call rerun after a restart gets a new key rather than
-/// keeping its old one. A child's recovery checkpoint does survive a restart, but
-/// [`TurnSource::Durable`] would drop the run from the key, and with a fixed turn number and the
-/// parent's session id the key would then match for any two child turns of a session, in any
-/// run, whose models both name a call `call_0`: an MCP server would hand one child the other's
-/// result. Keeping a rerun's key needs a key that names the child's own session and a turn number
-/// that outlives the process (#3253); until then a new key on rerun is the safe side.
+/// keeping its old one. A restart marks a child's running work interrupted rather than running
+/// it again, and the child's recovery checkpoint is picked up by whatever work the child runs
+/// next, under another work id. So the work id in the key does not survive into the rerun, and
+/// [`TurnSource::Durable`] would only drop the run from the key without keeping the rerun's key.
+/// Keeping it needs the checkpoint to say which work it was taken under (#3260).
 pub const CHILD_TURN_SOURCE: TurnSource = TurnSource::Process;
 
 /// What a child says became of a committed file change it was asked to publish.

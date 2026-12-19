@@ -1,11 +1,14 @@
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::Path;
 
-use crate::{ArtifactError, ColdBoot, Initrd, Machine, MachineLimits, Runtime, SparseDisk, packed_disk, read_limited};
+use crate::{
+    ArtifactError, BootEntropy, ColdBoot, Initrd, Machine, MachineLimits, Runtime, SparseDisk, packed_disk,
+    read_limited,
+};
 
 pub struct MachineAssets {
-    runtime: Runtime,
-    disk: SparseDisk,
+    pub(crate) runtime: Runtime,
+    pub(crate) disk: SparseDisk,
 }
 
 impl MachineAssets {
@@ -37,6 +40,28 @@ impl MachineAssets {
         memory_mib: NonZeroU32,
         arguments: &str,
     ) -> Result<Machine, ArtifactError> {
+        self.cold_boot_with_entropy(kernel, initrd, memory_mib, arguments, BootEntropy::LinuxRngSeed)
+    }
+
+    pub fn cold_boot_managed(
+        self,
+        kernel: &Path,
+        initrd: &Path,
+        memory_mib: NonZeroU32,
+        arguments: &str,
+    ) -> Result<Machine, ArtifactError> {
+        let arguments = crate::managed_darwin_boot_args_now(arguments)?;
+        self.cold_boot_with_entropy(kernel, initrd, memory_mib, &arguments, BootEntropy::DarwinXnuRandomSeed)
+    }
+
+    pub fn cold_boot_with_entropy(
+        self,
+        kernel: &Path,
+        initrd: &Path,
+        memory_mib: NonZeroU32,
+        arguments: &str,
+        entropy: BootEntropy,
+    ) -> Result<Machine, ArtifactError> {
         if memory_mib.get() > 2048 {
             return Err(ArtifactError::Configuration);
         }
@@ -53,6 +78,7 @@ impl MachineAssets {
                 } else {
                     Initrd::Raw(&initrd)
                 },
+                entropy,
             },
         )?)
     }

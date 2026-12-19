@@ -5,9 +5,10 @@
 #   --worker-sdk SDK --scenario SCENARIO --id ID [--codec native|standard]
 # mix run elixir_harness.exs -- replay --nats URL --http URL --root-id ID
 # mix run elixir_harness.exs -- signal --nats URL --http URL --group GROUP --steps JSON
+# mix run elixir_harness.exs -- object|turn|actor --nats URL --http URL --group GROUP --steps JSON [--request-transport nats|connect]
 
 defmodule InteropElixirHarness do
-  alias DurableNats.{Client, Codec, Handle, Replay, Signals}
+  alias DurableNats.{ActorClient, ActorWorker, Client, Codec, Handle, Object, Replay, Signals}
 
   def emit(payload), do: IO.puts(Jason.encode!(payload))
 
@@ -374,6 +375,131 @@ defmodule InteropElixirHarness do
     emit(%{sdk: "elixir", steps: results})
   end
 
+  defp account(delay) do
+    Object.new(
+      name: "account",
+      initial_state: %{"balance" => 0, "memo" => ""},
+      handlers: %{
+        "deposit" => fn %{state: state}, %{"amount" => amount, "memo" => memo} ->
+          if delay != nil do
+            emit(%{entered: true})
+            Process.sleep(delay)
+          end
+
+          updated = %{"balance" => state["balance"] + amount, "memo" => memo}
+          {updated, updated}
+        end
+      },
+      views: %{"balance" => fn %{state: state} -> state end}
+    )
+  end
+
+  def object(opts, mode) do
+    transport =
+      case opts[:request_transport] || "connect" do
+        "connect" -> :connect
+        "nats" -> :nats
+      end
+
+    {:ok, client} = Client.connect(opts[:nats], opts[:http], group: opts[:group])
+
+    try do
+      steps =
+        Enum.map(Jason.decode!(opts[:steps]), fn step ->
+          delay = if mode == "turn", do: step["delayMs"]
+          handle = Client.object(client, account(delay), step["key"], transport: transport)
+
+          reply =
+            case step["op"] do
+              "view" ->
+                Object.view(handle, "balance")
+
+              "deposit" ->
+                options = put_step_opt([], step, "commandId", :command_id)
+
+                if mode == "turn" do
+                  options = put_step_opt(options, step, "leaseMs", :lease_ms)
+                  Object.call_exclusive(handle, "deposit", step["input"], options)
+                else
+                  Object.call(handle, "deposit", step["input"], options)
+                end
+            end
+
+          case reply do
+            {:ok, value} -> %{ok: true, value: value}
+            {:error, :command_conflict} -> %{ok: false, code: "command_conflict"}
+            {:error, reason} -> raise "object request failed: #{inspect(reason)}"
+          end
+        end)
+
+      emit(%{sdk: "elixir", steps: steps})
+    after
+      Client.stop(client)
+    end
+  end
+
+  def actor(opts) do
+    transport = if opts[:request_transport] == "nats", do: :nats, else: :connect
+    {:ok, client} = Client.connect(opts[:nats], opts[:http], group: opts[:group])
+
+    try do
+      steps = Enum.map(Jason.decode!(opts[:steps]), &actor_step(client, transport, &1))
+      emit(%{sdk: "elixir", steps: steps})
+    after
+      Client.stop(client)
+    end
+  end
+
+  defp actor_step(client, transport, %{"op" => "work"} = step) do
+    add = fn ctx, input ->
+      next =
+        Enum.reduce(((ctx.progress || 0) + 1)..input//1, ctx.state, fn i, value ->
+          File.write!(step["ledger"], "#{ctx.invocation_id} #{ctx.attempt} #{i}\n", [:append])
+          :ok = ActorWorker.checkpoint(ctx, value + 1, i)
+
+          if step["hold"] && i == 3 do
+            emit(%{checkpointed: true})
+            Process.sleep(60_000)
+          end
+
+          value + 1
+        end)
+
+      {next, next}
+    end
+
+    worker =
+      ActorWorker.new(client,
+        name: "counter",
+        initial_state: 0,
+        handlers: %{"add" => add},
+        transport: transport,
+        lease_ms: 2_000
+      )
+
+    {:ok, result} = ActorWorker.run_once(worker)
+    %{worked: result != :idle}
+  end
+
+  defp actor_step(client, transport, step) do
+    actor = Client.actor(client, "counter", step["key"], transport: transport)
+
+    {:ok, record} =
+      case step["op"] do
+        "submit" -> ActorClient.submit(actor, "add", step["input"], invocation_id: step["id"])
+        "get" -> ActorClient.get(actor, step["id"])
+      end
+
+    result = %{
+      status: record.status,
+      sequence: record.sequence,
+      attempt: record.attempt,
+      checkpointIndex: record.checkpoint_index
+    }
+
+    if record.status == :succeeded, do: Map.put(result, :result, record.result), else: result
+  end
+
   def main(argv) do
     argv = case argv do ["--" | rest] -> rest; other -> other end
     [command | rest] = argv
@@ -400,6 +526,8 @@ defmodule InteropElixirHarness do
       "client" -> client(opts)
       "replay" -> replay(opts)
       "signal" -> signal(opts)
+      "actor" -> actor(opts)
+      mode when mode in ["object", "turn"] -> object(opts, mode)
       other -> raise "unknown command: #{inspect(other)}"
     end
   end

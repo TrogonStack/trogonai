@@ -2,4 +2,4 @@
 /// every image that names it.
 pub(crate) const DEFAULT_AGENT_PORT: u16 = 8110;
 
-pub(crate) const GUEST_PHASE_DIAGNOSTICS_ENV: &str = "TROGON_SANDBOX_GUEST_PHASE_DIAGNOSTICS";
+pub(crate) use trogon_sandbox_actor_agent::GUEST_PHASE_DIAGNOSTICS_ENV;

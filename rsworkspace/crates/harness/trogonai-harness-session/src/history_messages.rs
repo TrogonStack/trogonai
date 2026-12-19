@@ -7,6 +7,7 @@
 //! a later summary is the person recapping, so it is framed as their message.
 
 use trogonai_harness_types::chat::{Message, ToolStatus};
+use trogonai_harness_types::context_note::ContextNoteKind;
 use trogonai_harness_types::execution::{ExecutionMemory, PersistedSteering, UserTurn};
 use trogonai_harness_types::history::{CONTEXT_HANDOFF_OPEN, HistoryTurn, InterruptedChatProjection};
 use trogonai_harness_types::persisted_result::PersistedToolStatus;
@@ -355,12 +356,22 @@ fn append_history_messages_impl_with_steering(
                 messages.push(user_message(&entry.user, &entry.execution));
                 append_execution_memory_messages_with_steering(messages, &entry.execution, steering);
                 if !entry.assistant.is_empty() || entry.provider_replay.is_some() {
-                    messages.push(Message::Assistant {
-                        content: (!entry.assistant.is_empty()).then(|| entry.assistant.clone()),
-                        tool_calls: Vec::new(),
-                        provider_replay: entry.provider_replay.clone(),
-                        standalone_response: false,
-                    });
+                    // Execution is stored separately from the final answer. Its trailing
+                    // status belongs after that answer, outside the previously sent prefix.
+                    let answer_index = messages.len()
+                        - usize::from(matches!(
+                            messages.last(),
+                            Some(Message::ContextNote { note }) if note.kind == ContextNoteKind::AnswerStatus
+                        ));
+                    messages.insert(
+                        answer_index,
+                        Message::Assistant {
+                            content: (!entry.assistant.is_empty()).then(|| entry.assistant.clone()),
+                            tool_calls: Vec::new(),
+                            provider_replay: entry.provider_replay.clone(),
+                            standalone_response: false,
+                        },
+                    );
                 }
                 append_file_evidence(messages, &entry.execution);
             }

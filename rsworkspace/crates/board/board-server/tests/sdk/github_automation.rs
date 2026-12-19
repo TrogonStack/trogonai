@@ -399,7 +399,7 @@ async fn github_automation_in_chromium() -> Result<()> {
         }))?)
         .await?;
     let status = std::process::Command::new("node")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/github-automation.cjs"))
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/github-automation.mjs"))
         .env("BOARD_ENDPOINT", &endpoint)
         .env("BOARD_ID", &board)
         .env("BOARD_TOKEN", &auth.owner)

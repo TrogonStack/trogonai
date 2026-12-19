@@ -16,7 +16,7 @@ fn returns_empty_defaults_when_home_is_missing() {
 
     let loaded = block_on(load_skills(
         &environment,
-        &files,
+        SkillHost::new(&files, Some(&files)),
         Path::new("/tmp/workspace"),
         &policy(),
         &SymlinkAuthorities::default(),
@@ -36,7 +36,7 @@ fn a_relative_home_reads_as_missing() {
 
     let loaded = block_on(load_skills(
         &environment,
-        &files,
+        SkillHost::new(&files, Some(&files)),
         Path::new("/tmp/workspace"),
         &policy(),
         &SymlinkAuthorities::default(),
@@ -56,7 +56,7 @@ fn loads_managed_skills_under_home() {
 
     let loaded = block_on(load_skills(
         &environment,
-        &files,
+        SkillHost::new(&files, Some(&files)),
         Path::new("/home/ada/workspace"),
         &policy(),
         &SymlinkAuthorities::default(),
@@ -81,7 +81,7 @@ fn canonicalizes_a_symlinked_home_before_discovering_optional_roots() {
 
     let loaded = block_on(load_skills(
         &environment,
-        &files,
+        SkillHost::new(&files, Some(&files)),
         Path::new("/real-home/workspace"),
         &policy(),
         &SymlinkAuthorities::default(),

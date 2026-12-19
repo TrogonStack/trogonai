@@ -3,7 +3,7 @@ use std::error::Error;
 use std::io::Write as _;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
-use trogon_sandbox_wasm_machine::{ColdBoot, Initrd};
+use trogon_sandbox_wasm_machine::{BootEntropy, ColdBoot, Initrd};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use trogon_sandbox_wasm_machine::{Compression, MachineDisposition, MachineError, MachineLimits, Runtime, SparseDisk};
@@ -63,6 +63,7 @@ fn independent_arm64_firmware_runs_and_forks_on_wasmtime() -> TestResult {
             kernel: &firmware,
             initrd: Initrd::Raw(&[0]),
             arguments: "",
+            entropy: BootEntropy::LinuxRngSeed,
         },
     )?;
     let budget = NonZeroU32::new(1024).ok_or("step budget")?;
@@ -212,6 +213,7 @@ fn arm64_guest_uses_virtio_ethernet_for_a_wisp_http_exchange() -> TestResult {
             kernel: &guest,
             initrd: Initrd::Raw(&[0]),
             arguments: "",
+            entropy: BootEntropy::LinuxRngSeed,
         },
     )?;
     machine.verify_managed_abi()?;
@@ -332,6 +334,7 @@ fn actual_wasm_cold_disk_restore_preserves_writes_and_fork_isolation() -> TestRe
         kernel: &firmware,
         initrd: Initrd::Raw(&[0]),
         arguments: "",
+        entropy: BootEntropy::LinuxRngSeed,
     };
     let step = NonZeroU32::new(4096).ok_or("step budget")?;
     let mut parent = runtime.cold_boot(disk.clone(), boot())?;

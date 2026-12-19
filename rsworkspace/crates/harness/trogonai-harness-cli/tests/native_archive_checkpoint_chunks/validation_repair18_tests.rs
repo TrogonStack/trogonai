@@ -768,7 +768,12 @@ fn legacy_lifetime(receipt: bool) {
     } else {
         assert!(session.state().recovery_checkpoint.is_none());
     }
-    assert_eq!(refusals.load(Ordering::SeqCst), 1, "LEGACY_ACTUAL_FAILED_CLEAR_SETUP");
+    // Only an explicit clear writes recovery.json; a committed turn leaves it.
+    assert_eq!(
+        refusals.load(Ordering::SeqCst),
+        u64::from(receipt),
+        "LEGACY_ACTUAL_FAILED_CLEAR_SETUP"
+    );
     assert_eq!(read(&fixture, "recovery.json"), old_control);
     let mut next = session.state().clone();
     next.recovery_checkpoint = None;
@@ -786,7 +791,7 @@ fn legacy_lifetime(receipt: bool) {
             .all(|frame| frame.get("canonical_checkpoint").is_none()),
         "LEGACY_BRANCH_MUST_REMAIN_ISOLATED"
     );
-    assert_state(&fixture, &next, "LEGACY_PROGRESS_EXPIRES_PENDING_WITH_FAILED_CLEAR");
+    assert_state(&fixture, &next, "LEGACY_PROGRESS_EXPIRES_UNCLEARED_PENDING");
     assert_eq!(
         next.component_images, expected.component_images,
         "LEGACY_IMAGE_AND_TOMBSTONE_LIFETIME"
@@ -833,7 +838,7 @@ fn legacy_lifetime(receipt: bool) {
     assert_eq!(large_visible(fixture.store.handle().as_ref(), &[]), before);
 }
 #[test]
-fn legacy_image_history_progress_failed_clear_preserves_only_image_lifetime() {
+fn legacy_image_history_progress_preserves_only_image_lifetime() {
     legacy_lifetime(false);
 }
 #[test]
@@ -993,9 +998,10 @@ fn witnessed_hash_lifetime(receipt: bool) {
     } else {
         assert!(session.state().recovery_checkpoint.is_none());
     }
+    // Only an explicit clear writes recovery.json; a committed turn leaves it.
     assert_eq!(
         refusals.load(Ordering::SeqCst),
-        1,
+        u64::from(receipt),
         "WITNESSED_HASH_ACTUAL_FAILED_CLEAR_SETUP"
     );
     assert_eq!(read(&fixture, "recovery.json"), old_control);
@@ -1016,11 +1022,7 @@ fn witnessed_hash_lifetime(receipt: bool) {
         }),
         "WITNESSED_HASH_BRANCH_MUST_REMAIN_ISOLATED"
     );
-    assert_state(
-        &fixture,
-        &next,
-        "WITNESSED_HASH_PROGRESS_EXPIRES_PENDING_WITH_FAILED_CLEAR",
-    );
+    assert_state(&fixture, &next, "WITNESSED_HASH_PROGRESS_EXPIRES_UNCLEARED_PENDING");
     assert_eq!(
         next.component_images, expected.component_images,
         "WITNESSED_HASH_IMAGE_AND_TOMBSTONE_LIFETIME"
@@ -1067,7 +1069,7 @@ fn witnessed_hash_lifetime(receipt: bool) {
     assert_eq!(large_visible(fixture.store.handle().as_ref(), &[]), before);
 }
 #[test]
-fn witnessed_hash_history_progress_failed_clear_expires_pending() {
+fn witnessed_hash_history_progress_expires_pending() {
     witnessed_hash_lifetime(false);
 }
 #[test]

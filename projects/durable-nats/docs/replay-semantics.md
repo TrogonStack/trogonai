@@ -115,7 +115,13 @@ Every SDK exposes a replay entry point that re-runs a stored execution with the 
 - `ctx.version` reads markers but never writes; a missing marker is decided by the rules above.
 - Any call that would write (create a promise, settle a child, suspend) stops the replay.
 
-The result is a report with the list of calls made (sequence number, child ID, kind, function name, stored outcome) and exactly one outcome:
+The report lists each call with its sequence number, child ID, kind, function
+name and stored outcome. One-time waits use `external` and timers use `sleep`.
+Rust uses the enum names `External` and `Sleep` in its JSON reports.
+
+An external wait does not advance the child sequence. Python and TypeScript
+report no sequence number for the wait. Rust and Elixir report the position
+of the next child. Each replay has exactly one outcome.
 
 | Outcome | Meaning |
 |---|---|

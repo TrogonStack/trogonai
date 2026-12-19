@@ -148,36 +148,22 @@ fn mode_summaries_preserve_configured_order() {
 }
 
 #[test]
-fn every_session_offers_exactly_these_slash_commands() {
+fn every_session_offers_only_the_slash_commands_a_prompt_runs() {
     let commands = v1::slash_commands(SLASH_COMMANDS);
-    let entries = commands.as_array().expect("array");
-    let names: Vec<&str> = entries
+    let names: Vec<&str> = commands
+        .as_array()
+        .expect("array")
         .iter()
         .map(|entry| entry["name"].as_str().expect("string"))
         .collect();
-    assert_eq!(
-        names,
-        vec![
-            "compact",
-            "undo",
-            "changes",
-            "review",
-            "clear",
-            "reset",
-            "help",
-            "status",
-            "model",
-            "permissions",
-            "allowlist",
-            "rules",
-            "settings",
-            "credits",
-            "mcp",
-            "skills",
-            "fast",
-        ]
-    );
-    assert!(!names.contains(&"summary"));
+    assert_eq!(names, ["compact"]);
+    for name in names {
+        let prompt = json!({"prompt": [{"type": "text", "text": format!("/{name}")}]});
+        assert!(
+            crate::prompt::context_compaction::is_compaction_prompt(Some(&prompt)),
+            "/{name} is advertised but a prompt does not run it"
+        );
+    }
 }
 
 #[test]
@@ -250,18 +236,6 @@ fn effort_supported_by_accepts_auto_and_advertised_names_only() {
         &efforts,
         &ReasoningEffort::Named(trogonai_harness_types::EffortName::new("max").expect("effort"))
     ));
-}
-
-#[test]
-fn the_model_command_says_what_to_type_after_it() {
-    let commands = v1::slash_commands(SLASH_COMMANDS);
-    let model_entry = commands
-        .as_array()
-        .expect("array")
-        .iter()
-        .find(|entry| entry["name"] == "model")
-        .expect("a model entry");
-    assert_eq!(model_entry["input"], json!({"hint": "model name"}));
 }
 
 #[test]
