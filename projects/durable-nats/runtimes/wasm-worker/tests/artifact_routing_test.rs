@@ -83,12 +83,15 @@ impl Deployment {
             }
         });
 
+        let (delivery, cid) =
+            common::subscriptions::delivery(&server.nats_url, transport.origin()).await;
         let worker = Worker::new(
             WorkerConfig::new(server.nats_url.clone(), "wasm", pid, 30_000),
             registry,
             transport.clone(),
             Arc::new(DependencyMap::new()),
-        );
+        )
+        .with_delivery_network(delivery);
         let (stop, shutdown) = oneshot::channel();
         let mut worker = tokio::spawn(async move {
             worker
@@ -98,7 +101,7 @@ impl Deployment {
                 .await
         });
         server
-            .wait_for_worker_tasks("wasm", [(pid, &mut worker)])
+            .wait_for_worker_tasks("wasm", [(pid, cid, &mut worker)])
             .await;
         Self {
             failures,
