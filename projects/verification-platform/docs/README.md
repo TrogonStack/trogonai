@@ -4,9 +4,9 @@
 
 ## Follow a change from Atlas to production
 
-[Open the local dashboard](how-to/dashboard.md) to follow a release, inspect the journal and rehearse containment. [Run the command service](how-to/run-platform.md) to inspect the underlying decisions.
+[Run a signed Scheduler release](how-to/workflow.md) and [follow it on the dashboard](how-to/dashboard.md#start-a-signed-release). [Run the command service](how-to/run-platform.md) to inspect the underlying decisions.
 
-- [Connect Atlas, Board and Harness](how-to/connect-products.md) and [review the release with separate grants](how-to/workflow.md).
+- [Connect Atlas, Board and Harness](how-to/connect-products.md) and [build the approved component](how-to/build-candidate.md).
 - [Inspect evidence and input changes](how-to/diagnostics.md) and [check scheduled report execution](how-to/report-live.md).
 
 - [Understand the architecture](explanation/system-architecture.md) and the verification gates before code, after integration and on the built artifact.

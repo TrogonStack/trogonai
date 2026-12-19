@@ -117,7 +117,7 @@ impl Run<'_> {
                 patch_ref: p.patch_ref.clone(),
                 run_ref: p.run_ref.clone(),
                 controls_ref: p.controls_ref.clone(),
-                source_ref: scope.source_ref.clone(),
+                source_ref: self.inputs.subject().into(),
                 accepted_at: self.accepted_at()?,
             })),
             vec![],
@@ -125,10 +125,14 @@ impl Run<'_> {
         .await
     }
 
-    pub(super) async fn release(&self) -> Result<Option<Progress>> {
+    pub(super) async fn release(&self) -> Result<Progress> {
         let inputs = &self.inputs;
         let p = &inputs.products;
-        let candidate = self.reference("candidate");
+        let candidate = if self.options.rehearsal {
+            self.reference("candidate")
+        } else {
+            inputs.subject().into()
+        };
         let plan = self.reference("plan");
         let suite = target::suite_digest();
         let checks = vec!["scheduler-conformance".into(), "resume-after-removal".into()];
@@ -139,7 +143,7 @@ impl Run<'_> {
             lifecycle(Change::ConfirmCandidate(ConfirmCandidate {
                 candidate_ref: candidate.clone(),
                 design_ref: p.design_ref.clone(),
-                source_ref: p.source_ref.clone(),
+                source_ref: inputs.subject().into(),
                 packet_ref: inputs.policy.clone(),
             })),
             vec![],
@@ -153,7 +157,7 @@ impl Run<'_> {
                 plan: Some(ReleasePlan {
                     change_id: CHANGE.into(),
                     candidate_ref: candidate.clone(),
-                    source_ref: p.source_ref.clone(),
+                    source_ref: inputs.subject().into(),
                     plan_ref: plan.clone(),
                     target_id: TARGET.into(),
                     baseline_generation: 0,
@@ -168,15 +172,30 @@ impl Run<'_> {
             vec![],
         )
         .await?;
-        let provenance = self
-            .pin(&serde_json::to_vec(&(
-                "operator-supplied-component-v1",
-                &p.source_ref,
-                &p.resume_digest,
-                &inputs.artifact,
-            ))?)
-            .await?;
-        let artifact = self.pin(&inputs.component).await?;
+        let signed;
+        let built = if let Some(rehearsal) = &inputs.rehearsal {
+            rehearsal
+        } else {
+            let request = build::Request::new(self, plan.clone())?;
+            let dir = self.options.release_dir.as_ref().context("missing release directory")?;
+            if !self.done("build") || !dir.join("build/provenance.json").try_exists()? {
+                ensure!(!self.done("begin-builder"), "signed provenance disappeared");
+                let mut stop = self
+                    .progress(
+                        "build",
+                        "Send the approved request to the independent builder. Resume with its signed component."
+                            .into(),
+                    )
+                    .await?;
+                stop.build = Some(request);
+                return Ok(stop);
+            }
+            let opts = self.options.clone();
+            signed = tokio::task::spawn_blocking(move || input::Artifact::verify(&opts, &request)).await??;
+            &signed
+        };
+        let provenance = self.pin(&built.provenance).await?;
+        let artifact = self.pin(&built.component).await?;
         self.import("builder", BUILD, &provenance.digest).await?;
         self.send(
             "record-build",
@@ -184,7 +203,7 @@ impl Run<'_> {
             "builder",
             lifecycle(Change::RecordBuild(RecordBuild {
                 build_key: BUILD.into(),
-                source_ref: p.source_ref.clone(),
+                source_ref: inputs.subject().into(),
                 artifact_ref: artifact.digest.clone(),
                 provenance_ref: provenance.digest.clone(),
             })),
@@ -192,13 +211,13 @@ impl Run<'_> {
         )
         .await?;
         if !self.done("check-component") {
-            let bytes = inputs.component.clone();
+            let bytes = built.component.clone();
             tokio::task::spawn_blocking(move || target::qualify(&bytes)).await??;
         }
         let report = self
             .pin(&serde_json::to_vec(&(
                 "scheduler-conformance-v1",
-                &inputs.artifact,
+                &built.artifact,
                 &suite,
                 &checks,
                 "passed",
@@ -209,7 +228,7 @@ impl Run<'_> {
             RELEASE,
             "checker",
             lifecycle(Change::RecordArtifactChecks(RecordArtifactChecks {
-                artifact_ref: inputs.artifact.clone(),
+                artifact_ref: built.artifact.clone(),
                 checked_items: checks,
                 results_ref: report.digest.clone(),
                 compatibility_ref: suite,
@@ -219,33 +238,31 @@ impl Run<'_> {
             vec![report.clone()],
         )
         .await?;
-        self.review(
-            "release-review",
-            "approve-release",
-            RELEASE,
-            lifecycle(Change::ApproveRelease(ApproveRelease {
-                candidate_ref: candidate,
-                plan_ref: plan,
-                artifact_ref: inputs.artifact.clone(),
-                packet_ref: report.digest,
-                approval_ref: self.reference("release-review"),
-                expires_at: self.deadline,
-                grant_refs: vec![],
-            })),
-            vec![],
-        )
-        .await
+        if let Some(stop) = self
+            .review(
+                "release-review",
+                "approve-release",
+                RELEASE,
+                lifecycle(Change::ApproveRelease(ApproveRelease {
+                    candidate_ref: candidate,
+                    plan_ref: plan,
+                    artifact_ref: built.artifact.clone(),
+                    packet_ref: report.digest,
+                    approval_ref: self.reference("release-review"),
+                    expires_at: self.deadline,
+                    grant_refs: vec![],
+                })),
+                vec![],
+            )
+            .await?
+        {
+            return Ok(stop);
+        }
+        self.deploy(built).await
     }
 
-    async fn deliver(&self, operation: &str) -> Result<TargetReceipt> {
-        target_worker::deliver(
-            self.store,
-            self.project,
-            &self.options.root,
-            operation,
-            Some(&self.options.component),
-        )
-        .await
+    async fn deliver(&self, operation: &str, component: Option<&std::path::Path>) -> Result<TargetReceipt> {
+        target_worker::deliver(self.store, self.project, &self.options.root, operation, component).await
     }
 
     async fn observe(&self, label: &str, action: Change, receipt: &TargetReceipt) -> Result<()> {
@@ -259,9 +276,9 @@ impl Run<'_> {
         .await
     }
 
-    pub(super) async fn deploy(&self) -> Result<Progress> {
+    async fn deploy(&self, built: &input::Artifact) -> Result<Progress> {
         let approval = self.reference("release-review");
-        let component = &self.inputs.artifact;
+        let component = &built.artifact;
         self.send(
             "deploy",
             TARGET,
@@ -289,7 +306,7 @@ impl Run<'_> {
             vec![],
         )
         .await?;
-        let installed = self.deliver(INSTALL).await?;
+        let installed = self.deliver(INSTALL, Some(&built.path)).await?;
         ensure!(
             installed.artifact_ref == *component && installed.suite_digest == target::suite_digest(),
             "wrong activation"
@@ -310,7 +327,7 @@ impl Run<'_> {
         .await?;
         for slot in probes() {
             let operation = probe_operation(INSTALL, &slot);
-            let probe = self.deliver(&operation).await?;
+            let probe = self.deliver(&operation, None).await?;
             self.observe(
                 &format!("probe-{slot}"),
                 Change::RecordProbe(RecordProbe {
@@ -339,11 +356,11 @@ impl Run<'_> {
             vec![],
         )
         .await?;
-        let routed = self.deliver(ROUTE).await?;
+        let routed = self.deliver(ROUTE, None).await?;
         let target = target::LocalTarget::open(&self.options.root, TARGET)?;
         if !self.done("halt") {
             ensure!(
-                target.readback()?.as_ref() == Some(&routed) && target.routed_bytes()? == self.inputs.component,
+                target.readback()?.as_ref() == Some(&routed) && target.routed_bytes()? == built.component,
                 "route does not select the reviewed Scheduler bytes"
             );
         }
@@ -364,21 +381,19 @@ impl Run<'_> {
         }
         let state = self.service.load(self.project).await?;
         if !state.published("design-proof", &self.inputs.products.design_ref)
-            || !state.published("source-proof", &self.inputs.products.source_ref)
+            || !state.published("source-proof", self.inputs.subject())
             || state.withdrawn.contains(component)
         {
             return self
                 .progress(
                     "held",
                     "Inspect the changed release authority before using the local route".into(),
-                    None,
                 )
                 .await;
         }
         self.progress(
             "complete",
             "Inspect the local Scheduler route and retained receipts".into(),
-            None,
         )
         .await
     }
@@ -421,7 +436,7 @@ impl Run<'_> {
             vec![],
         )
         .await?;
-        let halted = self.deliver(HALT).await?;
+        let halted = self.deliver(HALT, None).await?;
         ensure!(
             target.readback()?.as_ref() == Some(&halted) && target.routed_bytes().is_err(),
             "target still routed"
@@ -441,7 +456,6 @@ impl Run<'_> {
         self.progress(
             "incident",
             "Inspect the held source guarantee and contained local target".into(),
-            None,
         )
         .await
     }

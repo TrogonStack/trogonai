@@ -45,15 +45,19 @@ def brief(scope):
     return encode(scope).decode()
 
 
+def title(scope):
+    return TITLE if "task" not in scope else "Compare ResumeSchedule commands by schedule identity"
+
+
 def assign(state, board, scope):
     key = digest(encode(scope))
-    issue = board("CreateIssue", channel="agents", title=TITLE, body=brief(scope),
+    issue = board("CreateIssue", channel="agents", title=title(scope), body=brief(scope),
                   idempotencyKey="open-" + key)
     thread = issue["id"]
     link = board("EnqueueIssue", issueId=thread, idempotencyKey="queue-" + key)
     require(link["threadId"] == thread, "Board returned an unrelated task")
     current = board("GetIssue", issueId=thread)
-    require(current["body"] == brief(scope) and current["title"] == TITLE, "Board brief changed")
+    require(current["body"] == brief(scope) and current["title"] == title(scope), "Board brief changed")
     write(state / "issue.json", current)
     write(state / "link.json", link)
 
@@ -93,7 +97,7 @@ def inspect(state, scope):
     thread = issue["id"]
     lease = claim["lease"]
     require(re.fullmatch(r"thr-[0-7][0-9a-hjkmnp-tv-z]{25}", thread)
-            and issue["body"] == brief(scope) and issue["title"] == TITLE and issue["channel"] == "agents"
+            and issue["body"] == brief(scope) and issue["title"] == title(scope) and issue["channel"] == "agents"
             and thread == link["threadId"] == claim["threadId"]
             and lease["holder"] == "operator" and int(lease["epoch"]) > 0
             and int(lease["expiresAtMs"]) > int(issue["createdAtMs"])

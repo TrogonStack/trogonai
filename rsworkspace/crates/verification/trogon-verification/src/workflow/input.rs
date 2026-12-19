@@ -15,13 +15,13 @@ pub(super) fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-fn script(name: &str) -> PathBuf {
+pub(super) fn script(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../projects/verification-platform")
         .join(name)
 }
 
-fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(super) fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let metadata = path.symlink_metadata()?;
     ensure!(
         metadata.is_file() && metadata.len() > 0 && metadata.len() <= limit,
@@ -53,6 +53,7 @@ pub(super) struct Inspection {
     pub producer: String,
     pub receipt: String,
     pub observation: Observation,
+    pub commit: Option<String>,
     inputs: BTreeMap<String, String>,
     changed: Vec<String>,
     output: String,
@@ -67,7 +68,6 @@ pub(super) struct Evidence {
 
 impl Evidence {
     pub fn inspect(dir: &Path, receipt: &str, producer: &str) -> Result<Self> {
-        let packet = object(dir, receipt)?;
         let output = Command::new("python3")
             .arg("-B")
             .arg(script("evidence.py"))
@@ -76,7 +76,12 @@ impl Evidence {
             .args(["inspect", receipt])
             .output()?;
         ensure!(output.status.success(), "{producer} evidence inspection failed");
-        let checked: Inspection = serde_json::from_slice(&output.stdout)?;
+        Self::from_report(dir, receipt, producer, output.stdout)
+    }
+
+    fn from_report(dir: &Path, receipt: &str, producer: &str, report: Vec<u8>) -> Result<Self> {
+        let packet = object(dir, receipt)?;
+        let checked: Inspection = serde_json::from_slice(&report)?;
         ensure!(
             checked.receipt == receipt && checked.producer == producer,
             "wrong evidence producer or receipt"
@@ -92,7 +97,7 @@ impl Evidence {
         Ok(Self {
             checked,
             objects,
-            report: output.stdout,
+            report,
         })
     }
 }
@@ -108,6 +113,10 @@ pub(super) struct Products {
     pub profile_ref: String,
     pub source_ref: String,
     pub resume_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer_digest: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -123,6 +132,12 @@ pub(super) struct Submission {
     pub patch_ref: String,
     pub run_ref: String,
     pub controls_ref: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_ref: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -135,7 +150,7 @@ struct Readback {
 }
 
 impl Products {
-    fn load(options: &Options, project: &str, resume: &str) -> Result<(Self, Option<Submission>)> {
+    fn load(options: &Options, project: &str, resume: Option<&str>) -> Result<(Self, Option<Submission>)> {
         if let Some(state) = &options.products {
             let output = Command::new("python3")
                 .arg("-B")
@@ -150,7 +165,13 @@ impl Products {
                 submission,
             } = serde_json::from_slice(&output.stdout)?;
             ensure!(
-                products.local && products.provider == "scripted-loopback",
+                products.local
+                    && products.provider
+                        == if options.rehearsal {
+                            "scripted-loopback"
+                        } else {
+                            "harness"
+                        },
                 "expected verified local product run"
             );
             ensure!(
@@ -158,7 +179,7 @@ impl Products {
                 "wrong product project or rehearsal mode"
             );
             ensure!(
-                products.resume_digest == resume,
+                resume.is_none_or(|hash| products.resume_digest == hash),
                 "source proof covers different Scheduler bytes"
             );
             ensure!(complete == submission.is_some(), "incomplete product submission");
@@ -168,7 +189,10 @@ impl Products {
             return Ok((products, submission));
         }
         ensure!(options.rehearsal, "live projects require verified product inputs");
+        let resume = resume.context("missing rehearsal proof")?;
         let scope = Self {
+            revision: None,
+            issuer_digest: None,
             project: project.into(),
             rehearsal: true,
             local: true,
@@ -180,6 +204,9 @@ impl Products {
             resume_digest: resume.into(),
         };
         let patch = Submission {
+            candidate_ref: None,
+            candidate_digest: None,
+            request_ref: None,
             issue_ref: "rehearsal-issue".into(),
             link_ref: "rehearsal-board-link".into(),
             board_task_id: "rehearsal-task".into(),
@@ -196,64 +223,253 @@ impl Products {
     }
 }
 
-pub(super) struct Inputs {
-    pub design: Evidence,
-    pub source: Evidence,
-    pub products: Products,
-    pub submission: Option<Submission>,
+pub(super) struct Trust {
+    pub builder: String,
+    reviewer: ssh_key::PublicKey,
+    verifier: ssh_key::PublicKey,
+}
+
+impl Trust {
+    pub fn signer(&self, role: &str) -> &ssh_key::PublicKey {
+        if role == "verifier" {
+            &self.verifier
+        } else {
+            &self.reviewer
+        }
+    }
+
+    fn load(dir: &Path, products: &Products) -> Result<(Self, String)> {
+        let issuer = read_digest(&dir.join("issuer.sha256"))?;
+        ensure!(
+            products.issuer_digest.as_ref() == Some(&issuer) && products.revision.is_some(),
+            "untrusted Atlas issuer or missing base"
+        );
+        let mut keys = Vec::new();
+        let mut hashes = Vec::new();
+        for name in ["reviewer.pub", "verifier.pub", "builder.pub"] {
+            let data = read_file(&dir.join(name), 8192)?;
+            let key = crate::review::public_key(&data)?;
+            ensure!(
+                !keys.iter().any(|k: &ssh_key::PublicKey| k.key_data() == key.key_data()),
+                "reviewer, verifier and builder must have different keys"
+            );
+            keys.push(key);
+            hashes.push(digest(&data));
+        }
+        let identity = digest(&serde_json::to_vec(&hashes)?);
+        Ok((
+            Self {
+                reviewer: keys.remove(0),
+                verifier: keys.remove(0),
+                builder: hashes.remove(2),
+            },
+            identity,
+        ))
+    }
+}
+
+fn read_digest(path: &Path) -> Result<String> {
+    let data = read_file(path, 128)?;
+    let value = std::str::from_utf8(&data)?.trim();
+    ensure!(
+        value.len() == 64 && value.bytes().all(|c| c.is_ascii_hexdigit()),
+        "expected a SHA-256 digest"
+    );
+    Ok(value.into())
+}
+
+// The proof covers the edited checkout. Keep baseline diagnostics scoped to the operator tree.
+pub(super) fn candidate_store(opts: &Options) -> Result<PathBuf> {
+    Ok(opts
+        .release_dir
+        .as_ref()
+        .context("missing release directory")?
+        .join("candidate-evidence"))
+}
+
+pub(super) fn adapter(opts: &Options, action: &str) -> Result<Command> {
+    let mut command = Command::new("python3");
+    command
+        .arg("-B")
+        .arg(script("integrations/build.py"))
+        .arg(action)
+        .arg("--checkout")
+        .arg(opts.checkout.as_ref().context("missing candidate checkout")?)
+        .arg("--products")
+        .arg(opts.products.as_ref().context("missing product state")?)
+        .arg("--evidence")
+        .arg(candidate_store(opts)?);
+    Ok(command)
+}
+
+pub(super) struct Artifact {
+    pub path: PathBuf,
     pub component: Vec<u8>,
     pub artifact: String,
+    pub provenance: Vec<u8>,
+}
+
+impl Artifact {
+    pub fn rehearsal(options: &Options, p: &Products) -> Result<Self> {
+        let path = options.component.clone().context("missing rehearsal component")?;
+        let component = read_file(&path, 64 << 20)?;
+        let artifact = digest(&component);
+        let provenance = serde_json::to_vec(&(
+            "operator-supplied-component-v1",
+            &p.source_ref,
+            &p.resume_digest,
+            &artifact,
+        ))?;
+        Ok(Self {
+            path,
+            component,
+            artifact,
+            provenance,
+        })
+    }
+}
+
+pub(super) struct Inputs {
+    pub design: Evidence,
+    pub source: Option<Evidence>,
+    pub products: Products,
+    pub submission: Option<Submission>,
+    pub rehearsal: Option<Artifact>,
     pub policy: String,
+    pub trust: Option<Trust>,
 }
 
 impl Inputs {
+    pub fn subject(&self) -> &str {
+        self.submission
+            .as_ref()
+            .and_then(|s| s.candidate_ref.as_deref())
+            .unwrap_or(&self.products.source_ref)
+    }
+
     pub fn load(options: &Options, project: &str, reviewer: &str) -> Result<Self> {
         ensure!(
             options.root.is_dir(),
             "create a private target directory before registration"
         );
-        let root = options.root.canonicalize()?;
+        let root = digest(options.root.canonicalize()?.as_os_str().as_encoded_bytes());
         let design = Evidence::inspect(&options.evidence, &options.design, "scheduler-journal")?;
-        let source = Evidence::inspect(&options.evidence, &options.source, "scheduler-proof")?;
-        let resume = source
-            .checked
-            .inputs
-            .get(RESUME)
-            .context("source receipt omits ResumeSchedule")?;
-        ensure!(
-            source
+        let result = if let Some(dir) = &options.release_dir {
+            let (products, submission) = Products::load(options, project, None)?;
+            let (trust, keys) = Trust::load(dir, &products)?;
+            let policy = digest(&serde_json::to_vec(&(
+                "scheduler-signed-v2",
+                reviewer,
+                root,
+                &products,
+                &options.design,
+                keys,
+                crate::target::suite_digest(),
+            ))?);
+            let source = if let Some(patch) = &submission {
+                ensure!(
+                    patch.principal_id != reviewer
+                        && patch.principal_id != "workflow-verifier"
+                        && patch.principal_id != "workflow-builder",
+                    "independent role contributed the patch"
+                );
+                let receipt = dir.join("source.receipt");
+                if receipt.try_exists()? {
+                    Some(Evidence::candidate(options, &products, patch, &read_digest(&receipt)?)?)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            Self {
+                design,
+                source,
+                products,
+                submission,
+                policy,
+                trust: Some(trust),
+                rehearsal: None,
+            }
+        } else {
+            let source = Evidence::inspect(
+                &options.evidence,
+                options.source.as_deref().context("missing source receipt")?,
+                "scheduler-proof",
+            )?;
+            let resume = source
                 .checked
-                .observation
-                .inventory
-                .iter()
-                .any(|law| law == "removalPreventsResume"),
-            "source evidence does not cover removalPreventsResume"
-        );
-        let (products, submission) = Products::load(options, project, resume)?;
+                .inputs
+                .get(RESUME)
+                .context("source receipt omits ResumeSchedule")?;
+            let (products, submission) = Products::load(options, project, Some(resume))?;
+            ensure!(
+                submission
+                    .as_ref()
+                    .is_none_or(|s| s.principal_id != reviewer && s.candidate_ref.is_none()),
+                "invalid rehearsal submission"
+            );
+            let artifact = Artifact::rehearsal(options, &products)?;
+            let policy = digest(&serde_json::to_vec(&(
+                "scheduler-workflow-v1",
+                reviewer,
+                root,
+                &products,
+                &options.design,
+                &options.source,
+                &artifact.artifact,
+                crate::target::suite_digest(),
+            ))?);
+            Self {
+                design,
+                source: Some(source),
+                products,
+                submission,
+                policy,
+                trust: None,
+                rehearsal: Some(artifact),
+            }
+        };
+        if let Some(source) = &result.source {
+            ensure!(
+                source
+                    .checked
+                    .observation
+                    .inventory
+                    .iter()
+                    .any(|law| law == "removalPreventsResume"),
+                "source evidence does not cover removalPreventsResume"
+            );
+        }
+        Ok(result)
+    }
+}
+
+impl Evidence {
+    pub fn candidate(options: &Options, products: &Products, patch: &Submission, receipt: &str) -> Result<Self> {
+        let candidate = patch.candidate_digest.as_deref().context("missing candidate digest")?;
         ensure!(
-            submission.as_ref().is_none_or(|s| s.principal_id != reviewer),
-            "reviewer contributed the patch"
+            patch
+                .candidate_ref
+                .as_ref()
+                .is_some_and(|v| v.len() == 64 && v.bytes().all(|c| c.is_ascii_hexdigit()))
+                && candidate != products.resume_digest,
+            "expected a distinct candidate"
         );
-        let component = read_file(&options.component, 64 << 20)?;
-        let artifact = digest(&component);
-        let policy = digest(&serde_json::to_vec(&(
-            "scheduler-workflow-v1",
-            reviewer,
-            digest(root.as_os_str().as_encoded_bytes()),
-            &products,
-            &options.design,
-            &options.source,
-            &artifact,
-            crate::target::suite_digest(),
-        ))?);
-        Ok(Self {
-            design,
-            source,
-            products,
-            submission,
-            component,
-            artifact,
-            policy,
-        })
+        let output = adapter(options, "inspect")?
+            .arg("--revision")
+            .arg(products.revision.as_deref().context("missing base")?)
+            .args(["--candidate-digest", candidate, "--source", receipt])
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "candidate proof did not match committed source"
+        );
+        let evidence = Self::from_report(&candidate_store(options)?, receipt, "scheduler-proof", output.stdout)?;
+        ensure!(
+            evidence.checked.commit.is_some() && evidence.checked.inputs.get(RESUME).is_some_and(|d| d == candidate),
+            "source receipt omits candidate bytes"
+        );
+        Ok(evidence)
     }
 }

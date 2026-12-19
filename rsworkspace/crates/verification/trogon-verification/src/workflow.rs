@@ -11,7 +11,13 @@ pub struct Options {
     pub root: PathBuf,
     /// Scheduler component bytes to check, install and route.
     #[arg(long)]
-    pub component: PathBuf,
+    pub component: Option<PathBuf>,
+    /// Operator directory with trusted public keys, a pinned issuer, source receipt and signed output.
+    #[arg(long, conflicts_with_all=["rehearsal", "component", "source"])]
+    pub release_dir: Option<PathBuf>,
+    /// Separately committed and proved Scheduler candidate checkout.
+    #[arg(long, requires = "release_dir")]
+    pub checkout: Option<PathBuf>,
     /// Producer evidence directory.
     #[arg(long, default_value = ".trogonai/verification/evidence")]
     pub evidence: PathBuf,
@@ -20,7 +26,7 @@ pub struct Options {
     pub design: String,
     /// Scheduler source proof receipt digest.
     #[arg(long)]
-    pub source: String,
+    pub source: Option<String>,
     /// Verified Atlas, Board and harness run directory.
     #[arg(long)]
     pub products: Option<PathBuf>,
@@ -47,9 +53,14 @@ pub struct Progress {
     pub role: Option<String>,
     pub reviewer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub command: Option<crate::wire::Command>,
+    pub review: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build: Option<build::Request>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_ref: Option<String>,
 }
 
+mod build;
 mod constants;
 mod evidence;
 mod input;
@@ -112,6 +123,20 @@ pub async fn run(store: &JetStreamJournal, project: &str, options: &Options) -> 
         valid_token(reviewer) && !reviewer.starts_with("workflow-") && !reviewer.starts_with("rehearsal-"),
         "reviewer must have an independent identity"
     );
+    ensure!(
+        if options.rehearsal {
+            options.checkout.is_none()
+                && options.release_dir.is_none()
+                && options.component.is_some()
+                && options.source.is_some()
+        } else {
+            options.checkout.is_some()
+                && options.release_dir.is_some()
+                && options.component.is_none()
+                && options.source.is_none()
+        },
+        "supply --checkout and --release-dir for signed releases, or --component and --source for a rehearsal"
+    );
     let inputs = {
         let opts = options.clone();
         let name = project.to_owned();
@@ -129,6 +154,14 @@ pub async fn run(store: &JetStreamJournal, project: &str, options: &Options) -> 
         state.position == 0 || (prior.contains_key("wf-register") && state.policy == inputs.policy),
         "project already exists or workflow inputs changed"
     );
+    if !options.rehearsal && inputs.submission.is_some() {
+        let request = prior.get("wf-request").context("implementation was not requested")?;
+        ensure!(
+            inputs.submission.as_ref().and_then(|s| s.request_ref.as_deref())
+                == Some(request_id(store, request).as_str()),
+            "assignment differs from the committed implementation request"
+        );
+    }
     let mut session = Run {
         store,
         service: Service::new(store.clone()),
@@ -142,6 +175,10 @@ pub async fn run(store: &JetStreamJournal, project: &str, options: &Options) -> 
     };
     session.register().await?;
     session.advance().await
+}
+
+fn request_id(store: &JetStreamJournal, request: &Decision) -> String {
+    digest(&[store.incarnation().as_bytes(), &request.encode_to_vec()].concat())
 }
 
 impl Run<'_> {
@@ -196,14 +233,16 @@ impl Run<'_> {
         Ok(())
     }
 
-    async fn progress(&self, stage: &str, next: String, command: Option<Command>) -> Result<Progress> {
+    async fn progress(&self, stage: &str, next: String) -> Result<Progress> {
         Ok(Progress {
             stage: stage.into(),
             next,
             position: self.service.load(self.project).await?.position,
             reviewer: None,
             role: None,
-            command,
+            review: None,
+            build: None,
+            request_ref: None,
         })
     }
 
@@ -243,6 +282,22 @@ impl Run<'_> {
                 project: self.project,
                 actor: &self.actor(actor),
                 role,
+            };
+            let command = if let Some(trust) = &self.inputs.trust
+                && matches!(actor, "verifier" | "reviewer")
+            {
+                crate::review::Request::new(
+                    self.store,
+                    &self.inputs.policy,
+                    previous.previous_sequence,
+                    authority.actor,
+                    role,
+                    command,
+                )
+                .recover(self.store, trust.signer(role), previous)
+                .await?
+            } else {
+                command
             };
             ensure!(
                 previous.actor == authority.actor
@@ -305,9 +360,25 @@ impl Run<'_> {
                 command.id
             )
         };
-        let mut stop = self
-            .progress(gate, next, (!self.options.rehearsal).then_some(command))
-            .await?;
+        let mut stop = self.progress(gate, next).await?;
+        if !self.options.rehearsal {
+            let state = self.service.load(self.project).await?;
+            ensure!(
+                state.position == stop.position && state.policy == self.inputs.policy,
+                "refresh changed project"
+            );
+            stop.review = Some(
+                crate::review::Request::new(
+                    self.store,
+                    &self.inputs.policy,
+                    state.head,
+                    &self.actor(actor),
+                    role,
+                    command,
+                )
+                .document()?,
+            );
+        }
         stop.reviewer = Some(self.actor(actor));
         stop.role = Some(role.into());
         Ok(Some(stop))
@@ -354,16 +425,40 @@ impl Run<'_> {
                 !self.done("begin-board"),
                 "previously imported product submission is missing"
             );
-            return self
+            let mut stop = self
                 .progress(
                     "implementation",
                     "Run the approved Board and Harness assignment, then resume with the same product directory".into(),
-                    None,
+                )
+                .await?;
+            if !self.options.rehearsal {
+                let records = self.store.read(self.project).await?;
+                let request = Decision::decode(
+                    records
+                        .last()
+                        .context("implementation request missing")?
+                        .bytes
+                        .as_slice(),
+                )?;
+                ensure!(
+                    request.id == "wf-request" && request.position == stop.position,
+                    "review the changed project before launching implementation"
+                );
+                stop.request_ref = Some(request_id(self.store, &request));
+            }
+            return Ok(stop);
+        };
+        let Some(source) = &self.inputs.source else {
+            ensure!(!self.done("begin-board"), "source receipt disappeared");
+            return self
+                .progress(
+                    "source-proof",
+                    "Commit the exact Harness edit, run the Scheduler source proof and supply its receipt.".into(),
                 )
                 .await;
         };
         self.import_submission(patch).await?;
-        if let Some(stop) = self.verify("source", &products.source_ref, &self.inputs.source).await? {
+        if let Some(stop) = self.verify("source", self.inputs.subject(), source).await? {
             return Ok(stop);
         }
         if let Some(stop) = self
@@ -373,9 +468,9 @@ impl Run<'_> {
                 CHANGE,
                 lifecycle(Change::AcceptSource(AcceptSource {
                     patch_ref: patch.patch_ref.clone(),
-                    source_ref: products.source_ref.clone(),
+                    source_ref: self.inputs.subject().into(),
                     review_ref: self.reference("source-review"),
-                    replay_ref: self.inputs.source.checked.receipt.clone(),
+                    replay_ref: source.checked.receipt.clone(),
                 })),
                 vec![],
             )
@@ -383,13 +478,16 @@ impl Run<'_> {
         {
             return Ok(stop);
         }
-        if let Some(stop) = self.release().await? {
-            return Ok(stop);
-        }
-        self.deploy().await
+        self.release().await
     }
 
     fn reference(&self, purpose: &str) -> String {
+        if !self.options.rehearsal
+            && let Some(approval) = self.prior.get("wf-accept-source")
+            && matches!(purpose, "plan" | "release-review")
+        {
+            return digest(&[purpose.as_bytes(), &approval.encode_to_vec()].concat());
+        }
         digest(format!("{}:{}:{purpose}", self.project, self.inputs.policy).as_bytes())
     }
 }

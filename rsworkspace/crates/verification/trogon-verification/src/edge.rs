@@ -10,22 +10,23 @@ use async_nats::Client;
 use futures_util::StreamExt;
 use prost::Message;
 
-fn subject(project: &str, grant: &str) -> Result<String> {
+pub(crate) fn subject(project: &str, grant: &str) -> Result<String> {
     ensure!(valid_token(project) && valid_token(grant), "invalid project or grant");
     Ok(format!("trogonai.verification.v1.command.{project}.{grant}"))
 }
 
 pub async fn request(client: &Client, grant: &str, cmd: &Command) -> Result<Receipt> {
     let subject = subject(&cmd.project, grant)?;
-    let reply = tokio::time::timeout(
-        Duration::from_secs(30),
-        client.request(subject, cmd.encode_to_vec().into()),
-    )
-    .await
-    .context("command outcome unknown, recover by original ID")?
-    .context("no command reply, recover by original ID")?;
+    exchange(client, subject, cmd.encode_to_vec(), &cmd.id).await
+}
+
+pub(crate) async fn exchange(client: &Client, subject: String, payload: Vec<u8>, id: &str) -> Result<Receipt> {
+    let reply = tokio::time::timeout(Duration::from_secs(30), client.request(subject, payload.into()))
+        .await
+        .context("command outcome unknown, recover by original ID")?
+        .context("no command reply, recover by original ID")?;
     match CommandReply::decode(reply.payload)?.result.context("empty reply")? {
-        command_reply::Result::Receipt(receipt) if receipt.id == cmd.id => Ok(receipt),
+        command_reply::Result::Receipt(receipt) if receipt.id == id => Ok(receipt),
         command_reply::Result::Receipt(_) => anyhow::bail!("mismatched command reply"),
         command_reply::Result::Error(message) => anyhow::bail!("{message}"),
     }

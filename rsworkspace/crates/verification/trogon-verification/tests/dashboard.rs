@@ -7,11 +7,16 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use prost::Message;
 use reqwest::{Client, StatusCode, header};
 use serde_json::{Value, json};
 use tokio::process::{Child, Command};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_verification::{Principal, Service, jetstream::JetStreamJournal, wire::Command as Request};
+use trogon_verification::{
+    Journal, Principal, Service,
+    jetstream::JetStreamJournal,
+    wire::{Command as Request, CommandReply, command_reply},
+};
 
 struct Dashboard {
     process: Child,
@@ -54,11 +59,11 @@ impl Dashboard {
                 "observer",
                 "--root",
                 ".",
-                "--component",
+                "--release-dir",
                 "missing",
                 "--design",
                 "missing",
-                "--source",
+                "--checkout",
                 "missing",
                 "--products",
                 "missing",
@@ -159,8 +164,40 @@ async fn dashboard_observes_new_decisions_and_exposes_only_public_report_fields(
             .status(),
         StatusCode::FORBIDDEN
     );
+    let route = json!({
+        "project":"demo", "incarnation":store.incarnation(), "position":1,
+        "artifact":"a".repeat(64), "deployment":"b".repeat(64), "generation":1, "expires_at":1
+    });
+    let pin_route = |app: &Dashboard| {
+        app.http
+            .post(format!("{}/api/scheduler/route", app.url))
+            .header(header::ORIGIN, &app.url)
+            .header("x-verification-action", "review")
+            .json(&route)
+    };
+    assert_eq!(pin_route(&app).send().await?.status(), StatusCode::CONFLICT);
     app.process.kill().await?;
     let mut operator = Dashboard::start(&server, &store, &archive, true).await?;
+    assert_eq!(pin_route(&operator).send().await?.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        operator
+            .http
+            .get(format!("{}/api/scheduler/route", operator.url))
+            .send()
+            .await?
+            .status(),
+        StatusCode::METHOD_NOT_ALLOWED
+    );
+    assert_eq!(
+        operator
+            .http
+            .post(format!("{}/api/scheduler/route", operator.url))
+            .json(&route)
+            .send()
+            .await?
+            .status(),
+        StatusCode::FORBIDDEN
+    );
     let foreign = operator
         .http
         .get(&operator.url)
@@ -228,5 +265,54 @@ async fn dashboard_observes_new_decisions_and_exposes_only_public_report_fields(
     }
     assert_eq!(service.load("demo").await?.position, 1);
     operator.process.kill().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_writer_rejects_unsigned_broker_requests() -> Result<()> {
+    let server = JetStreamTestServer::start().await;
+    let client = server.client().await;
+    let store = JetStreamJournal::open(client.clone(), 1).await?;
+    let root = tempfile::tempdir()?;
+    let file = root.path().join("review.pub");
+    let key = ssh_key::private::Ed25519Keypair::from_seed(&[5; 32]);
+    let public = ssh_key::PublicKey::new(key.public.into(), "");
+    std::fs::write(&file, public.to_openssh()?)?;
+    let mut writer = Command::new(env!("CARGO_BIN_EXE_trogon-verification"))
+        .kill_on_drop(true)
+        .env_clear()
+        .env("NATS_URL", server.address())
+        .env("NATS_TLS_DISABLED", "true")
+        .args([
+            "--project",
+            "demo",
+            "--incarnation",
+            &store.incarnation(),
+            "serve-review",
+            "design",
+            "independent",
+            "design-reviewer",
+        ])
+        .arg(file)
+        .spawn()?;
+    let reply = tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            ensure!(
+                writer.try_wait()?.is_none(),
+                "review writer exited before serving its grant"
+            );
+            if let Ok(response) = client
+                .request("trogonai.verification.v1.command.demo.design", "{}".into())
+                .await
+            {
+                break Ok::<_, anyhow::Error>(CommandReply::decode(response.payload)?);
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await??;
+    assert!(matches!(reply.result, Some(command_reply::Result::Error(_))));
+    assert!(store.read("demo").await?.is_empty());
+    writer.kill().await?;
     Ok(())
 }

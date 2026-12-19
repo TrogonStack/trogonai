@@ -34,6 +34,8 @@ pub mod edge;
 pub mod target;
 
 #[cfg(feature = "scheduler-target")]
+pub mod review;
+#[cfg(feature = "scheduler-target")]
 pub mod target_worker;
 #[cfg(feature = "scheduler-target")]
 pub mod workflow;

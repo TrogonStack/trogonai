@@ -63,12 +63,25 @@ impl<J: Repository> Service<J> {
     }
 
     pub async fn submit(&self, principal: Principal<'_>, command: &Command) -> Result<Receipt> {
+        self.submit_at(principal, command, None).await
+    }
+
+    pub(crate) async fn submit_at(
+        &self,
+        principal: Principal<'_>,
+        command: &Command,
+        head: Option<u64>,
+    ) -> Result<Receipt> {
         let intent = principal.admit(command)?;
         for _ in 0..8 {
             let mut state = self.load(principal.project).await?;
             if let Some(receipt) = state.lookup(&command.id, &intent)? {
                 return Ok(receipt);
             }
+            ensure!(
+                head.is_none_or(|sequence| sequence == state.head),
+                "reviewed project has changed"
+            );
             for pin in &command.pins {
                 self.store.verify_pin(principal.project, pin).await?;
             }
