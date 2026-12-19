@@ -13,8 +13,8 @@ use trogonai::provider::{
     StreamEvent, StreamProvider,
 };
 use trogonai::{
-    CommandDisposition, Error, EventEnvelope, ModelId, Prompt, RequestId, Run, SessionEvent,
-    StopReason, System, TextOrigin, TurnOutcome, TurnPresentationOutcome,
+    CommandDisposition, Error, EventEnvelope, ModelId, Prompt, ProviderFailure, RequestId, Run,
+    SessionEvent, StopReason, System, TextOrigin, TurnOutcome, TurnPresentationOutcome,
 };
 use trogonai_harness_sdk_external_consumer_acceptance::typed_prompt;
 use trogonai_native::LocalHost;
@@ -440,11 +440,7 @@ struct RefusingProvider {
 impl StreamProvider for RefusingProvider {
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
         assert_eq!(last_user(&request), "deterministic refusal");
-        assert_eq!(
-            self.calls.fetch_add(1, Ordering::SeqCst),
-            0,
-            "BadRequest is not a retryable call"
-        );
+        self.calls.fetch_add(1, Ordering::SeqCst);
         Err(ProviderError::BadRequest(
             "controlled request refusal".to_owned(),
         ))
@@ -468,8 +464,27 @@ fn a_provider_refusal_is_a_failed_model_turn_without_fabricated_assistant_text()
                 .await
                 .unwrap(),
         );
-        // The provider failed, so the prompt is answered with an error instead of a stop reason.
-        assert!(matches!(outcome, Err(Error::Runtime(_))), "{outcome:?}");
+        assert!(
+            matches!(outcome, Err(Error::Provider(ProviderFailure::HttpError))),
+            "{outcome:?}"
+        );
+        let id = RequestId::new("provider-refusal").unwrap();
+        assert_eq!(
+            session.receipt(&id).unwrap().disposition,
+            CommandDisposition::Rejected
+        );
+        let retry = session
+            .start(identified("provider-refusal", "deterministic refusal"))
+            .await;
+        assert!(
+            matches!(retry, Err(Error::Provider(ProviderFailure::HttpError))),
+            "an identical retry keeps the failure"
+        );
+        assert_eq!(
+            provider.calls.load(Ordering::SeqCst),
+            1,
+            "BadRequest is not a retryable call"
+        );
         assert!(!events.iter().any(|event| matches!(&event.event,
             SessionEvent::TextChunk { origin: TextOrigin::Assistant, text } if !text.is_empty())));
         assert!(matches!(
@@ -478,7 +493,18 @@ fn a_provider_refusal_is_a_failed_model_turn_without_fabricated_assistant_text()
                 outcome: TurnPresentationOutcome::Failed
             }
         ));
-        assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+        // The session outlives the failure: a new identity reaches the provider.
+        let (_, next) = finish(
+            session
+                .start(identified("provider-refusal-2", "deterministic refusal"))
+                .await
+                .unwrap(),
+        );
+        assert!(
+            matches!(next, Err(Error::Provider(ProviderFailure::HttpError))),
+            "{next:?}"
+        );
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
     });
     workspace.assert_unchanged();
 }
