@@ -1,5 +1,5 @@
-use oci_client::errors::OciDistributionError;
 use tokio::net::TcpListener;
+use trogon_sandbox_oci::OciError;
 
 use super::*;
 
@@ -42,7 +42,7 @@ async fn a_push_to_a_silent_registry_fails_once_it_is_idle() {
         .expect("the push gives up on its own")
         .expect_err("nothing was published");
     assert!(
-        matches!(&error, PublishError::Push(OciDistributionError::RequestError(source)) if source.is_timeout()),
+        matches!(&error, PublishError::Push(OciError::Unreachable(_))),
         "{error:?}"
     );
 }
