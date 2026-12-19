@@ -1142,9 +1142,11 @@ class LocalNetwork(Network):
     ) -> ResponseEnvelope:
         now = self._clock.now_ms()
         self._expire_object_turns(now)
+        self._actors.dispatch_messages(now)
         status, payload = self._actors.handle(
             data, now, self._objects, self._object_turns, self._object_waiters
         )
+        self._actors.dispatch_messages(now)
         return _make_response("object.invoke", corr_id, status, payload)
 
     async def _handle_object_turn(

@@ -125,6 +125,64 @@ async def test_worker_dispatch_preserves_fifo_during_checkpoint_retry() -> None:
     assert (await worker.run_once()).result == 7
 
 
+async def test_local_actor_messages_dispatch_to_recipient_and_deduplicate() -> None:
+    network = LocalNetwork()
+    sender = ActorClient(network, "sender")
+    receiver = ActorWorker(network, "receiver", 0)
+    received: list[tuple[str, Any]] = []
+
+    def receive(ctx, value):
+        received.append((ctx.invocation_id, value))
+        return value
+
+    receiver.register("message", receive)
+    await sender.submit("source", "checkpoint", None, invocation_id="checkpoint")
+    checkpoint_worker = ActorWorker(network, "sender", 0)
+
+    async def checkpoint(ctx, _value):
+        await ctx.checkpoint(
+            {"sent": True},
+            messages=[
+                {
+                    "messageId": "message-1",
+                    "targetName": "receiver",
+                    "targetKey": "target",
+                    "payload": {"value": 7},
+                }
+            ],
+        )
+        return "checkpointed"
+
+    checkpoint_worker.register("checkpoint", checkpoint)
+    assert (await checkpoint_worker.run_once()).status == "succeeded"
+    assert (await receiver.run_once()).result == {"value": 7}
+    assert received == [("message-1", {"value": 7})]
+
+    await sender.submit("source", "retry", None, invocation_id="retry")
+    retry_worker = ActorWorker(network, "sender", 0)
+
+    async def retry(ctx, _value):
+        await ctx.send(
+            message_id="message-2",
+            target_name="receiver",
+            target_key="target",
+            payload={"value": 8},
+        )
+        if ctx.attempt == 1:
+            raise RuntimeError("retry")
+        return "retried"
+
+    retry_worker.register("retry", retry)
+    assert (await retry_worker.run_once()).status == "queued"
+    assert (await retry_worker.run_once()).status == "succeeded"
+    assert (await receiver.run_once()).result == {"value": 8}
+    assert await receiver.run_once() is None
+    assert received == [
+        ("message-1", {"value": 7}),
+        ("message-2", {"value": 8}),
+    ]
+
+
 async def test_live_turns_and_actor_submissions_keep_interleaved_fifo_order() -> None:
     clock = ManualClock()
     network = LocalNetwork(clock=clock)

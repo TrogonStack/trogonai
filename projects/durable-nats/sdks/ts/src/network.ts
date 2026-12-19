@@ -17,7 +17,7 @@ import {
   type NatsConnection,
   type Subscription,
 } from "@nats-io/transport-node";
-import { actorBarrier, localActor, type ActorInbox, type ActorMessageIntent } from "./localActors.js";
+import { actorBarrier, dispatchActorMessages, localActor, type ActorInbox, type ActorMessageIntent } from "./localActors.js";
 import { createHash } from "node:crypto";
 import { decodeTaskRetryDecision, VERSION } from "./wire.js";
 import {
@@ -1100,9 +1100,11 @@ export class LocalNetwork implements Network {
 
     switch (env.kind) {
       case "object.invoke": {
+        dispatchActorMessages(this.inboxes, this.actorMessages, now);
         const result = localActor(this.inboxes, this.objects, this.actorMessages, now, data, (address, sequence) =>
           (this.turns.get(address)?.expiresAt ?? -Infinity) > now ||
           !!this.turnQueues.get(address)?.some(entry => entry.expiresAt > now && entry.afterSequence < sequence));
+        dispatchActorMessages(this.inboxes, this.actorMessages, now);
         return this.ok(env.kind, result as R);
       }
       case "object.get":
