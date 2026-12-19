@@ -407,7 +407,8 @@ impl Store {
     ///
     /// Finding a directory there does not say its name reached storage: a creation that failed, or a
     /// process that died, between making it and syncing it leaves one that looks complete. So the
-    /// first write through a store syncs both parents whatever it found.
+    /// first write through a store syncs both parents whatever it found. A directory opened with the
+    /// store stays the one written into, since its contents are what the quota counted.
     async fn writable_dir(&mut self) -> Result<PrivateStore, StoreError> {
         if let Some(dir) = self.dir.as_ref().filter(|_| self.names_durable) {
             return Ok(dir.clone());
@@ -416,7 +417,10 @@ impl Store {
             .session_dir
             .child(&crate::own_names::fixed_leaf("artifacts"))
             .await?;
-        let dir = artifacts.child(&crate::own_names::fixed_leaf("web-fetch")).await?;
+        let dir = match &self.dir {
+            Some(counted) => counted.clone(),
+            None => artifacts.child(&crate::own_names::fixed_leaf("web-fetch")).await?,
+        };
         self.session_dir.sync().await?;
         artifacts.sync().await?;
         self.names_durable = true;

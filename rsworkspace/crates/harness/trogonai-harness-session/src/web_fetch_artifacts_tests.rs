@@ -332,6 +332,29 @@ fn a_reopened_store_that_cannot_sync_refuses_the_write_and_keeps_what_it_holds()
 }
 
 #[test]
+fn the_first_write_lands_in_the_directory_that_was_counted_at_open() {
+    let (dir, session_dir) = session();
+    let artifacts = dir.put_dir("artifacts", Mode::PRIVATE_DIR);
+    let counted = artifacts.put_dir("web-fetch", Mode::PRIVATE_DIR);
+    let mut store = opened(&session_dir);
+    let replacement = artifacts.put_dir("web-fetch", Mode::PRIVATE_DIR);
+
+    let artifact = block_on(store.write(
+        &FixedClock::new(),
+        &FixedEntropy::repeating([0xab]),
+        "application/pdf",
+        b"bytes",
+    ))
+    .expect("a write into the directory the store opened");
+
+    assert_eq!(counted.names(), [artifact.handle.as_str()]);
+    assert!(
+        replacement.names().is_empty(),
+        "nothing lands where nothing was counted"
+    );
+}
+
+#[test]
 fn a_handle_names_a_file_in_this_directory_and_nothing_else() {
     let handle = ArtifactHandle::parse("artifact-17-0011aabb.pdf").expect("a handle");
     assert_eq!(handle.as_str(), "artifact-17-0011aabb.pdf");
