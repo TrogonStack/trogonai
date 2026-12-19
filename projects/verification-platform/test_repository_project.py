@@ -66,6 +66,27 @@ class ProjectTests(RepositoryCase):
         with self.assertRaisesRegex(ValueError, "already"):
             project.initialize(self.root, "sample", "checks", True)
 
+    def test_init_tlc_protects_an_existing_model_before_writing_any_files(self):
+        module = self.root / "verification/tlc/RetryGuard.tla"
+        module.parent.mkdir(parents=True)
+        module.write_text("existing")
+        with self.assertRaisesRegex(ValueError, "replace"):
+            project.initialize(self.root, "sample", "checks", "tlc", github=True)
+        self.assertEqual(module.read_text(), "existing")
+        self.assertFalse((self.root / ".github/workflows/trogon-verify.yml").exists())
+        self.assertFalse(self.config.exists())
+        self.assertEqual(list(module.parent.iterdir()), [module])
+
+    def test_init_tlc_uses_the_committed_module_and_both_controls(self):
+        project.initialize(self.root, "sample", "checks", "tlc")
+        self.commit()
+        (spec,) = self.load().checks
+        self.assertEqual(spec["method"], "tlc")
+        self.assertEqual(spec["violation"], "AtMostOnce")
+        self.assertTrue((self.root / "verification/tlc/RetryGuard.tla").is_file())
+        for key in ("file", "control"):
+            self.assertTrue((self.root / spec[key]).is_file())
+
     def test_init_wont_overwrite_or_follow_links(self):
         (self.root / "verification").symlink_to(self.home)
         with self.assertRaisesRegex(ValueError, "replace"):

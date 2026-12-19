@@ -47,7 +47,13 @@ def parse():
     init = command("init", "Create the versioned project configuration")
     init.add_argument("--project", help="Project slug (defaults to the directory name)")
     init.add_argument("--profile", choices=("checks", "scheduler"), default="checks")
-    init.add_argument("--example", action="store_true", help="Include a small Lean proof and failing control")
+    init.add_argument(
+        "--example",
+        nargs="?",
+        const="lean",
+        choices=("lean", "tlc"),
+        help="Include a Lean proof (default) or bounded TLA+ retry model with a failing control",
+    )
     init.add_argument(
         "--github",
         action="store_true",
