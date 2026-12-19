@@ -37,6 +37,9 @@ The initial provider comparison diverged at the first HTTP child. Enabling
 ordered JSON maps in the test build changed request bytes. Sorting the keys
 before encoding fixed the comparison. The worker also checks the old field
 order using the current request. A changed URL must still diverge.
+Both debuggers in this comparison read both encodings. A debugger that
+only understands declaration order can report divergence on a sorted
+HTTP record before the engine comparison reaches the guest's next step.
 
 To repeat, [build the guest](wasm-runtime.md#build-and-test-the-rust-component)
 and engine. In a separate source checkout of the same revision, enter

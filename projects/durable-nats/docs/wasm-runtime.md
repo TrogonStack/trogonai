@@ -341,6 +341,10 @@ for the tested limits.
   the provider receipt before any retry. Do not copy a large body to external
   storage implicitly. HTTP arguments use sorted JSON keys. Replay also checks
   the earlier method, URL and body order against the same request.
+  Before writing sorted HTTP records, retain a rollback worker and debugger
+  that read both orders. An older build that only reads declaration order
+  can reject a sorted record even with the correct guest. Route affected
+  runs to a compatible worker and keep the journal intact.
 - External waits use the existing promise deadline. Guests have no operation
   to cancel a wait or choose its deadline. The first settlement wins, even
   when a late reply arrives after worker replacement. Ending the root does

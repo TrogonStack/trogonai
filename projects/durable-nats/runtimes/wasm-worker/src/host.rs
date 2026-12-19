@@ -1002,12 +1002,15 @@ async fn http_effect(state: &mut HostState, request: &HttpRequest) -> Result<Htt
         // Legacy preserve_order builds serialized method, url, body. Derive
         // those bytes from the current request, never from stored input.
         if let Some(digest) = ArgsDigest::stored(&stored) {
-            if digest != ArgsDigest::of(&args)? {
+            if !state.ctx.matches_args_digest(&digest, &args)? {
                 let legacy = Value {
                     headers: None,
                     data: Some(STANDARD.encode(serde_json::to_vec(request)?)),
                 };
-                if digest == ArgsDigest::of(std::slice::from_ref(&legacy))? {
+                if state
+                    .ctx
+                    .matches_args_digest(&digest, std::slice::from_ref(&legacy))?
+                {
                     args[0] = legacy;
                 }
             }
