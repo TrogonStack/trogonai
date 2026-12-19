@@ -131,7 +131,7 @@ Run it from `rsworkspace/`. Without `--write` it only checks and exits non-zero 
 | `reports_usage_gauges` | `true` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` |
 | `vcpu_millis` | - | - | - | - | - | - | - | platform-dependent | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - |
 | `vcpu_millis.max` | - | `16000` | `8000` | `8000` | - | - | - | platform-dependent | - | - | - | `8000` | - | `8000` | `1000` | `8000` | `4000` | `32000` | `1000` | `16000` | `32000` | - | - | - |
-| `vcpu_millis.min` | - | `1000` | `100` | `100` | - | - | - | platform-dependent | - | - | - | `125` | - | `1000` | `1000` | `1000` | `1000` | `2000` | `1000` | `100` | `1000` | - | - | - |
+| `vcpu_millis.min` | - | `1` | `100` | `100` | - | - | - | platform-dependent | - | - | - | `125` | - | `1000` | `1000` | `1` | `1000` | `2000` | `1000` | `100` | `1000` | - | - | - |
 
 ### `snapshot`
 
