@@ -93,7 +93,7 @@ if [[ ${#DYLINT_COMPONENTS[@]} -gt 0 ]]; then
 fi
 
 # Mirrors CI 'Test repo Rust policy lints'.
-step "policy-lint-tests" bash -c 'cd dylints/trogonai_dylint && rustup run "$1" cargo test' _ "$DYLINT_TOOLCHAIN"
+step "policy-lint-tests" bash -c 'cd dylints/trogonai_dylint && rustup run "$1" cargo test --locked' _ "$DYLINT_TOOLCHAIN"
 
 ensure_wrapped_target
 

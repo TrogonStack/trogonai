@@ -13,4 +13,4 @@ with open("rust-toolchain.toml", "rb") as toolchain_file:
 PY
 )"
 
-rustup run "$dylint_toolchain" cargo test
+rustup run "$dylint_toolchain" cargo test --locked
