@@ -182,6 +182,7 @@ fn fixture(scenario: Scenario) -> Fixture {
     ));
     private_modes::create_private_dir_all(dir.join("home")).unwrap();
     std::fs::create_dir_all(dir.join("work")).unwrap();
+    std::fs::create_dir_all(dir.join("user-home")).unwrap();
     let dir = dir.canonicalize().unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -216,7 +217,14 @@ fn agent(fixture: &Fixture, args: &[&str]) -> Command {
         .args(["ask", "--provider", "mock", "--model", "mock", "--yolo", "--json"])
         .args(args)
         .current_dir(fixture.dir.join("work"))
+        // Nothing of the developer's home, such as an installed skill, may reach the prompt.
+        .env_clear()
+        .env("HOME", fixture.dir.join("user-home"))
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .env("SHELL", "/bin/bash")
         .env("TROGONAI_AGENT_HOME", fixture.dir.join("home"))
+        .env("TROGONAI_AGENT_DISABLE_KEYCHAIN", "1")
+        .env("TROGONAI_AGENT_AUTO_UPGRADE", "0")
         .env("NO_COLOR", "1")
         .env("TROGONAI_AGENT_SCRIPT_SANDBOX", "djs")
         .stdout(Stdio::piped())
