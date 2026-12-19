@@ -109,6 +109,7 @@ Run it from `rsworkspace/`. Without `--write` it only checks and exits non-zero 
 
 | Field | docker | docker-sandboxes | k8s | kubevirt | hyperlight | daytona | aca | subprocess | substrate | v8-wasm | wasmcloud | modal | e2b | vercel | fly | agent37 | instabox | celesto | proxmox | space | firecracker | firecracker (networked) | memory |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `image_kinds` | `container` | `container` | `container` | `container` | `wasm_component` | `container` | `container` | - | `container` | `wasm_component` | `wasm_component` | `container` | `container` | `container` | `container` | - | - | - | - | - | `container` | `container` | - |
 | `regions` | - | - | - | - | - | - | - | - | - | - | - | - | - | - | `iad` | `us` | - | - | - | - | - | - | - |
 | `supports_native_passthrough` | `true` | `false` | `false` | `false` | `false` | `true` | `false` | `false` | `false` | `false` | `false` | `false` | `true` | `true` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `true` |
 | `template` | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | `scratch` | - | - | - | - | - |
