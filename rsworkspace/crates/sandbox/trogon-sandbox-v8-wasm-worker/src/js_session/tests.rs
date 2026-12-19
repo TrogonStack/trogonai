@@ -10,9 +10,11 @@ const T: Duration = Duration::from_secs(30);
 /// A session whose thread stops after answering each request until the test lets it go on,
 /// so a test can queue the next eval and shut down before the thread checks `retired`.
 struct HeldSession {
+    /// Dropped before `session`, whose drop joins the thread, so a failed assertion ends the
+    /// test instead of waiting on a thread that is still held.
+    release: mpsc::SyncSender<()>,
     session: JsSession,
     answered: mpsc::Receiver<()>,
-    release: mpsc::SyncSender<()>,
 }
 
 fn held_session() -> Result<HeldSession, JsRuntimeError> {
@@ -27,9 +29,9 @@ fn held_session() -> Result<HeldSession, JsRuntimeError> {
         }),
     )?;
     Ok(HeldSession {
+        release,
         session,
         answered,
-        release,
     })
 }
 
