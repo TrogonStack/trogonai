@@ -1,4 +1,4 @@
-use trogonai_harness_mcp::runtime::not_selected_output;
+use trogonai_harness_mcp::runtime::{not_selected_output, stale_definition_output};
 use trogonai_harness_session::{AWAITING_APPROVAL_TOOL_OUTPUT, INTERRUPTED_TOOL_OUTPUT};
 use trogonai_harness_tooling::mcp_registry::{CallOperation, unsupported_tool_message};
 use trogonai_harness_types::{Message, ToolCall, ToolCallId, ToolName, ToolStatus};
@@ -118,6 +118,7 @@ fn a_repeat_that_never_reached_the_server_does_not_use_up_the_operation() {
         ("denied by a rule".to_owned(), ToolStatus::Denied),
         (AWAITING_APPROVAL_TOOL_OUTPUT.to_owned(), ToolStatus::Error),
         (not_selected_output(TOOL), ToolStatus::Error),
+        (stale_definition_output(TOOL), ToolStatus::Error),
         (unsupported_tool_message(TOOL), ToolStatus::Error),
     ] {
         let turn = [

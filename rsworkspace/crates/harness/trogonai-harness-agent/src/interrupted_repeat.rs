@@ -10,7 +10,7 @@
 
 use std::collections::VecDeque;
 
-use trogonai_harness_mcp::runtime::not_selected_output;
+use trogonai_harness_mcp::runtime::{not_selected_output, stale_definition_output};
 use trogonai_harness_session::{AWAITING_APPROVAL_TOOL_OUTPUT, INTERRUPTED_TOOL_OUTPUT};
 use trogonai_harness_tooling::mcp_registry::{CallOperation, unsupported_tool_message};
 use trogonai_harness_types::{Message, ToolCall, ToolCallId, ToolStatus};
@@ -86,6 +86,7 @@ fn never_sent(call: &ToolCall, content: &str, status: ToolStatus) -> bool {
     status == ToolStatus::Denied
         || content == AWAITING_APPROVAL_TOOL_OUTPUT
         || content == not_selected_output(call.name.as_str())
+        || content == stale_definition_output(call.name.as_str())
         || content == unsupported_tool_message(call.name.as_str())
 }
 
