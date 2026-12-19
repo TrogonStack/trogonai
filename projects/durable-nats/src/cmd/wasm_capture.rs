@@ -12,7 +12,7 @@ use clap::Args as ClapArgs;
 use serde::{Deserialize, Serialize};
 
 use durable_nats::constants::{KV_BUCKET, TAG_BRANCH, TAG_ORIGIN, TAG_PARENT};
-use durable_nats::journal::{TAG_FN, TAG_VERSION};
+use durable_nats::journal::{ERROR_HEADER, TAG_FN, TAG_VERSION};
 use durable_nats::protocol::Value;
 use durable_nats::state_blob::{load_at_key, BlobKv, NatsBlobKv};
 use durable_nats::store::{resolve_origin_key_bounded, OriginState, PayloadLimit, StoredPromise};
@@ -254,15 +254,8 @@ fn project<'a>(
             "record origin mismatch"
         );
         if include_protected {
-            let empty = promise.value.data.is_none()
-                && promise.value.headers.as_ref().is_none_or(|h| h.is_empty());
             ensure!(
-                sealed(&promise.param)
-                    && if promise.is_pending() {
-                        empty
-                    } else {
-                        sealed(&promise.value)
-                    },
+                sealed_record(promise),
                 "protected export requires sealed payloads throughout"
             );
         } else {
@@ -275,6 +268,42 @@ fn project<'a>(
     Ok(capture)
 }
 
+fn sealed_record(promise: &StoredPromise) -> bool {
+    fn error_kind(value: &Value) -> Option<&str> {
+        value
+            .headers
+            .as_ref()?
+            .get(ERROR_HEADER)
+            .map(String::as_str)
+    }
+
+    if !sealed(&promise.param) || error_kind(&promise.param).is_some() {
+        return false;
+    }
+    let value = &promise.value;
+    match promise.state.as_str() {
+        "pending" => value.data.is_none() && value.headers.as_ref().is_none_or(|h| h.is_empty()),
+        "resolved" => sealed(value) && error_kind(value).is_none(),
+        // Keep in sync with the SDK's protection::ERROR_KINDS.
+        "rejected" => {
+            sealed(value)
+                && matches!(
+                    error_kind(value),
+                    Some(
+                        "application"
+                            | "interrupted"
+                            | "invalid_input"
+                            | "payload_too_large"
+                            | "retry_policy_mismatch"
+                            | "decode_failed"
+                            | "protection_failed"
+                    )
+                )
+        }
+        _ => false,
+    }
+}
+
 // Only check envelope structure here. Authentication belongs to the offline reader.
 fn sealed(value: &Value) -> bool {
     let Some(headers) = &value.headers else {
@@ -285,7 +314,7 @@ fn sealed(value: &Value) -> bool {
         .is_some_and(|alias| !alias.is_empty())
         || headers
             .keys()
-            .any(|k| !matches!(k.as_str(), "durable-nats:key-alias" | "workflow:error"))
+            .any(|k| !matches!(k.as_str(), "durable-nats:key-alias" | ERROR_HEADER))
     {
         return false;
     }

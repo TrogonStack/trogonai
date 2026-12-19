@@ -200,10 +200,8 @@ fn protected_payloads_fail_with_constant_errors() {
     assert!(project(&state, "run", 1, false).is_err());
 }
 
-#[test]
-fn protected_export_refuses_clear_values_and_mixed_histories() {
+fn sealed_fixture() -> OriginState {
     let mut state = fixture();
-    assert!(project(&state, "run", 1, true).is_err());
     let envelope = json!({"v":1,"alg":"A256GCM","nonce":"test","ciphertext":"test","tag":"test"});
     let sealed = super::Value {
         headers: Some([("durable-nats:key-alias".to_owned(), "fixture".to_owned())].into()),
@@ -213,8 +211,76 @@ fn protected_export_refuses_clear_values_and_mixed_histories() {
         promise.param = sealed.clone();
         promise.value = sealed.clone();
     }
+    state
+}
+
+#[test]
+fn protected_export_refuses_clear_values_and_mixed_histories() {
+    assert!(project(&fixture(), "run", 1, true).is_err());
+    let mut state = sealed_fixture();
     assert!(project(&state, "run", 1, true).is_ok());
     assert!(project(&state, "run", 1, false).is_err());
     state.promises.get_mut("run/2").unwrap().value.data = Some(STANDARD.encode("42"));
     assert!(project(&state, "run", 1, true).is_err());
+}
+
+#[test]
+fn protected_export_checks_error_headers_before_replay() {
+    for (state, param_error, value_error, accepted) in [
+        ("resolved", Some("application"), None, false),
+        ("resolved", None, Some("application"), false),
+        ("rejected", None, None, false),
+        ("rejected", None, Some("unknown"), false),
+        ("rejected", None, Some("application"), true),
+        ("rejected", None, Some("interrupted"), true),
+        ("rejected_timedout", None, Some("application"), false),
+        ("rejected_canceled", None, None, false),
+    ] {
+        let mut history = sealed_fixture();
+        let child = history.promises.get_mut("run/2").unwrap();
+        child.state = state.into();
+        for (field, kind) in [
+            (&mut child.param, param_error),
+            (&mut child.value, value_error),
+        ] {
+            if let Some(kind) = kind {
+                field
+                    .headers
+                    .as_mut()
+                    .unwrap()
+                    .insert(ERROR_HEADER.into(), kind.into());
+            }
+        }
+        assert_eq!(
+            project(&history, "run", 1, true).is_ok(),
+            accepted,
+            "{state} param={param_error:?} value={value_error:?}"
+        );
+    }
+}
+
+#[test]
+fn protected_export_only_allows_an_empty_value_while_pending() {
+    for state in [
+        "pending",
+        "resolved",
+        "rejected",
+        "rejected_timedout",
+        "rejected_canceled",
+    ] {
+        let mut history = sealed_fixture();
+        let root = history.promises.get_mut("run").unwrap();
+        root.state = state.into();
+        root.value = super::Value::default();
+        if state == "pending" {
+            root.settled_at = None;
+            root.value.headers = Some([(ERROR_HEADER.into(), "application".into())].into());
+            assert!(project(&history, "run", 1, true).is_err());
+            history.promises.get_mut("run").unwrap().value.headers = None;
+        }
+        assert_eq!(
+            project(&history, "run", 1, true).is_ok(),
+            state == "pending"
+        );
+    }
 }
