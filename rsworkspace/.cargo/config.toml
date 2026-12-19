@@ -23,3 +23,11 @@ rustflags = ['--cfg', 'getrandom_backend="unsupported"']
 # overflow (#2683). Threads that set their own stack size keep it.
 [env]
 RUST_MIN_STACK = "67108864"
+
+# The override of the same name in rsworkspace/Cargo.toml, for the Cargo
+# workspaces nested below this directory that have a manifest of their own: the
+# harness SDK consumer fixture and the fuzz crate. It lets new checkouts reuse
+# their cached aws-lc-sys build (#3586). It sits here so the fixture's manifest
+# keeps to what an outside application declares.
+[profile.dev.package.aws-lc-sys]
+opt-level = 3
