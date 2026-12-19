@@ -1,0 +1,150 @@
+syntax = "proto3";
+
+package trogonai.verification.v1;
+
+message ReportCommand {
+  string schedule_id = 1;
+  uint64 occurrence_sequence = 2;
+  string command_id = 3;
+  uint64 expected_version = 4;
+  oneof action {
+    RecordOccurrence record_occurrence = 5;
+    SkipReport skip_report = 6;
+    RequestReportRun request_report_run = 7;
+    BindReportLease bind_report_lease = 8;
+    RequestReportCommand request_report_command = 9;
+    FlagUnknownRun flag_unknown_run = 10;
+    CompleteReport complete_report = 11;
+    FailReport fail_report = 12;
+    ConfirmReportCleanup confirm_report_cleanup = 13;
+  }
+}
+
+message ReportEvent {
+  oneof fact {
+    RecordOccurrence occurrence_recorded = 1;
+    SkipReport report_skipped = 2;
+    RequestReportRun report_run_requested = 3;
+    BindReportLease report_lease_bound = 4;
+    RequestReportCommand report_command_requested = 5;
+    FlagUnknownRun report_run_uncertain = 6;
+    CompleteReport report_completed = 7;
+    FailReport report_failed = 8;
+    ConfirmReportCleanup report_cleanup_confirmed = 9;
+  }
+}
+
+message ReportRecord {
+  string application = 1;
+  string schedule_id = 2;
+  uint64 occurrence_sequence = 3;
+  string command_id = 4;
+  string command_digest = 5;
+  uint64 previous_sequence = 6;
+  string previous_digest = 7;
+  uint64 version = 8;
+  uint64 decided_at = 9;
+  string role = 10;
+  oneof outcome {
+    ReportEvent accepted = 11;
+    string refused = 12;
+  }
+}
+
+message RecordOccurrence {
+  string due_at = 1;
+  bool expired = 2;
+  string destination = 3;
+  string source_event = 4;
+  string input_digest = 5;
+  string policy_ref = 6;
+  bytes fixed_input = 7;
+}
+
+message SkipReport {
+  string reason = 1;
+}
+
+message ReportSpec {
+  string provider = 1;
+  string image_digest = 2;
+  string profile = 3;
+  uint64 deadline = 4;
+  uint32 cpu_millis = 5;
+  uint64 memory_bytes = 6;
+  uint64 output_limit = 7;
+  string format = 8;
+  string input_digest = 9;
+  string command_digest = 10;
+}
+
+message RequestReportRun {
+  string operation_id = 1;
+  ReportSpec spec = 2;
+}
+
+message BindReportLease {
+  string operation_id = 1;
+  string lease_id = 2;
+  string correlation_id = 3;
+  string broker_receipt_ref = 4;
+  string spec_digest = 5;
+  string provider = 6;
+  string worker_attempt = 7;
+  bool allocated = 8;
+  bool compensated = 9;
+  bool isolation_verified = 10;
+  bool idle = 11;
+}
+
+message RequestReportCommand {
+  string lease_id = 1;
+  string execution_key = 2;
+  string command_digest = 3;
+}
+
+message FlagUnknownRun {
+  string phase = 1;
+  string key = 2;
+  string diagnostic_ref = 3;
+}
+
+message CompleteReport {
+  string lease_id = 1;
+  string execution_key = 2;
+  string worker_attempt = 3;
+  string receipt_ref = 4;
+  string result_ref = 5;
+  bytes output = 6;
+  bool exit_verified = 7;
+  bool truncated = 8;
+  string handle = 9;
+}
+
+message FailReport {
+  string phase = 1;
+  string key = 2;
+  string reason = 3;
+  string failure_ref = 4;
+  bool conclusive = 5;
+  bool effect_possible = 6;
+}
+
+message ConfirmReportCleanup {
+  string lease_id = 1;
+  string worker_attempt = 2;
+  string receipt_ref = 3;
+}
+
+message ReportQuarantine {
+  string application = 1;
+  string destination = 2;
+  string schedule_id = 3;
+  string occurrence_sequence = 4;
+  string due_at = 5;
+  string expired = 6;
+  bytes input = 7;
+  string observed_digest = 8;
+  string source_event = 9;
+  string reason = 10;
+}
