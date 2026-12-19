@@ -91,6 +91,7 @@ async fn enrollment(router: Router, browser: &str, body: &str) -> Response {
 async fn managed_console_restart() {
     trogon_std::tls::install_default_crypto_provider();
     Box::pin(exercise()).await;
+    assert_eq!(1, 2, "temporary: prove CI runs this test");
 }
 
 async fn exercise() {
