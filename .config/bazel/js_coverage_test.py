@@ -18,8 +18,8 @@ class JavaScriptCoverageTest(unittest.TestCase):
             workspace = runfiles / "workspace"
             fixtures = workspace / "fixtures"
             fixtures.mkdir(parents=True)
-            parent = fixtures / "coverage_test_parent.cjs"
-            child = fixtures / "coverage_test_child.cjs"
+            parent = fixtures / "coverage_test_parent.mjs"
+            child = fixtures / "coverage_test_child.mjs"
             shutil.copyfile(PARENT, parent)
             shutil.copyfile(CHILD, child)
             coverage = root / "coverage"
@@ -72,18 +72,18 @@ class JavaScriptCoverageTest(unittest.TestCase):
         self.assertEqual(actual["report"], "")
 
     def test_selected_parent_retains_real_execution_coverage(self):
-        actual = self.collect(["fixtures/coverage_test_parent.cjs"])
+        actual = self.collect(["fixtures/coverage_test_parent.mjs"])
         self.assertEqual(actual["result"].returncode, 0, actual["result"].stderr)
         self.assertGreaterEqual(actual["profiles"], 2)
         self.assertTrue(all(item["coverage"] for item in actual["effects"]))
-        self.assert_covered(actual["report"], "coverage_test_parent.cjs")
+        self.assert_covered(actual["report"], "coverage_test_parent.mjs")
 
     def test_selected_child_retains_transitive_execution_coverage(self):
-        actual = self.collect(["fixtures/coverage_test_child.cjs"])
+        actual = self.collect(["fixtures/coverage_test_child.mjs"])
         self.assertEqual(actual["result"].returncode, 0, actual["result"].stderr)
         self.assertGreaterEqual(actual["profiles"], 2)
         self.assertTrue(all(item["coverage"] for item in actual["effects"]))
-        self.assert_covered(actual["report"], "coverage_test_child.cjs")
+        self.assert_covered(actual["report"], "coverage_test_child.mjs")
 
     def test_unknown_selection_retains_collection_and_reports_the_error(self):
         actual = self.collect(None)

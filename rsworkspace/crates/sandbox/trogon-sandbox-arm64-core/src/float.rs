@@ -399,6 +399,230 @@ impl RawFloat {
         self.round_arithmetic(magnitude, exponent, negative, control, exceptions)
     }
 
+    pub(crate) fn fused_multiply_add(
+        self,
+        multiplier: Self,
+        addend: Self,
+        negate_product: bool,
+        negate_addend: bool,
+        control: Control,
+    ) -> Outcome {
+        let mut exceptions = Exceptions::default();
+        let left = self.unpack(&control, &mut exceptions);
+        let right = multiplier.unpack(&control, &mut exceptions);
+        let addend = addend.unpack(&control, &mut exceptions);
+        let fraction_bits = self.fraction_bits();
+        let hidden = 1_u64 << fraction_bits;
+        let infinity = ((1_u64 << self.exponent_bits()) - 1) << fraction_bits;
+        let default_nan = infinity | (hidden >> 1);
+        let signed = |bits, negative| bits | if negative { hidden << self.exponent_bits() } else { 0 };
+        let left_infinite = left.class == Class::Infinity;
+        let right_infinite = right.class == Class::Infinity;
+        let left_zero = left.class == Class::Finite && left.significand == 0;
+        let right_zero = right.class == Class::Finite && right.significand == 0;
+        let factor_nan = matches!(left.class, Class::QuietNaN | Class::SignalingNaN)
+            || matches!(right.class, Class::QuietNaN | Class::SignalingNaN);
+        // Darwin ARM64 raises invalid and returns the default NaN when a zero
+        // times infinity meets a quiet addend. A signaling addend still wins.
+        if !factor_nan
+            && addend.class == Class::QuietNaN
+            && ((left_infinite && right_zero) || (left_zero && right_infinite))
+        {
+            exceptions.0 |= Exceptions::INVALID.0;
+            return self.outcome(default_nan, exceptions);
+        }
+        // Hardware fused multiply-add prefers a signaling NaN, then a quiet NaN,
+        // and within each class takes the addend, then the first factor, then the second.
+        for class in [Class::SignalingNaN, Class::QuietNaN] {
+            for (operand, negate) in [(&addend, negate_addend), (&left, negate_product), (&right, false)] {
+                if operand.class == class {
+                    if class == Class::SignalingNaN {
+                        exceptions.0 |= Exceptions::INVALID.0;
+                    }
+                    return self.outcome(
+                        if control.default_nan {
+                            default_nan
+                        } else {
+                            (operand.bits ^ signed(0, negate)) | (hidden >> 1)
+                        },
+                        exceptions,
+                    );
+                }
+            }
+        }
+        let product_sign = left.negative ^ right.negative ^ negate_product;
+        let addend_sign = addend.negative ^ negate_addend;
+        let addend_infinite = addend.class == Class::Infinity;
+        let addend_zero = addend.class == Class::Finite && addend.significand == 0;
+        if (left_infinite && right_zero) || (left_zero && right_infinite) {
+            exceptions.0 |= Exceptions::INVALID.0;
+            return self.outcome(default_nan, exceptions);
+        }
+        let product_infinite = left_infinite || right_infinite;
+        if product_infinite && addend_infinite && product_sign != addend_sign {
+            exceptions.0 |= Exceptions::INVALID.0;
+            return self.outcome(default_nan, exceptions);
+        }
+        if product_infinite || addend_infinite {
+            let negative = if product_infinite { product_sign } else { addend_sign };
+            return self.outcome(signed(infinity, negative), exceptions);
+        }
+        if (left_zero || right_zero) && addend_zero {
+            let negative = if product_sign == addend_sign {
+                product_sign
+            } else {
+                matches!(control.rounding, Rounding::Negative)
+            };
+            return self.outcome(signed(0, negative), exceptions);
+        }
+        if left_zero || right_zero {
+            return self.round_arithmetic(
+                Magnitude::shifted(u128::from(addend.significand), 0),
+                addend.exponent,
+                addend_sign,
+                control,
+                exceptions,
+            );
+        }
+        let product_exponent = left.exponent + right.exponent;
+        let exponent = product_exponent.min(addend.exponent);
+        let shift_product = (product_exponent - exponent) as u32;
+        let shift_addend = (addend.exponent - exponent) as u32;
+        let product = u128::from(left.significand) * u128::from(right.significand);
+        let product_bits = 2 * (fraction_bits + 1);
+        let addend_bits = fraction_bits + 1;
+        // Magnitude holds 34 limbs. A binary64 product can sit more than that
+        // many bits above a tiny addend, and the reverse gap is just as large.
+        if shift_product + product_bits > 34 * 64 || shift_addend + addend_bits > 34 * 64 {
+            let (significand, dominant_exponent, dominant_sign, sticky) = if product_exponent > addend.exponent {
+                (product, product_exponent, product_sign, addend.significand != 0)
+            } else {
+                (
+                    u128::from(addend.significand),
+                    addend.exponent,
+                    addend_sign,
+                    product != 0,
+                )
+            };
+            let (magnitude, exponent) = if sticky {
+                // Shift by two so the jammed bit sits below the guard bit. A
+                // one-bit shift would make a far addend look like a halfway case
+                // and could round a finite maximum all the way to infinity.
+                let mut magnitude = Magnitude::shifted(significand, 2);
+                let jam = Magnitude::shifted(1, 0);
+                magnitude = if product_sign == addend_sign {
+                    magnitude.add(&jam)
+                } else {
+                    magnitude.subtract(&jam)
+                };
+                (magnitude, dominant_exponent - 2)
+            } else {
+                (Magnitude::shifted(significand, 0), dominant_exponent)
+            };
+            return self.round_arithmetic(magnitude, exponent, dominant_sign, control, exceptions);
+        }
+        let placed_product = Magnitude::shifted(product, shift_product);
+        let placed_addend = Magnitude::shifted(u128::from(addend.significand), shift_addend);
+        let (magnitude, negative) = if product_sign == addend_sign {
+            (placed_product.add(&placed_addend), product_sign)
+        } else if placed_product.compare(&placed_addend).is_lt() {
+            (placed_addend.subtract(&placed_product), addend_sign)
+        } else if placed_addend.compare(&placed_product).is_lt() {
+            (placed_product.subtract(&placed_addend), product_sign)
+        } else {
+            (Magnitude::shifted(0, 0), matches!(control.rounding, Rounding::Negative))
+        };
+        if magnitude.width() == 0 {
+            let negative = if product_sign == addend_sign {
+                product_sign
+            } else {
+                matches!(control.rounding, Rounding::Negative)
+            };
+            return self.outcome(signed(0, negative), exceptions);
+        }
+        self.round_arithmetic(magnitude, exponent, negative, control, exceptions)
+    }
+
+    pub(crate) fn convert_to_integer(self, signed: bool, wide: bool, control: Control) -> (u64, Exceptions) {
+        let mut exceptions = Exceptions::default();
+        let operand = self.unpack(&control, &mut exceptions);
+        let limit = if wide { 64 } else { 32 };
+        let saturate = |negative: bool| {
+            if signed {
+                if negative {
+                    if wide {
+                        i64::MIN as u64
+                    } else {
+                        u64::from(i32::MIN as u32)
+                    }
+                } else if wide {
+                    i64::MAX as u64
+                } else {
+                    u64::from(i32::MAX as u32)
+                }
+            } else if negative {
+                0
+            } else if wide {
+                u64::MAX
+            } else {
+                u64::from(u32::MAX)
+            }
+        };
+        if matches!(operand.class, Class::QuietNaN | Class::SignalingNaN) {
+            exceptions.0 |= Exceptions::INVALID.0;
+            return (0, exceptions);
+        }
+        if operand.class == Class::Infinity {
+            exceptions.0 |= Exceptions::INVALID.0;
+            return (saturate(operand.negative), exceptions);
+        }
+        if operand.significand == 0 {
+            return (0, exceptions);
+        }
+        let (magnitude, inexact) = if operand.exponent >= 0 {
+            let shift = operand.exponent as u32;
+            if shift >= 64 || operand.significand > u64::MAX >> shift {
+                (u128::from(u64::MAX) + 1, false)
+            } else {
+                (u128::from(operand.significand << shift), false)
+            }
+        } else {
+            let shift = (-operand.exponent) as u32;
+            if shift >= 64 {
+                (0, true)
+            } else {
+                (
+                    u128::from(operand.significand >> shift),
+                    operand.significand & ((1_u64 << shift) - 1) != 0,
+                )
+            }
+        };
+        let overflow = if signed {
+            if operand.negative {
+                magnitude > 1_u128 << (limit - 1)
+            } else {
+                magnitude > (1_u128 << (limit - 1)) - 1
+            }
+        } else {
+            magnitude > (1_u128 << limit) - 1 || (operand.negative && magnitude != 0)
+        };
+        if overflow {
+            exceptions.0 = Exceptions::INVALID.0 | (exceptions.0 & Exceptions::INPUT_DENORMAL.0);
+            return (saturate(operand.negative), exceptions);
+        }
+        if inexact {
+            exceptions.0 |= Exceptions::INEXACT.0;
+        }
+        let mut result = magnitude as u64;
+        if operand.negative {
+            result = result.wrapping_neg();
+        }
+        if !wide {
+            result &= u64::from(u32::MAX);
+        }
+        (result, exceptions)
+    }
+
     fn round_arithmetic(
         self,
         magnitude: Magnitude,
@@ -558,6 +782,47 @@ impl RawFloat {
             negative,
             control,
             Exceptions::default(),
+        )
+    }
+
+    pub(crate) fn convert_precision(self, dest: Self, control: Control) -> Outcome {
+        let mut exceptions = Exceptions::default();
+        let operand = self.unpack(&control, &mut exceptions);
+        let dest_fraction = dest.fraction_bits();
+        let dest_hidden = 1_u64 << dest_fraction;
+        let dest_infinity = ((1_u64 << dest.exponent_bits()) - 1) << dest_fraction;
+        let dest_default_nan = dest_infinity | (dest_hidden >> 1);
+        let dest_sign = dest_hidden << dest.exponent_bits();
+        let signed = |bits, negative| bits | if negative { dest_sign } else { 0 };
+        if matches!(operand.class, Class::QuietNaN | Class::SignalingNaN) {
+            if operand.class == Class::SignalingNaN {
+                exceptions.0 |= Exceptions::INVALID.0;
+            }
+            let bits = if control.default_nan {
+                dest_default_nan
+            } else {
+                let source_fraction = self.fraction_bits();
+                let payload = if dest_fraction >= source_fraction {
+                    (operand.bits & ((1_u64 << source_fraction) - 1)) << (dest_fraction - source_fraction)
+                } else {
+                    (operand.bits & ((1_u64 << source_fraction) - 1)) >> (source_fraction - dest_fraction)
+                };
+                signed(dest_infinity | payload | (dest_hidden >> 1), operand.negative)
+            };
+            return dest.outcome(bits, exceptions);
+        }
+        if operand.class == Class::Infinity {
+            return dest.outcome(signed(dest_infinity, operand.negative), exceptions);
+        }
+        if operand.significand == 0 {
+            return dest.outcome(signed(0, operand.negative), exceptions);
+        }
+        dest.round_arithmetic(
+            Magnitude::shifted(u128::from(operand.significand), 0),
+            operand.exponent,
+            operand.negative,
+            control,
+            exceptions,
         )
     }
 }

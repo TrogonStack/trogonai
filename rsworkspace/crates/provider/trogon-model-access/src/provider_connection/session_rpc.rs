@@ -18,7 +18,6 @@ pub struct InvocationReference([u8; 8]);
 
 impl InvocationReference {
     pub fn from_invocation(id: Uuid) -> Self {
-        use sha2::{Digest, Sha256};
         let mut bytes = [0; 8];
         bytes.copy_from_slice(&Sha256::digest(id.to_string().as_bytes())[..8]);
         Self(bytes)
@@ -34,6 +33,8 @@ use std::collections::BTreeMap;
 
 use std::sync::Arc;
 use std::time::Duration;
+
+use sha2::{Digest, Sha256};
 
 use grpc_nats_micro::{ContentType, ServiceFault};
 use tokio::sync::Mutex;

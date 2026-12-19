@@ -65,6 +65,14 @@ and evidence rules behind each product dossier remain reproducible.
   design decisions, including the mistakes surfaced along the way and where
   the design is heading next.
 
+## Agent supervision
+
+[Supervising running agents](./agent-supervision.md) follows a Board reviewer
+from a task to a live permission request and a terminal handoff. The
+[capability matrix](./agent-supervision.md#capability-matrix) identifies
+what Board, Harness, Console and Sandbox support today and recommends
+which gaps to address first.
+
 ## Later research on the same providers
 
 The [provider agent contracts corpus](../provider-agent-contracts/index.md)

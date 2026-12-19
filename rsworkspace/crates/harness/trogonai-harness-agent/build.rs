@@ -14,7 +14,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::{env, fs};
 
-use constants::ARTIFACTS;
+use constants::{missing_tool_components, missing_tool_components_message};
 
 #[path = "build/constants.rs"]
 mod constants;
@@ -54,18 +54,10 @@ fn main() -> io::Result<()> {
         directives,
         "cargo:rustc-check-cfg=cfg(trogonai_missing_tool_components)"
     )?;
-    let missing: Vec<&str> = ARTIFACTS
-        .iter()
-        .copied()
-        .filter(|artifact| !directory.join(artifact).is_file())
-        .collect();
+    let missing = missing_tool_components(&directory);
     if !missing.is_empty() {
         if env::var_os("TROGONAI_REQUIRE_TOOL_COMPONENTS").is_some() {
-            return Err(io::Error::other(format!(
-                "TROGONAI_REQUIRE_TOOL_COMPONENTS is set but {} is missing {}; build them with `mise run harness:file-tool-components`",
-                directory.display(),
-                missing.join(", ")
-            )));
+            return Err(io::Error::other(missing_tool_components_message(&directory, &missing)));
         }
         writeln!(directives, "cargo:rustc-cfg=trogonai_missing_tool_components")?;
         writeln!(

@@ -1,5 +1,5 @@
 use super::*;
-use crate::telemetry::instruction_translation::walks;
+use crate::{GpuConfig, telemetry::instruction_translation::walks};
 use std::{
     io::Write,
     sync::atomic::{AtomicUsize, Ordering},
@@ -424,5 +424,106 @@ fn instruction_fetch_memo_collects_synthetic_coherence_states() -> Result<(), Ar
             retain_fetch_case(&m, 0)?;
         }
     }
+    Ok(())
+}
+
+#[test]
+fn memo_hit_proven_ram_rereads_current_bytes() -> Result<(), Fault> {
+    let mut machine = mapped_machine(12)?;
+    machine.read_virtual(0, 4, Access::Execute)?;
+    let before = walks();
+    machine.physical_write(machine.base + 4 * 4096, 4, 0x1400_0000)?;
+    compare_with_fresh_walk(&mut machine, 0, 4)?;
+    assert_eq!(machine.read_virtual(0, 4, Access::Execute)?, 0x1400_0000);
+    assert_eq!(walks() - before, 1);
+    Ok(())
+}
+
+#[test]
+fn memo_hit_keeps_generic_dispatch_for_gic_bar_and_aperture_edge() -> Result<(), Fault> {
+    let mut gic = mapped_machine(12)?;
+    let leaf = gic.base + 3 * 4096;
+    gic.physical_write(leaf, 8, crate::gic::DISTRIBUTOR | 0x403)?;
+    let gic_value = gic.physical_read(crate::gic::DISTRIBUTOR, 4)?;
+    assert_eq!(gic.read_virtual(0, 4, Access::Execute)?, gic_value);
+    compare_with_fresh_walk(&mut gic, 0, 4)?;
+    assert_eq!(gic.read_virtual(0, 4, Access::Execute)?, gic_value);
+
+    let bar = crate::virtio_pci::BAR_WINDOW;
+    let mut overlapped = mapped_machine(12)?;
+    overlapped.base = bar;
+    overlapped.ram.fill(0xee);
+    overlapped.attach_read_only_disk(4096, 4096, 0, &[0])?;
+    overlapped.configure_gpu(GpuConfig {
+        label: "fetch fixture".into(),
+        shared_mib: 16,
+        max_buffer: 4096,
+        threads: [1, 1, 1],
+        local_memory: 4096,
+        alignment: 4,
+        grid: 1,
+        binary_libraries: false,
+    })?;
+    let page = 4096_u64;
+    let root = bar + 0x1_0000;
+    let middle = root + page;
+    let leaf = root + 2 * page;
+    overlapped.physical_write(root, 8, middle | 3)?;
+    overlapped.physical_write(middle, 8, leaf | 3)?;
+    overlapped.physical_write(leaf, 8, bar | 0x403)?;
+    overlapped.cpu.translation.ttbr[0] = root;
+    overlapped.cpu.translation.tcr = 25;
+    overlapped.cpu.translation.mair = 0xff;
+    overlapped.cpu.sctlr = 1;
+    let config = crate::virtio_pci::ECAM + crate::virtio_pci::GPU_FUNCTION;
+    overlapped.physical_write(config + 16, 4, bar)?;
+    overlapped.physical_write(config + 4, 2, 6)?;
+    let bar_value = overlapped.physical_read(bar, 4)?;
+    assert_ne!(bar_value, 0xeeee_eeee);
+    assert_eq!(overlapped.read_virtual(0, 4, Access::Execute)?, bar_value);
+    let before = walks();
+    assert_eq!(overlapped.read_virtual(0, 4, Access::Execute)?, bar_value);
+    assert_eq!(walks(), before);
+
+    let edge = crate::rom::DISK_BASE - 0x2_0000;
+    let mut aperture = mapped_machine(12)?;
+    aperture.base = edge;
+    aperture.attach_read_only_disk(8, 4096, 0, &[0])?;
+    aperture.ram.fill(0xee);
+    let root = edge + 0x1000;
+    let middle = edge + 0x2000;
+    let leaf = edge + 0x3000;
+    let code = crate::rom::DISK_BASE - 4096;
+    aperture.physical_write(root, 8, middle | 3)?;
+    aperture.physical_write(middle, 8, leaf | 3)?;
+    aperture.physical_write(leaf, 8, code | 0x403)?;
+    aperture.physical_write(code + 4092, 4, 0xd503_201f)?;
+    aperture.cpu.translation.ttbr[0] = root;
+    aperture.cpu.translation.tcr = 25;
+    aperture.cpu.translation.mair = 0xff;
+    aperture.cpu.sctlr = 1;
+    aperture.read_virtual(4092, 4, Access::Execute)?;
+    aperture.physical_write(code + 4092, 4, 0x1400_0000)?;
+    compare_with_fresh_walk(&mut aperture, 4092, 4)?;
+    assert_eq!(aperture.read_virtual(4092, 4, Access::Execute)?, 0x1400_0000);
+    aperture.physical_write(leaf, 8, crate::rom::DISK_BASE | 0x403)?;
+    let rom_value = aperture.physical_read(crate::rom::DISK_BASE, 4)?;
+    assert_ne!(rom_value, 0xeeee_eeee);
+    let before = walks();
+    assert_eq!(aperture.read_virtual(0, 4, Access::Execute)?, rom_value);
+    assert_eq!(walks(), before + 1);
+    assert_eq!(aperture.read_virtual(0, 4, Access::Execute)?, rom_value);
+    assert_eq!(walks(), before + 1);
+    Ok(())
+}
+
+#[test]
+fn mmu_off_fetch_keeps_generic_physical_read() -> Result<(), Fault> {
+    let mut machine = mapped_machine(12)?;
+    machine.read_virtual(0, 4, Access::Execute)?;
+    machine.cpu.sctlr &= !1;
+    machine.cpu.pc = machine.base + 4 * 4096;
+    let opcode = machine.physical_read(machine.cpu.pc, 4)?;
+    assert_eq!(machine.read_virtual(machine.cpu.pc, 4, Access::Execute)?, opcode);
     Ok(())
 }

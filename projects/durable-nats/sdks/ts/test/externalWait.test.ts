@@ -8,6 +8,7 @@ import {
   WaitNamespace,
   Worker,
   defaultCodec,
+  replay,
   runCoroutine,
   type DurablePromise,
   type Effect,
@@ -283,11 +284,69 @@ describe("one-time external waits", () => {
     expect(legacy.type).toBe("suspended");
 
     await waitNamespace(network).resolve(legacyId, { approved: true });
-    const upgraded = await attempt(network, rootId, function* (ctx: Context) {
+    function* upgradedWorkflow(ctx: Context) {
       const decision = yield* ctx.external<{ approved: boolean }>(legacyId);
       return decision.approved ? "approved" : "rejected";
-    });
-
+    }
+    const upgraded = await attempt(network, rootId, upgradedWorkflow);
     expect(upgraded).toEqual({ type: "done", value: "approved" });
+
+    const registry = new FunctionRegistry();
+    registry.register("approvalWorkflow", upgradedWorkflow as (...args: unknown[]) => unknown);
+    const report = await replay({ network, registry, rootId });
+
+    expect(report.calls).toMatchObject([
+      {
+        seq: null,
+        childId: legacyId,
+        kind: "external",
+        stored: { state: "resolved", value: { approved: true } },
+      },
+    ]);
+    expect(report.outcome).toMatchObject({ type: "completed", value: "approved" });
+  });
+
+  it("labels one-time approvals external and real timers sleep in replay reports", async () => {
+    const network = new LocalNetwork();
+    const rootId = "replay-labels";
+    await createRoot(network, rootId);
+    const fn = function* (ctx: Context) {
+      const decision = yield* ctx.external<{ approved: boolean }>(WAIT_ID);
+      yield* ctx.sleep(60_000);
+      return decision.approved ? "approved" : "rejected";
+    };
+
+    const waiting = await attempt(network, rootId, fn);
+    expect(waiting).toEqual({ type: "suspended", awaiting: [WAIT_ID] });
+
+    const registry = new FunctionRegistry();
+    registry.register("approvalWorkflow", fn as (...args: unknown[]) => unknown);
+    const pending = await replay({ network, registry, rootId });
+    expect(pending.calls).toMatchObject([
+      { kind: "external", childId: WAIT_ID, seq: null, stored: { state: "pending" } },
+    ]);
+    expect(pending.outcome).toEqual({ type: "frontier", childId: WAIT_ID });
+
+    await waitNamespace(network).resolve(WAIT_ID, { approved: true });
+    const sleeping = await attempt(network, rootId, fn);
+    expect(sleeping).toEqual({ type: "suspended", awaiting: [`${rootId}.0`] });
+
+    const report = await replay({ network, registry, rootId });
+
+    expect(report.calls).toMatchObject([
+      {
+        seq: null,
+        childId: WAIT_ID,
+        kind: "external",
+        stored: { state: "resolved", value: { approved: true } },
+      },
+      {
+        seq: 0,
+        childId: `${rootId}.0`,
+        kind: "sleep",
+        stored: { state: "pending" },
+      },
+    ]);
+    expect(report.outcome).toEqual({ type: "frontier", childId: `${rootId}.0` });
   });
 });

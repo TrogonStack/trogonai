@@ -35,8 +35,8 @@ if (major < 22 || (major === 22 && minor < 7)) {
 }
 "#;
 
-const SERVER: &str = r#"const http = require('node:http');
-const crypto = require('node:crypto');
+const SERVER: &str = r#"import http from 'node:http';
+import crypto from 'node:crypto';
 let counter = 41;
 const nonce = crypto.randomBytes(16).toString('hex');
 http.createServer((request, response) => {
@@ -162,7 +162,7 @@ impl Snapshot {
         let sandbox = lease.sandbox().await?;
         let request: RunCommandRequest = serde_json::from_value(json!({
             "lease_id": lease.lease_id,
-            "command": ["node", "-e", CLIENT, operation],
+            "command": ["node", "--input-type=module", "-e", CLIENT, operation],
             "timeout_seconds": 10,
             "max_output_bytes": 1024,
         }))?;
@@ -199,7 +199,7 @@ impl Snapshot {
         let sandbox = self.source.lease(300).await?;
         let version: RunCommandRequest = serde_json::from_value(json!({
             "lease_id": self.source.lease_id,
-            "command": ["node", "-e", NODE_VERSION],
+            "command": ["node", "--input-type=module", "-e", NODE_VERSION],
             "timeout_seconds": 5,
             "max_output_bytes": 1024,
         }))?;
@@ -209,7 +209,7 @@ impl Snapshot {
         }
         let launch: RunCommandRequest = serde_json::from_value(json!({
             "lease_id": self.source.lease_id,
-            "command": ["node", "-e", SERVER],
+            "command": ["node", "--input-type=module", "-e", SERVER],
             "detached": true,
             "deadline": "lease",
             "max_output_bytes": 1024,

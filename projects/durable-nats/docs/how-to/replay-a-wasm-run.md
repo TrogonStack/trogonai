@@ -51,9 +51,55 @@ input, pin and result, direct children in numeric journal order, and distinct
 references for version decisions and wait targets. Batches and wait metadata
 remain on the original values. Treat the file as confidential. The module
 hash identifies the code only. The file itself is unsigned, so accept only
-captures from a trusted source. The prototype has no key loader. Capture
-and replay reject [protected payloads](../payload-protection.md) before a
-guest can inspect them.
+captures from a trusted source. Both commands refuse
+[protected payloads](../payload-protection.md) by default.
+
+## Replay a protected capture
+
+Use this path only on an authorized Unix host. Verify the original guest
+against your trusted release record before replay. The guest sees decrypted
+inputs. The SDK authenticates individual payloads against their origin,
+promise ID and field. The snapshot, order, module pin and runtime metadata
+remain unsigned.
+
+Add `--include-protected` to the capture command above. Capture copies
+ciphertext and needs no decryption keys. Disconnect from the broker.
+Provision the key file separately in a private directory with mode `0600`
+on the file. Use a regular file, as symlinks and group or public access
+are refused. Never put key material in arguments or logs.
+
+The JSON key file has four fields.
+
+| Field | Value |
+|---|---|
+| `version` | Integer `1` |
+| `origin` | The exact origin supplied to both commands |
+| `current` | Alias of the only writable key |
+| `keys` | Object indexed by SDK key alias. Each entry has `encryptionKey`, `fingerprintKey` and a boolean `readOnly`. Encode each distinct 32-byte key as unpadded base64url. Include historical aliases as read-only entries. |
+
+Set `KEY_FILE` to the private file path. Use the origin you independently
+expect, even if the capture names a different one.
+
+```sh
+runtimes/wasm-worker/target/debug/wasm-replay "$work/run.json" original.wasm \
+  --protected-key-file "$KEY_FILE" --origin default --json
+```
+
+A match returns `{"protected":true,"original":{"outcome":{"type":"match"}}}`.
+The debugger keeps decrypted records in memory and omits positions, guest
+text and performance details. Protected mode disallows patches. For
+`protected_key_unavailable`, check the file permissions, schema and origin.
+For `protected_capture_refused`, check the origin, historical keys and
+capture provenance. Never remove protection headers to force a replay.
+
+This path supports SDK-sealed parameters and resolved or rejected values,
+with empty values for pending records. It refuses mixed cleartext,
+unsealed lifecycle settlements and clear batch, wait or call headers.
+It verifies keyed argument fingerprints before comparing calls. Only the
+offline root may add `workflow:module`, `workflow:wasm-runtime` and
+`workflow:wasm-journal` to SDK-approved tags. This does not enable protected
+origin admission for live Wasm workers. The patch and runtime comparisons
+below apply only to clear captures.
 
 ## Disconnect and compare
 

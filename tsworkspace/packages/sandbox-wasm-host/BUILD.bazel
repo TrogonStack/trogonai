@@ -12,6 +12,15 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+filegroup(
+    name = "owned_browser_helpers",
+    srcs = [
+        "tests/owned-browser-leader.mjs",
+        "tests/owned-browser-node-command.js",
+        "tests/owned-browser-process.js",
+    ],
+)
+
 js_test(
     name = "local_mirror_test",
     entry_point = "tests/local-mirror.test.js",
@@ -23,9 +32,7 @@ js_test(
     entry_point = "tests/local-console.test.js",
     data = [
         ":console",
-        "tests/owned-browser-leader.mjs",
-        "tests/owned-browser-node-command.js",
-        "tests/owned-browser-process.js",
+        ":owned_browser_helpers",
         "tests/synthetic-halt-image.js",
     ],
 )
@@ -52,13 +59,11 @@ js_test(
     name = "chromium_test",
     entry_point = "tests/chromium.test.js",
     data = [
+        ":owned_browser_helpers",
         ":sources",
         "tests/browser-fixture.js",
         "tests/browser-session.js",
         "tests/checkpoint-exchange.js",
-        "tests/owned-browser-leader.mjs",
-        "tests/owned-browser-node-command.js",
-        "tests/owned-browser-process.js",
     ],
 )
 
@@ -66,14 +71,12 @@ js_test(
     name = "browser_fixture_test",
     entry_point = "tests/browser-fixture.test.js",
     data = [
+        ":owned_browser_helpers",
         ":sources",
         "tests/browser-fixture.js",
         "tests/browser-session.js",
         "tests/checkpoint-exchange.js",
         "tests/chromium.test.js",
-        "tests/owned-browser-leader.mjs",
-        "tests/owned-browser-node-command.js",
-        "tests/owned-browser-process.js",
     ],
 )
 
@@ -91,12 +94,11 @@ js_test(
     name = "arm64_firmware_test",
     entry_point = "tests/arm64-chromium.test.js",
     data = [
+        ":owned_browser_helpers",
         ":sources",
         "tests/arm64-firmware.js",
+        "tests/browser-fixture.js",
         "tests/checkpoint-exchange.js",
-        "tests/owned-browser-process.js",
-        "tests/owned-browser-leader.mjs",
-        "tests/owned-browser-node-command.js",
         "tests/safari-webdriver.js",
         "tests/safari-platform-listener.js",
     ],
@@ -141,6 +143,16 @@ js_test(
     entry_point = "tests/owned-browser-persistent-leader.test.js",
     data = [
         "tests/fixtures/owned-browser-shutdown-child.mjs",
+        "tests/owned-browser-leader.mjs",
+        "tests/owned-browser-node-command.js",
+        "tests/owned-browser-process.js",
+    ],
+)
+
+js_test(
+    name = "owned_browser_abort_test",
+    entry_point = "tests/owned-browser-abort.test.js",
+    data = [
         "tests/owned-browser-leader.mjs",
         "tests/owned-browser-node-command.js",
         "tests/owned-browser-process.js",

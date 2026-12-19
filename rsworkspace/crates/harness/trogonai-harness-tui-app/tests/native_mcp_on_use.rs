@@ -2,6 +2,9 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use std::process::Command;
 
 #[path = "../../trogonai-harness-cli/tests/support/pty_harness.rs"]
@@ -61,7 +64,7 @@ fn no_login_add_saves_without_contacting_the_endpoint() {
     let endpoint = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     endpoint.set_nonblocking(true).unwrap();
     let url = format!("http://{}/mcp", endpoint.local_addr().unwrap());
-    let output = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"))
+    let output = Command::new(tui_binary::path())
         .args(["mcp", "add", "--no-login", "--transport", "http", "outside", &url])
         .env_clear()
         .env("HOME", profile.home())
@@ -83,7 +86,7 @@ fn headless_add(endpoint: &str) -> (String, Vec<serde_json::Value>) {
     let profile = terminal_acceptance::Profile::new("mcp-add-headless", None, false);
     let fixture = oauth_fixture(profile.home());
     let url = format!("{}{endpoint}", fixture.base);
-    let output = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"))
+    let output = Command::new(tui_binary::path())
         .args(["mcp", "add", "--global", "outside", &url])
         .env_clear()
         .env("HOME", profile.home())

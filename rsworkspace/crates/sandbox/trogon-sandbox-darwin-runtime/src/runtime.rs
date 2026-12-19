@@ -302,10 +302,10 @@ impl DarwinRuntime {
             .arg(dir.path())
             .arg("--control-disk")
             .arg(control_disk);
-        if m.module.is_some() && matches!(spec.image(), SandboxImage::NativeSnapshot { .. }) {
-            host.arg("--disk-snapshot").arg(&restore_disk);
-        }
         if let (Some(module), Some(digest)) = (&m.module, &m.packed_disk_digest) {
+            let snapshot =
+                matches!(spec.image(), SandboxImage::NativeSnapshot { .. }).then_some(restore_disk.as_path());
+            m.configure_wasm_restore(&mut host, snapshot);
             host.arg("--module")
                 .arg(&module.path)
                 .arg("--disk-sha256")
@@ -405,7 +405,7 @@ impl DarwinRuntime {
                     let _ = tokio::io::copy(&mut events, &mut tokio::io::sink()).await;
                 });
             }
-            let guest = GuestControl::new(control_port, &keys)?;
+            let guest = GuestControl::new(control_port, &keys, backend)?;
             let binding = BindLeaseRequest {
                 lease_id: payload.lease_id.clone(),
                 entropy_seed: None,

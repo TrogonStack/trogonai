@@ -108,12 +108,17 @@ fn with_lease_lifetime(
     ttl_seconds: u32,
     ttl: LeaseTtl,
 ) -> CapabilityRequirements {
-    requirements.lease_lifetime_seconds = Some(if ttl.is_unbounded() {
+    requirements.lease_lifetime_seconds = Some(lease_lifetime_seconds(ttl_seconds, ttl));
+    requirements
+}
+
+/// How long a lease with this TTL must be able to live.
+pub(crate) fn lease_lifetime_seconds(ttl_seconds: u32, ttl: LeaseTtl) -> u32 {
+    if ttl.is_unbounded() {
         CapabilityRequirements::NO_TTL_LIFETIME
     } else {
         ttl_seconds
-    });
-    requirements
+    }
 }
 
 /// Records the machine size a spec asks for.

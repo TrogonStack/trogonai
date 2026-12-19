@@ -13,7 +13,61 @@ use trogon_sandbox_contract::{
     WriteStdinResponse,
 };
 
-use super::{GuestControl, credentials::LeaseCredentials};
+use super::{GuestControl, credentials::LeaseCredentials, preflight::Backend};
+
+#[tokio::test]
+async fn wasm_control_reuses_one_authenticated_reverse_connection() -> Result<()> {
+    let keys = LeaseCredentials::generate()?;
+    let mut bytes = Vec::new();
+    keys.disk.write_to(&mut bytes)?;
+    let tls = agent::control_disk_tls(bytes.as_slice())?;
+    let dir = tempfile::tempdir()?;
+    let binding = BindLeaseRequest {
+        lease_id: LeaseId::new("control-test"),
+        entropy_seed: None,
+        env: Default::default(),
+        working_dir: Some(dir.path().to_string_lossy().into_owned()),
+        exposed_port: None,
+    };
+    let reverse = TcpListener::bind("127.0.0.1:0").await?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = NonZeroU16::new(listener.local_addr()?.port()).context("missing port")?;
+    let state = Arc::new(AgentState::new(ActorIdentitySource::default()));
+    let actor = agent::serve_reverse_control(
+        reverse.local_addr()?,
+        agent::control_router(state),
+        tls,
+        CancellationToken::new(),
+    );
+    let bridge = async move {
+        let (mut worker, _) = listener.accept().await?;
+        // Only one reverse stream is ready. A second handshake cannot reach the agent.
+        drop(listener);
+        let (mut guest, _) = reverse.accept().await?;
+        tokio::io::copy_bidirectional(&mut worker, &mut guest).await
+    };
+    let control = GuestControl::new(port, &keys, Backend::Wasmtime)?;
+    let operations = async {
+        control.bind(&binding).await?;
+        let sibling = control.clone();
+        sibling.declare_application_ports(&binding.lease_id, &[]).await?;
+        let stat = |lease| serde_json::from_value(json!({"lease_id":lease,"op":{"op":"stat","path":"."}}));
+        assert!(matches!(
+            control.file_op(&stat("control-test")?).await?,
+            trogon_sandbox_contract::FileOpResponse::Stat { .. }
+        ));
+        assert!(matches!(
+            sibling.file_op(&stat("other")?).await?,
+            trogon_sandbox_contract::FileOpResponse::Denied(_)
+        ));
+        Ok(())
+    };
+    tokio::select! {
+        () = actor => anyhow::bail!("reverse agent stopped during control operations"),
+        result = bridge => anyhow::bail!("reverse connection ended before all operations completed: {result:?}"),
+        result = operations => result,
+    }
+}
 
 #[tokio::test]
 async fn lease_bound_https_exec_and_binary_files() -> Result<()> {
@@ -32,7 +86,7 @@ async fn lease_bound_https_exec_and_binary_files() -> Result<()> {
         config,
         cancel.clone(),
     ));
-    let control = GuestControl::new(port, &keys)?;
+    let control = GuestControl::new(port, &keys, Backend::AppleVirtualization)?;
     let binding = BindLeaseRequest {
         lease_id: LeaseId::new("control-test"),
         entropy_seed: None,

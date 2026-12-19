@@ -66,6 +66,11 @@ pub const MIN_SUPPORTED_WORKER_PROTOCOL_VERSION: u32 = 1;
 /// images are rebuilt.
 pub const MIN_SUPPORTED_AGENT_PROTOCOL_VERSION: u32 = 1;
 
+/// Exact opt-in that enables guest-phase markers, including reverse-control startup phases.
+///
+/// Only the value `1` enables the markers. Unset or any other value leaves them silent.
+pub const GUEST_PHASE_DIAGNOSTICS_ENV: &str = "TROGON_SANDBOX_GUEST_PHASE_DIAGNOSTICS";
+
 /// Environment variable that overrides [`MIN_SUPPORTED_WORKER_PROTOCOL_VERSION`] on the agent.
 ///
 /// Unset, empty or unparseable keeps the default.
@@ -177,6 +182,9 @@ pub(crate) const READ_TOO_LARGE: i32 = 75;
 pub(crate) const DESCRIPTOR_SIZE: &str = "stat -L -f %z /dev/fd/0";
 #[cfg(all(feature = "server", not(target_os = "macos")))]
 pub(crate) const DESCRIPTOR_SIZE: &str = "stat -L -c %s /proc/self/fd/0";
+#[cfg(feature = "server")]
+/// How many reverse-control phase lines each named stage may emit while diagnostics are on.
+pub(crate) const REVERSE_CONTROL_PHASE_EVENTS: u8 = 8;
 #[cfg(feature = "server")]
 pub(crate) const PRE_AUTH: Duration = Duration::from_secs(2);
 #[cfg(feature = "server")]

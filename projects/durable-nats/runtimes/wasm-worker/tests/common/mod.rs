@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod guests;
+pub mod subscriptions;
 
 use std::net::TcpListener;
 use std::process::Stdio;
@@ -33,7 +34,7 @@ pub struct LiveServer {
     _server: tokio::process::Child,
 }
 
-fn server_binary() -> std::path::PathBuf {
+pub fn server_binary() -> std::path::PathBuf {
     match std::env::var_os("DURABLE_NATS_BIN") {
         Some(path) => path.into(),
         None => {
@@ -135,24 +136,20 @@ impl LiveServer {
         std::fs::read(file).unwrap()
     }
 
-    pub async fn wait_for_workers(&self, group: &str, count: usize) {
-        let subject = format!("workers.{group}");
-        let url = format!("{}/subsz?subs=1&test={subject}", self.monitor_url);
-        let deadline = Instant::now() + READY_TIMEOUT;
-        while Instant::now() < deadline {
-            if let Ok(response) = reqwest::get(&url).await {
-                if let Ok(body) = response.json::<serde_json::Value>().await {
-                    let subscribed = body["subscriptions_list"]
-                        .as_array()
-                        .map_or(0, |subs| subs.len());
-                    if subscribed >= count {
-                        return;
-                    }
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        panic!("fewer than {count} workers subscribed to {subject} within {READY_TIMEOUT:?}");
+    pub async fn wait_for_workers(&self, group: &str, ids: &[u64]) {
+        subscriptions::wait(&self.monitor_url, group, ids, READY_TIMEOUT)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+    }
+
+    pub async fn wait_for_worker_tasks<'a>(
+        &self,
+        group: &str,
+        workers: impl IntoIterator<Item = (&'a str, u64, &'a mut subscriptions::WorkerTask)>,
+    ) {
+        subscriptions::wait_for_tasks(&self.monitor_url, group, workers, READY_TIMEOUT)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
     }
 
     pub async fn transport(&self, path: Path, origin: &str) -> Arc<Transport> {

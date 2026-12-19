@@ -112,7 +112,7 @@ fn the_bundled_bridge_is_valid_javascript() -> TestResult {
     let Ok(node) = which_node() else {
         return Ok(());
     };
-    let mut file = tempfile::Builder::new().suffix(".cjs").tempfile()?;
+    let mut file = tempfile::Builder::new().suffix(".mjs").tempfile()?;
     file.write_all(BRIDGE.as_bytes())?;
     let checked = std::process::Command::new(node)
         .arg("--check")
@@ -127,7 +127,7 @@ fn the_bundled_bridge_refuses_to_start_without_its_arguments() -> TestResult {
     let Ok(node) = which_node() else {
         return Ok(());
     };
-    let mut file = tempfile::Builder::new().suffix(".cjs").tempfile()?;
+    let mut file = tempfile::Builder::new().suffix(".mjs").tempfile()?;
     file.write_all(BRIDGE.as_bytes())?;
     let status = std::process::Command::new(node).arg(file.path()).status()?;
     assert_eq!(status.code(), Some(78));

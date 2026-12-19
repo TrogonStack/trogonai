@@ -122,6 +122,17 @@ defmodule DurableNats.Client do
     exception -> {:error, exception}
   end
 
+  @doc "Bind a durable object to this origin and key. Pass `transport: :nats` to use NATS."
+  @spec object(t(), DurableNats.Object.t(), String.t(), keyword()) ::
+          DurableNats.Object.Handle.t()
+  def object(%__MODULE__{} = client, definition, key, opts \\ []),
+    do: DurableNats.Object.bind(client, definition, key, opts)
+
+  @doc "Bind an actor address without loading its handlers. Pass `transport: :nats` to use NATS."
+  @spec actor(t(), String.t(), String.t(), keyword()) :: DurableNats.ActorClient.t()
+  def actor(%__MODULE__{} = client, name, key, opts \\ []),
+    do: DurableNats.ActorClient.bind(client, name, key, opts)
+
   @doc "Stop the client, releasing the NATS connection."
   @spec stop(t()) :: :ok
   def stop(%__MODULE__{lazy_nats: nil}), do: :ok
@@ -1050,9 +1061,26 @@ defmodule DurableNats.Client do
         "w1=" <> Base.url_encode64(:crypto.hash(:sha256, group), padding: false)
       end
 
+    encoded = worker_subject_token(token)
+
     case version do
-      nil -> "workers.#{token}"
-      version -> "workers.#{token}.#{version}"
+      nil -> "workers.#{encoded}"
+      version -> "workers.#{encoded}.#{version}"
+    end
+  end
+
+  @worker_token_escaped String.to_charlist("%#/:<>?@[\\]^|*")
+
+  defp worker_subject_token(token) do
+    for codepoint <- String.to_charlist(token), into: "" do
+      char = <<codepoint::utf8>>
+
+      if codepoint in @worker_token_escaped or codepoint < 0x20 or codepoint == 0x7F or
+           String.trim(char) == "" do
+        URI.encode(char, fn _ -> false end)
+      else
+        char
+      end
     end
   end
 
