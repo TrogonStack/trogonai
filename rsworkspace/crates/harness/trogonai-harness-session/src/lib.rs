@@ -37,6 +37,7 @@ pub mod conversation_writer;
 pub mod discovery;
 pub mod display_metadata;
 pub mod doctor;
+mod doctor_recovered_copies;
 pub mod durable;
 pub mod durable_state;
 pub mod durable_state_codec;

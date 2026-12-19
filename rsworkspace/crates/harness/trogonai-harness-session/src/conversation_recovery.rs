@@ -115,7 +115,8 @@ impl ScanWriterState {
 }
 
 pub(crate) struct ScanResult {
-    boundary: ConversationRecoveryBoundary,
+    /// Where the log would be cut back to.
+    pub(crate) boundary: ConversationRecoveryBoundary,
     /// Whether the log already ends on a closed boundary.
     pub(crate) complete: bool,
     /// The sequence number of the last frame, when the log is whole and ends on
