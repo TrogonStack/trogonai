@@ -33,8 +33,16 @@ def require(value, reason):
 
 
 def record(path, payload):
-    with path.open("xb") as output:
+    with tempfile.NamedTemporaryFile(dir=path.parent) as output:
         output.write(payload)
+        output.flush()
+        os.fsync(output.fileno())
+        os.link(output.name, path, follow_symlinks=False)
+        directory = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
 
 
 def run(cmd, *, cwd=ROOT, env=None, timeout=2400):
@@ -67,12 +75,38 @@ def git(*args, cwd=ROOT):
     return run(["git", *args], cwd=cwd).decode().strip()
 
 
+def recover_source(session, packet):
+    """Finish an interrupted publication using the trusted builder's read-only inspection."""
+    evidence = session / "candidate-evidence"
+    checkout = session / "candidate"
+    require(checkout.is_dir() and not checkout.is_symlink() and not evidence.is_symlink(),
+            "Restore the original candidate checkout and evidence")
+
+    def latest():
+        found, truncated = diagnostics.newest(evidence)
+        require(not truncated and "scheduler-proof" in found,
+                "Inspect the retained candidate and complete its source proof before resuming")
+        return found["scheduler-proof"]
+
+    stamp, key = latest()
+    inspected = json.loads(run([
+        sys.executable, "-B", ADAPTER / "build.py", "inspect", "--checkout", checkout,
+        "--products", session / "products", "--evidence", evidence, "--source", key,
+        "--revision", packet["revision"], "--candidate-digest", packet["candidate_digest"],
+    ]), object_pairs_hook=unique)
+    require(inspected["receipt"] == key and inspected["producer"] == "scheduler-proof"
+            and inspected["changed"] == [] and inspected["inputs"][RESUME] == packet["candidate_digest"]
+            and latest() == (stamp, key), "Candidate proof changed during recovery")
+    record(session / "source.receipt", key.encode())
+
+
 def prove(session, packet):
     evidence = session / "candidate-evidence"
     checkout = session / "candidate"
     revision = packet["revision"]
     require(git("rev-parse", "HEAD") == revision, "Trusted revision changed")
-    require(not checkout.exists(), "Inspect the existing candidate before continuing")
+    if checkout.exists() or checkout.is_symlink():
+        return recover_source(session, packet)
     git("clone", "--quiet", "--no-checkout", "--shared", str(ROOT), str(checkout))
     git("remote", "remove", "origin", cwd=checkout)
     git("checkout", "--quiet", "--detach", revision, cwd=checkout)
