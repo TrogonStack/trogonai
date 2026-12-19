@@ -1,11 +1,10 @@
-'use strict';
 // Runs inside the sandbox. The worker starts it in a session and feeds it one JSON control frame per input line.
 // It starts the pinned command supervisor, relays the supervisor's events into state, acknowledgement and capture
 // files under a per-execution prefix, and refuses any frame that does not match the execution it was started for.
 
-const fs = require('node:fs');
-const { createHash } = require('node:crypto');
-const { spawn, spawnSync } = require('node:child_process');
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 
 const VERSION = 1;
 const MAX_FRAME = 1024 * 1024;
