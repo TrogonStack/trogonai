@@ -438,9 +438,10 @@ jobs:
         run: mise run --skip-tools github:workflows:ci-bazel:validate-pr
 
       # Analysis alone passes a dependency that only Cargo knows about, which
-      # then breaks main's build (#3114).
+      # then breaks main's build (#3114). A superseded run still reaches this
+      # job, and must not hold the newer one up for a build.
       - name: Build crates with changed manifests
-        if: ${{ env.FULL_BAZEL != 'true' }}
+        if: ${{ env.FULL_BAZEL != 'true' && !contains(needs.*.result, 'cancelled') }}
         env:
           BUILD_BASE: HEAD^1
         run: mise run --skip-tools github:workflows:ci-bazel:build-affected
