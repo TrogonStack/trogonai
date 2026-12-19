@@ -228,6 +228,165 @@ fn only_the_live_claim_records_the_session_and_it_outlives_only_a_lost_claim() {
 }
 
 #[test]
+fn permission_requests_are_fenced_by_epoch_identity_and_offered_options() {
+    let mut task = Task::create(BTreeSet::new());
+    apply(&mut task, TaskCommand::Claim { lease_ms: 100 }, "worker", 100);
+    apply(
+        &mut task,
+        TaskCommand::RecordSession {
+            epoch: 1,
+            session: "session-1".into(),
+        },
+        "worker",
+        100,
+    );
+    let options = vec![
+        v1::TaskPermissionOption {
+            option_id: "allow-once".into(),
+            label: "Allow once".into(),
+            kind: "allow_once".into(),
+            ..Default::default()
+        },
+        v1::TaskPermissionOption {
+            option_id: "reject-once".into(),
+            label: "Reject once".into(),
+            kind: "reject_once".into(),
+            ..Default::default()
+        },
+    ];
+    apply(
+        &mut task,
+        TaskCommand::RequestPermission {
+            epoch: 1,
+            session: "session-1".into(),
+            tool_call: "call-1".into(),
+            options: options.clone(),
+        },
+        "worker",
+        101,
+    );
+    assert_eq!(
+        task.permission().map(|permission| permission.tool_call.as_str()),
+        Some("call-1")
+    );
+    assert_eq!(
+        task.decide(
+            &TaskCommand::AnswerPermission {
+                epoch: 1,
+                session: "session-1".into(),
+                tool_call: "other-call".into(),
+                option_id: "allow-once".into(),
+                cancelled: false,
+            },
+            "reviewer",
+            102,
+        ),
+        Err(TaskError::PermissionMismatch)
+    );
+    assert_eq!(
+        task.decide(
+            &TaskCommand::AnswerPermission {
+                epoch: 1,
+                session: "session-1".into(),
+                tool_call: "call-1".into(),
+                option_id: "unknown".into(),
+                cancelled: false,
+            },
+            "reviewer",
+            102,
+        ),
+        Err(TaskError::PermissionOption)
+    );
+    apply(
+        &mut task,
+        TaskCommand::AnswerPermission {
+            epoch: 1,
+            session: "session-1".into(),
+            tool_call: "call-1".into(),
+            option_id: "allow-once".into(),
+            cancelled: false,
+        },
+        "reviewer",
+        102,
+    );
+    assert_eq!(
+        task.permission()
+            .and_then(|permission| permission.response_option_id.as_deref()),
+        Some("allow-once")
+    );
+    assert_eq!(
+        task.decide(
+            &TaskCommand::AnswerPermission {
+                epoch: 1,
+                session: "session-1".into(),
+                tool_call: "call-1".into(),
+                option_id: "reject-once".into(),
+                cancelled: false,
+            },
+            "reviewer",
+            103,
+        ),
+        Err(TaskError::PermissionPending)
+    );
+    apply(
+        &mut task,
+        TaskCommand::ClearPermission {
+            epoch: 1,
+            session: "session-1".into(),
+            tool_call: "call-1".into(),
+        },
+        "worker",
+        104,
+    );
+    assert!(task.permission().is_none());
+}
+
+#[test]
+fn permission_answer_after_lease_expiry_is_stale() {
+    let mut task = Task::create(BTreeSet::new());
+    apply(&mut task, TaskCommand::Claim { lease_ms: 10 }, "worker", 100);
+    apply(
+        &mut task,
+        TaskCommand::RecordSession {
+            epoch: 1,
+            session: "session-1".into(),
+        },
+        "worker",
+        100,
+    );
+    apply(
+        &mut task,
+        TaskCommand::RequestPermission {
+            epoch: 1,
+            session: "session-1".into(),
+            tool_call: "call-1".into(),
+            options: vec![v1::TaskPermissionOption {
+                option_id: "allow".into(),
+                label: "Allow".into(),
+                kind: "allow_once".into(),
+                ..Default::default()
+            }],
+        },
+        "worker",
+        101,
+    );
+    assert_eq!(
+        task.decide(
+            &TaskCommand::AnswerPermission {
+                epoch: 1,
+                session: "session-1".into(),
+                tool_call: "call-1".into(),
+                option_id: "allow".into(),
+                cancelled: false,
+            },
+            "reviewer",
+            110,
+        ),
+        Err(TaskError::StaleLease)
+    );
+}
+
+#[test]
 fn lease_epoch_names_exactly_the_commands_decide_fences_on_the_live_claim() {
     let mut task = Task::create(BTreeSet::new());
     apply(&mut task, TaskCommand::Claim { lease_ms: 10 }, "ada", 100);

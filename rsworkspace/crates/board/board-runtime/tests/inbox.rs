@@ -6,6 +6,7 @@ use board_domain::{
     board::{AccessContext, BoardAction, Grant, Grantee, Permission, Principal},
     inbox::InboxOwner,
     issue::{IssueChange, IssueStatus, NewIssue},
+    task::TaskCommand,
     thread::{Content, ThreadAction},
 };
 use board_runtime::{
@@ -106,6 +107,148 @@ async fn comment(store: &Store, owner: &Caller, issue: &str, key: &str, text: &s
         )
         .await?
         .message_id)
+}
+
+#[tokio::test]
+async fn permission_requests_become_authorized_inbox_attention_and_retract_after_answer() -> anyhow::Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let owner = caller("owner", false);
+    let observer = caller("observer", false);
+    store
+        .mutate_board(
+            BOARD,
+            &owner,
+            BoardAction::Create {
+                name: "Permissions".into(),
+            },
+        )
+        .await?;
+    grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
+
+    let thread = format!("thr-{}", ulid::Ulid::generate().to_string().to_lowercase());
+    let create = board_domain::thread::ThreadCommand {
+        actor_profile: None,
+        actor_is_workload: false,
+        can_write_locked: false,
+        thread_id: thread.clone(),
+        actor: owner.actor(),
+        idempotency_key: Some("permission-create".into()),
+        action: ThreadAction::CreateTask {
+            assignee: None,
+            channel: "eng".into(),
+            content: Content {
+                markdown: "Permission attention".into(),
+                ..Default::default()
+            },
+            labels: Default::default(),
+            needs: Default::default(),
+        },
+    };
+    store.thread(BOARD, &create).await?;
+
+    let now = board_runtime::inbox::now_ms()?;
+    let claim = board_domain::thread::ThreadCommand {
+        actor_profile: None,
+        actor_is_workload: true,
+        can_write_locked: true,
+        thread_id: thread.clone(),
+        actor: "agent".into(),
+        idempotency_key: Some("permission-claim".into()),
+        action: ThreadAction::Task {
+            command: TaskCommand::Claim { lease_ms: 60_000 },
+            now_ms: now,
+        },
+    };
+    store.thread(BOARD, &claim).await?;
+    let epoch = store
+        .thread_state(BOARD, &thread)
+        .await?
+        .task()
+        .map(|task| task.attempts())
+        .unwrap();
+    for (key, command) in [
+        (
+            "permission-session",
+            TaskCommand::RecordSession {
+                epoch,
+                session: "session-inbox".into(),
+            },
+        ),
+        (
+            "permission-request",
+            TaskCommand::RequestPermission {
+                epoch,
+                session: "session-inbox".into(),
+                tool_call: "call-inbox".into(),
+                options: vec![trogonai_proto::board::threads::v1::TaskPermissionOption {
+                    option_id: "allow".into(),
+                    label: "Allow once".into(),
+                    kind: "allow_once".into(),
+                }],
+            },
+        ),
+    ] {
+        store
+            .thread(
+                BOARD,
+                &board_domain::thread::ThreadCommand {
+                    actor_profile: None,
+                    actor_is_workload: true,
+                    can_write_locked: true,
+                    thread_id: thread.clone(),
+                    actor: "agent".into(),
+                    idempotency_key: Some(key.into()),
+                    action: ThreadAction::Task {
+                        command,
+                        now_ms: now + 10,
+                    },
+                },
+            )
+            .await?;
+    }
+
+    let attention = store.sync_inbox(BOARD, &observer).await?;
+    let item = attention.items.get(&thread).expect("permission inbox item");
+    assert_eq!(attention.unread_count_at(0), 1);
+    assert!(
+        item.reasons
+            .values()
+            .any(|reason| { reason.source_id.starts_with("permission:") && reason.preview.contains("Allow once") })
+    );
+
+    store
+        .thread(
+            BOARD,
+            &board_domain::thread::ThreadCommand {
+                actor_profile: None,
+                actor_is_workload: false,
+                can_write_locked: true,
+                thread_id: thread.clone(),
+                actor: observer.actor(),
+                idempotency_key: Some("permission-answer".into()),
+                action: ThreadAction::Task {
+                    command: TaskCommand::AnswerPermission {
+                        epoch,
+                        session: "session-inbox".into(),
+                        tool_call: "call-inbox".into(),
+                        option_id: "allow".into(),
+                        cancelled: false,
+                    },
+                    now_ms: now + 20,
+                },
+            },
+        )
+        .await?;
+    let settled = store.sync_inbox(BOARD, &observer).await?;
+    assert_eq!(settled.unread_count_at(0), 0);
+    assert!(
+        settled.items[&thread]
+            .reasons
+            .values()
+            .all(|reason| !reason.source_id.starts_with("permission:"))
+    );
+    Ok(())
 }
 
 #[tokio::test]

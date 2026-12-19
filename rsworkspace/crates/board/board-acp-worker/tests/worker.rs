@@ -19,7 +19,10 @@ use agent_client_protocol::v1::schema::{
     RequestPermissionRequest, SessionNotification, SessionUpdate, StopReason, TextContent, ToolCallUpdate,
     ToolCallUpdateFields,
 };
-use board_acp_worker::{PermissionPolicy, TaskClient, Turn, run_one};
+use board_acp_worker::{
+    BoardPermissionResponder, PermissionError, PermissionIdentity, PermissionPolicy, PermissionResponder, TaskClient,
+    Turn, run_one,
+};
 use board_client::tasks::{self, RunTarget};
 use board_client::trogonai::board::v1 as api;
 use tokio_util::sync::CancellationToken;
@@ -300,11 +303,11 @@ async fn worker_loss_after_first_result_write_leaves_one_answer_after_expiry() {
                 let (signal, writes) = (signal.clone(), writes.clone());
                 async move {
                     let path = request.uri().path();
-                    let write = path.ends_with("/WriteMessage") || path.ends_with("/ChangeTask");
+                    let write = path.ends_with("/ChangeTask");
                     let response = next.run(request).await;
                     let result = write
                         && response.status().is_success()
-                        && writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0;
+                        && writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2;
                     if result {
                         let first = signal.lock().unwrap().take();
                         if let Some(signal) = first {
@@ -356,8 +359,8 @@ async fn a_turn_that_ended_before_the_worker_was_lost_is_answered_from_the_histo
                 let (signal, writes) = (signal.clone(), writes.clone());
                 async move {
                     let path = request.uri().path();
-                    let write = path.ends_with("/WriteMessage") || path.ends_with("/ChangeTask");
-                    if write && writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+                    let write = path.ends_with("/ChangeTask");
+                    if write && writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
                         let first = signal.lock().unwrap().take();
                         if let Some(signal) = first {
                             signal.send(()).unwrap();
@@ -459,6 +462,7 @@ async fn a_truncated_turn_keeps_its_partial_reply_and_fails_the_task() {
             assert!(matches!(turn, Turn::Failed { ref task, .. } if *task == id), "{turn:?}");
             let state = thread(&fixture, &id).await;
             assert_eq!(state.task.as_option().unwrap().state, "failed");
+            assert!(state.task.as_option().unwrap().live_run.as_option().is_none());
             assert_eq!(state.messages.len(), 2);
             assert_eq!(
                 state.messages[1].content.as_option().unwrap().markdown,
@@ -486,7 +490,9 @@ async fn a_turn_without_an_answer_fails_the_task() {
         .await
         .unwrap();
         assert!(matches!(turn, Turn::Failed { ref task, .. } if *task == id), "{turn:?}");
-        assert_eq!(thread(&fixture, &id).await.task.as_option().unwrap().state, "failed");
+        let state = thread(&fixture, &id).await;
+        assert_eq!(state.task.as_option().unwrap().state, "failed");
+        assert!(state.task.as_option().unwrap().live_run.as_option().is_none());
     })
     .await;
     let outcome = seen.permission.lock().unwrap().take().unwrap();
@@ -527,6 +533,82 @@ async fn a_task_cancelled_mid_turn_stops_the_worker_and_the_agent() {
         .expect("the worker cancels the agent's turn after losing the claim");
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_supervised_permission_timeout_cancels_and_clears_the_board_request() {
+    let fixture = board().await;
+    let id = ready_task(&fixture, "wait for a supervised permission").await;
+    let task = tasks::claim_task(
+        &fixture.client,
+        &fixture.board,
+        RunTarget::Thread(id.clone()),
+        60_000,
+        "permission-timeout",
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .0;
+    tasks::record_session(&fixture.client, &fixture.board, &task, "session-timeout")
+        .await
+        .unwrap();
+
+    let responder = Arc::new(BoardPermissionResponder::new(
+        fixture.client.clone(),
+        fixture.board.clone(),
+        Duration::from_secs(2),
+    ));
+    responder.bind_task(&task.id);
+    let request = {
+        let responder = Arc::clone(&responder);
+        tokio::spawn(async move {
+            responder
+                .request(
+                    PermissionIdentity {
+                        epoch: task.epoch(),
+                        session: "session-timeout".into(),
+                        tool_call: "call-timeout".into(),
+                    },
+                    vec![PermissionOption::new("allow", "Allow", PermissionOptionKind::AllowOnce)],
+                )
+                .await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if thread(&fixture, &id)
+                .await
+                .task
+                .as_option()
+                .and_then(|task| task.permission.as_option())
+                .is_some()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("permission request was recorded");
+    responder.cancel();
+    assert_eq!(request.await.unwrap(), Err(PermissionError::Cancelled));
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if thread(&fixture, &id)
+                .await
+                .task
+                .as_option()
+                .and_then(|task| task.permission.as_option())
+                .is_none()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("permission cancellation was cleared");
 }
 
 /// Issue #2509. The harness gives each MCP tool call the idempotency key

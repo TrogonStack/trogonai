@@ -425,6 +425,38 @@ pub async fn record_session(client: &BoardClient, board: &str, task: &HeldTask, 
     settle(client, board, task, "session", Action::RecordSession(record.into())).await
 }
 
+pub async fn record_live_run(
+    client: &BoardClient,
+    board: &str,
+    task: &HeldTask,
+    session: &str,
+    live_run: api::TaskLiveRun,
+) -> Result<()> {
+    let record = api::RecordLiveRun {
+        epoch: task.epoch(),
+        session: session.into(),
+        live_run: buffa::MessageField::some(live_run),
+        ..Default::default()
+    };
+    settle(client, board, task, "live-run", Action::RecordLiveRun(record.into())).await
+}
+
+pub async fn clear_live_run(client: &BoardClient, board: &str, task: &HeldTask, session: &str) -> Result<()> {
+    let clear = api::ClearLiveRun {
+        epoch: task.epoch(),
+        session: session.into(),
+        ..Default::default()
+    };
+    settle(
+        client,
+        board,
+        task,
+        "live-run-clear",
+        Action::ClearLiveRun(clear.into()),
+    )
+    .await
+}
+
 /// Send `action` for the claim, under the claim's key plus `suffix`.
 async fn settle(client: &BoardClient, board: &str, task: &HeldTask, suffix: &str, action: Action) -> Result<()> {
     let key = format!("{}.{suffix}", task.key);

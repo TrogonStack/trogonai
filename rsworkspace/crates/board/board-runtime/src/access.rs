@@ -368,6 +368,7 @@ pub struct TaskActionAccess {
     pub can_unblock: bool,
     pub can_reopen: bool,
     pub can_cancel: bool,
+    pub can_answer_permission: bool,
 }
 
 fn native_task_write_access(rights: &Permissions, locked: bool) -> bool {
@@ -459,6 +460,19 @@ impl Store {
             && task.lease_is_workload.is_none_or(|kind| kind == workload)
             && task.can_manage_native_lease(&actor, crate::tasks::clock_ms()?);
         let can_configure = native_task_configuration_access(permissions, locked, Some(&root.author), &actor);
+        let can_answer_permission = can_write
+            && !workload
+            && task.status().case().is_some_and(|status| {
+                matches!(status, TaskStatusCase::Claimed(claimed)
+                    if claimed
+                        .lease
+                        .as_option()
+                        .is_some_and(|lease| lease.expires_at_ms > crate::tasks::clock_ms().unwrap_or_default()))
+            })
+            && task.permission().is_some_and(|permission| {
+                permission.response_option_id.as_deref().unwrap_or_default().is_empty()
+                    && !permission.response_cancelled.unwrap_or(false)
+            });
         let can_complete = if let Some(TaskStatusCase::Claimed(claimed)) = task.status().case()
             && can_manage_lease
             && let Some(lease) = claimed.lease.as_option()
@@ -495,6 +509,7 @@ impl Store {
             can_unblock: can_write && matches!(task.status().case(), Some(TaskStatusCase::Blocked(_))),
             can_reopen: can_configure && terminal,
             can_cancel: can_configure && !terminal,
+            can_answer_permission,
         }))
     }
 
@@ -855,6 +870,13 @@ impl Store {
                 current.root().map(|root| root.author.as_str()),
                 &actor,
             ),
+            ThreadAction::Task {
+                command: TaskCommand::AnswerPermission { .. },
+                ..
+            } => {
+                native_task_write_access(&rights, current.conversation().locked)
+                    && !matches!(caller.access.principal, Principal::Workload(_))
+            }
             ThreadAction::Task { .. } => native_task_write_access(&rights, current.conversation().locked),
         };
         if !matches!(&mode, MessageWrite::Vercel(_)) && !allowed {

@@ -20,6 +20,8 @@ const taskEvents = [
   "task.created", "task.attached", "task.ready", "task.claimed", "task.renewed", "task.released", "task.completed",
   "task.failed", "task.blocked", "task.unblocked", "task.canceled", "task.reopened", "task.assigned",
   "task.needs_changed", "task.expired", "task.session_recorded",
+  "task.permission_requested", "task.permission_answered", "task.permission_cleared",
+  "task.live_run_recorded", "task.live_run_cleared",
 ];
 const workspaceFilter = {kinds: [...new Set([...activityFilter.kinds, ...newChannelEvents, "labels.changed", ...taskEvents])], includeBookkeeping: true};
 const destination = new URLSearchParams(location.search);
@@ -28,6 +30,7 @@ const pendingSchedules = new WeakMap();
 const taskLeaseRecords = new Map();
 const taskEditDrafts = new Map();
 const taskStatusDrafts = new Map();
+const permissionWriteOwners = new Map();
 const reactionChoices = new Map(reactionCatalog);
 const renderedReactions = new WeakMap();
 const notifiedMessages = new Set();
@@ -71,6 +74,7 @@ async function operate(action) {
     operation = undefined;
     byId("connect").removeAttribute("aria-busy");
     workspace.removeAttribute("aria-busy");
+    if (currentThread?.task) renderTaskPermission();
   }
 }
 
@@ -459,7 +463,32 @@ function notifyMentions(events) {
   const viewer = session.viewerActor;
   if (!viewer || notifications?.permission !== "granted") return;
 
-  for (const {kind, message, threadId, channel} of events) {
+  for (const event of events) {
+    const {kind, message, threadId, channel} = event;
+    const permission = event.permission || event.task?.permission || message?.permission;
+    const permissionIdentity = permission && [permission.epoch, permission.session, permission.toolCall].every(value => value !== undefined)
+      ? `${permission.epoch}:${permission.session}:${permission.toolCall}` : threadId;
+    const permissionKey = permissionIdentity && `permission:${threadId}:${permissionIdentity}`;
+    if (kind === "task.permission_requested" && threadId && permissionKey && !notifiedMessages.has(permissionKey)) {
+      try {
+        const notification = new notifications("Agent permission requested", {
+          body: "A supervised task is waiting for a reviewer decision.",
+          tag: `board:${encodeURIComponent(session.board)}:permission:${encodeURIComponent(threadId)}`,
+        });
+        notifiedMessages.add(permissionKey);
+        if (notifiedMessages.size > 256) notifiedMessages.delete(notifiedMessages.values().next().value);
+        const receivingSession = session;
+        notification.onclick = async () => {
+          notification.close();
+          window.focus();
+          while (operation) await operation.catch(() => {});
+          if (session === receivingSession) await operate(() => openThread(threadId));
+        };
+      } catch {
+        // Browser notification support does not affect live Board updates.
+      }
+      continue;
+    }
     if (kind !== "message.posted" || !threadId || !channel || !message?.id || !message.content ||
         message.author === viewer || !message.mentions?.includes(viewer) || notifiedMessages.has(message.id)) continue;
     try {
@@ -618,6 +647,7 @@ function renderTaskDetails(task) {
   metadata.replaceChildren();
   renderTaskEditors();
   renderTaskLease();
+  renderTaskPermission();
   if (!task) return;
 
   const fields = [
@@ -629,10 +659,75 @@ function renderTaskDetails(task) {
     ["Recorded agent session", task.session],
     ["Reason", task.reason],
   ];
+  if (task.liveRun) {
+    fields.push(
+      ["Checkout", task.liveRun.checkout],
+      ["Machine", task.liveRun.machine],
+      ["Agent", task.liveRun.agent],
+      ["Liveness", task.liveRun.liveness],
+      ["Terminal", task.liveRun.terminal],
+      ["Diff", task.liveRun.diff],
+      ["Result", task.liveRun.result],
+    );
+  }
   for (const [name, value] of fields) {
     if (value) metadata.append(node("dt", name), node("dd", value));
   }
 }
+
+function pendingPermission(task) {
+  const permission = task?.permission;
+  if (!permission || permission.responseOptionId || permission.responseCancelled) return null;
+  return permission;
+}
+
+function renderTaskPermission() {
+  const section = byId("task-permission-controls");
+  const options = byId("task-permission-options");
+  const permission = pendingPermission(currentThread?.task);
+  const access = currentThread?.taskAccess || {};
+  options.replaceChildren();
+  section.hidden = !permission;
+  if (!permission) return;
+  byId("task-permission-summary").textContent =
+    `Session ${permission.session} is waiting on tool call ${permission.toolCall}.`;
+  for (const option of permission.options || []) {
+    const button = node("button", option.label || option.optionId);
+    button.type = "button";
+    button.disabled = !access.canAnswerPermission;
+    button.addEventListener("click", () => operate(() => answerTaskPermission(option.optionId, false)));
+    options.append(button);
+  }
+  const cancel = byId("task-permission-cancel");
+  cancel.disabled = !access.canAnswerPermission;
+}
+
+async function answerTaskPermission(optionId = "", cancelled = false) {
+  const thread = currentThread;
+  const permission = pendingPermission(thread?.task);
+  if (!thread || !permission || !thread.taskAccess?.canAnswerPermission) return;
+  const action = {
+    answerPermission: {
+      epoch: permission.epoch,
+      session: permission.session,
+      toolCall: permission.toolCall,
+      optionId,
+      cancelled,
+    },
+  };
+  const ownerKey = JSON.stringify([thread.threadId, action.answerPermission]);
+  let owner = permissionWriteOwners.get(ownerKey);
+  if (!owner) {
+    owner = {};
+    permissionWriteOwners.set(ownerKey, owner);
+  }
+  await write(owner, "/threads/" + encodeURIComponent(thread.threadId) + "/task:change", action);
+  permissionWriteOwners.delete(ownerKey);
+  await refreshTaskDetails(workspaceFeed.signal);
+  notice(cancelled ? "Permission request canceled." : "Permission answer sent.");
+}
+
+byId("task-permission-cancel").addEventListener("click", () => operate(() => answerTaskPermission("", true)));
 
 function taskEditDraft(kind) {
   const key = currentThread.threadId + ":" + kind;
