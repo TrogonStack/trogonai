@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use futures_executor::block_on;
+use trogonai_harness_host::FileSystem;
 use trogonai_harness_host::memory::MemoryFileSystem;
+use trogonai_harness_host_native::NativeFileSystem;
 
 use super::{
     Opening, OpeningContext, OpeningDocs, OpeningFacts, OpeningKind, OpeningModel, SkillCollision, SkillRoot,
@@ -229,6 +231,29 @@ fn a_long_guidance_file_is_cut_and_names_the_complete_path() {
         prefix[start..].matches('g').count() <= 40_000,
         "cut guidance kept too many characters"
     );
+}
+
+#[test]
+fn skill_discovery_skips_regular_files_alongside_skill_directories() {
+    let directory = tempfile::tempdir().expect("temporary workspace");
+    let workspace = directory.path().canonicalize().expect("workspace path");
+    let skills = workspace.join(".agents/skills");
+    let review = skills.join("review");
+    let files = NativeFileSystem;
+    files.create_dir_all(&review).expect("skill directory");
+    block_on(files.write(&skills.join(".gitignore"), b"local-*\n")).expect("regular file");
+    let text = skill_file("review", "reviews a change", false);
+    block_on(files.write(&review.join("SKILL.md"), text.as_bytes())).expect("skill file");
+    let discovery = InstructionDiscovery::workspace_root(&workspace, &["AGENTS.md"]);
+    let roots = [SkillRoot {
+        directory: skills,
+        origin: InstructionOrigin::Project,
+    }];
+    let opening = first_user(&workspace, &roots, &[]);
+
+    let composed = block_on(compose_opening(&files, &discovery, &opening)).expect("mixed skill directory");
+
+    assert!(composed.first_user_prefix().contains("reviews a change"));
 }
 
 #[test]

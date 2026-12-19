@@ -90,13 +90,12 @@ fn normalize_for_fuzzy_match(text: &str) -> String {
         .collect()
 }
 
-fn count_occurrences(content: &str, old_text: &str) -> usize {
-    let fuzzy_content = normalize_for_fuzzy_match(content);
+fn has_multiple_matches(content: &str, old_text: &str) -> bool {
     let fuzzy_old = normalize_for_fuzzy_match(old_text);
     if fuzzy_old.is_empty() {
-        return 0;
+        return content.find(old_text) != content.rfind(old_text);
     }
-    fuzzy_content.split(&fuzzy_old).count().saturating_sub(1)
+    normalize_for_fuzzy_match(content).matches(&fuzzy_old).nth(1).is_some()
 }
 
 struct FuzzyMatch {
@@ -194,7 +193,7 @@ fn match_edits(normalized: &str, path: &str, edits: &[EditReplacement]) -> Resul
         if !found.found {
             return Err(not_found(path, index, normalized_edits.len()));
         }
-        if count_occurrences(&replacement_base, &edit.old_text) > 1 {
+        if has_multiple_matches(&replacement_base, &edit.old_text) {
             return Err(duplicate(path, index, normalized_edits.len()));
         }
         matched.push(MatchedEdit {

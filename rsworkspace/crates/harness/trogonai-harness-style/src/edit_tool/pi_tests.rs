@@ -197,6 +197,29 @@ fn an_ambiguous_replacement_leaves_the_file_alone() {
 }
 
 #[test]
+fn ambiguous_whitespace_rejects_the_entire_edit_batch() {
+    let files = MemoryFileSystem::new().with_file("/w/a.txt", "x y z");
+
+    let error = edit(
+        &files,
+        json!({
+            "path": "a.txt",
+            "edits": [
+                {"oldText": "x", "newText": "X"},
+                {"oldText": " ", "newText": "_"}
+            ]
+        }),
+    )
+    .expect_err("the space matches twice");
+
+    assert!(
+        matches!(&error, ToolError::Failed(message) if message == "`edits[1].oldText` matches more than one place in a.txt"),
+        "{error:?}"
+    );
+    assert_eq!(contents(&files, "/w/a.txt"), "x y z");
+}
+
+#[test]
 fn an_empty_replacement_list_is_refused() {
     let files = MemoryFileSystem::new().with_file("/w/a.txt", "hello\n");
 

@@ -525,6 +525,14 @@ async fn collect_skills(
             }
         };
         for child in children {
+            let Some(landing) = granted_landing(files, discovery, &child).await? else {
+                continue;
+            };
+            match files.metadata(&landing).await {
+                Ok(metadata) if metadata.is_dir => {}
+                Ok(_) | Err(FsError::NotFound(_)) => continue,
+                Err(source) => return Err(InstructionsError::Unreadable { path: child, source }.into()),
+            }
             let skill_path = child.join("SKILL.md");
             let Some(text) = read_granted_text(files, discovery, &skill_path).await? else {
                 continue;
