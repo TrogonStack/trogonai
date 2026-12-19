@@ -26,6 +26,10 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header, encode, jwk::JwkSet};
 use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, rand_core::OsRng, traits::PublicKeyParts};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use trogon_dashboard_auth::{
+    AUTHENTICATION_CONFIG_PATH, DashboardAuthentication, GatewaySessionSpec, OidcSpec, PublicDashboardAuthentication,
+    SecretRef, WELL_KNOWN_AUTHENTICATION_PATH,
+};
 use trogon_std::env::InMemoryEnv;
 
 use super::config::{
@@ -39,7 +43,7 @@ use super::constants::{
 use super::cookies;
 use super::provider::{ProviderError, ProviderMetadata, http_client};
 use super::return_to::ReturnTo;
-use super::routes::{BrowserRoutes, BrowserSignIn, SignInReadiness, SignInSetup};
+use super::routes::{BrowserRoutes, BrowserSignIn, SignInReadiness, SignInSetup, mount_public_authentication};
 use super::secrets::{BindingKey, BrowserBinding, CodeVerifier, Nonce, OAuthState, SessionId};
 use super::startup::{Backoff, PreparedSignIn, SetupError, until_ready};
 use super::store::{self, BrowserSessions, PendingSignIn, Replacement, Revocation, SessionIdentity, Transactions};
@@ -104,6 +108,24 @@ fn complete_configuration_parses_with_a_default_lifetime() {
             Err(SignInConfigError::SessionLifetime)
         );
     }
+}
+
+#[test]
+fn complete_configuration_projects_to_the_shared_dashboard_authentication_contract() {
+    let config = SignInConfig::from_env(&env(&[
+        (PUBLIC_URL, "https://board.example.com"),
+        (CLIENT_ID, CLIENT),
+        (CLIENT_SECRET_FILE, "/run/secrets/board-oidc"),
+    ]))
+    .unwrap()
+    .unwrap();
+    let authentication = config.dashboard_authentication(ISSUER).unwrap();
+    let json = serde_json::to_value(authentication).unwrap();
+    assert_eq!(json["kind"], "DashboardAuthentication");
+    assert_eq!(json["spec"]["publicOrigin"], "https://board.example.com");
+    assert_eq!(json["spec"]["methods"][0]["kind"], "oidc");
+    assert_eq!(json["spec"]["methods"][0]["spec"]["clientId"], CLIENT);
+    assert_eq!(json["spec"]["methods"][0]["spec"]["scopes"], json!(["openid"]));
 }
 
 const SIGN_IN_VARS: [(&str, &str); 3] = [
@@ -687,6 +709,31 @@ fn cookie_pair(set_cookie: &str) -> String {
     set_cookie.split(';').next().unwrap().to_owned()
 }
 
+fn public_authentication(origin: &str) -> PublicDashboardAuthentication {
+    DashboardAuthentication::direct_oidc(
+        "board",
+        "oidc",
+        OidcSpec {
+            issuer: ISSUER.to_owned(),
+            client_id: CLIENT.to_owned(),
+            client_secret_ref: Some(SecretRef {
+                kind: "File".to_owned(),
+                name: "/run/secrets/board-oidc".to_owned(),
+                key: "value".to_owned(),
+            }),
+            callback_path: "/auth/callback".to_owned(),
+            scopes: vec!["openid".to_owned()],
+        },
+        origin,
+        GatewaySessionSpec {
+            max_age_seconds: 8 * 60 * 60,
+            idle_timeout_seconds: 8 * 60 * 60,
+        },
+    )
+    .unwrap()
+    .public_view()
+}
+
 impl Harness {
     async fn start() -> Self {
         let harness = Self::pending().await;
@@ -725,10 +772,13 @@ impl Harness {
         let board = format!("http://{}", listener.local_addr().unwrap());
         let readiness = SignInReadiness::pending(PublicUrl::parse(&board).unwrap());
         let sessions = BrowserSessions::open(&js, ISSUER, TENANT).await.unwrap();
-        let app = readiness.clone().mount(
-            Router::new()
-                .route("/write", post(async || "written"))
-                .route("/read", get(async || "read")),
+        let app = mount_public_authentication(
+            readiness.clone().mount(
+                Router::new()
+                    .route("/write", post(async || "written"))
+                    .route("/read", get(async || "read")),
+            ),
+            public_authentication(&board),
         );
         tokio::spawn(async move { axum::serve(listener, app).await });
         Self {
@@ -1469,6 +1519,29 @@ async fn a_failed_revocation_leaves_no_replacement_marker() {
     assert!(!sessions.is_replaced(&previous).await.unwrap());
     assert_eq!(sessions.replace(&previous).await.unwrap(), Replacement::Proceed);
     assert!(sessions.is_replaced(&previous).await.unwrap());
+}
+
+#[tokio::test]
+async fn well_known_authentication_returns_a_public_projection_and_keeps_the_compatibility_alias() {
+    let harness = Harness::pending().await;
+    for path in [WELL_KNOWN_AUTHENTICATION_PATH, AUTHENTICATION_CONFIG_PATH] {
+        let response = harness
+            .http
+            .get(format!("{}{path}", harness.board))
+            .header(header::COOKIE, "session=ignored")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store", "{path}");
+        let value: Value = response.json().await.unwrap();
+        assert_eq!(value["kind"], "DashboardAuthentication", "{path}");
+        assert_eq!(value["spec"]["methods"][0]["spec"]["clientId"], CLIENT, "{path}");
+        assert!(
+            value["spec"]["methods"][0]["spec"].get("clientSecretRef").is_none(),
+            "{path}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------- startup while the IdP or session store is down

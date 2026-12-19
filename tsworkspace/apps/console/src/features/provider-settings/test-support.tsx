@@ -10,9 +10,39 @@ import {
 import { vi } from 'vitest';
 
 import ProviderSettings from './provider-settings';
+import { PUBLIC_AUTHENTICATION_PATH } from './auth-config';
 
 export const first = 'A'.repeat(43);
 export const second = 'E'.repeat(43);
+
+const publicAuthConfig = {
+  apiVersion: 'trogonai.dev/v1alpha1',
+  kind: 'DashboardAuthentication',
+  metadata: { name: 'console' },
+  spec: {
+    publicOrigin: 'https://console.example',
+    session: { kind: 'gateway', spec: { maxAgeSeconds: 3600, idleTimeoutSeconds: 3600 } },
+    methods: [
+      {
+        id: 'oidc',
+        kind: 'oidc',
+        spec: {
+          issuer: 'https://identity.example',
+          clientId: 'console',
+          callbackPath: '/auth/callback',
+          scopes: ['openid'],
+        },
+      },
+    ],
+  },
+};
+
+export function stubProviderFetch(request: typeof fetch) {
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+    if (input === PUBLIC_AUTHENTICATION_PATH) return Promise.resolve(Response.json(publicAuthConfig));
+    return request(input, init);
+  });
+}
 
 export function mockSessionChange() {
   let invalidate!: () => void;
@@ -58,7 +88,7 @@ export function failure(status: number, code: string) {
 export function setup(provider: 'openai' | 'bedrock' = 'openai') {
   const user = userEvent.setup();
   const request = vi.fn<typeof fetch>();
-  vi.stubGlobal('fetch', request);
+  stubProviderFetch(request);
   render(<ProviderSettings />);
   if (provider === 'openai') fireEvent.click(screen.getByRole('button', { name: 'OpenAI Responses' }));
   const project = screen.getByRole('textbox', { name: 'Project ID' });
