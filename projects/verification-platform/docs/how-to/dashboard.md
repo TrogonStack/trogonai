@@ -92,11 +92,11 @@ Use `--report-receipt FILE` before `operate` for a report journal in the same ac
 With the built CLI, local evidence and installed Console dependencies, [collect a completed product run](connect-products.md) under `.trogonai/verification/products/rehearsal-scheduler` using the project `rehearsal-scheduler`. Then run the test below. It starts a fresh session on a free loopback port, exercises the embedded UI through a DOM client and leaves the existing release untouched.
 
 ```sh
-mise exec -- node --test projects/verification-platform/integrations/test-dashboard.mjs
+mise exec -- node --test tsworkspace/apps/console/test/verification-dashboard.mjs
 ```
 
 To test the whole sequence in a new private session, run the preparation command with `--providers`, export `ATLAS_CHECKOUT` and opt in below. This run uses simulated approvals, a fresh Atlas export, Board and Harness work, and both disposable providers. It checks the two event comparisons and cleanup receipts in **Runtime** before containing the test deployment. It does not use the retained product packet.
 
 ```sh
-VERIFY_DASHBOARD_PROVIDERS=1 mise exec -- node --test projects/verification-platform/integrations/test-dashboard.mjs
+VERIFY_DASHBOARD_PROVIDERS=1 mise exec -- node --test tsworkspace/apps/console/test/verification-dashboard.mjs
 ```
