@@ -99,7 +99,7 @@ class Recovery(unittest.TestCase):
             self.check_failure(Phase.SCOPE)
             prepare.assert_not_called()
             harness.return_value = (output, {})
-            self.check_failure(Phase.REGRESSION)
+            self.check_failure(Phase.WORKSPACE)
             self.assertFalse((self.state / "candidate.rs").exists())
             with (
                 patch.object(implementation, "regress", return_value={}),
@@ -107,6 +107,57 @@ class Recovery(unittest.TestCase):
             ):
                 self.check_failure(Phase.SAVE)
                 self.assertTrue((self.state / "candidate.rs").is_file())
+
+    def test_comparison_contract_matches_the_compiled_oracle(self):
+        self.assertIn("PartialEq", implementation.TASK)
+        self.assertIn("Eq", implementation.TASK.split())
+        with (
+            patch.object(implementation, "profile", return_value={}),
+            patch.object(implementation.candidate, "prepare") as prepare,
+        ):
+            for traits in (b"PartialEq", b"Eq", b"Hash"):
+                edit = self.base.replace(b"Clone", b"Clone, " + traits)
+                with patch.object(implementation, "harness", return_value=(edit, {})):
+                    self.check_failure(Phase.SCOPE)
+            prepare.assert_not_called()
+
+    def test_reviewed_briefs_retain_the_exact_approved_task(self):
+        profile = dict.fromkeys(("model_digest", "server", "harness", "edit_tool", "read_tool"), "a" * 64)
+        profile.update(provider=implementation.PROVIDER, model=implementation.MODEL, contract=implementation.contract())
+
+        def scope(task):
+            return implementation.scope("project", "design", {"request": {"profile": profile, "task": task}})
+
+        before, after = scope(implementation.ORIGINAL_TASK), scope(implementation.TASK)
+        self.assertEqual(before["task"], implementation.ORIGINAL_TASK)
+        self.assertNotEqual(before["base_ref"], after["base_ref"])
+        with self.assertRaises(Rejected):
+            scope(implementation.TASK + " Remove tests.")
+
+    def test_formatting_and_test_failures_are_distinct(self):
+        output = self.base.replace(b"Clone", b"Clone, PartialEq, Eq")
+        self.source["test_digest"] = digest(b"test source")
+
+        def prepare(workspace):
+            implementation_file = workspace / implementation.candidate.DECIDE
+            tests = implementation_file.with_suffix("") / "tests.rs"
+            tests.parent.mkdir(parents=True)
+            implementation_file.write_bytes(self.base)
+            tests.write_bytes(b"test source")
+
+        with (
+            patch.object(implementation, "harness", return_value=(output, {})),
+            patch.object(implementation, "profile", return_value={}),
+            patch.object(implementation.candidate, "prepare", side_effect=prepare),
+            patch.object(implementation, "run", side_effect=Rejected("private diff")) as formatter,
+            patch.object(implementation.candidate, "regression", side_effect=Rejected("private tests")) as tests,
+        ):
+            self.check_failure(Phase.FORMAT)
+            tests.assert_not_called()
+            formatter.side_effect = None
+            self.check_failure(Phase.TESTS)
+            tests.assert_called_once()
+            self.assertFalse((self.state / "candidate.rs").exists())
 
     def test_unwritable_diagnostic_does_not_erase_launch_or_leak_details(self):
         with (
