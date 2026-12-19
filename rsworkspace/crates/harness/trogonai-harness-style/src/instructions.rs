@@ -2,6 +2,7 @@
 //! or at the end of the system prompt.
 
 mod constants;
+mod discovery;
 
 use std::path::{Path, PathBuf};
 
@@ -10,6 +11,11 @@ use trogonai_harness_host::{FileSystem, FsError};
 
 pub use constants::FREEHAND_INSTRUCTION_FILES;
 use constants::{BLOCK_TAG, PROJECT_CONTEXT_HEADING};
+pub use discovery::{
+    DiscoveredInstruction, InstructionDiscovery, append_discovered_to_system_prompt, discover_instructions,
+    prepend_discovered,
+};
+pub use discovery::{InstructionGrant, InstructionOrigin, InstructionTrust, InstructionWalk};
 
 /// One guidance file, read whole.
 #[derive(Debug, Clone, PartialEq, Eq)]

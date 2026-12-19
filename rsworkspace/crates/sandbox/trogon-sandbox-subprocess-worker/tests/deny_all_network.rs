@@ -48,6 +48,7 @@ async fn tool_fails(tool: &str, command: &str) -> Result<(), Box<dyn std::error:
         return Ok(());
     };
     if out == "missing" {
+        support::guest_tool_missing(tool);
         return Ok(());
     }
     let code: i32 = out.parse().map_err(|_| format!("probe reported {out:?}"))?;

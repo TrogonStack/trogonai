@@ -11,11 +11,21 @@ use trogonai_harness_host::FsError;
 use trogonai_harness_types::{ToolActivityKind, ToolName};
 
 use crate::file_tool::{
-    PATH_FIELD, fs_failure, object, object_schema, path, path_property, string, string_property, workspace_path,
+    PATH_FIELD, fs_failure, object, object_schema, open_object_schema, path, path_property, string, string_property,
+    workspace_path,
 };
 
 pub use constants::WRITE_TOOL_NAME;
 use constants::{CONTENT_DESCRIPTION, CONTENT_FIELD, DESCRIPTION};
+
+/// The argument schema offered for writing a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WritePresentation {
+    /// Advertise only the named arguments.
+    Shared,
+    /// Leave the policy for additional keys unspecified.
+    Pi,
+}
 
 /// Writes `content` as the whole of a file in the workspace, creating the
 /// file and its directories when they do not exist and replacing it when it
@@ -23,6 +33,7 @@ use constants::{CONTENT_DESCRIPTION, CONTENT_FIELD, DESCRIPTION};
 #[derive(Debug, Clone)]
 pub struct WriteTool {
     spec: ToolSpec,
+    receipt: fn(&str, usize) -> String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,14 +43,25 @@ struct WriteInput {
 }
 
 impl WriteTool {
-    /// The tool.
+    /// The tool with the original shared declaration.
     #[must_use]
     pub fn new() -> Self {
+        Self::presented(WritePresentation::Shared)
+    }
+
+    /// Choose a declaration independently of the success message.
+    #[must_use]
+    pub fn presented(presentation: WritePresentation) -> Self {
+        let schema = match presentation {
+            WritePresentation::Shared => object_schema,
+            WritePresentation::Pi => open_object_schema,
+        };
         Self {
+            receipt: |path, bytes| format!("Wrote {bytes} bytes to {path}."),
             spec: ToolSpec {
                 name: ToolName::from_static(WRITE_TOOL_NAME),
                 description: DESCRIPTION.to_owned(),
-                input_schema: object_schema(
+                input_schema: schema(
                     vec![path_property(), (CONTENT_FIELD, string_property(CONTENT_DESCRIPTION))],
                     &[PATH_FIELD, CONTENT_FIELD],
                 ),
@@ -48,6 +70,21 @@ impl WriteTool {
                 permission_category: None,
             },
         }
+    }
+
+    /// Selects the wording shown to the model.
+    #[must_use]
+    pub fn with_wording(mut self, wording: &crate::ToolWording<'_>) -> Self {
+        wording.apply(&mut self.spec);
+        self
+    }
+
+    /// Selects the success message using the requested path and the byte count.
+    /// The tool still resolves and records the same touched path.
+    #[must_use]
+    pub fn with_receipt(mut self, receipt: fn(&str, usize) -> String) -> Self {
+        self.receipt = receipt;
+        self
     }
 }
 
@@ -104,7 +141,7 @@ impl Tool for WriteTool {
             .write(&resolved, input.content.as_bytes())
             .await
             .map_err(|error| fs_failure(&input.path, &error))?;
-        Ok(ToolOutcome::text(format!("Wrote {} bytes to {}.", input.content.len(), input.path)).touching(resolved))
+        Ok(ToolOutcome::text((self.receipt)(&input.path, input.content.len())).touching(resolved))
     }
 }
 

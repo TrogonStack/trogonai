@@ -143,6 +143,30 @@ defmodule DurableNats.ConnectTransportTest do
       assert resp.head.status == 409
     end
 
+    test "keeps a structured reason for a task version-mismatch refusal" do
+      resp =
+        ConnectTransport.reconstruct_response("task.acquire", "c1", 409, %{
+          "code" => "already_exists",
+          "message" =>
+            "task.acquire failed: version_mismatch: worker does not serve the recorded function version"
+        })
+
+      assert resp.head.status == 409
+      assert resp.data["code"] == "version_mismatch"
+      assert resp.data["reason"] == "version_mismatch"
+    end
+
+    test "leaves a task conflict without an engine code as the message" do
+      resp =
+        ConnectTransport.reconstruct_response("task.acquire", "c1", 409, %{
+          "code" => "already_exists",
+          "message" => "conflict"
+        })
+
+      assert resp.head.status == 409
+      assert resp.data == "conflict"
+    end
+
     test "maps failed_precondition to 422" do
       resp =
         ConnectTransport.reconstruct_response("promise.create", "c1", 422, %{

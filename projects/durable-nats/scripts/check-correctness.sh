@@ -26,6 +26,7 @@ case "${1:-}" in
         if [[ "$1" == offline ]]; then flags+=(--offline); fi
         run_tests "${flags[@]}" \
             --test pipeline_fault_test --test task_state_machine_test \
+            --test object_state_machine_test \
             --test handler_contract_test --test wire_format_test \
             --test conformance_fixtures_test --test wire_vectors_test \
             --test wire_transport_vectors_test --test simulation_test \
@@ -39,6 +40,7 @@ case "${1:-}" in
         docker info >/dev/null || { echo 'UNEXECUTED: broker checks require Docker' >&2; exit 1; }
         run_tests --test simulation_test drift_ -- --ignored --test-threads=1 --nocapture
         run_tests --test clock_sync_test --test connect_write_nats_read --test origin_authority_test \
+            --test object_connect_live_test \
             --test terminal_outcome_race_test --test fault_intersection_test \
             -- --ignored --test-threads=1
         ;;

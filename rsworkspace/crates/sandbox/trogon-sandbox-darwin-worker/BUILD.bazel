@@ -2,6 +2,6 @@ load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(integration_tests = {
     # fixture_validation compiles tests/signed_worker.rs in as a module.
-    "fixture_validation": {"compile_data": ["tests/signed_worker.rs"]},
+    "fixture_validation": {"compile_data": ["tests/fixtures/conformance_utils.c", "tests/signed_worker.rs"]},
     "signed_worker": {"use_libtest_harness": False},
 })

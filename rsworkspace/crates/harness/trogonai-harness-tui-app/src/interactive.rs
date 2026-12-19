@@ -99,6 +99,7 @@ use trogonai_harness_host::{
     CancelToken, Clipboard, Clock, Entropy, Environment, NoSoundPlayer, PrivateDirHandle, ProcessSpawn,
     ProgramClipboard, Timer, Tracer, UrlOpener, trace_log,
 };
+use trogonai_harness_host_native::NativeDirectoryTree;
 use trogonai_harness_host_native::terminal_resize::NativeTerminalResize;
 use trogonai_harness_images::catalog::ImageIdCounter;
 use trogonai_harness_images::commands::ImageComposer;
@@ -175,7 +176,7 @@ use trogonai_harness_session::{FALLBACK_TITLE, ResumableSessionPage};
 use trogonai_harness_skills::commands::{
     CommandRequest as SkillsCommandRequest, CommandResult as SkillsCommandResult, Provider as SkillsCommandProvider,
 };
-use trogonai_harness_skills::{InstallHost, ManagedSkills, SkillName, trace_diagnostics};
+use trogonai_harness_skills::{InstallHost, ManagedSkills, SkillHost, SkillName, trace_diagnostics};
 use trogonai_harness_terminal::engine::Grid;
 use trogonai_harness_text::markdown_payload::{CodeBlockPayload, TablePayload};
 use trogonai_harness_tooling::command_output::Stream as CommandOutputStream;
@@ -3224,7 +3225,7 @@ impl<'runtime, 'host> NativeCommandHandlers<'runtime, 'host> {
             .unwrap_or_default();
         let loaded = trogonai_harness_agent::startup_skills::load_skills(
             self.runtime.environment.as_ref(),
-            self.runtime.files.as_ref(),
+            SkillHost::new(self.runtime.files.as_ref(), self.runtime.host.directories()),
             &self.runtime.workspace_root,
             &ROOT_POLICY,
             &authorities,
@@ -6729,6 +6730,9 @@ impl NativeAppRuntimeComposition<'_> {
         &self,
         checkpoint: &trogonai_harness_session::durable_state::RecoveryCheckpoint,
     ) -> Result<bool, String> {
+        // The rerun keeps the checkpoint's turn number across a restart, so its tool calls keep
+        // their MCP idempotency keys, as an `ask` checkpoint's do (`turn_of_ask`).
+        self.tracer.keep_turn(checkpoint.turn_id);
         let mut effects = NativeSubmissionEffects { runtime: self };
         trogonai_harness_core::app_submission_composition::SubmissionCompositionApplication::set_conversation_language_from_user_message(
             &mut effects,
@@ -9651,7 +9655,8 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             .session_menu_choice
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // A session still opening from an earlier choice: this Enter waits on it.
+        // A session still opening from this picker's choice: this Enter waits on it.
+        // Closing the picker detaches an open, so the slot never holds a cancelled one.
         if choice.is_some() {
             return None;
         }
@@ -9828,6 +9833,15 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .session_picker_mut()
             .cancel();
+        // A session still opening is detached, not waited on: a reopened picker can choose
+        // again at once, and nothing is left to join the stale open, so its result (and any
+        // session it opens, which its thread drops) never reaches the app (#3250).
+        drop(
+            self.session_menu_choice
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        );
         self.record_lifecycle("close_session_menu");
     }
 
@@ -11046,7 +11060,12 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             mutations: file_mutations.as_ref(),
             journal: Some(journal),
             script_replay: None,
-            turn_source: trogonai_harness_types::TurnSource::Process,
+            turn_source: request
+                .lifecycle_id
+                .as_ref()
+                .map_or(trogonai_harness_types::TurnSource::Process, |id| {
+                    self.tracer.turn_source(id.turn)
+                }),
             subagent: None,
         };
         let mut result = execute_authorized(&machine, request).await?;
@@ -11891,14 +11910,14 @@ fn applied_interactive_launch(launch: &InteractiveLaunch) -> AppliedInteractiveL
 
 fn discover_interactive_skill_runtime(
     environment: &dyn Environment,
-    files: &dyn FileSystem,
+    host: SkillHost<'_>,
     workspace_root: &std::path::Path,
     tracer: &Tracer,
     authorities: &trogonai_harness_skills::SymlinkAuthorities,
 ) -> trogonai_harness_skills::runtime::SkillRuntime {
     let loaded = futures_executor::block_on(trogonai_harness_agent::startup_skills::load_skills(
         environment,
-        files,
+        host,
         workspace_root,
         &ROOT_POLICY,
         authorities,
@@ -12270,7 +12289,7 @@ fn run_native_interactive(
     skill_authorities.replace(interactive_startup.skill_symlink_authorities.clone());
     let interactive_skill_runtime = discover_interactive_skill_runtime(
         machine.environment.as_ref(),
-        machine.files.as_ref(),
+        SkillHost::new(machine.files.as_ref(), Some(&NativeDirectoryTree::new())),
         &machine.working_directory,
         &session_tracer,
         &interactive_startup.skill_symlink_authorities,

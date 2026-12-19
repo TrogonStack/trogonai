@@ -46,6 +46,10 @@ accepts either form.
 | `durable_timers` | Timer promises persist in local state and settle through the backend clock. |
 | `controllable_clock` | `now/1` and `advance/2` read and move the backend clock without a process-local sleep. |
 | `payload_limit` | Writes check a configurable payload bound before committing state. |
+| `object.invoke.v1`, `object_invoke` | [Actor invocations](objects.md#submit-a-durable-actor-invocation) share the local object state and queue. Use `ActorWorker.run_once/1` to claim one call and `Local.advance/2` to expire a lease. Stopping the backend discards the inbox. |
+| `object.turn.fifo.v1`, `object_turn_fifo` | Exclusive callers queue by group, name and key in registration order. Use `Local.advance/2` to expire abandoned tickets after 5,000 ms. |
+| `object.turn.v1`, `object_turn` | [Exclusive turns](objects.md#wait-for-an-exclusive-turn) use the local clock for lease expiry. Use `Local.advance/2` to simulate lost ownership. Polling and automatic renewal use elapsed time. |
+| `object.state.v1`, `object_state` | [Object state and command receipts](objects.md) persist in the local backend until you stop it. The group, name and key select the object. |
 | `external_waits` | External promises can be settled before or after a wait reaches them. |
 | `nested_workflows` | Targeted child workflows run in the local task set and their outcomes replay through the journal. |
 | `replay_read_only` | Replay uses the network-level read-only wrapper and reports every provider request to the optional spy. |

@@ -85,7 +85,9 @@ defmodule DurableNats.SignalInboxE2ETest do
     assert duplicate.duplicate
     assert duplicate.receipt.sequence == 1
 
-    assert {:error, {409, "signal.send", %{"code" => "conflict"}}} =
+    assert {:error,
+            {409, "signal.send",
+             %{"code" => "conflict", "receipt" => %{"messageId" => "m-1", "sequence" => 1}}}} =
              send_signal(client, inbox, "approval", "m-1", payload: %{"data" => "ZGlmZmVyZW50"})
 
     assert {:ok, conflict_receipt} =
@@ -139,11 +141,14 @@ defmodule DurableNats.SignalInboxE2ETest do
 
     assert {:ok, _first} =
              send_signal(client, full_inbox, "approval", "m-1",
+               generation: 3,
                inbox_capacity: 1,
                signal_capacity: 1
              )
 
-    assert {:error, {429, "signal.send", %{"code" => "inbox_full"}}} =
+    assert {:error,
+            {429, "signal.send",
+             %{"code" => "inbox_full", "retryable" => true, "activeGeneration" => 3}}} =
              send_signal(client, full_inbox, "approval", "m-2")
 
     assert {:error, {410, "signal.send", %{"code" => "expired"}}} =

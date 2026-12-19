@@ -1,6 +1,8 @@
-//! An `edit` tool that replaces one exact piece of text in a workspace file.
+//! An `edit` tool that replaces text in a workspace file.
 
+mod apply;
 mod constants;
+mod input;
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -13,17 +15,41 @@ use crate::file_tool::{
     PATH_FIELD, fs_failure, object, object_schema, path, path_property, string, string_property, workspace_path,
 };
 
+pub use apply::{EditReplacement, apply_edits};
 pub use constants::EDIT_TOOL_NAME;
-use constants::{DESCRIPTION, NEW_TEXT_DESCRIPTION, NEW_TEXT_FIELD, OLD_TEXT_DESCRIPTION, OLD_TEXT_FIELD};
+use constants::{
+    DESCRIPTION, NEW_TEXT_DESCRIPTION, NEW_TEXT_FIELD, OLD_TEXT_DESCRIPTION, OLD_TEXT_FIELD, PI_DESCRIPTION,
+};
+use input::{decode_pi, pi_schema};
 
-/// Replaces `old_text` with `new_text` in a text file in the workspace.
+/// How an `edit` call is advertised, decoded and reported.
 ///
-/// `old_text` must appear in exactly one place, counting places that overlap,
-/// so the edit lands where the model meant it to. Nothing is written when it
-/// appears nowhere or in more than one place.
+/// Presentation owns the public schema, argument decoding and result text.
+/// Path checks, the workspace root and the write itself stay on the tool, and
+/// both presentations keep the same operation identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditPresentation {
+    /// The original shared schema: one replacement named `old_text` and
+    /// `new_text`, matched exactly.
+    Shared,
+    /// Pi: a list of replacements named `edits`, each matched against the
+    /// original file, with some non-exact matches accepted.
+    Pi,
+}
+
+/// Replaces text in a text file in the workspace.
+///
+/// [`EditPresentation::Shared`] replaces one exact `old_text` with
+/// `new_text`. `old_text` must appear in exactly one place, counting places
+/// that overlap, so the edit lands where the model meant it to. Nothing is
+/// written when it appears nowhere or in more than one place.
+///
+/// [`EditPresentation::Pi`] takes a list of replacements and matches every
+/// one against the same original contents before writing once.
 #[derive(Debug, Clone)]
 pub struct EditTool {
     spec: ToolSpec,
+    presentation: EditPresentation,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,14 +60,20 @@ struct EditInput {
 }
 
 impl EditTool {
-    /// The tool.
+    /// The tool, keeping the original shared schema so existing callers
+    /// still offer one exact replacement per call.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            spec: ToolSpec {
-                name: ToolName::from_static(EDIT_TOOL_NAME),
-                description: DESCRIPTION.to_owned(),
-                input_schema: object_schema(
+        Self::presented(EditPresentation::Shared)
+    }
+
+    /// The tool, advertising and decoding `presentation`.
+    #[must_use]
+    pub fn presented(presentation: EditPresentation) -> Self {
+        let (description, input_schema) = match presentation {
+            EditPresentation::Shared => (
+                DESCRIPTION,
+                object_schema(
                     vec![
                         path_property(),
                         (OLD_TEXT_FIELD, string_property(OLD_TEXT_DESCRIPTION)),
@@ -49,11 +81,33 @@ impl EditTool {
                     ],
                     &[PATH_FIELD, OLD_TEXT_FIELD, NEW_TEXT_FIELD],
                 ),
+            ),
+            EditPresentation::Pi => (PI_DESCRIPTION, pi_schema()),
+        };
+        Self {
+            spec: ToolSpec {
+                name: ToolName::from_static(EDIT_TOOL_NAME),
+                description: description.to_owned(),
+                input_schema,
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
                 permission_category: None,
             },
+            presentation,
         }
+    }
+
+    /// Selects the wording shown to the model.
+    #[must_use]
+    pub fn with_wording(mut self, wording: &crate::ToolWording<'_>) -> Self {
+        wording.apply(&mut self.spec);
+        self
+    }
+
+    /// How this tool advertises, decodes and reports a call.
+    #[must_use]
+    pub const fn edit_presentation(&self) -> EditPresentation {
+        self.presentation
     }
 }
 
@@ -98,14 +152,33 @@ fn replace_once(text: &str, input: &EditInput) -> Result<String, String> {
     Ok(format!("{before}{}{after}", input.new_text))
 }
 
+async fn read_text(
+    files: &dyn trogonai_harness_host::FileSystem,
+    resolved: &std::path::Path,
+    path: &str,
+) -> Result<String, ToolError> {
+    let bytes = files.read(resolved).await.map_err(|error| fs_failure(path, &error))?;
+    String::from_utf8(bytes).map_err(|_| ToolError::Failed(format!("{path} is not UTF-8 text; change it with bash")))
+}
+
 #[async_trait(?Send)]
 impl Tool for EditTool {
     fn spec(&self) -> &ToolSpec {
         &self.spec
     }
 
+    fn replay_arguments(&self, arguments: &str) -> Option<String> {
+        match self.presentation {
+            EditPresentation::Pi => input::replay_pi(arguments),
+            EditPresentation::Shared => None,
+        }
+    }
+
     fn validate(&self, arguments: &Value) -> Result<(), String> {
-        decode(arguments).map(|_| ())
+        match self.presentation {
+            EditPresentation::Shared => decode(arguments).map(|_| ()),
+            EditPresentation::Pi => decode_pi(arguments).map(|_| ()),
+        }
     }
 
     fn requires_approval(&self) -> bool {
@@ -117,15 +190,19 @@ impl Tool for EditTool {
     }
 
     async fn call(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
+        match self.presentation {
+            EditPresentation::Shared => self.call_shared(arguments, context).await,
+            EditPresentation::Pi => self.call_pi(arguments, context).await,
+        }
+    }
+}
+
+impl EditTool {
+    async fn call_shared(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
         let input = decode(&arguments).map_err(ToolError::InvalidArguments)?;
         let resolved = workspace_path(context, &input.path)?;
         let files = context.host.files();
-        let bytes = files
-            .read(&resolved)
-            .await
-            .map_err(|error| fs_failure(&input.path, &error))?;
-        let text = String::from_utf8(bytes)
-            .map_err(|_| ToolError::Failed(format!("{} is not UTF-8 text; change it with bash", input.path)))?;
+        let text = read_text(files, &resolved, &input.path).await?;
         let edited = replace_once(&text, &input).map_err(ToolError::Failed)?;
         files
             .write(&resolved, edited.as_bytes())
@@ -133,7 +210,23 @@ impl Tool for EditTool {
             .map_err(|error| fs_failure(&input.path, &error))?;
         Ok(ToolOutcome::text(format!("Replaced one place in {}.", input.path)).touching(resolved))
     }
+
+    async fn call_pi(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
+        let (path, edits) = decode_pi(&arguments).map_err(ToolError::InvalidArguments)?;
+        let resolved = workspace_path(context, &path)?;
+        let files = context.host.files();
+        let text = read_text(files, &resolved, &path).await?;
+        let edited = apply_edits(&text, &path, &edits).map_err(ToolError::Failed)?;
+        files
+            .write(&resolved, edited.as_bytes())
+            .await
+            .map_err(|error| fs_failure(&path, &error))?;
+        Ok(ToolOutcome::text(format!("Successfully replaced {} block(s) in {path}.", edits.len())).touching(resolved))
+    }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod pi_tests;

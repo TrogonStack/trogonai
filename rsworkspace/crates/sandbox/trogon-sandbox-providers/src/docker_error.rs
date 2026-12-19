@@ -13,6 +13,11 @@ pub enum DockerError {
         #[source]
         source: bollard::errors::Error,
     },
+    #[error("{operation} sent no data for {idle:?}")]
+    StreamStalled {
+        operation: &'static str,
+        idle: std::time::Duration,
+    },
     #[error("container state missing")]
     ContainerStateMissing,
     #[error("wait_container returned no result")]

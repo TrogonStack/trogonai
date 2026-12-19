@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -16,8 +17,8 @@ const credentials = z.object({
   BOARD_PROVIDER_TEST_CONNECTOR: z.string().min(1),
 }).safeParse(process.env);
 if (!credentials.success) throw new Error('The provider fixture credentials are required');
-assert.equal(createRequire(join(packageDirectory, 'package.json'))('@vercel/board/package.json').version, '0.57.0');
 const stock = createRequire(join(packageDirectory, 'package.json')).resolve;
+assert.equal(JSON.parse(readFileSync(stock('@vercel/board/package.json'), 'utf8')).version, '0.57.0');
 const { SyncProvider, envelope } = await import(pathToFileURL(stock('@vercel/board/sync')));
 const { trogonBoard } = await import(pathToFileURL(createRequire(join(hosting, 'package.json')).resolve('@trogonai/board-hosting')));
 

@@ -511,7 +511,8 @@ fn session_issue_status(kind: DoctorIssueKind) -> CheckStatus {
         | DoctorIssueKind::CanonicalLogLarge
         | DoctorIssueKind::CanonicalLogCompactionOverdue
         | DoctorIssueKind::CanonicalLogCompactionFailed
-        | DoctorIssueKind::CleanupCandidate => CheckStatus::Warn,
+        | DoctorIssueKind::CleanupCandidate
+        | DoctorIssueKind::RecoveredCopyUnreferenced => CheckStatus::Warn,
         DoctorIssueKind::InvalidAuthorityTransition
         | DoctorIssueKind::MissingAuthority
         | DoctorIssueKind::InvalidAuthority
@@ -547,6 +548,7 @@ fn session_issue_kind_label(kind: DoctorIssueKind) -> &'static str {
         DoctorIssueKind::CanonicalLogCompactionFailed => "canonical_log_compaction_failed",
         DoctorIssueKind::CleanupCandidate => "cleanup_candidate",
         DoctorIssueKind::UnsafePath => "unsafe_path",
+        DoctorIssueKind::RecoveredCopyUnreferenced => "recovered_copy_unreferenced",
     }
 }
 
@@ -564,6 +566,9 @@ fn recovery_action_for_session_diagnostic(kind: DoctorIssueKind, session_id: &Se
         DoctorIssueKind::CanonicalLogCompactionFailed => {
             "inspect the failed compaction artifact; keep it until no writer is active".to_string()
         }
+        DoctorIssueKind::RecoveredCopyUnreferenced => format!(
+            "keep {session_id}: a stopped recovery left this whole copy and nothing points at it; recovering the same session again takes it up, and doctor never removes it"
+        ),
         DoctorIssueKind::OversizedLegacySnapshot => {
             "rerun migration with --allow-large only after verifying the legacy snapshot".to_string()
         }

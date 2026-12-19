@@ -518,6 +518,48 @@ fn a_page_says_whether_there_are_more_sessions_behind_it() {
 }
 
 #[test]
+fn the_session_listing_pages_through_only_the_sessions_there_is_something_to_resume_in() {
+    let home = Home::new()
+        .stored("s1", &snapshot("s1", "/projects/trogonai", 100, SPOKEN_IN))
+        .stored("s2", &snapshot("s2", "/projects/trogonai", 900, ""))
+        .stored("s3", &snapshot("s3", "/projects/trogonai", 500, SPOKEN_IN))
+        .stored("s4", &snapshot("s4", "/projects/trogonai", 50, ""));
+    let harness = Harness::new();
+    let walked = home.store();
+    resumable(&home.writable_store(), &harness);
+    let indexed = home.store();
+
+    for store in [walked, indexed] {
+        let page = block_on(list_resumable_sessions_page(
+            &store,
+            SessionListScope::CurrentWorkspace,
+            None,
+            1,
+            &harness.host(),
+        ))
+        .expect("a page of one");
+
+        assert_eq!(ids(&page.summaries), ["s3"]);
+        assert!(page.has_more);
+
+        let rest = block_on(list_resumable_sessions_page(
+            &store,
+            SessionListScope::CurrentWorkspace,
+            Some(ResumableSessionContinuation {
+                updated_at_ms: page.summaries[0].updated_at_ms,
+                id: page.summaries[0].id.clone(),
+            }),
+            1,
+            &harness.host(),
+        ))
+        .expect("the rest");
+
+        assert_eq!(ids(&rest.summaries), ["s1"]);
+        assert!(!rest.has_more);
+    }
+}
+
+#[test]
 fn the_newest_session_of_this_project_is_the_one_written_last_in_it() {
     let home = Home::new()
         .stored("s1", &snapshot("s1", "/projects/trogonai", 100, ""))

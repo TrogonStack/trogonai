@@ -17,6 +17,7 @@ use crate::engine::{EngineInfo, EngineRequirements};
 use crate::error::Result;
 use crate::events::{EventStatsSlot, WorkerEventObserver, WorkerEventStats};
 use crate::network::{LocalNetwork, Network, Transport};
+use crate::objects::{ActorClient, ActorWorker, ObjectDefinition, ObjectHandle};
 use crate::promises::{Handle, PromiseClient};
 #[cfg(feature = "payload-protection")]
 use crate::protection::{PayloadCodec, PayloadProtection};
@@ -451,6 +452,28 @@ impl Client {
     /// Return the schedule sub-client.
     pub fn schedules(&self) -> ScheduleClient {
         ScheduleClient::new(self.transport.clone())
+    }
+
+    /// Bind a durable object to this client's origin and an application key.
+    pub fn object<S: Serialize + serde::de::DeserializeOwned>(
+        &self,
+        definition: &ObjectDefinition<S>,
+        key: impl Into<String>,
+    ) -> Result<ObjectHandle<S>> {
+        ObjectHandle::bind(self.transport.clone(), definition, key.into())
+    }
+
+    /// Submit and inspect durable invocations for a single actor key.
+    pub fn actor(&self, name: impl Into<String>, key: impl Into<String>) -> Result<ActorClient> {
+        ActorClient::new(self.transport.clone(), name.into(), key.into())
+    }
+
+    /// Create a pull worker for registered methods on any key of this object.
+    pub fn actor_worker<S: Serialize + serde::de::DeserializeOwned + Send + 'static>(
+        &self,
+        definition: &ObjectDefinition<S>,
+    ) -> Result<ActorWorker<S>> {
+        ActorWorker::new(self.transport.clone(), definition)
     }
 
     /// Return the durable signal inbox sub-client.

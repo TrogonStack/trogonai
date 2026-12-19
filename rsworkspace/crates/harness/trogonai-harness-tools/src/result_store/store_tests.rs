@@ -334,3 +334,20 @@ fn stored_tool_images_are_filed_under_an_image_handle() {
     .expect("images trogonai may file");
     assert!(handle.as_str().starts_with("image-result-"));
 }
+
+#[test]
+fn shell_session_access_requires_an_explicit_grant_and_refuses_links() {
+    let root = MemoryPrivateDir::new();
+    let store = reading(&root);
+    assert!(store.shell_session().is_none());
+    assert!(block_on(store.bash_output_directory()).is_err());
+    assert!(root.names().is_empty());
+
+    let store = store.with_shell_session("test-provider", "model", Some("high"));
+    let shell = store.shell_session().unwrap();
+    assert_eq!(shell.provider, "test-provider");
+    assert_eq!(shell.model, "model");
+    assert_eq!(shell.reasoning.as_deref(), Some("high"));
+    root.put_symlink(".bash-output");
+    assert!(block_on(store.bash_output_directory()).is_err());
+}

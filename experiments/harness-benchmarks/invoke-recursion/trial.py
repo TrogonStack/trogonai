@@ -30,7 +30,7 @@ from urllib import error, request
 
 import workload
 
-SANDBOX = Path(__file__).resolve().with_name("sandbox.js")
+SANDBOX = Path(__file__).resolve().with_name("sandbox.mjs")
 ARMS = ("baseline", "invoke")
 
 MAX_TURN_STEPS = 12
@@ -589,7 +589,7 @@ def main():
     if not args.control and not (args.endpoint and args.endpoint.startswith("https://") and args.model):
         parser.error("live runs need --endpoint https://... and --model")
     if shutil.which("node") is None:
-        parser.error("node must be on PATH: programs run in sandbox.js")
+        parser.error("node must be on PATH: programs run in sandbox.mjs")
     key = None
     if not args.control:
         key = args.key_file.read_text().strip() if args.key_file else os.environ.get("INVOKE_TRIAL_API_KEY")

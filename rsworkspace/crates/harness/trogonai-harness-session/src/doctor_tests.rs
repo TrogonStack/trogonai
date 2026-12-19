@@ -857,19 +857,17 @@ fn doctor_asks_the_directory_no_question_of_a_conversation_session_twice_that_on
     assert_eq!(
         looks,
         Looks {
-            // The format check's read, which the conversation read then uses, and
-            // the one `select_recovery_checkpoint` makes to compare the file's
-            // instance with the log's.
-            manifest_reads: 2,
+            // The format check's read, whose text the conversation read and its
+            // instance and generation checks then use.
+            manifest_reads: 1,
             import_checks: 1,
             // The stat the size limit and the read both use, and the one after
             // the read that proves the name still means the file that was read.
             log_stats: 2,
             log_opens: 1,
-            // What is left is separate consumers, each decoding the frames for its
-            // own purpose: the recovery scan, the replay, the archive, the usage
-            // totals. Fusing them is a change to the loaders, not to doctor.
-            log_passes: 15,
+            // One decode of each frame, which the recovery scan, the replay, the
+            // archive and the usage totals all look up.
+            log_passes: 1,
         }
     );
 }
@@ -961,4 +959,181 @@ fn metadata_of_a_schema_nobody_reads_is_reported_as_unreadable() {
     );
 
     assert_eq!(findings(&store, &harness), [DoctorIssueKind::CanonicalStateInvalid]);
+}
+
+/// What a recovery needs from outside the crate, for sessions that carry no images or replays.
+struct NoSnapshots;
+
+impl crate::recover_copy::RecoveredSnapshots for NoSnapshots {
+    fn copy(
+        &self,
+        _: &std::path::Path,
+        image: &trogonai_harness_types::ImageAttachment,
+    ) -> Result<trogonai_harness_types::ImageAttachment, trogonai_harness_images::SnapshotUnavailableError> {
+        Ok(image.clone())
+    }
+}
+
+struct NoReplay;
+
+#[async_trait::async_trait]
+impl crate::recover_copy::RecoveredReplay for NoReplay {
+    async fn reads_through(
+        &self,
+        _: &mut crate::child_store::SessionChildCapability,
+        _: &trogonai_harness_types::CommandOutputReplayDescriptor,
+    ) -> bool {
+        false
+    }
+}
+
+/// A conversation session whose log was cut off mid-frame, so a recovery has something to copy.
+fn torn_conversation(store: &SessionStore, sessions: &MemoryPrivateDir, harness: &Harness, id: &str) {
+    started_conversation(store, harness, id);
+    let dir = sessions.dir(id).expect("the session directory");
+    let mut torn = dir.read(EVENTS_FILE).expect("the log");
+    torn.extend_from_slice(b"{\"torn");
+    dir.put_file(EVENTS_FILE, torn, FileMode::PRIVATE_FILE);
+}
+
+/// Recovers `id`, stopping before the latest pointer is written when `stop_before_pointer`.
+fn recover(store: &SessionStore, harness: &Harness, id: &str, stop_before_pointer: bool) {
+    let options = if stop_before_pointer {
+        Options {
+            crash_points: Arc::new(StopsAt(Boundary::BeforeRecoveryLatestPublication)),
+            ..Options::default()
+        }
+    } else {
+        Options::default()
+    };
+    let support = crate::recover_copy::RecoverySupport {
+        snapshots: &NoSnapshots,
+        replay: &NoReplay,
+    };
+    let result =
+        block_on(store.recover_session_copy(&session_id(id), &options, &support, &harness.wait(), &harness.host()));
+    assert_eq!(result.is_err(), stop_before_pointer, "{result:?}");
+}
+
+fn names_of(sessions: &MemoryPrivateDir) -> Vec<String> {
+    let mut names = sessions.names();
+    names.sort();
+    names
+}
+
+fn unreferenced(store: &SessionStore, harness: &Harness) -> Vec<SessionId> {
+    report_of(store, harness, None)
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.kind == DoctorIssueKind::RecoveredCopyUnreferenced)
+        .map(|diagnostic| diagnostic.session_id)
+        .collect()
+}
+
+#[test]
+fn a_recovered_copy_no_pointer_names_is_reported_and_left_where_it_is() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    torn_conversation(&store, &sessions, &harness, "c1");
+    recover(&store, &harness, "c1", true);
+    let copy = crate::layout::recovered_session_id(&session_id("c1"), 0);
+    let before = names_of(&sessions);
+    assert!(
+        before.contains(&copy.as_str().to_owned()),
+        "the stopped run left its copy: {before:?}"
+    );
+
+    let report = report_of(&store, &harness, None);
+
+    assert_eq!(unreferenced(&store, &harness), std::slice::from_ref(&copy));
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.session_id == session_id("c1")
+                && diagnostic.kind == DoctorIssueKind::CleanupCandidate),
+        "the torn source is still reported as it was: {:?}",
+        report.diagnostics
+    );
+    assert_eq!(names_of(&sessions), before, "a report removes and adds nothing");
+}
+
+#[test]
+fn a_recovered_copy_the_project_points_at_is_not_reported() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    torn_conversation(&store, &sessions, &harness, "c1");
+    recover(&store, &harness, "c1", false);
+
+    assert!(
+        names_of(&sessions).contains(
+            &crate::layout::recovered_session_id(&session_id("c1"), 0)
+                .as_str()
+                .to_owned()
+        )
+    );
+    assert_eq!(unreferenced(&store, &harness), Vec::<SessionId>::new());
+}
+
+#[test]
+fn a_session_under_a_derived_name_that_is_not_the_sources_recovery_is_not_reported() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    torn_conversation(&store, &sessions, &harness, "c1");
+    let theirs = crate::layout::recovered_session_id(&session_id("c1"), 0);
+    let mut other = DurableSessionState::new(theirs.clone(), workspace(), UnixMillis::new(555), preferences());
+    other.updated_at = UnixMillis::new(900);
+    drop(
+        block_on(crate::start::start_writable_session(
+            &store,
+            other,
+            &Options::default(),
+            harness.wait(),
+            &harness.host(),
+        ))
+        .expect("a session somebody started under that name"),
+    );
+
+    assert_eq!(unreferenced(&store, &harness), Vec::<SessionId>::new());
+}
+
+#[test]
+fn a_recovered_copy_a_pointer_names_costs_the_doctor_no_second_read_of_the_sources_log() {
+    let harness = Harness::new();
+    let passes = |recovered: bool| {
+        let (home, sessions) = home();
+        let store = store_over(&home);
+        torn_conversation(&store, &sessions, &harness, "c1");
+        if recovered {
+            recover(&store, &harness, "c1", false);
+        }
+        let (kinds, looks) = looks_while_inspecting(&home, &sessions, &harness, "c1");
+        assert!(kinds.contains(&DoctorIssueKind::CleanupCandidate));
+        assert!(!kinds.contains(&DoctorIssueKind::RecoveredCopyUnreferenced));
+        looks.log_opens
+    };
+
+    assert_eq!(passes(true), passes(false));
+}
+
+#[test]
+fn the_source_of_a_copy_nothing_names_is_read_again_only_as_a_recovery_of_it_reads_it() {
+    let harness = Harness::new();
+    let passes = |stopped: bool| {
+        let (home, sessions) = home();
+        let store = store_over(&home);
+        torn_conversation(&store, &sessions, &harness, "c1");
+        if stopped {
+            recover(&store, &harness, "c1", true);
+        }
+        let (kinds, looks) = looks_while_inspecting(&home, &sessions, &harness, "c1");
+        assert_eq!(kinds.contains(&DoctorIssueKind::RecoveredCopyUnreferenced), stopped);
+        looks.log_opens
+    };
+
+    // The state load a recovery makes: the metadata-and-boundary read, then the log's text once.
+    assert_eq!(passes(true), passes(false) + 2);
 }

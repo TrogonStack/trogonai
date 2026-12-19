@@ -27,6 +27,7 @@ pub enum ServiceName {
     T3CodeScheduler,
     TrogonDeciderNatsServer,
     TrogonEgressProxy,
+    RexNats,
 }
 
 impl ServiceName {
@@ -56,6 +57,7 @@ impl ServiceName {
             Self::T3CodeScheduler => "t3code-scheduler",
             Self::TrogonDeciderNatsServer => "trogon-decider-nats-server",
             Self::TrogonEgressProxy => "trogon-egress-proxy",
+            Self::RexNats => "rex-nats",
         }
     }
 }

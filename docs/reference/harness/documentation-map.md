@@ -27,6 +27,7 @@ command-line interface, [run your first turn](../../get-started/harness/first-tu
 | Page | Explains |
 |---|---|
 | [Harness architecture](/architecture/harness) | Dependency boundaries, host capabilities, concurrency and invariants |
+| [FreeHand and Pi styles](/architecture/harness/styles) | How each binary configures the harness, where behavior differs and how to measure fidelity |
 | [Security boundaries](/architecture/harness/security-boundaries) | Which host grants access, when a tool needs approval, and where command isolation applies |
 | [Why measure harness skills](/architecture/harness/skill-metrics-rationale) | The decisions each measure informs and how to interpret changes |
 | [How fuzzing works](/architecture/harness/fuzzing) | How properties, seeds, the corpus and crashes fit together |

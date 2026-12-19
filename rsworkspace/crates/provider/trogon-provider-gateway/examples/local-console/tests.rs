@@ -1,8 +1,9 @@
 use super::*;
 use axum::{body::Body, http::Request};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use local_stack::rotated_access;
+use local_stack_tests::rotated_access;
 use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts};
+use serde_json::json;
 use std::{
     net::Ipv4Addr,
     time::{SystemTime, UNIX_EPOCH},
@@ -15,7 +16,7 @@ use tokio::{
 use tower::ServiceExt;
 use url::Url;
 
-#[path = "../../src/console/oidc/tests/browser_tests/oauth_tests/local_stack/issuer.rs"]
+#[path = "../../src/console/oidc/tests/browser_tests/oauth_tests/local_stack_tests/issuer.rs"]
 mod issuer;
 #[path = "recovery_tests.rs"]
 mod recovery_tests;
@@ -256,7 +257,7 @@ async fn check_restart(home: &Path, port: u16, host: &Arc<Host>, issuer: &issuer
             .get(format!("{origin}/auth/provider/callback?state={state}&code=simulated"))
             .header(header::COOKIE, &router)
     };
-    assert_eq!(finish("wrong").send().await.unwrap().status(), BAD);
+    assert_eq!(finish("wrong").send().await.unwrap().status(), constants::BAD);
     assert_eq!(
         finish(&state)
             .send()

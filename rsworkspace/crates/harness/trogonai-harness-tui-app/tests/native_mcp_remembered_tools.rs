@@ -2,6 +2,9 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use serde_json::{Value, json};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -43,7 +46,7 @@ fn echo(id: &'static str) -> Reply {
     }
 }
 fn ask(profile: &Profile, resume: Option<&str>) -> Value {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"));
+    let mut command = Command::new(tui_binary::path());
     command.args(["ask", "--json"]);
     if let Some(session) = resume {
         command.args(["--resume", session]);

@@ -28,6 +28,11 @@ lint:
   # which is what gives a generated client the types it needs to read an error
   # without being told out of band which ones to expect.
   ignore_only:
+    # The Rex wire contract publishes enum spellings such as PLACED, TEXT and PRESS.
+    ENUM_VALUE_PREFIX:
+      - trogonai/rex/v1/common.proto
+      - trogonai/rex/v1/events.proto
+      - trogonai/rex/v1/requests.proto
     # Preserve the public Board RPC message names and shared resource responses.
     RPC_REQUEST_STANDARD_NAME:
       - trogonai/board/v1/board.proto
@@ -38,6 +43,8 @@ lint:
     # ADR#0108 names the ticket service FileDownloads, not FileDownloadService.
     SERVICE_SUFFIX:
       - trogonai/files/downloads/v1alpha1/downloads.proto
+      # The RexAdapter service name is part of the NATS subject contract.
+      - trogonai/rex/v1/rex_adapter_service.proto
     # Stored artifact events already encode ARTIFACT_KIND_GENERIC as 0, so
     # renaming or renumbering the zero value would change what they decode to.
     ENUM_ZERO_VALUE_SUFFIX:

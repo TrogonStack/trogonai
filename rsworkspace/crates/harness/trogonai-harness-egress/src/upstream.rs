@@ -51,19 +51,26 @@ impl Upstream {
     }
 
     fn build(extra_roots: Option<&ExtraTlsRoots>, resolver: impl Resolver + 'static) -> Self {
-        let mut config = ureq::Agent::config_builder()
+        // Only the root set differs: the configuration `ExtraTlsRoots` built
+        // already holds the bundled roots, and verification stays on.
+        let roots = extra_roots.map_or(ureq::tls::RootCerts::WebPki, |roots| {
+            roots.tls_config().root_certs().clone()
+        });
+        // Left unset, `ureq` takes the process default provider, or `ring`,
+        // which has no post-quantum group.
+        let tls = ureq::tls::TlsConfig::builder()
+            .root_certs(roots)
+            .unversioned_rustls_crypto_provider(crate::tls::crypto_provider())
+            .build();
+        let config = ureq::Agent::config_builder()
             .https_only(true)
             .proxy(None)
             .http_status_as_error(false)
             .max_redirects(0)
             .max_redirects_will_error(false)
             .max_idle_connections(0)
-            .timeout_global(Some(Duration::from_secs(15)));
-        // Only the root set changes: the configuration `ExtraTlsRoots` built
-        // already holds the bundled roots, and verification stays on.
-        if let Some(roots) = extra_roots {
-            config = config.tls_config(roots.tls_config().clone());
-        }
+            .timeout_global(Some(Duration::from_secs(15)))
+            .tls_config(tls);
         Self(ureq::Agent::with_parts(
             config.build(),
             DefaultConnector::default(),

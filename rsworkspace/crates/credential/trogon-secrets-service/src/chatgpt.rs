@@ -1,6 +1,7 @@
 //! OpenAI public-client authorization. The caller binds each attempt to the
 //! authenticated owner and persists only the registration outside custody.
 
+mod constants;
 pub mod enrollment;
 mod identity;
 #[cfg(test)]
@@ -19,11 +20,8 @@ use trogon_std::SecretString;
 use url::{Url, form_urlencoded};
 use zeroize::Zeroizing;
 
-const ISSUER: &str = "https://auth.openai.com";
-const RESOURCE: &str = "https://api.openai.com/v1";
-const DYNAMIC: &str = "dynamic_agent_client";
-const SCOPE: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
-pub const ATTEMPT_TTL: Duration = Duration::from_secs(600);
+pub use constants::ATTEMPT_TTL;
+use constants::{DYNAMIC, ISSUER, RESOURCE, SCOPE};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {

@@ -109,7 +109,7 @@ async fn one_authoritative_revision_includes_only_direct_children_and_distinct_r
         advance: false,
     };
     let limit = PayloadLimit::unbounded();
-    let bytes = snapshot(&kv, "origin", "run", limit).await.unwrap();
+    let bytes = snapshot(&kv, "origin", "run", limit, false).await.unwrap();
     let capture: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(capture["version"], 1);
     assert_eq!(capture["revision"], 7);
@@ -128,7 +128,7 @@ async fn one_authoritative_revision_includes_only_direct_children_and_distinct_r
     assert_eq!(ids("children"), ["run/0", "run/1", "run/2", "run/3"]);
     assert_eq!(ids("references"), ["approval", "run/version/x"]);
     kv.advance = true;
-    assert!(snapshot(&kv, "origin", "run", limit).await.is_err());
+    assert!(snapshot(&kv, "origin", "run", limit, false).await.is_err());
 }
 
 #[test]
@@ -136,7 +136,7 @@ fn incomplete_or_inconsistent_records_cannot_be_exported() {
     for id in ["run", "run/0", "run/2", "approval"] {
         let mut state = fixture();
         state.promises.remove(id);
-        assert!(project(&state, "run", 1).is_err());
+        assert!(project(&state, "run", 1, false).is_err());
     }
     for (id, tag) in [
         ("run", MODULE),
@@ -145,7 +145,7 @@ fn incomplete_or_inconsistent_records_cannot_be_exported() {
     ] {
         let mut state = fixture();
         state.promises.get_mut(id).unwrap().tags.remove(tag);
-        assert!(project(&state, "run", 1).is_err());
+        assert!(project(&state, "run", 1, false).is_err());
     }
     for (id, tag) in [("approval", TAG_ORIGIN), ("run/2", "workflow:run")] {
         let mut state = fixture();
@@ -155,7 +155,7 @@ fn incomplete_or_inconsistent_records_cannot_be_exported() {
             .unwrap()
             .tags
             .insert(tag.into(), "other".into());
-        assert!(project(&state, "run", 1).is_err());
+        assert!(project(&state, "run", 1, false).is_err());
     }
     for invalid in [
         json!({"kind":"external", "target":"approval", "sequence":1}),
@@ -165,7 +165,7 @@ fn incomplete_or_inconsistent_records_cannot_be_exported() {
         let mut state = fixture();
         state.promises.get_mut("run/0").unwrap().param.headers =
             Some([(WAIT.to_owned(), invalid.to_string())].into());
-        assert!(project(&state, "run", 1).is_err());
+        assert!(project(&state, "run", 1, false).is_err());
     }
 }
 
@@ -176,7 +176,7 @@ fn protected_payloads_fail_with_constant_errors() {
         let record = state.promises.get_mut(id).unwrap();
         record.value.headers =
             Some([("durable-nats:key-alias".to_owned(), "private".to_owned())].into());
-        let error = project(&state, "run", 1).err().unwrap();
+        let error = project(&state, "run", 1, false).err().unwrap();
         assert_eq!(
             error.to_string(),
             "protected payloads cannot be exported for Wasm replay"
@@ -185,11 +185,11 @@ fn protected_payloads_fail_with_constant_errors() {
     let mut state = fixture();
     let nested = json!([{"headers":{"durable-nats:key-alias":"private"}}]);
     state.promises.get_mut("run/2").unwrap().param.data = Some(STANDARD.encode(nested.to_string()));
-    assert!(project(&state, "run", 1).is_err());
+    assert!(project(&state, "run", 1, false).is_err());
     let mut state = fixture();
     state.promises.get_mut("approval").unwrap().param.data =
         Some(URL_SAFE_NO_PAD.encode(br#"{"v":1,"alg":"A256GCM"}"#));
-    assert!(project(&state, "run", 1).is_err());
+    assert!(project(&state, "run", 1, false).is_err());
     let mut state = fixture();
     state
         .promises
@@ -197,5 +197,90 @@ fn protected_payloads_fail_with_constant_errors() {
         .unwrap()
         .tags
         .insert("workflow:args".into(), "v1.private.digest".into());
-    assert!(project(&state, "run", 1).is_err());
+    assert!(project(&state, "run", 1, false).is_err());
+}
+
+fn sealed_fixture() -> OriginState {
+    let mut state = fixture();
+    let envelope = json!({"v":1,"alg":"A256GCM","nonce":"test","ciphertext":"test","tag":"test"});
+    let sealed = super::Value {
+        headers: Some([("durable-nats:key-alias".to_owned(), "fixture".to_owned())].into()),
+        data: Some(URL_SAFE_NO_PAD.encode(envelope.to_string())),
+    };
+    for promise in state.promises.values_mut() {
+        promise.param = sealed.clone();
+        promise.value = sealed.clone();
+    }
+    state
+}
+
+#[test]
+fn protected_export_refuses_clear_values_and_mixed_histories() {
+    assert!(project(&fixture(), "run", 1, true).is_err());
+    let mut state = sealed_fixture();
+    assert!(project(&state, "run", 1, true).is_ok());
+    assert!(project(&state, "run", 1, false).is_err());
+    state.promises.get_mut("run/2").unwrap().value.data = Some(STANDARD.encode("42"));
+    assert!(project(&state, "run", 1, true).is_err());
+}
+
+#[test]
+fn protected_export_checks_error_headers_before_replay() {
+    for (state, param_error, value_error, accepted) in [
+        ("resolved", Some("application"), None, false),
+        ("resolved", None, Some("application"), false),
+        ("rejected", None, None, false),
+        ("rejected", None, Some("unknown"), false),
+        ("rejected", None, Some("application"), true),
+        ("rejected", None, Some("interrupted"), true),
+        ("rejected_timedout", None, Some("application"), false),
+        ("rejected_canceled", None, None, false),
+    ] {
+        let mut history = sealed_fixture();
+        let child = history.promises.get_mut("run/2").unwrap();
+        child.state = state.into();
+        for (field, kind) in [
+            (&mut child.param, param_error),
+            (&mut child.value, value_error),
+        ] {
+            if let Some(kind) = kind {
+                field
+                    .headers
+                    .as_mut()
+                    .unwrap()
+                    .insert(ERROR_HEADER.into(), kind.into());
+            }
+        }
+        assert_eq!(
+            project(&history, "run", 1, true).is_ok(),
+            accepted,
+            "{state} param={param_error:?} value={value_error:?}"
+        );
+    }
+}
+
+#[test]
+fn protected_export_only_allows_an_empty_value_while_pending() {
+    for state in [
+        "pending",
+        "resolved",
+        "rejected",
+        "rejected_timedout",
+        "rejected_canceled",
+    ] {
+        let mut history = sealed_fixture();
+        let root = history.promises.get_mut("run").unwrap();
+        root.state = state.into();
+        root.value = super::Value::default();
+        if state == "pending" {
+            root.settled_at = None;
+            root.value.headers = Some([(ERROR_HEADER.into(), "application".into())].into());
+            assert!(project(&history, "run", 1, true).is_err());
+            history.promises.get_mut("run").unwrap().value.headers = None;
+        }
+        assert_eq!(
+            project(&history, "run", 1, true).is_ok(),
+            state == "pending"
+        );
+    }
 }

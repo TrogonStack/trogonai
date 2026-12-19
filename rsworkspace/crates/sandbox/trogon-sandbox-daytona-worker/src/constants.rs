@@ -159,7 +159,7 @@ pub(crate) const RESTRICTED_EGRESS_UNVERIFIED: &str =
 
 pub(crate) const MAX_ARTIFACT_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_BRIDGE_BYTES: usize = 4 * 1024 * 1024;
-pub(crate) const BRIDGE: &str = include_str!("ordinary_command_runtime/bridge.cjs");
+pub(crate) const BRIDGE: &str = include_str!("ordinary_command_runtime/bridge.mjs");
 
 /// The largest stdin payload sent in one frame, before encoding.
 pub(crate) const STDIN_PIECE_BYTES: usize = 192 * 1024;

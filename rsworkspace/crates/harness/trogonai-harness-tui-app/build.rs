@@ -27,7 +27,7 @@
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-use constants::TOOL_COMPONENTS;
+use constants::{TOOL_COMPONENTS, missing_tool_components};
 
 #[path = "build/constants.rs"]
 mod constants;
@@ -69,14 +69,12 @@ fn main() -> io::Result<()> {
         directives,
         "cargo:rustc-check-cfg=cfg(trogonai_missing_tool_components)"
     )?;
-    let mut all_built = true;
     for name in TOOL_COMPONENTS {
         let path = directory.join(name);
         // Watched even while missing, so building the components rebuilds this.
         writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
-        all_built &= path.is_file();
     }
-    if !all_built {
+    if !missing_tool_components(&directory).is_empty() {
         writeln!(directives, "cargo:rustc-cfg=trogonai_missing_tool_components")?;
         writeln!(
             directives,
