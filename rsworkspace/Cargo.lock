@@ -14441,6 +14441,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
+ "futures-util",
  "hex",
  "http-auth",
  "oci-client",
