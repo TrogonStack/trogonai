@@ -7,11 +7,10 @@ atlas="${1:?Supply the local Atlas checkout}"
 [[ -d "$atlas/rsworkspace" ]]
 shift
 providers=false
-signed=false
 for option in "$@"; do
   case "$option" in
     --providers) providers=true ;;
-    --signed) signed=true ;;
+    --signed) ;;
     *) exit 2 ;;
   esac
 done
@@ -22,9 +21,6 @@ done
 )
 mise run --skip-tools harness:file-tool-components
 mise run --skip-tools harness:component-contract-checker
-if ! "$signed"; then
-  mise run --skip-tools artifacts:wasm-components
-fi
 if "$providers"; then
   mise run --skip-tools sandbox:wasmcloud-runner
   (cd rsworkspace && mise exec -- cargo build --locked -p t3code-scheduler -p trogon-sandbox-broker \
@@ -36,12 +32,5 @@ fi
   mise exec -- cargo test --locked -p trogon-scheduler-domain --lib resume_schedule::tests
   mise exec -- cargo build --locked -p trogon-verification --features scheduler-target
 )
-producers=(scheduler-journal)
-if ! "$signed"; then
-  mise run verification:scheduler-proof
-  producers+=(scheduler-proof)
-fi
-for producer in "${producers[@]}"; do
-  python3 -B projects/verification-platform/evidence.py run "$producer" --timeout 1800 \
-    | python3 -c 'import json,sys; record=json.load(sys.stdin);print(record["producer"], record["receipt"])'
-done
+python3 -B projects/verification-platform/evidence.py run scheduler-journal --timeout 1800 \
+  | python3 -c 'import json,sys; record=json.load(sys.stdin);print(record["producer"], record["receipt"])'

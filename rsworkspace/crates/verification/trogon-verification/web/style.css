@@ -322,11 +322,6 @@ p {
   width: 15px;
   height: 15px;
 }
-.danger {
-  color: var(--danger);
-  border-color: #dfb2a9;
-  background: #fff7f2;
-}
 #content {
   display: grid;
   gap: 20px;

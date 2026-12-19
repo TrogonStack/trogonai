@@ -12,7 +12,6 @@ scheduler-target = ["dep:trogon-decider-test", "dep:ssh-key"]
 
 [dependencies]
 axum.workspace = true
-base64.workspace = true
 trogon-sandbox-client.workspace = true
 trogon-sandbox-contract.workspace = true
 clap.workspace = true

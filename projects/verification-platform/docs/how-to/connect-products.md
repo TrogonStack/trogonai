@@ -83,15 +83,3 @@ For a full offline integration test using a fresh local issuer, Board, Harness, 
 VERIFY_OFFLINE_HARNESS=1 VERIFY_MODEL_FILE="$GGUF" ATLAS_CHECKOUT="$ATLAS_CHECKOUT" \
   mise run --skip-tools check:verification-platform
 ```
-
-## Run the scripted rehearsal separately
-
-For the [rehearsal dashboard](dashboard.md), use a dedicated project with the `rehearsal-` prefix. The rehearsal directs a scripted provider to restore an intentionally changed reference source. Its receipt format is rejected for independent releases.
-
-```sh
-mise run --skip-tools harness:component-contract-checker
-mise exec -- python3 -B "$ADAPTER" run --project rehearsal-scheduler \
-  --state .trogonai/verification/products/rehearsal-scheduler --atlas "$ATLAS_CHECKOUT"
-VERIFY_LOCAL_PRODUCTS=1 ATLAS_CHECKOUT="$ATLAS_CHECKOUT" \
-  mise run --skip-tools check:verification-platform
-```

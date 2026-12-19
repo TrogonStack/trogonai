@@ -51,7 +51,7 @@ const pages = {
   findings: "Findings",
   journal: "Event journal",
 };
-const modes = { observe: "Read only", rehearsal: "Local rehearsal", operator: "Signed release" };
+const modes = { observe: "Read only", operator: "Signed release" };
 const scopeLabel = () =>
   view.project === "signed-test" ? "Local test · disposable identities" : modes[view.mode];
 const visiblePage = (id) =>
@@ -132,16 +132,10 @@ function navigation() {
 }
 
 function actions() {
-  if (view.mode === "observe") return "";
+  if (view.mode !== "operator") return "";
   if (submitting || view.busy) return badge("Working…");
   const step = pending();
-  if (step?.stage === "incident") return badge("Contained");
-  if (step?.stage === "complete")
-    return view.mode === "rehearsal"
-      ? `<button class="outline danger" data-action="incident">${icon("findings")} Rehearse incident</button>`
-      : "";
-  if (step?.role && view.mode === "rehearsal")
-    return `<button class="primary" data-action="approve">Review ${escape(human(step.stage).toLowerCase())} ${icon("arrow")}</button>`;
+  if (step?.stage === "complete") return "";
   return `<div class="actions">${step?.review || step?.build ? `<button class="outline" data-download>${icon("download")} ${step.review ? "Review request" : "Build request"}</button>` : ""}
     <button class="primary" data-action="resume">${view.position ? "Resume workflow" : "Start workflow"} ${icon("arrow")}</button></div>`;
 }
@@ -191,7 +185,7 @@ function matchesRoute(report) {
   const c = report?.comparison,
     target = view.target;
   return (
-    !!c &&
+    !!c?.routed &&
     routeStatus() === "routed" &&
     c.deployment === target.deployment_ref &&
     c.artifact === target.artifact_ref &&
@@ -277,7 +271,6 @@ function pipeline() {
   ];
   const saved = [provider(/wasm/i), provider(/kube|kind/i)];
   const matched = saved.map(matchesRoute);
-  const routed = saved.every((report) => report?.comparison?.routed);
   const links = [
     [0, 1],
     [0, 2],
@@ -319,7 +312,7 @@ function pipeline() {
   return `<section class="flow"><div class="section-heading"><h2>Scheduler · Verification flow</h2><code>${escape(scopeLabel())}</code></div>
     <div class="canvas"><svg viewBox="0 0 1004 222" role="group" aria-label="Recorded Scheduler decisions and separate provider runs">${links}${boxes}</svg></div>
     <div class="legend"><span><i class="dot"></i>Recorded</span><span><i class="dot wait"></i>Pending</span>
-      <span><i class="dot held"></i>Held</span><span>${matched.every(Boolean) ? (routed ? "Recorded · Wasm command execution" : "Matched · saved native and Wasm events") : "Dashed · no matching route receipt"}</span><code>Position ${view.position}</code></div></section>`;
+      <span><i class="dot held"></i>Held</span><span>${matched.every(Boolean) ? "Recorded · Wasm command execution" : "Dashed · no matching route receipt"}</span><code>Position ${view.position}</code></div></section>`;
 }
 
 function activity(items) {
@@ -397,9 +390,7 @@ function nextDecision() {
         ? view.position
           ? "Resume to reconcile the recorded decisions with the current inputs."
           : "Start with the Scheduler design and its evidence."
-        : step.role && view.mode === "rehearsal"
-          ? "Review the evidence and approve this rehearsal stage explicitly."
-          : reviewInstruction(step);
+        : reviewInstruction(step);
   return panel(
     "Workflow",
     `<div class="body"><h3>${escape(human(step?.stage || (view.position ? "Recorded history" : "Ready to start")))}</h3>
@@ -741,9 +732,7 @@ function rowDetail(id) {
         [
           "Event comparison",
           matchesRoute(r)
-            ? r.comparison?.routed
-              ? "Saved Wasm execution matched this deployment on Create and Resume"
-              : "Saved native and Wasm events matched this deployment"
+            ? "Saved Wasm execution matched this deployment on Create and Resume"
             : "No match to current route",
         ],
         ["Generation", r.comparison?.generation],
@@ -812,35 +801,19 @@ function notice(message = "") {
   $("alert").hidden = !message;
 }
 
-function confirmAction(intent) {
+function confirmResume() {
   const { project, incarnation, position } = view;
   const stage = view.progress?.stage || "";
-  const title = {
-    incident: "Rehearse incident",
-    approve: "Approve " + human(stage).toLowerCase(),
-    resume: position ? "Resume workflow" : "Start workflow",
-  }[intent];
-  const description =
-    intent === "incident"
-      ? "Inject a finding, hold the source guarantee and contain the local route. This rehearsal will stay contained."
-      : intent === "approve"
-        ? "Record this rehearsal decision and advance to the next gate. A review can accept the claim and publish its scoped guarantee."
-        : "Reconcile existing receipts and advance to the next review. Approved work may install, probe and route the local component.";
-  const evidence =
-    intent === "approve"
-      ? stage.startsWith("release")
-        ? activity(events.filter((e) => e.kind === "release"))
-        : requirement(stage.split("-")[0] + "-proof")
-      : "";
+  const title = position ? "Resume workflow" : "Start workflow";
   detail(
     title,
-    `<p>${escape(description)}</p>${fields([
-      ["Project", view.project],
+    `<p>Reconcile existing receipts and advance to the next review. Approved work may install, probe and route the local component.</p>${fields([
+      ["Project", project],
       ["Position", position],
       ["Stage", stage],
       ["Scope", scopeLabel()],
     ])}
-    ${evidence}<div class="actions"><button class="outline" data-close>Cancel</button><button class="${intent === "incident" ? "outline danger" : "primary"}" id="confirm">${escape(title)}</button></div>`,
+    <div class="actions"><button class="outline" data-close>Cancel</button><button class="primary" id="confirm">${title}</button></div>`,
   );
   $("confirm").onclick = async () => {
     $("detail").close();
@@ -852,7 +825,7 @@ function confirmAction(intent) {
       const response = await fetch("/api/action", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Verification-Action": "review" },
-        body: JSON.stringify({ project, incarnation, intent, stage, position }),
+        body: JSON.stringify({ project, incarnation, intent: "resume", stage, position }),
       });
       if (!response.ok) notice((await response.json()).message || "Action refused.");
     } catch {
@@ -916,7 +889,7 @@ document.addEventListener("click", (event) => {
   if ("close" in data) $("detail").close();
   if ("row" in data) rowDetail(data.row);
   if ("event" in data) eventDetail(events.find((e) => String(e.position) === data.event));
-  if (data.action && online) confirmAction(data.action);
+  if (data.action === "resume" && online && view.mode === "operator") confirmResume();
   const packet = pending();
   if ("download" in data && online && (packet?.review || packet?.build)) {
     const a = document.createElement("a");

@@ -22,12 +22,12 @@ const { ScheduleResumedSchema } = await jiti.import(
 const [app, provider, digest, port, comparisonFile, routeFile] = process.argv.slice(2);
 const pin = routeFile ? JSON.parse(await readFile(routeFile, 'utf8')).pin : undefined;
 if (routeFile) {
-  assert.ok(pin && !process.env.REPORT_REHEARSAL_PORT);
+  assert.ok(pin);
   assert.equal(pin.project, process.env.REPORT_PROJECT);
   assert.equal(pin.incarnation, process.env.REPORT_INCARNATION);
   assert.match(pin.artifact, /^[a-f0-9]{64}$/);
 }
-const routePort = process.env.REPORT_REHEARSAL_PORT;
+assert.equal(process.env.REPORT_REHEARSAL_PORT, undefined, 'Use a signed Scheduler route');
 const hash = (data) => createHash('sha256').update(data).digest('hex');
 const server = process.env.NATS_URL;
 assert.match(server, /^nats:\/\/127\.0\.0\.1:\d+$/);
@@ -69,10 +69,7 @@ try {
       }
     }
   }
-  // A cold Wasmtime instance must finish before the native owner receives the same bytes.
-  // Keep the comparison read-only and never retry a possibly committed schedule.
-  const comparisonTimeout = 60000;
-  const due = new Date(Date.now() + (routePort ? comparisonTimeout + 20000 : pin ? 50000 : 4500));
+  const due = new Date(Date.now() + (pin ? 50000 : 4500));
   const at = timestampFromDate(due);
   const subject = `t3code.due.v1.agent.${app}.${provider}`;
   const content = new TextEncoder().encode(`report.v1/${provider}/${digest}`);
@@ -84,53 +81,8 @@ try {
     message: { content: { contentType: 'text/plain', data: content } },
   });
   const request = { commandId: randomUUID(), command: anyPack(api.CreateScheduleSchema, command) };
-  let comparison;
-  if (routePort) {
-    assert.match(routePort, /^[1-9][0-9]{0,4}$/);
-    const origin = `http://127.0.0.1:${routePort}`;
-    const snapshot = await fetch(`${origin}/api/project`, {
-      redirect: 'error',
-      signal: AbortSignal.timeout(10000),
-    });
-    assert.equal(snapshot.status, 200);
-    const { project, incarnation, mode } = await snapshot.json();
-    assert.equal(mode, 'rehearsal');
-    if (process.env.REPORT_INCARNATION) {
-      assert.equal(project, process.env.REPORT_PROJECT);
-      assert.equal(incarnation, process.env.REPORT_INCARNATION);
-    }
-    const decision = await fetch(`${origin}/api/rehearsal/decide`, {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(comparisonTimeout),
-      headers: {
-        Origin: origin,
-        'Content-Type': 'application/json',
-        'X-Verification-Action': 'review',
-      },
-      body: JSON.stringify({
-        project,
-        incarnation,
-        schedule_id: scheduleId,
-        command: Buffer.from(request.command.value).toString('base64'),
-      }),
-    });
-    assert.equal(decision.status, 200, 'A routed rehearsal component is required');
-    comparison = await decision.json();
-    assert.equal(comparison.schedule_id, scheduleId);
-    assert.equal(comparison.command_digest, hash(request.command.value));
-    assert.ok(due.getTime() > Date.now() + 5000, 'Too late to send the reviewed command');
-  }
   const accepted = await rpc('DeciderService.Decide', api.DecideRequestSchema, request, api.DecideResponseSchema);
   assert.equal(accepted.events.length, 1);
-  if (comparison) {
-    assert.equal(
-      comparison.event_digest,
-      hash(accepted.events[0].event.value),
-      'Native Scheduler and routed Wasm produced different event bytes',
-    );
-    await writeFile(comparisonFile, JSON.stringify(comparison), { flag: 'wx', mode: 0o600 });
-  }
   const event = anyUnpack(accepted.events[0].event, api.ScheduleCreatedSchema);
   assert.equal(event.scheduleId, scheduleId);
   assert.equal(event.delivery.kind.value.subject, subject);
