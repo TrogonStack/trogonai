@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -103,6 +104,11 @@ _KIND_TO_ENDPOINT: dict[str, tuple[str, str]] = {
     "schedule.create": ("ScheduleService", "Create"),
     "schedule.delete": ("ScheduleService", "Delete"),
     "worker.announce": ("WorkerService", "Announce"),
+    "object.get": ("ObjectService", "Get"),
+    "object.invoke": ("ObjectService", "Invoke"),
+    "object.commit": ("ObjectService", "Commit"),
+    "object.turn": ("ObjectService", "Turn"),
+    "object.turn.commit": ("ObjectService", "CommitTurn"),
     "signal.send": ("SignalService", "Send"),
     "signal.receive": ("SignalService", "Receive"),
     "signal.bind": ("SignalService", "Bind"),
@@ -374,6 +380,28 @@ def _build_http_body(kind: str, data: dict[str, Any], origin: str) -> dict[str, 
         body["outcome"] = data.get("outcome", "")
         body["evidence"] = data.get("evidence", "")
 
+    elif kind == "object.invoke":
+        body.update({k: v for k, v in data.items() if k != "origin"})
+
+    elif kind == "object.turn":
+        for key in ("name", "key", "action", "leaseMs", "turnToken", "waiterId"):
+            if key in data:
+                body[key] = data[key]
+
+    elif kind in ("object.get", "object.commit", "object.turn.commit"):
+        body["name"] = data["name"]
+        body["key"] = data["key"]
+        if "commandId" in data:
+            body["commandId"] = data["commandId"]
+        if kind == "object.turn.commit":
+            body["turnToken"] = data["turnToken"]
+        if kind != "object.get":
+            body["expectedVersion"] = data["expectedVersion"]
+            body["state"] = data["state"]
+            for key in ("fingerprint", "result"):
+                if key in data:
+                    body[key] = data[key]
+
     elif kind == "signal.send":
         body["inbox"] = data["inbox"]
         body["signal"] = data["signal"]
@@ -497,7 +525,8 @@ def _compensation_record(raw: Any) -> dict[str, Any]:
 
 
 def _reconstruct_response(kind: str, corr_id: str, http_body: dict[str, Any], request_data: dict[str, Any]) -> ResponseEnvelope:
-    status = http_body.get("status") or 200
+    # The actor status is part of the invocation record, not the response code.
+    status = 200 if kind == "object.invoke" else (http_body.get("status") or 200)
 
     def _promise(raw: Any) -> dict[str, Any]:
         if not isinstance(raw, dict):
@@ -641,6 +670,19 @@ def _reconstruct_response(kind: str, corr_id: str, http_body: dict[str, Any], re
 
     elif kind == "schedule.delete":
         data = {}
+
+    elif kind in ("object.turn", "object.invoke"):
+        data = dict(http_body)
+
+    elif kind in ("object.get", "object.commit", "object.turn.commit"):
+        data = dict(http_body)
+        if isinstance(data.get("receipt"), dict):
+            data["receipt"] = dict(data["receipt"])
+        for record in (data, data.get("receipt")):
+            if isinstance(record, dict):
+                value = record.get("version")
+                if isinstance(value, str) and re.fullmatch(r"0|[1-9][0-9]*", value):
+                    record["version"] = int(value)
 
     elif kind == "signal.send":
         data = {

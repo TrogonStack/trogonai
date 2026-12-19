@@ -4,6 +4,11 @@ defmodule DurableNats.ConnectTransport do
   alias DurableNats.{Compensation, SignalWire, Wire}
 
   @kind_to_endpoint %{
+    "object.get" => {"ObjectService", "Get"},
+    "object.invoke" => {"ObjectService", "Invoke"},
+    "object.commit" => {"ObjectService", "Commit"},
+    "object.turn" => {"ObjectService", "Turn"},
+    "object.turn.commit" => {"ObjectService", "CommitTurn"},
     "engine.info" => {"EngineService", "Info"},
     "promise.get" => {"PromiseService", "Get"},
     "promise.search" => {"PromiseService", "Search"},
@@ -341,6 +346,16 @@ defmodule DurableNats.ConnectTransport do
   defp do_build("schedule.delete", data, body) do
     Map.put(body, "id", data["id"])
   end
+
+  defp do_build(kind, data, body)
+       when kind in [
+              "object.get",
+              "object.commit",
+              "object.turn",
+              "object.turn.commit",
+              "object.invoke"
+            ],
+       do: Map.merge(data, body)
 
   defp do_build(_kind, data, body) do
     Map.merge(body, data)

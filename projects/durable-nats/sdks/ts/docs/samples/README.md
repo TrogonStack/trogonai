@@ -14,6 +14,8 @@ docs can't silently drift into code that no longer compiles.
 | `mocking-dependencies.ts` | `docs/testing.md` § Mocking dependencies |
 | `trace-collector.ts` | `docs/testing.md` § Trace assertions with `RecordingCollector` |
 | `agent-actor.ts` | `docs/actors.md` §§ The mailbox is a promise → Streaming is a side channel |
+| [exclusive-turn.ts](exclusive-turn.ts) | [Exclusive actor turns](../../../../docs/durable-objects.md#exclusive-actor-turns) with simultaneous calls and a committed view |
+| [durable-object.ts](durable-object.ts) | [Durable objects](../../../../docs/durable-objects.md) with a local client or a live engine |
 | `typed-workflow.ts` | Typed definitions shared by worker registration, client start, and child calls |
 | `agent-actor-generations.ts` | `docs/actors.md` §§ Generations replace the infinite loop, Sending |
 | `agent-actor-mailbox.ts` | `docs/actors.md` § Slot claiming with concurrent senders (imported by `agent-actor-generations.ts`) |
