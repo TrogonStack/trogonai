@@ -6,8 +6,10 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import repository_cli as cli
 import repository_preflight as preflight
 import repository_scheduler as scheduler
+from test_evidence import transcript
 from test_repository_checks import HYDRO, LEAN, TLC
 
 
@@ -85,7 +87,10 @@ class RepositoryPreflightTest(unittest.TestCase):
         self.assertEqual(self.launch.call_count, 2)
 
     def scheduler_inputs(self):
-        self.repo = SimpleNamespace(profile="scheduler", root=self.cache)
+        self.repo = SimpleNamespace(
+            profile="scheduler", root=self.cache, session=self.cache / "state/head", project="scheduler-local"
+        )
+        self.store = self.cache / ".trogonai/verification/evidence"
         self.enterContext(patch.object(scheduler.release, "ROOT", self.cache))
         self.enterContext(
             patch.dict(
@@ -126,10 +131,16 @@ class RepositoryPreflightTest(unittest.TestCase):
             (directory / name).write_bytes(b"\0asm" + bytes(4))
         (self.cache / "model").write_bytes(b"GGUF" + bytes(20))
 
+    def collect_design(self):
+        name = preflight.ev.owner.JOURNAL
+        with patch.object(preflight.ev, "execute", return_value=transcript(name).encode()):
+            return preflight.ev.collect(self.store, name, 1)
+
     def test_scheduler_checks_installed_inputs_before_starting_work(self):
         self.scheduler_inputs()
+        self.collect_design()
         self.inspect(ready=True)
-        scheduler.check_scheduler_inputs()
+        scheduler.check_scheduler_inputs(self.repo.session, self.repo.project)
         (self.cache / "model").write_bytes(b"private model details" * 3)
         (self.cache / "proof/charon-driver").chmod(0o600)
         (self.cache / "rsworkspace/target/components/trogonai-edit-tool.wasm").unlink()
@@ -147,7 +158,7 @@ class RepositoryPreflightTest(unittest.TestCase):
             },
         )
         with self.assertRaisesRegex(ValueError, "ATLAS_CHECKOUT") as error:
-            scheduler.check_scheduler_inputs()
+            scheduler.check_scheduler_inputs(self.repo.session, self.repo.project)
         self.assertNotIn("private", str(error.exception))
         self.launch.assert_not_called()
 
@@ -159,8 +170,71 @@ class RepositoryPreflightTest(unittest.TestCase):
             self.assertFalse(rows[name]["ready"])
         os.environ["VERIFY_SHARED_INCARNATION"] = "private journal"
         with self.assertRaisesRegex(ValueError, "isolated release"):
-            scheduler.check_scheduler_inputs()
+            scheduler.check_scheduler_inputs(self.repo.session, self.repo.project)
         self.launch.assert_not_called()
+
+    def test_new_submission_requires_the_newest_current_design_before_writing_state(self):
+        self.scheduler_inputs()
+        ev = preflight.ev
+        with patch("subprocess.Popen") as launch:
+            self.assertIn("prepare-dashboard", self.inspect()["scheduler-journal"]["advice"])
+            first = self.collect_design()
+            self.inspect(ready=True)
+            os.utime(self.store / first, ns=(1, 1))
+            packet = json.loads(ev.get(self.store, first))
+            packet["inputs"][ev.RUNNER] = ev.put(self.store / "inputs", b"other runner")
+            ev.put(self.store, ev.encode(packet))
+            self.assertFalse(self.inspect()["scheduler-journal"]["ready"])
+            state = self.repo.session.parent
+            args = SimpleNamespace(action="submit", repo=self.cache, port=None)
+            with (
+                patch.object(cli, "locate", return_value=(self.cache, state)),
+                patch.object(cli.Project, "load", return_value=self.repo),
+                self.assertRaisesRegex(ValueError, "scheduler-journal.*prepare-dashboard"),
+            ):
+                cli.dispatch(args)
+            self.assertFalse(state.exists())
+            with self.assertRaisesRegex(scheduler.release.DesignUnavailable, "prepare-dashboard"):
+                scheduler.release.launch(
+                    SimpleNamespace(
+                        release_dir=self.repo.session, project=self.repo.project, evidence=self.store
+                    )
+                )
+            launch.assert_not_called()
+
+    def test_restart_checks_only_the_saved_design_and_never_substitutes_a_new_receipt(self):
+        self.scheduler_inputs()
+        ev = preflight.ev
+        first = self.collect_design()
+        os.utime(self.store / first, ns=(1, 1))
+        packet = json.loads(ev.get(self.store, first))
+        packet["duration_ns"] += 1
+        second = ev.put(self.store, ev.encode(packet))
+        self.repo.session.mkdir(parents=True)
+        manifest = self.repo.session / "journal.json"
+        original = ev.encode({"design": first, "incarnation": "original", "project": self.repo.project})
+        manifest.write_bytes(original)
+        with patch("subprocess.Popen") as launch, patch.object(preflight.diagnostics, "newest") as scan:
+            self.inspect(ready=True)
+            saved = scheduler.release.journal_config(self.repo.session, self.repo.project, self.store)
+            self.assertEqual(saved["design"], first)
+            with patch.object(ev, "fingerprint", return_value={**packet["inputs"], ev.RUNNER: "f" * 64}):
+                self.assertFalse(self.inspect()["scheduler-journal"]["ready"])
+            (self.store / first).write_bytes(b"corrupt private details")
+            self.assertIn("Restore", self.inspect()["scheduler-journal"]["advice"])
+            (self.store / first).unlink()
+            with self.assertRaisesRegex(ValueError, "Restore"):
+                scheduler.check_scheduler_inputs(self.repo.session, self.repo.project)
+            self.assertEqual(manifest.read_bytes(), original)
+            self.assertTrue((self.store / second).exists())
+            for invalid in (b"{}", b"private", original.replace(first.encode(), b"../private")):
+                manifest.write_bytes(invalid)
+                self.assertFalse(self.inspect()["scheduler-journal"]["ready"])
+            manifest.unlink()
+            (self.repo.session / "target").mkdir()
+            self.assertFalse(self.inspect()["scheduler-journal"]["ready"])
+            scan.assert_not_called()
+            launch.assert_not_called()
 
     def test_cold_or_wrong_tlc_cache_stays_untouched(self):
         rows = self.inspect()
