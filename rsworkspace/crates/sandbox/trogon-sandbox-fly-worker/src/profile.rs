@@ -100,7 +100,7 @@ pub fn capability_profile(config: &FlyConfig) -> ProviderCapabilityProfile {
         },
         placement: PlacementCapability {
             regions: vec![config.region.as_str().to_owned()],
-            ..PlacementCapability::default()
+            ..PlacementCapability::container_only()
         },
         ingress: IngressCapability {
             max_exposed_ports: u16::try_from(SandboxSpec::MAX_EXPOSED_PORTS).ok(),

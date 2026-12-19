@@ -1,5 +1,5 @@
 use super::*;
-use trogon_sandbox_contract::ImageKind;
+use trogon_sandbox_contract::{CapabilityRequirements, ImageKind, PlacementCapability};
 
 /// A live legacy worker of `provider` whose vendor ends a lease after `max_lifetime` seconds and that boots only
 /// registry images of `image_kinds` (any kind when empty).
@@ -76,6 +76,28 @@ async fn a_registry_image_skips_a_live_first_provider_that_boots_only_wasm_compo
     let provider = granted_provider(registry, vec![ProviderKind::V8Wasm, ProviderKind::Subprocess], false).await?;
 
     assert_eq!(provider, ProviderKind::Subprocess);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_wasm_component_lease_skips_a_live_first_provider_that_boots_only_containers() -> TestResult {
+    let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+    let container_kinds = PlacementCapability::container_only().image_kinds;
+    inject_live(&registry, ProviderKind::LocalDocker, None, &container_kinds).await?;
+    inject_live(&registry, ProviderKind::V8Wasm, None, &[ImageKind::WasmComponent]).await?;
+    let core = make_core_with_registry(mock_provider_response()?, registry, false)?;
+    let mut request = make_request(vec![ProviderKind::LocalDocker, ProviderKind::V8Wasm])?;
+    request.required_capabilities = Some(CapabilityRequirements {
+        image_kind: Some(ImageKind::WasmComponent),
+        ..Default::default()
+    });
+
+    let response = core.handle_lease_request(request).await;
+
+    match response {
+        LeaseResponse::Granted(granted) => assert_eq!(granted.provider, ProviderKind::V8Wasm),
+        other => return Err(format!("lease was not granted: {other:?}").into()),
+    }
     Ok(())
 }
 

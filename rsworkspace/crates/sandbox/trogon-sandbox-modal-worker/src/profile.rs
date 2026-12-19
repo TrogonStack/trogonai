@@ -97,7 +97,7 @@ pub(crate) fn for_config(config: &ModalConfig) -> ProviderCapabilityProfile {
         },
         placement: PlacementCapability {
             regions: config.regions.clone(),
-            ..PlacementCapability::default()
+            ..PlacementCapability::container_only()
         },
         ingress: IngressCapability {
             max_exposed_ports: u16::try_from(SandboxSpec::MAX_EXPOSED_PORTS).ok(),
