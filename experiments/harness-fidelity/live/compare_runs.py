@@ -64,6 +64,12 @@ def expected(case):
 def requests(case, row, side):
     keys, script = expected(case)
     validate_controls(row)
+    if (
+        case in RESUMES
+        and row.get("continuation") is not None
+        and not isinstance(row["continuation"], dict)
+    ):
+        raise ValueError(f"{case}: invalid continuation record")
     if "fixture_user" in row:
         keys["fixture_user"] = FIXTURE_USER
     if (
@@ -189,7 +195,9 @@ def completed(case, row):
     if case in RESUMES:
         resumed = row.get("continuation") or {}
         if (
-            resumed.get("status") != "exited"
+            not isinstance(resumed, dict)
+            or resumed.get("status") != "exited"
+            or type(resumed.get("returncode")) is not int
             or resumed.get("returncode") != 0
             or resumed.get("timeout") is not False
             or (
@@ -201,6 +209,22 @@ def completed(case, row):
     # A budget stop can be a non-zero process exit. Count the observed
     # exchanges and keep the answer, exit and actual stop evidence separate.
     return case == BUDGET_CASE or row["returncode"] == 0
+
+
+def process_values(case, row, field):
+    """Keep both prompts in order, with None for unavailable process evidence."""
+    if case not in RESUMES:
+        return row[field]
+    resumed = row.get("continuation") or {}
+    if resumed.get("status") != "exited" or type(resumed.get("timeout")) is not bool:
+        return None
+    values = [row.get(field), resumed.get(field)]
+    expected_type = str if field == "answer" else int
+    return values if all(type(value) is expected_type for value in values) else None
+
+
+def same_observation(left, right):
+    return left is not None and first_diff(left, right) is None
 
 
 def compare(case, ref, candidate):
@@ -229,8 +253,14 @@ def compare(case, ref, candidate):
         "same_effort": first.get("reasoning", {}).get("effort")
         == second.get("reasoning", {}).get("effort"),
         "same_workspace": ref["after"] == candidate["after"],
-        "same_answer": ref["answer"] == candidate["answer"],
-        "same_exit": ref["returncode"] == candidate["returncode"],
+        "same_answer": same_observation(
+            process_values(case, ref, "answer"),
+            process_values(case, candidate, "answer"),
+        ),
+        "same_exit": same_observation(
+            process_values(case, ref, "returncode"),
+            process_values(case, candidate, "returncode"),
+        ),
         "same_output_items": first_diff(outputs(left), outputs(right)) is None
         if any(outputs(left))
         else None,
@@ -351,8 +381,8 @@ def report(references, candidates, *, tool_outputs=False):
                         "requests": calls,
                         "request_count": len(calls),
                         "workspace": row["after"],
-                        "exit": row["returncode"],
-                        "answer": row["answer"],
+                        "exit": process_values(case, row, "returncode"),
+                        "answer": process_values(case, row, "answer"),
                         "follow_up_outputs": outputs(calls),
                     }
                 )
@@ -405,7 +435,7 @@ def report(references, candidates, *, tool_outputs=False):
             if len(observations) == len(trials) and len(trials) > 1:
                 repeat[side] = {
                     key: all(
-                        first_diff(observations[0][key], trial[key]) is None
+                        same_observation(observations[0][key], trial[key])
                         for trial in observations[1:]
                     )
                     for key in observations[0]

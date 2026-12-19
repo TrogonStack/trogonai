@@ -5,12 +5,13 @@ import unittest
 from pathlib import Path
 
 from compare_runs import compare, expected, report, requests
+from variants import RESUMES
 
 CASE = "pi.tools.default-order"
 
 
-def capture(side):
-    keys, script = expected(CASE)
+def capture(side, case=CASE):
+    keys, script = expected(case)
     result = dict(
         keys,
         side=side,
@@ -48,10 +49,22 @@ def capture(side):
                 {
                     "seq": len(result["events"]),
                     "kind": kind,
-                    "case_id": CASE,
+                    "case_id": case,
                     "payload": payload,
                 }
             )
+    if case in RESUMES:
+        result.update(
+            home="/fixture/home",
+            freehand_home="/fixture/home",
+            continuation={
+                "status": "exited",
+                "returncode": 0,
+                "timeout": False,
+                "first_request_count": len(script) - 1,
+                "answer": "private second",
+            },
+        )
     return result
 
 
@@ -339,6 +352,75 @@ class CompareTests(unittest.TestCase):
         self.assertFalse(completed(case, row))
         row["continuation"] = {"status": "exited", "returncode": 0, "timeout": False}
         self.assertTrue(completed(case, row))
+
+    def test_resume_compares_both_processes_independently_of_requests(self):
+        for case in RESUMES:
+            ref = capture("reference", case)
+            for process in ("first", "continuation"):
+                for field, value in (("answer", "different"), ("returncode", 1)):
+                    with self.subTest(case=case, process=process, field=field):
+                        row = capture("candidate", case)
+                        target = row if process == "first" else row["continuation"]
+                        target[field] = value
+                        result = compare(case, ref, row)
+                        self.assertEqual(result["same_answer"], field != "answer")
+                        self.assertEqual(result["same_exit"], field != "returncode")
+                        self.assertEqual(result["same_requests"], field == "answer")
+
+    def test_missing_or_invalid_resume_values_cannot_match_each_other(self):
+        for case in RESUMES:
+            ref, row = capture("reference", case), capture("candidate", case)
+            for evidence in (
+                None,
+                {},
+                {"status": "first_prompt_failed"},
+                {"status": "exited", "timeout": False},
+                {
+                    "status": "exited",
+                    "timeout": False,
+                    "answer": 1,
+                    "returncode": False,
+                },
+            ):
+                with self.subTest(case=case, evidence=evidence):
+                    ref["continuation"] = row["continuation"] = evidence
+                    result = compare(case, ref, row)
+                    self.assertFalse(result["same_answer"])
+                    self.assertFalse(result["same_exit"])
+                    self.assertFalse(result["both_completed"])
+            row["continuation"] = ["invalid"]
+            with self.assertRaises(ValueError):
+                compare(case, ref, row)
+
+    def test_repeat_needs_consistent_resume_evidence_on_each_side(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dirs = [Path(tmp) / str(n) for n in range(4)]
+            for n, directory in enumerate(dirs):
+                directory.mkdir()
+                for case in RESUMES:
+                    row = capture("reference" if n < 2 else "candidate", case)
+                    if n == 3:
+                        row["continuation"].update(answer="different", returncode=1)
+                    (directory / (case + ".json")).write_text(json.dumps(row))
+            result = report(dirs[:2], dirs[2:])
+            self.assertNotIn("private", json.dumps(result))
+            for case in RESUMES:
+                details = result["cases"][case]
+                first, second = details["trials"]
+                for key in ("answer", "exit"):
+                    self.assertTrue(first["comparison"]["same_" + key])
+                    self.assertFalse(second["comparison"]["same_" + key])
+                    self.assertTrue(details["repeat"]["reference"][key])
+                    self.assertFalse(details["repeat"]["candidate"][key])
+                row = capture("candidate", case)
+                del row["continuation"]
+                for directory in dirs[2:]:
+                    (directory / (case + ".json")).write_text(json.dumps(row))
+            result = report(dirs[:2], dirs[2:])
+            for case in RESUMES:
+                repeat = result["cases"][case]["repeat"]["candidate"]
+                self.assertFalse(repeat["answer"])
+                self.assertFalse(repeat["exit"])
 
     def test_input_variation_is_reported_even_if_both_trials_differ(self):
         with tempfile.TemporaryDirectory() as tmp:
