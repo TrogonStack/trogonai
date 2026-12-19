@@ -59,7 +59,7 @@ function requireThat(value: unknown): asserts value {
 }
 
 function processScript(): string {
-  return `const fs=require('node:fs');process.on('SIGTERM',()=>{});const stat=fs.readFileSync('/proc/self/stat','utf8');fs.writeFileSync(process.argv[1],JSON.stringify({pid:process.pid,startTime:stat.slice(stat.lastIndexOf(')')+1).trim().split(/\\s+/)[19],marker:process.argv[2]}));process.stdout.write(process.argv[2]);setInterval(()=>{},1000);`;
+  return `import fs from 'node:fs';process.on('SIGTERM',()=>{});const stat=fs.readFileSync('/proc/self/stat','utf8');fs.writeFileSync(process.argv[1],JSON.stringify({pid:process.pid,startTime:stat.slice(stat.lastIndexOf(')')+1).trim().split(/\\s+/)[19],marker:process.argv[2]}));process.stdout.write(process.argv[2]);setInterval(()=>{},1000);`;
 }
 
 async function nativeState(
@@ -76,8 +76,9 @@ async function nativeState(
       const output = await sandbox.runCommand({
         cmd: 'node',
         args: [
+          '--input-type=module',
           '-e',
-          `const fs=require('node:fs');let live;try{const stat=fs.readFileSync('/proc/'+process.argv[1]+'/stat','utf8');live=stat.slice(stat.lastIndexOf(')')+1).trim().split(/\\s+/)[19]===process.argv[2];}catch(error){if(error.code!=='ENOENT')throw error;live=false;}process.stdout.write(live?'alive':'absent');`,
+          `import fs from 'node:fs';let live;try{const stat=fs.readFileSync('/proc/'+process.argv[1]+'/stat','utf8');live=stat.slice(stat.lastIndexOf(')')+1).trim().split(/\\s+/)[19]===process.argv[2];}catch(error){if(error.code!=='ENOENT')throw error;live=false;}process.stdout.write(live?'alive':'absent');`,
           String(identity.pid),
           identity.startTime,
         ],
@@ -151,7 +152,7 @@ try {
   const targetName = `owned-${nonce}`;
   const sentinelPath = `${root}/sentinel.json`;
   const targetPath = `${root}/target.json`;
-  const sentinelArgs = ['-e', processScript(), sentinelPath, sentinelName];
+  const sentinelArgs = ['--input-type=module', '-e', processScript(), sentinelPath, sentinelName];
   await sandbox.start({ cmd: 'node', args: sentinelArgs, name: sentinelName });
   const sentinel = launches.find((launch) => launch.name === sentinelName);
   requireThat(sentinel?.origin === 'created');
@@ -159,8 +160,9 @@ try {
   const unused = await sandbox.runCommand({
     cmd: 'node',
     args: [
+      '--input-type=module',
       '-e',
-      `const server=require('node:net').createServer();server.listen(0,'127.0.0.1',()=>{process.stdout.write(String(server.address().port));server.close();});`,
+      `import net from 'node:net';const server=net.createServer();server.listen(0,'127.0.0.1',()=>{process.stdout.write(String(server.address().port));server.close();});`,
     ],
   });
   unused.throwIfFailed();
@@ -172,7 +174,9 @@ try {
     try {
       const processName = name === 'created_named_setup_cleanup' ? targetName : sentinelName;
       const args =
-        name === 'created_named_setup_cleanup' ? ['-e', processScript(), targetPath, targetName] : sentinelArgs;
+        name === 'created_named_setup_cleanup'
+          ? ['--input-type=module', '-e', processScript(), targetPath, targetName]
+          : sentinelArgs;
       let setupFailure: unknown;
       try {
         await sandbox.startServer({

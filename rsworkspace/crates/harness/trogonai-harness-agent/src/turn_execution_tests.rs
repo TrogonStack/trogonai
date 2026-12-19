@@ -283,12 +283,35 @@ fn a_turn_opens_on_as_much_history_as_its_strategy_keeps() {
     assert!(opened(HistoryStrategy::Whole).contains("earlier ask 0"));
     let reserve = u32::try_from(whole / 2).unwrap();
     assert!(opened(HistoryStrategy::ReserveTokens(reserve)).contains("earlier ask 0"));
-    assert!(opened(HistoryStrategy::Summarize { reserve }).contains("earlier ask 0"));
+    assert!(
+        opened(HistoryStrategy::Summarize {
+            reserve,
+            keep_recent: 20_000,
+        })
+        .contains("earlier ask 0")
+    );
+    assert!(
+        opened(HistoryStrategy::Fallback {
+            reserve,
+            keep_recent: 20_000,
+        })
+        .contains("earlier ask 0")
+    );
 }
 
 #[test]
 fn a_turn_keeping_its_whole_history_is_never_sent_on_less_of_it() {
-    for history in [HistoryStrategy::Whole, HistoryStrategy::Summarize { reserve: 16_384 }] {
+    for history in [
+        HistoryStrategy::Whole,
+        HistoryStrategy::Summarize {
+            reserve: 16_384,
+            keep_recent: 20_000,
+        },
+        HistoryStrategy::Fallback {
+            reserve: 16_384,
+            keep_recent: 20_000,
+        },
+    ] {
         a_turn_under_this_strategy_is_never_sent_on_less_history(history);
     }
 }

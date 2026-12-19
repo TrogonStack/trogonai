@@ -52,11 +52,11 @@ tool() {
 }
 
 free_port() {
-    tool node -e 'const s = require("net").createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });'
+    tool node --input-type=module -e 'import net from "node:net"; const s = net.createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });'
 }
 
 now_ms() {
-    tool node -e 'process.stdout.write(String(Date.now()))'
+    tool node --input-type=module -e 'process.stdout.write(String(Date.now()))'
 }
 
 wait_for_nats() {

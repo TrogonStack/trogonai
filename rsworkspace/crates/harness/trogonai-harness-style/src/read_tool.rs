@@ -1,34 +1,46 @@
-//! A `read` tool that returns lines of a text file in the workspace.
+//! A `read` tool that returns the head of a file in the workspace.
 
 mod constants;
+mod image;
+mod render;
 
 use async_trait::async_trait;
 use serde_json::Value;
 use trogonai_harness_contracts::{
     CallPresentation, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
 };
+use trogonai_harness_host::FileReadLimit;
 use trogonai_harness_types::{ToolActivityKind, ToolName};
 
 use crate::file_tool::{
-    fs_failure, line_count_property, object, object_schema, optional_line_count, path, path_property, workspace_path,
+    PATH_FIELD, fs_failure, line_count_property, number_property, object, object_schema, open_object_schema,
+    optional_line_count, path, path_property, workspace_path,
 };
 use crate::output_shape::OutputShape;
 
 pub use constants::READ_TOOL_NAME;
-use constants::{
-    DESCRIPTION, EMPTY_FILE, LIMIT_DESCRIPTION, LIMIT_FIELD, MAX_FILE_BYTES, OFFSET_DESCRIPTION, OFFSET_FIELD,
-};
+use constants::{DESCRIPTION, LIMIT_DESCRIPTION, LIMIT_FIELD, MAX_FILE_BYTES, OFFSET_DESCRIPTION, OFFSET_FIELD};
+use image::{detect, image_outcome};
+use render::{OffsetPastEnd, render_text_read};
 
-/// Reads a text file in the workspace, from a line for some lines.
+/// How the tool declares line ranges and reports empty or out-of-range reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadPresentation {
+    /// Preserve empty text and report invalid offsets as argument errors.
+    Shared,
+    /// Show Pi's empty output marker, report line counts on offset failure and attach BMP files as PNG images.
+    Pi,
+}
+
+/// Reads a file in the workspace, from a line for some lines.
 ///
-/// The lines read are shaped by the tool's [`OutputShape`], so a selection
-/// too long to return whole keeps the part the shape keeps and says how much
-/// it left out. A selection that stops before the end of the file is followed
-/// by a note naming the offset to read on from.
+/// Text reads keep the head of the requested range and name the offset to
+/// continue from. That shaping is independent of Bash tail truncation.
+/// Images the host can deliver are attached beside a short note.
 #[derive(Debug, Clone)]
 pub struct ReadTool {
     spec: ToolSpec,
-    shape: OutputShape,
+    presentation: ReadPresentation,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,27 +51,45 @@ struct ReadInput {
 }
 
 impl ReadTool {
-    /// The tool, shaping the lines it reads with `shape`.
+    /// The tool. `shape` is accepted so composition roots can keep passing
+    /// the style's output shape; reads do not apply Bash tail shaping.
     #[must_use]
-    pub fn new(shape: OutputShape) -> Self {
+    pub fn new(_shape: OutputShape) -> Self {
+        Self::presented(ReadPresentation::Shared)
+    }
+
+    /// Selects the declaration and result wording independently of Bash output shaping.
+    #[must_use]
+    pub fn presented(presentation: ReadPresentation) -> Self {
+        let properties = |range: fn(&str) -> Value| {
+            vec![
+                path_property(),
+                (OFFSET_FIELD, range(OFFSET_DESCRIPTION)),
+                (LIMIT_FIELD, range(LIMIT_DESCRIPTION)),
+            ]
+        };
+        let input_schema = match presentation {
+            ReadPresentation::Shared => object_schema(properties(line_count_property), &[PATH_FIELD]),
+            ReadPresentation::Pi => open_object_schema(properties(number_property), &[PATH_FIELD]),
+        };
         Self {
+            presentation,
             spec: ToolSpec {
                 name: ToolName::from_static(READ_TOOL_NAME),
                 description: DESCRIPTION.to_owned(),
-                input_schema: object_schema(
-                    vec![
-                        path_property(),
-                        (OFFSET_FIELD, line_count_property(OFFSET_DESCRIPTION)),
-                        (LIMIT_FIELD, line_count_property(LIMIT_DESCRIPTION)),
-                    ],
-                    &[crate::file_tool::PATH_FIELD],
-                ),
+                input_schema,
                 risk: ToolRisk::ReadOnly,
                 permission_target: PermissionTarget::ToolName,
                 permission_category: None,
             },
-            shape,
         }
+    }
+
+    /// Selects the wording shown to the model.
+    #[must_use]
+    pub fn with_wording(mut self, wording: &crate::ToolWording<'_>) -> Self {
+        wording.apply(&mut self.spec);
+        self
     }
 }
 
@@ -72,38 +102,36 @@ fn decode(arguments: &Value) -> Result<ReadInput, String> {
     })
 }
 
-/// The lines of `text` the call asked for, shaped, or why there are none.
-fn select(text: &str, input: &ReadInput, shape: OutputShape) -> Result<String, String> {
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let total = lines.len();
-    let first = input.offset.unwrap_or(1);
-    if total == 0 && first == 1 {
-        return Ok(EMPTY_FILE.to_owned());
+async fn read_capped(
+    files: &dyn trogonai_harness_host::FileSystem,
+    resolved: &std::path::Path,
+    display: &str,
+) -> Result<Vec<u8>, ToolError> {
+    let metadata = files
+        .metadata(resolved)
+        .await
+        .map_err(|error| fs_failure(display, &error))?;
+    if !metadata.is_file {
+        return Err(ToolError::Failed(format!("{display} is not a file")));
     }
-    if first > total {
-        return Err(format!(
-            "`{OFFSET_FIELD}` {first} is past the end of {}, which has {total} {}",
-            input.path,
-            if total == 1 { "line" } else { "lines" }
-        ));
+    if metadata.len > MAX_FILE_BYTES {
+        return Err(ToolError::Failed(format!(
+            "{display} holds {} bytes, more than the {MAX_FILE_BYTES}-byte read limit",
+            metadata.len
+        )));
     }
-    let end = input
-        .limit
-        .map_or(total, |limit| first.saturating_sub(1).saturating_add(limit).min(total));
-    let selected = lines.get(first.saturating_sub(1)..end).unwrap_or_default().concat();
-    let mut content = shape.apply(&selected);
-    if end < total {
-        if !content.ends_with('\n') {
-            content.push('\n');
-        }
-        let left = total - end;
-        content.push_str(&format!(
-            "[{left} more {} in the file; read on with {OFFSET_FIELD} {}]",
-            if left == 1 { "line" } else { "lines" },
-            end + 1
-        ));
+    let limit = FileReadLimit::new(usize::try_from(MAX_FILE_BYTES).unwrap_or(usize::MAX).saturating_add(1));
+    let bytes = files
+        .read_prefix_bounded(resolved, limit)
+        .await
+        .map_err(|error| fs_failure(display, &error))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_FILE_BYTES {
+        return Err(ToolError::Failed(format!(
+            "{display} holds {} bytes, more than the {MAX_FILE_BYTES}-byte read limit",
+            bytes.len()
+        )));
     }
-    Ok(content)
+    Ok(bytes)
 }
 
 #[async_trait(?Send)]
@@ -125,31 +153,35 @@ impl Tool for ReadTool {
     }
 
     async fn call(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
+        if context.cancel.is_cancelled() {
+            return Err(ToolError::Cancelled);
+        }
         let input = decode(&arguments).map_err(ToolError::InvalidArguments)?;
         let resolved = workspace_path(context, &input.path)?;
         let files = context.host.files();
-        let metadata = files
-            .metadata(&resolved)
-            .await
-            .map_err(|error| fs_failure(&input.path, &error))?;
-        if !metadata.is_file {
-            return Err(ToolError::Failed(format!("{} is not a file", input.path)));
+        let bytes = read_capped(files, &resolved, &input.path).await?;
+        if let Some(kind) = detect(&bytes) {
+            let (content, images) = image_outcome(&bytes, kind, self.presentation);
+            return Ok(ToolOutcome::text(content).with_images(images));
         }
-        if metadata.len > MAX_FILE_BYTES {
-            return Err(ToolError::Failed(format!(
-                "{} holds {} bytes, more than the {MAX_FILE_BYTES} read reads; look into it with bash",
-                input.path, metadata.len
-            )));
-        }
-        let bytes = files
-            .read(&resolved)
-            .await
-            .map_err(|error| fs_failure(&input.path, &error))?;
         let text = String::from_utf8(bytes)
             .map_err(|_| ToolError::Failed(format!("{} is not UTF-8 text; look into it with bash", input.path)))?;
-        select(&text, &input, self.shape)
-            .map(ToolOutcome::text)
-            .map_err(ToolError::InvalidArguments)
+        match render_text_read(&text, &input.path, input.offset, input.limit) {
+            Ok(rendered) if self.presentation == ReadPresentation::Pi && rendered.content.is_empty() => {
+                Ok(ToolOutcome::text("(no tool output)"))
+            }
+            Ok(rendered) => Ok(ToolOutcome::text(rendered.content)),
+            Err(OffsetPastEnd { offset, total }) => match self.presentation {
+                ReadPresentation::Pi => Err(ToolError::Failed(format!(
+                    "Offset {offset} is beyond end of file ({total} lines total)"
+                ))),
+                ReadPresentation::Shared => Err(ToolError::InvalidArguments(format!(
+                    "`{OFFSET_FIELD}` {offset} is past the end of {}, which has {total} {}",
+                    input.path,
+                    if total == 1 { "line" } else { "lines" }
+                ))),
+            },
+        }
     }
 }
 

@@ -149,8 +149,9 @@ test(
     const owned = new OwnedBrowserProcess(
       process.execPath,
       [
+        '--input-type=module',
         '-e',
-        "const { createReadStream, writeSync } = require('node:fs');" +
+        "import { createReadStream, writeSync } from 'node:fs';" +
           "createReadStream(null, { fd: 3 }).once('data', (data) => writeSync(4, data));",
       ],
       {
@@ -205,8 +206,9 @@ test('persistent leader retains bounded hard-kill escalation for a resistant bro
   const owned = new OwnedBrowserProcess(
     process.execPath,
     [
+      '--input-type=module',
       '-e',
-      'process.on("SIGTERM", () => {}); require("node:fs").writeFileSync(process.argv[1], "ready"); setTimeout(() => process.exit(0), 3000)',
+      'import fs from "node:fs"; process.on("SIGTERM", () => {}); fs.writeFileSync(process.argv[1], "ready"); setTimeout(() => process.exit(0), 3000)',
       directory + '/ready',
     ],
     {

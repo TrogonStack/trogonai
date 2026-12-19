@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use trogonai_harness_agent::runtime_config::{GatewayTarget, RootAuthority, RuntimeConfig, StepBudget, SystemPreamble};
+use trogonai_harness_contracts::provider::{ResponsesCacheFormat, ResponsesCacheKey};
 use trogonai_harness_permissions::classification::ReviewOrigin;
 use trogonai_harness_session::writable::{ExternalPrompt, ExternalPromptOrigin};
 
@@ -28,6 +29,35 @@ pub struct AgentConfigSections {
     pub explicit_skills_prompt_section: String,
     /// What the person's own configuration says about the tools.
     pub custom_tool_guidance: String,
+}
+
+pub(super) fn configured_responses<Transport>(handles: &PromptHandles<Transport>) -> bool {
+    let provider = handles.session.settings().provider;
+    let connection = handles.connection.borrow();
+    matches!(provider, trogonai_harness_types::ProviderId::Configured(_))
+        && connection
+            .configured_providers
+            .get(provider.label())
+            .is_some_and(|definition| {
+                matches!(
+                    definition.protocol,
+                    trogonai_harness_config::Protocol::OpenaiResponses { .. }
+                )
+            })
+}
+
+/// The same session can reopen without disclosing its storage identifier.
+pub(super) fn cache_partition(format: Option<ResponsesCacheFormat>, session: &str) -> Option<ResponsesCacheKey> {
+    let format = format?;
+    let hash = trogonai_harness_types::ContentHash::of(format!("responses-cache-v1\0{session}").as_bytes());
+    let mut key = hash.to_string();
+    key.truncate(32);
+    if format == ResponsesCacheFormat::Hyphenated {
+        for index in [20, 16, 12, 8] {
+            key.insert(index, '-');
+        }
+    }
+    ResponsesCacheKey::new(&key)
 }
 
 /// Assembles the runtime configuration one turn's agent runs under.
@@ -76,6 +106,12 @@ pub fn build_agent_config<Transport>(
         definition: Some(prompt_policy.digest()),
     };
     config.steps = StepBudget::of(settings.agent_step_limit).paced(handles.cfg.step_pacing);
+    handles.cfg.turn_policy.apply(&mut config);
+    if configured_responses(handles) {
+        config.prompt_cache_key = cache_partition(config.responses.session_cache, handles.session.session_id.as_str());
+    } else {
+        config.responses = Default::default();
+    }
     config.history = handles.cfg.history_strategy;
     config.turn_tokens = settings.turn_tokens;
     config.session_tokens = handles.connection.borrow().session_tokens;

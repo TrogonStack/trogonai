@@ -135,6 +135,12 @@ pub fn spawn_shepherd_with_environment(
             super::terminal_acceptance::ARGS_ENV,
             serde_json::to_string(args).expect("CLI arguments are JSON text"),
         );
+        // The child starts in another directory, where the relative binary path
+        // Bazel hands out does not resolve.
+        command.env(
+            super::terminal_acceptance::AGENT_BINARY_ENV,
+            super::terminal_acceptance::agent_binary(),
+        );
         command.current_dir(home.join("workspace"));
         command.envs(environment.iter().copied());
     }

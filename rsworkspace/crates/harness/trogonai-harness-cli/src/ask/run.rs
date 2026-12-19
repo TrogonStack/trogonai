@@ -2314,7 +2314,7 @@ pub(crate) fn run_with_deps<T: HttpTransport + Clone + 'static>(
 
     let mut parsed = match options::parse_options_with_stdin(args, deps.stdin_source.clone()) {
         Ok(options) => options,
-        Err(error) => return handle_options_error(error, args, cfg.command_usage, &deps),
+        Err(refused) => return handle_options_error(refused, cfg.command_usage, &deps),
     };
 
     parsed.no_color |= deps.environment.var("NO_COLOR").is_some_and(|value| !value.is_empty());
@@ -2822,12 +2822,11 @@ fn build_native_run_deps(
 }
 
 fn handle_options_error<T: HttpTransport + Clone + 'static>(
-    error: options::AskOptionsError,
-    args: &[String],
+    refused: options::RefusedAskOptions,
     command_usage: &str,
     deps: &RunDeps<T>,
 ) -> io::Result<u8> {
-    let json_format = options::json_format_flag(args);
+    let options::RefusedAskOptions { error, json_format } = refused;
     let json_output = json_format.is_some();
     let error_name = error.to_string();
     let json_name = match &error {

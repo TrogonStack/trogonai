@@ -1,7 +1,7 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
-    compile_data = ["src/ordinary_command_runtime/bridge.cjs"],
+    compile_data = ["src/ordinary_command_runtime/bridge.mjs"],
     integration_tests = {
         # Test binaries share the `*_support` module directories through `#[path]` and `mod` items.
         "*": {"compile_data": [

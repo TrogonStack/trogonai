@@ -789,6 +789,10 @@ pub async fn run_with_permission_dispatch(
         session_tokens: context.config().session_tokens,
         history: crate::runtime_config::HistoryStrategy::default(),
         tool_progress: crate::runtime_config::ToolProgressPolicy::default(),
+        replies: Default::default(),
+        responses: Default::default(),
+        prompt_cache_key: None,
+        tool_errors: Default::default(),
         settings: settled_settings,
         cancel: context.cancel().clone(),
         recovery_pause: None,
@@ -1038,6 +1042,7 @@ pub async fn run_with_permission_dispatch(
         subagent_status_renderer: None,
         model_call: None,
         adoptions: None,
+        history_recovery: None,
     };
 
     let turn_run = TurnRun {
