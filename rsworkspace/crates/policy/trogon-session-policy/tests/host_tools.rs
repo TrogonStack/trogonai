@@ -64,6 +64,8 @@ struct Observed {
     order: Vec<&'static str>,
     fail_review_storage: bool,
     fail_review_display: bool,
+    fail_display_status: Option<ReviewStatus>,
+    expire_on_display: bool,
 }
 
 impl Default for Observed {
@@ -93,6 +95,8 @@ impl Default for Observed {
             order: vec![],
             fail_review_storage: false,
             fail_review_display: false,
+            fail_display_status: None,
+            expire_on_display: false,
         }
     }
 }
@@ -202,7 +206,10 @@ impl HumanApprover for Backend {
         let mut state = self.observed.lock().expect("state");
         state.visible_reviews.push(review.clone());
         state.order.push("shown");
-        if state.fail_review_display {
+        if state.expire_on_display {
+            self.clock.0.store(1000, Ordering::SeqCst);
+        }
+        if state.fail_review_display || state.fail_display_status == Some(review.status) {
             Err(ToolFault::Unavailable)
         } else {
             Ok(())
@@ -859,4 +866,170 @@ fn client_review_selection_cannot_replace_host_routes_or_drop_a_review() {
     assert!(default.matches("files-only", &policy, ReviewPlan::Both));
     assert!(serde_json::from_str::<ReviewSelection>(r#"{"command":"run"}"#).is_err());
     assert!(serde_json::from_str::<ReviewSelection>(r#"{"policy":null}"#).is_err());
+}
+
+fn deterministic(review: &ReviewRecord) -> &CheckFinding {
+    review
+        .checks
+        .iter()
+        .find(|check| check.stage == CheckStage::Deterministic)
+        .expect("deterministic")
+}
+
+#[test]
+fn a_storage_failure_keeps_the_original_blocking_finding_visible() {
+    let (mut broker, backend) = fixture(ReviewPlan::RulesOnly, HumanReview::NotRequired);
+    {
+        let mut state = backend.observed.lock().expect("state");
+        state.resource = ResourceId::new("another-window").expect("resource");
+        state.fail_review_storage = true;
+    }
+    refused(run(&mut broker), Refusal::AuditUnavailable);
+    let state = backend.observed.lock().expect("state");
+    let shown = state.visible_reviews.last().expect("shown");
+    assert_eq!(shown.status, ReviewStatus::Blocked);
+    assert_eq!(deterministic(shown).reason, Some(Refusal::ScopeExceeded));
+    assert_eq!(state.effects, 0);
+}
+
+#[test]
+fn calls_refused_without_budget_do_not_crowd_out_retained_feedback() {
+    let mut doc = document();
+    doc["execution"]["limits"]["tool_calls"] = json!(1);
+    let (mut broker, backend) = fixture_with(doc, ReviewPlan::RulesOnly, HumanReview::NotRequired);
+    let cancelled = Control::default();
+    cancelled.revoke();
+    refused(
+        block_on(broker.call(&tool(), r#"{"target":"save"}"#, &context(), &cancelled)),
+        Refusal::Revoked,
+    );
+    assert!(run(&mut broker).is_ok());
+    let record = backend
+        .observed
+        .lock()
+        .expect("state")
+        .stored_reviews
+        .last()
+        .expect("record")
+        .clone();
+    let feedback = ReviewFeedback {
+        session: record.session.clone(),
+        call: record.call,
+        binding: record.binding,
+        label: FeedbackLabel::UserSaysSafe,
+        comment: "Synthetic user feedback.".into(),
+    };
+    block_on(broker.record_feedback(feedback)).expect("feedback");
+}
+
+#[test]
+fn a_veto_is_audited_even_when_the_blocked_review_cannot_be_displayed() {
+    let (mut broker, backend) = fixture(ReviewPlan::DecisionModel, HumanReview::NotRequired);
+    {
+        let mut state = backend.observed.lock().expect("state");
+        state.replies.push_back(Ok(SafetyVerdict::Veto));
+        state.fail_review_display = true;
+    }
+    refused(run(&mut broker), Refusal::AuditUnavailable);
+    let state = backend.observed.lock().expect("state");
+    assert!(
+        state
+            .audits
+            .iter()
+            .any(|record| record.phase == AuditPhase::Refused(Refusal::ReviewVeto))
+    );
+    assert_eq!(state.effects, 0);
+}
+
+#[test]
+fn expiry_before_the_approval_prompt_never_asks_the_human() {
+    let (mut broker, backend) = fixture(ReviewPlan::RulesOnly, HumanReview::Required);
+    backend.observed.lock().expect("state").expire_on_display = true;
+    refused(run(&mut broker), Refusal::Expired);
+    let state = backend.observed.lock().expect("state");
+    assert!(!state.order.contains(&"approval"));
+    assert_eq!(state.effects, 0);
+}
+
+#[test]
+fn expiry_during_approval_is_never_stored_as_approved() {
+    let (mut broker, backend) = fixture(ReviewPlan::RulesOnly, HumanReview::Required);
+    backend.observed.lock().expect("state").human = Human::Expire;
+    refused(run(&mut broker), Refusal::Expired);
+    let state = backend.observed.lock().expect("state");
+    assert!(
+        state
+            .stored_reviews
+            .iter()
+            .chain(&state.visible_reviews)
+            .all(|review| review.status != ReviewStatus::Approved)
+    );
+    assert_eq!(
+        state.stored_reviews.last().expect("stored").status,
+        ReviewStatus::Blocked
+    );
+}
+
+#[test]
+fn withheld_output_is_audited_when_the_executed_receipt_cannot_be_written() {
+    let (mut broker, backend) = fixture(ReviewPlan::RulesOnly, HumanReview::NotRequired);
+    backend.observed.lock().expect("state").fail_audit = Some(AuditPhase::Executed);
+    assert!(matches!(
+        run(&mut broker).expect("executed").outcome,
+        ToolOutcome::ExecutedOutputWithheld(WithholdReason::AuditUnavailable)
+    ));
+    let state = backend.observed.lock().expect("state");
+    assert!(
+        state
+            .audits
+            .iter()
+            .any(|record| record.phase == AuditPhase::OutputWithheld)
+    );
+    assert_eq!(state.effects, 1);
+}
+
+#[test]
+fn a_final_display_failure_stores_the_output_as_withheld() {
+    let (mut broker, backend) = fixture(ReviewPlan::RulesOnly, HumanReview::NotRequired);
+    backend.observed.lock().expect("state").fail_display_status = Some(ReviewStatus::Executed);
+    assert!(matches!(
+        run(&mut broker).expect("executed").outcome,
+        ToolOutcome::ExecutedOutputWithheld(WithholdReason::AuditUnavailable)
+    ));
+    let state = backend.observed.lock().expect("state");
+    assert_eq!(
+        state.stored_reviews.last().expect("stored").status,
+        ReviewStatus::OutputWithheld
+    );
+    assert!(
+        state
+            .audits
+            .iter()
+            .any(|record| record.phase == AuditPhase::OutputWithheld)
+    );
+    assert_eq!(state.effects, 1);
+}
+
+#[test]
+fn a_faulted_reviewer_still_records_its_route_and_threshold() {
+    let (mut broker, backend) = fixture(ReviewPlan::DecisionModel, HumanReview::NotRequired);
+    backend
+        .observed
+        .lock()
+        .expect("state")
+        .replies
+        .push_back(Err(ToolFault::Unavailable));
+    refused(run(&mut broker), Refusal::ReviewUnavailable);
+    let state = backend.observed.lock().expect("state");
+    let check = state
+        .stored_reviews
+        .last()
+        .expect("stored")
+        .checks
+        .iter()
+        .find(|check| check.stage == CheckStage::DecisionModel)
+        .expect("check");
+    assert_eq!(check.outcome, CheckOutcome::Unavailable);
+    assert!(check.threshold.is_some());
+    assert_eq!(check.route_model.as_deref(), Some("local-decision"));
 }

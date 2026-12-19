@@ -30,6 +30,7 @@ pub struct HostToolBroker<E, R, H, O, A> {
     sequence: u64,
     active_review: Option<ReviewRecord>,
     retained: BTreeMap<u64, Option<CallBinding>>,
+    budgeted: bool,
 }
 
 impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: ToolAudit>
@@ -92,6 +93,7 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
             sequence: 0,
             active_review: None,
             retained: BTreeMap::new(),
+            budgeted: false,
         })
     }
 
@@ -134,16 +136,24 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
                 ReviewStatus::OutcomeUnknown => ReviewStatus::OutcomeUnknown,
                 _ => ReviewStatus::Blocked,
             };
-            record.put(finding(
-                CheckStage::Deterministic,
-                CheckOutcome::Unavailable,
-                Some(Refusal::AuditUnavailable),
-                "The private review record could not be saved.",
-            ));
+            // A finding that already explains a block stays visible. The storage failure is the returned refusal.
+            if record
+                .checks
+                .iter()
+                .all(|check| check.stage != CheckStage::Deterministic || check.reason.is_none())
+            {
+                record.put(finding(
+                    CheckStage::Deterministic,
+                    CheckOutcome::Unavailable,
+                    Some(Refusal::AuditUnavailable),
+                    "The private review record could not be saved.",
+                ));
+            }
         }
         let shown = self.human.show_review(&record).await;
         stored.and(shown).map_err(|_| Refusal::AuditUnavailable)?;
-        if self.retained.len() < self.policy.limits().tool_calls() as usize {
+        // Only budgeted calls are retained, so refusals that consume no budget cannot crowd them out.
+        if self.budgeted {
             self.retained.insert(record.call.get(), record.binding);
         }
         Ok(record)
@@ -185,14 +195,16 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
                 reason.explanation(),
             ));
         }
-        self.publish(ReviewStatus::Blocked).await?;
-        self.audit
+        let published = self.publish(ReviewStatus::Blocked).await;
+        let audited = self
+            .audit
             .record(AuditRecord {
                 call,
                 phase: AuditPhase::Refused(reason),
             })
-            .await
-            .map_err(|_| Refusal::AuditUnavailable)?;
+            .await;
+        published?;
+        audited.map_err(|_| Refusal::AuditUnavailable)?;
         Err(reason)
     }
 
@@ -207,6 +219,7 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
         self.sequence = self.sequence.checked_add(1).ok_or(Refusal::BudgetExhausted)?;
         let call = CallId(self.sequence);
         let limit = self.policy.limits().payload_bytes() as usize;
+        self.budgeted = false;
         self.active_review = Some(ReviewRecord {
             session: self.session.as_str().into(),
             call,
@@ -235,6 +248,7 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
             return self.refuse(call, Refusal::BudgetExhausted).await;
         }
         self.calls += 1;
+        self.budgeted = true;
         let Some(grant) = self.grants.get(tool).cloned() else {
             return self.refuse(call, Refusal::UnknownTool).await;
         };
@@ -319,6 +333,9 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
         };
         let review = self.publish(status).await?;
         if human_needed {
+            if let Err(reason) = self.current(cancel, deadline) {
+                return self.refuse(call, reason).await;
+            }
             let approval = ApprovalRequest {
                 session: &self.session,
                 call,
@@ -344,6 +361,9 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
                 Err(_) => Some(Refusal::ApprovalUnavailable),
             };
             if let Some(reason) = reason {
+                return self.refuse(call, reason).await;
+            }
+            if let Err(reason) = self.current(cancel, deadline) {
                 return self.refuse(call, reason).await;
             }
             let overridden = approval_reason == ApprovalReason::ModelRejected;
@@ -430,6 +450,13 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
             .await
             .is_err()
         {
+            let _ = self
+                .audit
+                .record(AuditRecord {
+                    call,
+                    phase: AuditPhase::OutputWithheld,
+                })
+                .await;
             return self
                 .finish(
                     call,
@@ -482,8 +509,10 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
             ToolOutcome::ExecutedOutputWithheld(_) => ReviewStatus::OutputWithheld,
             ToolOutcome::ExecutionUncertain => ReviewStatus::OutcomeUnknown,
         };
+        let mut converted = false;
         if self.publish(status).await.is_err() && matches!(outcome, ToolOutcome::Completed(_)) {
             outcome = ToolOutcome::ExecutedOutputWithheld(WithholdReason::AuditUnavailable);
+            converted = true;
         }
         if matches!(outcome, ToolOutcome::Completed(_))
             && let Err(reason) = self.current(cancel, deadline)
@@ -493,6 +522,17 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
             } else {
                 WithholdReason::Expired
             });
+            converted = true;
+        }
+        if converted {
+            // The stored record may still say Executed. The effect happened and must not look safe to retry.
+            let _ = self
+                .audit
+                .record(AuditRecord {
+                    call,
+                    phase: AuditPhase::OutputWithheld,
+                })
+                .await;
             let _ = self.publish(ReviewStatus::OutputWithheld).await;
         }
         Ok(ToolResult { call, outcome })
@@ -569,12 +609,16 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
         let report = match self.reviewer.review(stage, &route, request).await {
             Ok(report) => report,
             Err(_) => {
-                self.put(finding(
-                    check_stage,
-                    CheckOutcome::Unavailable,
-                    Some(Refusal::ReviewUnavailable),
-                    Refusal::ReviewUnavailable.explanation(),
-                ));
+                self.put(CheckFinding {
+                    threshold: Some(threshold),
+                    route_model: Some(route.model().into()),
+                    ..finding(
+                        check_stage,
+                        CheckOutcome::Unavailable,
+                        Some(Refusal::ReviewUnavailable),
+                        Refusal::ReviewUnavailable.explanation(),
+                    )
+                });
                 return Err(Refusal::ReviewUnavailable);
             }
         };
@@ -586,12 +630,16 @@ impl<E: ToolExecutor, R: SafetyReviewer, H: HumanApprover, O: OutputScanner, A: 
                 .as_ref()
                 .is_some_and(|revision| revision.len() > 256)
         {
-            self.put(finding(
-                check_stage,
-                CheckOutcome::Unavailable,
-                Some(Refusal::ReviewUnavailable),
-                "The model report exceeds its size limit.",
-            ));
+            self.put(CheckFinding {
+                threshold: Some(threshold),
+                route_model: Some(route.model().into()),
+                ..finding(
+                    check_stage,
+                    CheckOutcome::Unavailable,
+                    Some(Refusal::ReviewUnavailable),
+                    "The model report exceeds its size limit.",
+                )
+            });
             return Err(Refusal::ReviewUnavailable);
         }
         let (outcome, reason, probability) = match report.verdict {
