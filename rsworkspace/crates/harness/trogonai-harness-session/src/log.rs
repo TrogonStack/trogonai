@@ -1235,15 +1235,27 @@ pub async fn recover_manifest_boundary(
         return Err(BoundaryRecoveryError::RecoveryNotNeeded);
     }
 
+    Ok(replay_manifest_boundary(dir, &session_id, &authority).await?)
+}
+
+/// The state the manifest says the log had reached, checked against the log itself.
+///
+/// Reads only and takes no lock: the manifest is replaced whole and the replay has to land on the
+/// exact position it records, so a read that races a writer is an error and never another state.
+pub(crate) async fn replay_manifest_boundary(
+    dir: &dyn PrivateDirHandle,
+    session_id: &SessionId,
+    authority: &AuthorityMarker,
+) -> Result<DurableSessionState, MarkerError> {
     let manifest = load_manifest(dir).await?;
-    if manifest.id != session_id || manifest.authority_id != authority.authority_id {
-        return Err(MarkerError::InvalidFormat.into());
+    if manifest.id != *session_id || manifest.authority_id != authority.authority_id {
+        return Err(MarkerError::InvalidFormat);
     }
 
     let file = open_marker_file(dir, EVENTS_FILE).await?;
     let stat = event_stat(file.as_ref(), manifest.event_log_bytes.get()).await?;
     if is_manifest_stale(&manifest, &stat) {
-        return Err(MarkerError::InvalidFormat.into());
+        return Err(MarkerError::InvalidFormat);
     }
 
     let log = read_log_through(dir, manifest.event_log_bytes).await?;
@@ -1255,7 +1267,7 @@ pub async fn recover_manifest_boundary(
     )?
     .state;
     if !state_matches_manifest(&replayed, &manifest) {
-        return Err(MarkerError::InvalidFormat.into());
+        return Err(MarkerError::InvalidFormat);
     }
     Ok(replayed)
 }
