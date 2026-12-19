@@ -5,6 +5,25 @@ from pathlib import Path
 from evidence import artifact
 
 
+def lean() -> tuple[dict, dict[Path, bytes]]:
+    sample = {
+        "id": "removal",
+        "method": "lean",
+        "objective": "A deleted schedule cannot resume",
+        "file": "verification/Removal.lean",
+        "theorems": ["removalPreventsResume", "pausedAllowsResume"],
+        "statements": {
+            "removalPreventsResume": "canResume Schedule.deleted = false",
+            "pausedAllowsResume": "∀ (s : Schedule), s = Schedule.paused → canResume s = true",
+        },
+        "control": "verification/BrokenRemoval.lean",
+    }
+    return sample, {
+        Path(name): artifact(Path(__file__).resolve().parent / "examples/repository" / Path(name).name)
+        for name in (sample["file"], sample["control"])
+    }
+
+
 def tlc() -> tuple[dict, dict[Path, bytes]]:
     source = Path(__file__).resolve().parent / "examples/repository/tlc"
     folder = Path("verification/tlc")
