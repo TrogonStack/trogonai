@@ -6,11 +6,11 @@ import "durable_nats/v1/common.proto";
 
 // Each origin, name and key identifies one object independently of workflow runs.
 service ObjectService {
-  rpc Invoke(ObjectServiceInvokeRequest) returns (ObjectServiceInvokeResponse);
-  rpc Get(ObjectServiceGetRequest) returns (ObjectServiceGetResponse);
-  rpc Commit(ObjectServiceCommitRequest) returns (ObjectServiceCommitResponse);
-  rpc Turn(ObjectServiceTurnRequest) returns (ObjectServiceTurnResponse);
-  rpc CommitTurn(ObjectServiceCommitTurnRequest) returns (ObjectServiceCommitTurnResponse);
+  rpc Invoke(InvokeObjectRequest) returns (InvokeObjectResponse);
+  rpc Get(GetObjectRequest) returns (GetObjectResponse);
+  rpc Commit(CommitObjectRequest) returns (CommitObjectResponse);
+  rpc Turn(TurnObjectRequest) returns (TurnObjectResponse);
+  rpc CommitTurn(CommitObjectTurnRequest) returns (CommitObjectTurnResponse);
 }
 
 message ObjectReceipt {
@@ -19,7 +19,7 @@ message ObjectReceipt {
   Value result = 3;
 }
 
-message ObjectServiceGetRequest {
+message GetObjectRequest {
   string origin = 1;
   string name = 2;
   string key = 3;
@@ -27,14 +27,14 @@ message ObjectServiceGetRequest {
   optional string command_id = 4;
 }
 
-message ObjectServiceGetResponse {
+message GetObjectResponse {
   // Zero with no state means the key has never been written.
   optional uint64 version = 1;
   Value state = 2;
   ObjectReceipt receipt = 3;
 }
 
-message ObjectServiceCommitRequest {
+message CommitObjectRequest {
   string origin = 1;
   string name = 2;
   string key = 3;
@@ -47,7 +47,7 @@ message ObjectServiceCommitRequest {
   Value result = 8;
 }
 
-message ObjectServiceCommitResponse {
+message CommitObjectResponse {
   // Current version on conflict, original committed version on duplicate.
   optional uint64 version = 1;
   optional bool committed = 2;
@@ -55,7 +55,7 @@ message ObjectServiceCommitResponse {
   ObjectReceipt receipt = 4;
 }
 
-message ObjectServiceTurnRequest {
+message TurnObjectRequest {
   string origin = 1;
   string name = 2;
   string key = 3;
@@ -67,7 +67,7 @@ message ObjectServiceTurnRequest {
   optional string waiter_id = 7;
 }
 
-message ObjectServiceTurnResponse {
+message TurnObjectResponse {
   optional bool granted = 1;
   optional string turn_token = 2;
   // One-based position among pending callers. Absent if no longer queued.
@@ -75,7 +75,7 @@ message ObjectServiceTurnResponse {
 }
 
 // A separate method prevents an older server from ignoring the fence.
-message ObjectServiceCommitTurnRequest {
+message CommitObjectTurnRequest {
   string origin = 1;
   string name = 2;
   string key = 3;
@@ -89,7 +89,7 @@ message ObjectServiceCommitTurnRequest {
   string turn_token = 9;
 }
 
-message ObjectServiceCommitTurnResponse {
+message CommitObjectTurnResponse {
   // Current version on conflict, original committed version on duplicate.
   optional uint64 version = 1;
   optional bool committed = 2;
@@ -99,7 +99,7 @@ message ObjectServiceCommitTurnResponse {
 
 // A worker pulls a compatible head with claim. Only the owning attempt
 // may renew, checkpoint, complete or fail an invocation.
-message ObjectServiceInvokeRequest {
+message InvokeObjectRequest {
   string origin = 1;
   string name = 2;
   string action = 3;
@@ -122,17 +122,17 @@ message ObjectServiceInvokeRequest {
   optional string target_name = 20;
   optional string target_key = 21;
   Value payload = 22;
-  repeated ObjectServiceActorMessage messages = 23;
+  repeated ActorMessage messages = 23;
 }
 
-message ObjectServiceActorMessage {
+message ActorMessage {
   string message_id = 1;
   string target_name = 2;
   string target_key = 3;
   Value payload = 4;
 }
 
-message ObjectServiceInvokeResponse {
+message InvokeObjectResponse {
   // idle for an empty claim, otherwise queued, running, succeeded, failed or cancelled.
   string status = 1;
   optional string name = 2;

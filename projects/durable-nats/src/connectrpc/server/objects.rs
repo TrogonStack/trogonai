@@ -6,10 +6,10 @@ use crate::connectrpc::bridge::{
     proto_to_internal_value,
 };
 use crate::connectrpc::proto::durable_nats::v1::{
-    ObjectReceipt, ObjectService, ObjectServiceCommitRequest, ObjectServiceCommitResponse,
-    ObjectServiceCommitTurnRequest, ObjectServiceCommitTurnResponse, ObjectServiceGetRequest,
-    ObjectServiceGetResponse, ObjectServiceInvokeRequest, ObjectServiceInvokeResponse,
-    ObjectServiceTurnRequest, ObjectServiceTurnResponse,
+    ObjectReceipt, ObjectService, CommitObjectRequest, CommitObjectResponse,
+    CommitObjectTurnRequest, CommitObjectTurnResponse, GetObjectRequest,
+    GetObjectResponse, InvokeObjectRequest, InvokeObjectResponse,
+    TurnObjectRequest, TurnObjectResponse,
 };
 use crate::protocol::{
     self, ObjectCommitData, ObjectCommitResponse, ObjectGetData, ObjectGetResponse,
@@ -83,8 +83,8 @@ impl ObjectService for ObjectServiceImpl {
     async fn invoke<'a>(
         &'a self,
         _ctx: RequestContext,
-        request: ServiceRequest<'_, ObjectServiceInvokeRequest>,
-    ) -> connectrpc::ServiceResult<ObjectServiceInvokeResponse> {
+        request: ServiceRequest<'_, InvokeObjectRequest>,
+    ) -> connectrpc::ServiceResult<InvokeObjectResponse> {
         let req = request.to_owned_message();
         let value = |v| proto_to_internal_value(Some(v));
         let mut data = serde_json::json!({
@@ -107,7 +107,7 @@ impl ObjectService for ObjectServiceImpl {
             .expect("invocation object")
             .retain(|_, v| !v.is_null());
         let r: InvocationReply = self.dispatch(&req.origin, "object.invoke", data).await?;
-        Response::ok(ObjectServiceInvokeResponse {
+        Response::ok(InvokeObjectResponse {
             status: r.status,
             name: r.name,
             key: r.key,
@@ -132,8 +132,8 @@ impl ObjectService for ObjectServiceImpl {
     async fn get<'a>(
         &'a self,
         _ctx: RequestContext,
-        request: ServiceRequest<'_, ObjectServiceGetRequest>,
-    ) -> connectrpc::ServiceResult<ObjectServiceGetResponse> {
+        request: ServiceRequest<'_, GetObjectRequest>,
+    ) -> connectrpc::ServiceResult<GetObjectResponse> {
         let req = request.to_owned_message();
         let data = ObjectGetData {
             name: req.name,
@@ -141,7 +141,7 @@ impl ObjectService for ObjectServiceImpl {
             command_id: req.command_id,
         };
         let response: ObjectGetResponse = self.dispatch(&req.origin, "object.get", data).await?;
-        Response::ok(ObjectServiceGetResponse {
+        Response::ok(GetObjectResponse {
             version: Some(response.version),
             state: response.state.as_ref().map(internal_to_proto_value).into(),
             receipt: response.receipt.map(receipt_to_proto).into(),
@@ -152,8 +152,8 @@ impl ObjectService for ObjectServiceImpl {
     async fn turn<'a>(
         &'a self,
         _ctx: RequestContext,
-        request: ServiceRequest<'_, ObjectServiceTurnRequest>,
-    ) -> connectrpc::ServiceResult<ObjectServiceTurnResponse> {
+        request: ServiceRequest<'_, TurnObjectRequest>,
+    ) -> connectrpc::ServiceResult<TurnObjectResponse> {
         let req = request.to_owned_message();
         let data = serde_json::json!({
             "name": req.name, "key": req.key, "action": req.action,
@@ -161,7 +161,7 @@ impl ObjectService for ObjectServiceImpl {
         });
         let response: protocol::ObjectTurnResponse =
             self.dispatch(&req.origin, "object.turn", data).await?;
-        Response::ok(ObjectServiceTurnResponse {
+        Response::ok(TurnObjectResponse {
             granted: Some(response.granted),
             turn_token: response.turn_token,
             position: response.position,
@@ -172,11 +172,11 @@ impl ObjectService for ObjectServiceImpl {
     async fn commit<'a>(
         &'a self,
         _ctx: RequestContext,
-        request: ServiceRequest<'_, ObjectServiceCommitRequest>,
-    ) -> connectrpc::ServiceResult<ObjectServiceCommitResponse> {
+        request: ServiceRequest<'_, CommitObjectRequest>,
+    ) -> connectrpc::ServiceResult<CommitObjectResponse> {
         let req = request.to_owned_message();
         let response = self.commit_object(req, None).await?;
-        Response::ok(ObjectServiceCommitResponse {
+        Response::ok(CommitObjectResponse {
             version: Some(response.version),
             committed: Some(response.committed),
             duplicate: Some(response.duplicate),
@@ -188,10 +188,10 @@ impl ObjectService for ObjectServiceImpl {
     async fn commit_turn<'a>(
         &'a self,
         _ctx: RequestContext,
-        request: ServiceRequest<'_, ObjectServiceCommitTurnRequest>,
-    ) -> connectrpc::ServiceResult<ObjectServiceCommitTurnResponse> {
+        request: ServiceRequest<'_, CommitObjectTurnRequest>,
+    ) -> connectrpc::ServiceResult<CommitObjectTurnResponse> {
         let req = request.to_owned_message();
-        let write = ObjectServiceCommitRequest {
+        let write = CommitObjectRequest {
             origin: req.origin,
             name: req.name,
             key: req.key,
@@ -203,7 +203,7 @@ impl ObjectService for ObjectServiceImpl {
             ..Default::default()
         };
         let response = self.commit_object(write, Some(req.turn_token)).await?;
-        Response::ok(ObjectServiceCommitTurnResponse {
+        Response::ok(CommitObjectTurnResponse {
             version: Some(response.version),
             committed: Some(response.committed),
             duplicate: Some(response.duplicate),
@@ -216,7 +216,7 @@ impl ObjectService for ObjectServiceImpl {
 impl ObjectServiceImpl {
     async fn commit_object(
         &self,
-        req: ObjectServiceCommitRequest,
+        req: CommitObjectRequest,
         turn_token: Option<String>,
     ) -> Result<ObjectCommitResponse, ConnectError> {
         let expected_version = req.expected_version.ok_or_else(|| {
