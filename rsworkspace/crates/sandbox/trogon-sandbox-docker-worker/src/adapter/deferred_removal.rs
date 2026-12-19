@@ -14,6 +14,7 @@ use std::time::Duration;
 use bollard::Docker;
 use bollard::models::ContainerInspectResponse;
 use tracing::warn;
+use trogon_sandbox_providers::BoundedDocker;
 use trogon_sandbox_providers::is_missing_container;
 
 use super::{DEFERRED_REMOVAL_POLL, STOP_POLL};
@@ -44,7 +45,7 @@ pub(super) fn stopped(container_id: &str, inspected: &ContainerInspectResponse) 
 pub(super) async fn confirm_stopped(docker: &Docker, container_id: &str, limit: Duration) -> anyhow::Result<()> {
     let confirmation = async {
         loop {
-            match docker.inspect_container(container_id, None).await {
+            match docker.bounded_inspect_container(container_id, None).await {
                 Err(error) if is_missing_container(&error, container_id) => return Ok(()),
                 Ok(inspected) => {
                     if stopped(container_id, &inspected)? {
@@ -67,7 +68,7 @@ pub(super) async fn confirm_stopped(docker: &Docker, container_id: &str, limit: 
 pub(super) async fn wait_until_absent(docker: &Docker, container_id: &str, limit: Duration) -> bool {
     let absent = async {
         loop {
-            match docker.inspect_container(container_id, None).await {
+            match docker.bounded_inspect_container(container_id, None).await {
                 Err(error) if is_missing_container(&error, container_id) => return,
                 Ok(_) => {}
                 Err(error) => warn!(container_id, %error, "deferred container removal could not inspect"),

@@ -440,3 +440,26 @@ async fn an_import_that_stalls_mid_body_fails_naming_the_import() -> Result<(), 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_reply_that_stalls_mid_body_fails_naming_the_call() -> Result<(), Box<dyn std::error::Error>> {
+    let half_a_reply =
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n{\r\n";
+    let result = stalled_after(vec![half_a_reply.to_string()], |engine| async move {
+        engine.experimental_enabled().await
+    })
+    .await?;
+
+    assert!(
+        matches!(
+            &result,
+            Err(DockerError::Api { operation: "info", source: bollard::errors::Error::IOError { err } })
+                if matches!(
+                    err.get_ref().and_then(|cause| cause.downcast_ref()),
+                    Some(DockerError::StreamStalled { operation: "info", .. })
+                )
+        ),
+        "{result:?}"
+    );
+    Ok(())
+}

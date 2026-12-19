@@ -17,6 +17,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::CappedOutput;
 use trogon_sandbox_protocol::RedactionSet;
+use trogon_sandbox_providers::BoundedDocker;
 
 use super::{
     ChunkSequencer, CommandTask, DockerWorkerProvider, ExecCreatedCallback, OutputSink, OutputTap,
@@ -364,7 +365,7 @@ async fn collect_owned(
         request,
     } = launch;
     let exec = docker
-        .create_exec(
+        .bounded_create_exec(
             container,
             CreateExecOptions {
                 cmd: Some(command),
@@ -388,7 +389,7 @@ async fn collect_owned(
         callback.record(exec.id.clone()).await;
     }
     let started = docker
-        .start_exec(&exec.id, None::<StartExecOptions>)
+        .bounded_start_exec(&exec.id, None::<StartExecOptions>)
         .await
         .context("start native supervisor exec")?;
     let StartExecResults::Attached { mut output, input } = started else {

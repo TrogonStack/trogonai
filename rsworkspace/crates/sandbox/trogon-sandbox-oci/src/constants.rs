@@ -10,7 +10,7 @@ pub(crate) const REPO_ANNOTATION: &str = "org.opencontainers.image.ref.name";
 pub const MANIFEST_DELETE_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a registry request may go without progress: from sending it to its response headers, which for a push
 /// covers one 4 MiB chunk, and then between body chunks. `oci-client` sets no deadline of its own.
-pub(crate) const REGISTRY_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+pub const REGISTRY_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) const EXPORT_DEADLINE: Duration = Duration::from_secs(120);
 pub(crate) const LAYOUT_MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 pub(crate) const METADATA_DEADLINE: Duration = Duration::from_secs(120);
