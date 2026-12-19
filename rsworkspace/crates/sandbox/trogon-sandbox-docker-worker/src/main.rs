@@ -316,6 +316,13 @@ async fn main() -> anyhow::Result<()> {
              containers run without one, vcpu_millis is not advertised, and leases that ask for it are refused"
         );
     }
+    let guest = engine.guest().await.context("read the container engine's platform")?;
+    if guest.is_none() {
+        warn!(
+            "the container engine does not report linux/arm64 or linux/amd64: no guest platform is advertised, and \
+             leases that name one are not placed here"
+        );
+    }
     let inner = trogon_sandbox_providers::LocalDockerProvider::new(Arc::new(engine), args.egress_proxy_image.clone())
         .with_owner(owner.clone())
         .with_violation_nats_url(args.nats_url.clone())
@@ -448,7 +455,8 @@ async fn main() -> anyhow::Result<()> {
             .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get() as u32)),
         args.disk_quota_max_mib,
         cpu_limit,
-    ));
+    ))
+    .with_guest(guest);
     provider.scope_checkpoint_images(owner_digest.clone());
     let checkpoint_key = args
         .checkpoint_key_file

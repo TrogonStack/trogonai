@@ -6,6 +6,7 @@ use bytes::Bytes;
 use futures::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
+use trogon_sandbox_contract::{GuestArchitecture, GuestRuntime};
 
 use super::{BollardEngine, TestLifeline, collect_stream, container_cpus, host_cpus, non_empty};
 use crate::{ContainerHardening, ContainerRunSpec, DockerEngine, DockerError};
@@ -191,11 +192,24 @@ where
     F: FnOnce(BollardEngine) -> Fut,
     Fut: std::future::Future<Output = T>,
 {
+    answered_with_body(status, serde_json::json!({ "message": message }), call).await
+}
+
+/// Runs `call` against a daemon that answers its one request with `status` and `body`.
+async fn answered_with_body<T, F, Fut>(
+    status: &str,
+    body: serde_json::Value,
+    call: F,
+) -> Result<T, Box<dyn std::error::Error>>
+where
+    F: FnOnce(BollardEngine) -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
     let dir = tempfile::tempdir()?;
     let socket = dir.path().join("docker.sock");
     let listener = UnixListener::bind(&socket)?;
     let engine = BollardEngine::connect_unix(socket)?;
-    let body = serde_json::json!({ "message": message }).to_string();
+    let body = body.to_string();
     let reply = format!(
         "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
@@ -209,6 +223,25 @@ where
     let (answer, served) = tokio::join!(call(engine), daemon);
     served?;
     Ok(answer)
+}
+
+#[tokio::test]
+async fn the_guest_is_the_daemon_platform_in_docker_and_podman_spelling() -> Result<(), Box<dyn std::error::Error>> {
+    let arm64 = Some(GuestRuntime::native_linux(GuestArchitecture::Arm64));
+    let amd64 = Some(GuestRuntime::native_linux(GuestArchitecture::Amd64));
+    for (info, expected) in [
+        (serde_json::json!({"OSType": "linux", "Architecture": "aarch64"}), arm64),
+        (serde_json::json!({"OSType": "linux", "Architecture": "arm64"}), arm64),
+        (serde_json::json!({"OSType": "linux", "Architecture": "x86_64"}), amd64),
+        (serde_json::json!({"OSType": "linux", "Architecture": "amd64"}), amd64),
+        (serde_json::json!({"OSType": "linux", "Architecture": "riscv64"}), None),
+        (serde_json::json!({"OSType": "windows", "Architecture": "x86_64"}), None),
+        (serde_json::json!({}), None),
+    ] {
+        let guest = answered_with_body("200 OK", info.clone(), |engine| async move { engine.guest().await }).await??;
+        assert_eq!(guest, expected, "{info}");
+    }
+    Ok(())
 }
 
 /// Kills a container through a daemon that answers the request with `status`.

@@ -48,6 +48,7 @@ const KNOBS: &[&str] = &[
     "SANDBOX_OTLP_ENDPOINT",
     "SANDBOX_METRICS_ADDR",
     "SANDBOX_K8S_HONOR_IMAGE_USER",
+    "SANDBOX_K8S_GUEST_ARCHITECTURE",
     "SANDBOX_K8S_RECOVER_UNLABELED_LEASES",
 ];
 const PROCESS_LIMIT: Duration = Duration::from_secs(90);
@@ -169,9 +170,16 @@ async fn a_full_run_serves_leases_and_stops_on_interrupt() -> TestResult {
     let directory = tempfile::tempdir()?;
     let config = kubeconfig(directory.path(), cluster.endpoint())?;
     let mut command = worker(&format!("nats://{}", nats.address()), &config);
-    command.env("SANDBOX_WORKER_MAX_CONCURRENT", "3");
+    command
+        .env("SANDBOX_WORKER_MAX_CONCURRENT", "3")
+        .env("SANDBOX_K8S_GUEST_ARCHITECTURE", "arm64");
     let (child, beat) = serve(&mut command, &nats).await?;
     assert_eq!(beat["capacity"]["max_concurrent_leases"], 3, "{beat}");
+    assert_eq!(
+        beat["profile"]["placement"]["guest"],
+        json!({"os": "linux", "architecture": "arm64", "execution_mode": "native"}),
+        "{beat}"
+    );
 
     let client = nats.client().await;
     let payload = json!({"lease_id": "lease-binary", "request": serde_json::to_value(lease_request()?)?});
