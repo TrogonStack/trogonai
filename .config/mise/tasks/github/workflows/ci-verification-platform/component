@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+#MISE description="Build the Scheduler component for dashboard validation"
 set -euo pipefail
 
 exec mise run --skip-tools artifacts:wasm-components
