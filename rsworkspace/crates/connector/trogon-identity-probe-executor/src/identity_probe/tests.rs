@@ -1,3 +1,4 @@
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -28,11 +29,14 @@ use super::profile::{
 use super::response::parse_identity;
 use super::worker::{IdentityProbeWorker, IdentityProbeWorkerKey, PinnedCustodyXkey};
 use super::{NatsIdentityProbeExchange, NatsIdentityProbeExecutor};
+use trogon_connection_audit::attempt::{
+    IdentityProbeAccepted, IdentityProbeAuditWriter, identity_probe_audit_stream_config,
+};
 use trogon_connector_control::authorization_attempts::{
     AccountIdentity, IdentityError, IdentityProbeRequest, NatsSecretExchangeClient, ProbedIdentity,
     post_exchange_correlation,
 };
-use trogon_nats::test_support::CoreTestServer;
+use trogon_nats::test_support::{CoreTestServer, JetStreamTestServer};
 use trogon_nats::{DottedNatsToken, NatsConfig, NatsTls, connect_with_inbox_prefix};
 
 const NOW_SECONDS: i64 = 1_800_000_000;
@@ -223,6 +227,17 @@ fn request_for(release: &ConnectorRelease) -> IdentityProbeRequest {
 
 fn authorized_for(release: &ConnectorRelease, worker_xkey: String) -> AuthorizedIdentityProbe {
     AuthorizedIdentityProbe {
+        audit: super::IdentityProbeAuditContext {
+            tenant: trogonai_proto::hierarchy::v1alpha1::NodeId {
+                value: "tenant-1".into(),
+            },
+            initiating_principal: types::PrincipalId {
+                value: "person-1".into(),
+            },
+            connection_id: types::ConnectionId {
+                value: "connection-1".into(),
+            },
+        },
         worker_id: "probe-worker".to_owned(),
         worker_xkey,
         attempt_ref: attempt_ref(),
@@ -540,17 +555,21 @@ impl IdentityReceiptReader for FakeCustody {
     }
 }
 
-struct Harness {
-    executor: IdentityProbeExecutor<FakeAuthority, FakeAudit, FakeResolver, FakeProvider, FakeCustody, FakeCustody>,
+struct Harness<A = FakeAudit> {
+    executor: IdentityProbeExecutor<FakeAuthority, A, FakeResolver, FakeProvider, FakeCustody, FakeCustody>,
     request: IdentityProbeRequest,
     authority: FakeAuthority,
-    audit: FakeAudit,
+    audit: A,
     resolver: FakeResolver,
     provider: FakeProvider,
     custody: FakeCustody,
 }
 
 fn harness() -> Harness {
+    harness_with_audit(FakeAudit::new())
+}
+
+fn harness_with_audit<A: IdentityProbeAudit + Clone>(audit: A) -> Harness<A> {
     let worker = XKey::new();
     let worker_key = IdentityProbeWorkerKey::from_seed(&worker.seed().expect("worker seed")).expect("worker key");
     let worker_public = worker_key.public_key();
@@ -565,7 +584,6 @@ fn harness() -> Harness {
             calls: 0,
         })),
     };
-    let audit = FakeAudit::new();
     let resolver = FakeResolver::new(resolve_service.clone());
     let provider = FakeProvider::new(valid_graphql_body().into_bytes());
     let custody = FakeCustody::new(identity_custody.clone(), worker.clone());
@@ -615,6 +633,44 @@ fn assert_no_dispatch(harness: &Harness) {
             .lock()
             .expect("fingerprint requests"),
         Vec::new()
+    );
+}
+
+#[tokio::test]
+async fn durable_attempt_audit_allows_only_one_probe_even_without_an_active_connection() {
+    let server = JetStreamTestServer::start_with_atomic_batches().await;
+    let js = server.jetstream().await;
+    let stream = js
+        .create_stream(identity_probe_audit_stream_config(NonZeroUsize::MIN))
+        .await
+        .unwrap();
+    let audit = super::AttemptIdentityProbeAudit::new(IdentityProbeAuditWriter::open(js).await.unwrap());
+    let harness = harness_with_audit(audit);
+    let (first, second) = tokio::join!(
+        harness.executor.probe(harness.request.clone()),
+        harness.executor.probe(harness.request.clone()),
+    );
+    assert!(first.is_ok() ^ second.is_ok());
+    assert_eq!(*harness.provider.calls.lock().unwrap(), 1);
+    assert_eq!(harness.resolver.requests.lock().unwrap().len(), 1);
+
+    let attempt = &harness.request.attempt_ref;
+    let key = IdentityProbeAccepted::subject_for(
+        "tenant-1",
+        &attempt.resource_parent.project_id.value,
+        &attempt.attempt_id.value,
+    )
+    .unwrap();
+    let stored = stream.get_last_raw_message_by_subject(&key).await.unwrap();
+    let fact: IdentityProbeAccepted = serde_json::from_slice(&stored.payload).unwrap();
+    assert_eq!(fact.attempt_id, attempt.attempt_id.value);
+    assert_eq!(fact.initiating_principal, "person-1");
+    assert_eq!(fact.connection_id, "connection-1");
+    assert_eq!(fact.correlation_id, harness.request.correlation_id.value);
+    assert_eq!(fact.accepted_at, now());
+    assert_eq!(
+        fact.release_definition_sha256.as_slice(),
+        harness.request.connector_release.definition_digest.value.as_slice()
     );
 }
 

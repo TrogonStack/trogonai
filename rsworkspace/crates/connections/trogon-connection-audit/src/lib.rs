@@ -29,15 +29,15 @@
 //!   or request-byte count needed to build a complete accepted fact. The
 //!   authoritative admission owner must add those fields before the relay
 //!   can call `ConnectionAuditWriter`; a caller header cannot supply them.
-//! - `IdentityProbeAuditRequest` has no invocation id, ConnectionRef, or
-//!   initiating principal. A fresh Pending connection also has no committed
-//!   configuration digest. The probe owner must supply those exact values;
-//!   this crate does not synthesize a ConnectionRef or a grant.
+//! - Onboarding probes write a separate acceptance keyed by authorization
+//!   attempt. The probe authority must supply the initiating principal and
+//!   target connection from trusted attempt state.
 //! - A correlation field or owner index would be needed to make correlation
 //!   independently verifiable from the audit stream. Until that is reviewed,
 //!   correlation is an explicit caller-supplied or `CorrelationProof` input,
 //!   never a claim derived from a journal row alone.
 
+pub mod attempt;
 mod key;
 mod reader;
 mod receipt;
