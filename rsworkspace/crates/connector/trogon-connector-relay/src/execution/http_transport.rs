@@ -1669,5 +1669,6 @@ pub use constants::DEFAULT_MAX_RESPONSE_CONTENT;
 pub use constants::DEFAULT_TOTAL_DEADLINE;
 use constants::MAX_DNS_LABEL_BYTES;
 use constants::MAX_DNS_NAME_BYTES;
+pub use constants::MAX_NATIVE_RESPONSES_ERROR_BYTES;
 pub(crate) use constants::RELAY_PATH_PREFIX;
-pub use native_responses::{MAX_NATIVE_RESPONSES_ERROR_BYTES, is_native_responses_content_type};
+pub use native_responses::is_native_responses_content_type;

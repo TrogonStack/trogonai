@@ -105,3 +105,6 @@ fn compiled(names: &[&str]) -> Option<Arc<CompiledToolRoles>> {
     cache.insert(key, Arc::clone(&compiled));
     Some(compiled)
 }
+
+#[cfg(test)]
+mod tests;

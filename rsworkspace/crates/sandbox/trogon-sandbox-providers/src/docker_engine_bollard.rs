@@ -16,10 +16,12 @@ use bytes::Bytes;
 use futures::StreamExt;
 use trogon_std::env::{ReadEnv, SystemEnv};
 
-use crate::docker::constants::{CPU_LIMIT_PROBE_IMAGE, DEFAULT_DOCKER_SOCKET, REQUEST_TIMEOUT_SECS};
+use crate::docker::constants::{
+    CPU_LIMIT_PROBE_IMAGE, DEFAULT_DOCKER_SOCKET, REQUEST_TIMEOUT_SECS, TEST_LIFELINE_LABEL,
+};
 use crate::{
     CheckpointCreateSpec, CheckpointRestoreSpec, ContainerRunSpec, ContainerStartResult, DockerEngine, DockerError,
-    InspectStatus, is_missing_container,
+    InspectStatus, is_missing_container, next_within_idle,
 };
 
 /// Whether the daemon failed an image import because a concurrent import of the same name got there first.
@@ -45,8 +47,39 @@ where
     if items.is_empty() { None } else { Some(items.to_vec()) }
 }
 
-fn join_pid_namespace(config: &mut ContainerCreateBody, container: &str) {
-    config.host_config.get_or_insert_with(Default::default).pid_mode = Some(format!("container:{container}"));
+/// Collects a streamed response body, failing once `idle` passes without a chunk.
+async fn collect_stream(
+    stream: impl futures::Stream<Item = Result<Bytes, bollard::errors::Error>>,
+    operation: &'static str,
+    idle: std::time::Duration,
+) -> Result<Vec<u8>, DockerError> {
+    let mut stream = std::pin::pin!(stream);
+    let mut out = Vec::new();
+    while let Some(chunk) = next_within_idle(&mut stream, operation, idle).await? {
+        out.extend_from_slice(&chunk.map_err(DockerError::api(operation))?);
+    }
+    Ok(out)
+}
+
+/// The test process lifeline an engine ties its containers to; see [`BollardEngine::with_test_lifeline`].
+struct TestLifeline {
+    container: String,
+    share_pid_namespace: bool,
+}
+
+impl TestLifeline {
+    /// Labels the container with the lifeline and, when `share_pid_namespace` allows it, puts it in the lifeline's
+    /// PID namespace.
+    fn tie(&self, config: &mut ContainerCreateBody, share_pid_namespace: bool) {
+        config
+            .labels
+            .get_or_insert_with(Default::default)
+            .insert(TEST_LIFELINE_LABEL.to_owned(), self.container.clone());
+        if share_pid_namespace && self.share_pid_namespace {
+            config.host_config.get_or_insert_with(Default::default).pid_mode =
+                Some(format!("container:{}", self.container));
+        }
+    }
 }
 
 pub struct BollardEngine {
@@ -55,8 +88,8 @@ pub struct BollardEngine {
     checkpoint_mount_root: PathBuf,
     /// Whether the daemon accepts `NanoCPUs`, probed once on first need.
     cpu_limit: tokio::sync::OnceCell<bool>,
-    /// Container whose PID namespace every container created here joins; see [`Self::with_pid_namespace_of`].
-    pid_namespace_of: Option<String>,
+    /// See [`Self::with_test_lifeline`].
+    test_lifeline: Option<TestLifeline>,
 }
 
 impl BollardEngine {
@@ -72,7 +105,7 @@ impl BollardEngine {
             socket_path,
             checkpoint_mount_root: std::env::temp_dir(),
             cpu_limit: tokio::sync::OnceCell::new(),
-            pid_namespace_of: None,
+            test_lifeline: None,
         })
     }
 
@@ -90,7 +123,7 @@ impl BollardEngine {
             socket_path: Some(socket_path),
             checkpoint_mount_root: std::env::temp_dir(),
             cpu_limit: tokio::sync::OnceCell::new(),
-            pid_namespace_of: None,
+            test_lifeline: None,
         })
     }
 
@@ -100,13 +133,19 @@ impl BollardEngine {
         self
     }
 
-    /// Makes every container this engine creates join the PID namespace of `container`, so the kernel kills them
-    /// when that container's first process exits. A test harness passes its process lifeline here so a killed run
-    /// leaves no workload behind. Production never sets it: a shared PID namespace is not isolation. Restore
-    /// targets are not tied, because a restored process needs its own PID namespace. Not for a worker with a warm
-    /// pool: recycling resets a container by killing every process but its PID 1, which here would kill the lifeline.
-    pub fn with_pid_namespace_of(mut self, container: String) -> Self {
-        self.pid_namespace_of = Some(container);
+    /// Ties every container this engine creates to the test process lifeline `container`, so a killed test run
+    /// leaves none behind. Each is labelled with the lifeline, and the next test process to start one removes the
+    /// containers of a lifeline that ended (`trogon_nats::test_support` docs). With `share_pid_namespace`, a
+    /// container also joins the lifeline's PID namespace, so the kernel kills it the moment the lifeline ends.
+    /// Restore targets never join: a restored process needs a PID namespace of its own. Nor may the containers of a
+    /// worker with a warm pool: recycling resets a container by killing every process but its PID 1, which in the
+    /// lifeline's namespace would end the lifeline. Production never sets this: a shared PID namespace is not
+    /// isolation.
+    pub fn with_test_lifeline(mut self, container: String, share_pid_namespace: bool) -> Self {
+        self.test_lifeline = Some(TestLifeline {
+            container,
+            share_pid_namespace,
+        });
         self
     }
 
@@ -145,6 +184,22 @@ impl BollardEngine {
                 Ok(true)
             }
         }
+    }
+
+    /// Creates a container without starting it. `share_pid_namespace` says whether it may join the PID namespace of
+    /// the test lifeline, when there is one.
+    async fn create_stopped(&self, spec: ContainerRunSpec, share_pid_namespace: bool) -> Result<String, DockerError> {
+        let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
+        let mut config = Self::container_config(&spec, self.enforces_cpu_limit().await?);
+        if let Some(lifeline) = &self.test_lifeline {
+            lifeline.tie(&mut config, share_pid_namespace);
+        }
+        let create = self
+            .client
+            .create_container(Some(options), config)
+            .await
+            .map_err(DockerError::api("create_container"))?;
+        Ok(create.id)
     }
 
     /// `cpu_limit` is whether the daemon accepts `NanoCPUs`; without it the container runs unlimited, and the caller
@@ -299,8 +354,9 @@ impl DockerEngine for BollardEngine {
                 // The Engine API, unlike `docker run`, never pulls on its own. The daemon pulls through
                 // its own registry mirror and credentials.
                 let options = CreateImageOptionsBuilder::default().from_image(image).build();
-                let mut stream = self.client.create_image(Some(options), None, None);
-                while let Some(progress) = stream.next().await {
+                let mut stream = std::pin::pin!(self.client.create_image(Some(options), None, None));
+                let idle = self.client.timeout();
+                while let Some(progress) = next_within_idle(&mut stream, "create_image pull", idle).await? {
                     progress.map_err(DockerError::api("create_image pull"))?;
                 }
                 Ok(())
@@ -310,19 +366,7 @@ impl DockerEngine for BollardEngine {
     }
 
     async fn create_container_stopped(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {
-        let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
-
-        let mut config = Self::container_config(&spec, self.enforces_cpu_limit().await?);
-        if let Some(container) = &self.pid_namespace_of {
-            join_pid_namespace(&mut config, container);
-        }
-        let create = self
-            .client
-            .create_container(Some(options), config)
-            .await
-            .map_err(DockerError::api("create_container"))?;
-
-        Ok(create.id)
+        self.create_stopped(spec, true).await
     }
 
     async fn create_checkpoint_target(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {
@@ -414,13 +458,12 @@ impl DockerEngine for BollardEngine {
     }
 
     async fn export_rootfs(&self, container_id: &str) -> Result<Vec<u8>, DockerError> {
-        let mut stream = self.client.export_container(container_id);
-        let mut out = Vec::new();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(DockerError::api("export_container stream"))?;
-            out.extend_from_slice(&chunk);
-        }
-        Ok(out)
+        collect_stream(
+            self.client.export_container(container_id),
+            "export_container stream",
+            self.client.timeout(),
+        )
+        .await
     }
 
     async fn import_rootfs(&self, tar: &[u8], repo: &str, tag: &str) -> Result<String, DockerError> {
@@ -429,13 +472,16 @@ impl DockerEngine for BollardEngine {
             .repo(repo)
             .tag(tag)
             .build();
-        let mut import_stream =
-            self.client
-                .create_image(Some(options), Some(body_full(Bytes::copy_from_slice(tar))), None);
+        let mut import_stream = std::pin::pin!(self.client.create_image(
+            Some(options),
+            Some(body_full(Bytes::copy_from_slice(tar))),
+            None
+        ));
+        let idle = self.client.timeout();
 
         let reference = format!("{repo}:{tag}");
         let mut image_id = reference.clone();
-        while let Some(info) = import_stream.next().await {
+        while let Some(info) = next_within_idle(&mut import_stream, "create_image import stream", idle).await? {
             match info {
                 Ok(info) => {
                     if let Some(id) = info.id {

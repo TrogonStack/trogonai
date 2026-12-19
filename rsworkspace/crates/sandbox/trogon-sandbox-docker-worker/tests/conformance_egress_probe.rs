@@ -248,6 +248,10 @@ async fn python_image_without_nc_earns_the_public_denied_connect_check() -> anyh
             egress_probe_support::inherit_runtime(&mut command);
             command
                 .env("SANDBOX_NATS_URL", &nats_url)
+                .env(
+                    "SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER",
+                    trogon_nats::test_support::process_lifeline().await,
+                )
                 .env("SANDBOX_DOCKER_WORKER_OWNER", &owner)
                 .env("SANDBOX_DOCKER_STATE_DIR", directory.path().join("worker-state"))
                 .env("SANDBOX_IMAGE", &image)
@@ -270,6 +274,7 @@ async fn python_image_without_nc_earns_the_public_denied_connect_check() -> anyh
             worker_id = Some(heartbeat.worker_id.clone());
             report["actual_worker"] = serde_json::to_value(&heartbeat)?;
             report["phase"] = "owned_listener".into();
+            let lifeline_label = trogon_nats::test_support::process_lifeline_label().await;
             let created = egress_probe_support::successful(Command::new("docker").args([
                 "run",
                 "--detach",
@@ -289,6 +294,8 @@ async fn python_image_without_nc_earns_the_public_denied_connect_check() -> anyh
                 &format!("{DOCKER_LABEL_OWNER}={listener_owner}"),
                 "--label",
                 &format!("{DOCKER_LABEL_ROLE}=egress-listener"),
+                "--label",
+                &lifeline_label,
                 "--entrypoint",
                 "python3",
                 &image,

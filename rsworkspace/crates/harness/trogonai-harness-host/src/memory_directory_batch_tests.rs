@@ -41,11 +41,8 @@ fn an_explicit_empty_root_and_directory_are_complete() {
         complete(&files, "/w", &["/w/empty"]).await;
         complete(&files, "/w/empty", &[]).await;
         files.remove_dir(Path::new("/w/empty")).await.unwrap();
-        complete(&files, "/", &[]).await;
-        assert!(matches!(
-            files.read_dir_bounded(Path::new("/w"), limit(1)).await,
-            Err(FsError::NotFound(_))
-        ));
+        complete(&files, "/", &["/w"]).await;
+        complete(&files, "/w", &[]).await;
     });
 }
 
@@ -75,9 +72,9 @@ fn raw_limits_distinguish_exact_eof_from_a_real_extra_child() {
 }
 
 #[test]
-fn shared_descendants_contribute_one_child_until_the_last_one_disappears() {
+fn shared_descendants_contribute_one_child_until_their_directory_is_removed() {
     block_on(async {
-        let files = MemoryFileSystem::new().with_directory("/w");
+        let files = MemoryFileSystem::new().with_directory("/w/shared");
         for index in 0..1000 {
             files
                 .write(Path::new(&format!("/w/shared/{index}")), b"body")
@@ -94,6 +91,9 @@ fn shared_descendants_contribute_one_child_until_the_last_one_disappears() {
         complete(&files, "/w", &["/w/shared"]).await;
         assert_eq!(files.entry_identity(Path::new("/w/shared")).await.unwrap(), identity);
         files.remove(Path::new("/w/shared/999")).await.unwrap();
+        complete(&files, "/w", &["/w/shared"]).await;
+        complete(&files, "/w/shared", &[]).await;
+        files.remove_dir(Path::new("/w/shared")).await.unwrap();
         complete(&files, "/w", &[]).await;
         assert!(matches!(
             files.read_dir_bounded(Path::new("/w/shared"), limit(1)).await,
@@ -138,6 +138,8 @@ fn explicit_directories_survive_descendants_and_repeated_creation_without_extra_
         files.remove(Path::new("/w/new/deep/file")).await.unwrap();
         complete(&files, "/w/new/deep", &[]).await;
         files.remove_dir(Path::new("/w/new/deep")).await.unwrap();
+        complete(&files, "/w", &["/w/new"]).await;
+        files.remove_dir(Path::new("/w/new")).await.unwrap();
         complete(&files, "/w", &[]).await;
     });
 }
@@ -265,16 +267,17 @@ fn failures_preserve_refusal_kind_and_do_not_turn_absence_into_empty_coverage() 
             .with_link("/w/link", "/elsewhere")
             .with_directory("/locked")
             .with_refused("/locked");
-        for path in ["/w/file", "/w/link"] {
+        assert!(matches!(
+            files.read_dir_bounded(Path::new("/w/file"), limit(1)).await,
+            Err(FsError::WrongKind(_))
+        ));
+        // A link to nothing is followed to nothing, as on a real host.
+        for path in ["/missing", "/w/link"] {
             assert!(matches!(
                 files.read_dir_bounded(Path::new(path), limit(1)).await,
-                Err(FsError::WrongKind(_))
+                Err(FsError::NotFound(_))
             ));
         }
-        assert!(matches!(
-            files.read_dir_bounded(Path::new("/missing"), limit(1)).await,
-            Err(FsError::NotFound(_))
-        ));
         assert!(matches!(
             files.read_dir_bounded(Path::new("/locked"), limit(1)).await,
             Err(FsError::PermissionDenied(_))

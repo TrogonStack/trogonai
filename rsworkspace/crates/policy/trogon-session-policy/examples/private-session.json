@@ -15,6 +15,7 @@
   "model_routes": [
     {"purpose": "worker", "destination": "private-inference", "model": "private-worker"},
     {"purpose": "reviewer", "destination": "private-inference", "model": "normal-local-reviewer"},
+    {"purpose": "decision_reviewer", "destination": "private-inference", "model": "local-decision-model"},
     {"purpose": "title", "destination": "private-inference", "model": "local-text"},
     {"purpose": "summary", "destination": "private-inference", "model": "local-text"},
     {"purpose": "compaction", "destination": "private-inference", "model": "local-text"},

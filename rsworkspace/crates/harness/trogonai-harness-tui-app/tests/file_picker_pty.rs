@@ -6,6 +6,9 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use std::path::PathBuf;
 use std::process::Command;
 use std::thread::sleep;
@@ -83,7 +86,7 @@ impl TmuxTrogonai {
             &format!("NO_COLOR={no_color}"),
             "-e",
             "TERM=xterm-256color",
-            &format!("{} tui", env!("CARGO_BIN_EXE_trogonai-tui")),
+            &format!("{} tui", tui_binary::path()),
         ]);
         server.pane = server.tmux(&["display-message", "-p", "#{pane_id}"]);
         server.wait_for_screen("the composer", |screen| screen.contains('┃'));
@@ -170,7 +173,7 @@ impl TmuxTrogonai {
                 paths.push(path);
             }
         }
-        let binary = std::fs::metadata(env!("CARGO_BIN_EXE_trogonai-tui")).unwrap();
+        let binary = std::fs::metadata(tui_binary::path()).unwrap();
         let diagnostic = format!(
             "cols=120 expected_rows={} raw_lines={} child_NO_COLOR_present=true child_NO_COLOR_nonempty={} binary_len={} binary_modified={:?}\nsamples={samples:#?}\nraw_capture={raw_styled:?}",
             self.rows,

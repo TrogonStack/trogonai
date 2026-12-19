@@ -1306,6 +1306,17 @@ fn a_responses_provider_takes_its_listing_pacing_session_and_model_settings() {
 }
 
 #[test]
+fn a_responses_provider_can_declare_image_input_per_model() {
+    let registry = Registry::parse_json(&responses_provider_json(
+        r#","model_metadata":{"camera":{"supports_vision":true},"plain":{"supports_vision":false}}"#,
+    ))
+    .expect("valid provider");
+    let spec = registry.get("openai").expect("openai").provider_spec();
+    assert_eq!(spec.model("camera").expect("camera").supports_vision, Some(true));
+    assert_eq!(spec.model("plain").expect("plain").supports_vision, Some(false));
+}
+
+#[test]
 fn a_responses_provider_refuses_the_x_api_key_auth_type() {
     assert_eq!(
         Registry::parse_json(
@@ -1334,7 +1345,6 @@ fn settings_of_other_protocols_are_unknown_on_a_responses_provider() {
         r#","anthropic_version":"2023-06-01""#,
         r#","thinking_binding":"off""#,
         r#","model_metadata":{"gpt-6.2":{"thinking":"omitted"}}"#,
-        r#","model_metadata":{"gpt-6.2":{"supports_vision":true}}"#,
     ] {
         assert_eq!(
             Registry::parse_json(&responses_provider_json(field)),

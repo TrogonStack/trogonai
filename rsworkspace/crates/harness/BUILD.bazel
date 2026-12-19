@@ -60,6 +60,10 @@ harness_components(
 
 # The tool components the release agent and TUI embed, as one directory holding
 # exactly the files the CLI's TOOL_COMPONENTS and CHECK_TOOL_COMPONENT name.
+# Bazel cannot read that Rust list, so these labels are the one copy of it
+# here: the CLI build script, which names this directory as its component
+# directory, fails the build when a label is missing or when a label other than
+# the check tool's adds a file the list does not name.
 harness_component_directory(
     name = "release_tool_components",
     components = [

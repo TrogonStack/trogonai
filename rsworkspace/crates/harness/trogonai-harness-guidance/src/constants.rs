@@ -38,3 +38,6 @@ pub(crate) const NEGATIONS: [&str; 7] = ["never", "not", "don't", "dont", "avoid
 /// skills would otherwise cost `n * (n - 1)` paths in the facts and in the
 /// report.
 pub(crate) const MAX_LISTED_DUPLICATES: usize = 8;
+
+/// How much of an opened file one read asks for.
+pub(crate) const READ_CHUNK_BYTES: usize = 64 * 1024;

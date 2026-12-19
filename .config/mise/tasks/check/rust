@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
 #MISE dir="rsworkspace"
 
-cargo clippy --workspace && cargo fmt --check "$@"
+# cargo fmt only follows `mod` declarations; the include!d files need their own pass.
+cargo clippy --workspace && cargo fmt --check "$@" && python3 ../.config/mise/lib/rust/include_fmt.py .

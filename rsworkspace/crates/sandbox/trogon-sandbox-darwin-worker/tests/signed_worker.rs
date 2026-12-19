@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+#[path = "support/wasm_conformance/mod.rs"]
+pub(crate) mod wasm_conformance;
 #[path = "support/wasm_fixture/mod.rs"]
 mod wasm_fixture;
 use trogon_sandbox_protocol::terminal_receipt::{TerminalQuery, TerminalReason, TerminalReceipt, TerminalTrust};
@@ -316,6 +318,16 @@ fn apply_test_max_leases(command: &mut tokio::process::Command, capacity: Option
     }
 }
 
+const PUBLIC_PRELUDE_CPU_SECONDS: u32 = 60;
+const SNAPSHOT_PRELUDE_CPU_SECONDS: u32 = 120;
+
+fn managed_prelude_cpu_seconds(sdk_probe: Option<&OsStr>) -> u32 {
+    match sdk_probe.map(Path::new).and_then(Path::file_name) {
+        Some(name) if name == "darwin-cold.mjs" => SNAPSHOT_PRELUDE_CPU_SECONDS,
+        _ => PUBLIC_PRELUDE_CPU_SECONDS,
+    }
+}
+
 fn validate_test_max_leases(dir: &Path) -> Result<()> {
     ensure!(parse_test_max_leases(None)?.is_none(), "default test capacity changed");
     for value in ["1", "2", "3"] {
@@ -408,6 +420,15 @@ async fn signed_worker() -> Result<()> {
         first_party,
         SystemEnv.var_os("SANDBOX_ARM64_CORE").as_deref(),
     )?;
+    let conformance_enabled = first_party || SystemEnv.var_os("TROGON_SANDBOX_TEST_DARWIN_CONFORMANCE").is_some();
+    let conformance_utils = if conformance_enabled {
+        wasm_conformance::load(
+            wasm_fixture::mode(&manifest_json),
+            SystemEnv.var_os(wasm_conformance::UTILS_ENV).as_deref(),
+        )?
+    } else {
+        None
+    };
     let managed_slots = SystemEnv
         .var_os("TROGON_SANDBOX_TEST_MANAGED_WORKSPACE_SLOTS_CONFIG")
         .map(PathBuf::from);
@@ -508,7 +529,7 @@ async fn signed_worker() -> Result<()> {
     );
     let target = json!({"worker_id":worker,"attempt_id":scope.attempt_id,"epoch":scope.epoch});
     let identity = json!({"lease_id":lease,"provider":provider,"target":target});
-    let cpu_seconds = 60;
+    let cpu_seconds = managed_prelude_cpu_seconds(SystemEnv.var_os("TROGON_SANDBOX_TEST_SDK_PROBE").as_deref());
     let payload = json!({"lease_id": lease, "target":target, "request":{
         "tenant":scope.tenant,"provider_pref":[provider],"spec":{
             "image":{"kind":"registry","reference":manifest_json["image"]},"workspace":{"empty":{}},
@@ -586,7 +607,7 @@ async fn signed_worker() -> Result<()> {
             && std::fs::read_dir(state.join("cold-snapshots"))?.next().is_none(),
         "guest state survived cleanup"
     );
-    if first_party || SystemEnv.var_os("TROGON_SANDBOX_TEST_DARWIN_CONFORMANCE").is_some() {
+    if conformance_enabled {
         let mut target = trogon_sandbox_conformance::Target::new(client.clone(), provider)
             .for_worker(&serde_json::from_value(advertised.clone())?)?;
         target.timeout = timeout;
@@ -597,6 +618,9 @@ async fn signed_worker() -> Result<()> {
         target.file_root = "/tmp".to_owned();
         target.file_ops = manifest_json["structured_file_ops"].as_bool().unwrap_or(false);
         target.checkpoint_running_unsupported = !manifest_json["cold_disk_snapshots"].is_object();
+        if let Some(utils) = conformance_utils {
+            target = target.with_uploaded_utils(wasm_conformance::GUEST_UTILS_PATH, utils);
+        }
         let failures = trogon_sandbox_conformance::run_suite(&target).await;
         for failure in &failures {
             report_conformance_failure(failure);

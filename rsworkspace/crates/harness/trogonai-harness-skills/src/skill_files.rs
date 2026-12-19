@@ -23,7 +23,7 @@ use trogonai_harness_host::{CancelToken, DirectoryCoverage, DirectoryEntryLimit,
 use trogonai_harness_text::ModelScalar;
 
 use crate::content::DEFAULT_SKILL_RESOURCE;
-use crate::resource::SkillResourceError;
+use crate::resource_error::SkillResourceError;
 
 mod constants;
 use constants::{MAX_LISTED_SKILL_FILE_BYTES, MAX_LISTED_SKILL_FILES, MAX_VISITED_SKILL_ENTRIES, VENDORED_DIRECTORIES};

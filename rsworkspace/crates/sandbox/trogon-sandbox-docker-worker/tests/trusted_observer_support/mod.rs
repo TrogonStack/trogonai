@@ -23,7 +23,7 @@ use trogon_sandbox_providers::is_missing_container;
 
 /// Reads the bound family records and the kernel census from inside the
 /// workload PID namespace, and proves the reader identity and privilege.
-pub const PROBE: &str = r#"const fs = require('node:fs');
+pub const PROBE: &str = r#"import fs from 'node:fs';
 const request = JSON.parse(process.argv[1]);
 const readKernel = (pid) => {
   try {
@@ -628,7 +628,13 @@ impl Observer {
         let result = capture(
             &self.docker,
             container,
-            vec!["node".into(), "-e".into(), PROBE.into(), input.to_string()],
+            vec![
+                "node".into(),
+                "--input-type=module".into(),
+                "-e".into(),
+                PROBE.into(),
+                input.to_string(),
+            ],
             true,
         )
         .await;

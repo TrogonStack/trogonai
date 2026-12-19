@@ -268,3 +268,22 @@ fn a_prompt_policy_given_to_the_session_replaces_the_launch_policy() {
         Some(handles.cfg.prompt_policy.shared().digest())
     );
 }
+
+#[test]
+fn responses_cache_is_opt_in_and_tracks_the_session_across_reopen() {
+    let compact = Some(ResponsesCacheFormat::Compact);
+    let hyphenated = Some(ResponsesCacheFormat::Hyphenated);
+    assert!(cache_partition(None, "first").is_none());
+    let key = cache_partition(compact, "first").unwrap();
+    assert_eq!(key.as_str().len(), 32);
+    assert_eq!(Some(&key), cache_partition(compact, "first").as_ref());
+    assert_ne!(Some(&key), cache_partition(compact, "other").as_ref());
+    let other = cache_partition(hyphenated, "first").unwrap();
+    assert_eq!(other.as_str().len(), 36);
+    assert_eq!(other.as_str().replace('-', ""), key.as_str());
+    assert!(
+        build_agent_config(&handles(), sections(), None)
+            .prompt_cache_key
+            .is_none()
+    );
+}

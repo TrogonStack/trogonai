@@ -55,11 +55,46 @@ impl<'a> Held<'a> {
             target.cancel(&id).await;
         }
         admitted?;
-        Ok(Held {
+        let held = Held {
             target,
             id,
             dispatch: payload,
-        })
+        };
+        if let Err(error) = held.install_lease_files().await {
+            held.release().await;
+            return Err(error);
+        }
+        Ok(held)
+    }
+
+    async fn install_lease_files(&self) -> Result<(), CheckFailureError> {
+        if self.target.lease_files.is_empty() {
+            return Ok(());
+        }
+        let request = WriteFilesRequest {
+            lease_id: self.id.clone(),
+            files: self.target.lease_files.clone(),
+            as_user: None,
+        };
+        let written = self
+            .target
+            .call(
+                provider_write_files(self.target.kind, &self.id),
+                &request,
+                self.target.timeout,
+            )
+            .await?;
+        ensure(
+            matches!(written, WriteFilesResponse::Written),
+            "lease files to be written",
+            &written,
+        )?;
+        for file in &self.target.lease_files {
+            let read = self.read(&file.path, self.target.timeout).await?;
+            let same = matches!(&read, ReadFileResponse::Content { data } if *data == file.content);
+            ensure(same, format!("{} to match the uploaded bytes", file.path), &read)?;
+        }
+        Ok(())
     }
 
     /// Dispatches this lease's id a second time and returns the grant.
@@ -83,6 +118,24 @@ impl<'a> Held<'a> {
 
     pub(crate) async fn run(&self, argv: &[&str], detached: bool) -> Result<RunCommandResponse, CheckFailureError> {
         self.run_with(argv, RunFields::detached(detached)).await
+    }
+
+    pub(crate) async fn run_owned(
+        &self,
+        argv: &[String],
+        detached: bool,
+    ) -> Result<RunCommandResponse, CheckFailureError> {
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        self.run(&argv, detached).await
+    }
+
+    pub(crate) async fn run_owned_with(
+        &self,
+        argv: &[String],
+        fields: RunFields<'_>,
+    ) -> Result<RunCommandResponse, CheckFailureError> {
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        self.run_with(&argv, fields).await
     }
 
     /// Runs `argv` in the foreground with extra request fields such as `cwd`, `env` or `timeout_seconds`.
@@ -168,6 +221,15 @@ impl<'a> Held<'a> {
         let expected = format!("{argv:?} to exit 0");
         ensure(clean, expected, &out)?;
         Ok(text(&out.stdout).trim_end().to_string())
+    }
+
+    pub(crate) async fn stdout_of_owned(
+        &self,
+        argv: &[String],
+        fields: RunFields<'_>,
+    ) -> Result<String, CheckFailureError> {
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        self.stdout_of(&argv, fields).await
     }
 
     pub(crate) async fn poll(

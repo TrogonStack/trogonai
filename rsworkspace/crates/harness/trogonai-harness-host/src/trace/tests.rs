@@ -3,6 +3,7 @@ use std::sync::atomic::AtomicBool;
 use crate::env::MapEnvironment;
 
 use super::*;
+use trogonai_harness_types::{TurnId, TurnSource};
 
 struct FixedClock(u64);
 
@@ -111,6 +112,17 @@ fn a_line_reaches_every_destination_that_was_added() {
     tracer.log("test", "both");
     assert_eq!(first.written(), "1 [test] both\n");
     assert_eq!(second.written(), first.written());
+}
+
+#[test]
+fn a_kept_turn_is_durable_and_is_never_numbered_again() {
+    let tracer = Tracer::disabled();
+    let kept = NonZeroU64::new(3).unwrap();
+    tracer.keep_turn(kept);
+    assert_eq!(tracer.turn_source(TurnId::new(3)), TurnSource::Durable);
+    assert_eq!(tracer.turn_source(TurnId::new(2)), TurnSource::Process);
+    let numbered: Vec<u64> = (0..5).map(|_| tracer.next_turn().get()).collect();
+    assert_eq!(numbered, [1, 2, 4, 5, 6], "the kept number is skipped");
 }
 
 #[test]

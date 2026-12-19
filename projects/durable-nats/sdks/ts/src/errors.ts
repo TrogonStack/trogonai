@@ -637,6 +637,10 @@ export type SignalErrorCode = (typeof SIGNAL_ERROR_CODES)[number];
 
 const SIGNAL_ERROR_CODE_SET: ReadonlySet<string> = new Set(SIGNAL_ERROR_CODES);
 
+export function isSignalErrorCode(code: string): code is SignalErrorCode {
+  return SIGNAL_ERROR_CODE_SET.has(code);
+}
+
 /**
  * Reads a signal refusal code from an engine message.
  *
@@ -697,8 +701,20 @@ export function isVersionMismatch(err: unknown): boolean {
     if (data["reason"] === VERSION_MISMATCH_CODE) return true;
     if (data["code"] === VERSION_MISMATCH_CODE) return true;
   }
-  if (typeof data === "string" && data.includes(VERSION_MISMATCH_CODE)) return true;
-  return err instanceof Error && err.message.includes(VERSION_MISMATCH_CODE);
+  return data === VERSION_MISMATCH_CODE ||
+    taskErrorDataFromMessage("task.acquire", 409, data) !== undefined;
+}
+
+/** Recognize only the Connect bridge's exact version-admission refusal. */
+export function taskErrorDataFromMessage(
+  kind: string,
+  status: number,
+  message: unknown,
+): Record<string, string> | undefined {
+  if (status !== 409 || (kind !== "task.acquire" && kind !== "task.create")) return undefined;
+  if (typeof message !== "string" ||
+      !message.startsWith(`${kind} failed: ${VERSION_MISMATCH_CODE}: `)) return undefined;
+  return { code: VERSION_MISMATCH_CODE, reason: VERSION_MISMATCH_CODE, message };
 }
 
 /** The task requires a function version this worker did not declare. */

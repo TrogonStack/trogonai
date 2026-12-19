@@ -13,6 +13,7 @@ mod denial_reason;
 mod destination;
 mod destination_id;
 mod destination_location;
+pub mod host_tools;
 mod limits;
 mod limits_input;
 mod memory_mib;

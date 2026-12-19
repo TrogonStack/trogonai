@@ -8,14 +8,14 @@ use trogon_sandbox_providers::{
 };
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::sync::Notify;
-use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::support_tests::{TestResult, lease_request};
+use docker_api::DockerApi;
 
 type FixtureError = Box<dyn Error + Send + Sync>;
 
@@ -66,341 +66,6 @@ fn locked<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
 impl RemoteExecution {
     fn signal_reply(&self) -> SignalReply {
         *locked(&self.signal_reply)
-    }
-}
-
-struct DockerApi {
-    endpoint: String,
-    remote: Arc<RemoteExecution>,
-    stop: CancellationToken,
-    task: Option<JoinHandle<Result<(), FixtureError>>>,
-}
-
-impl Drop for DockerApi {
-    fn drop(&mut self) {
-        self.remote.release.cancel();
-        self.remote.end_inspections.cancel();
-        self.stop.cancel();
-    }
-}
-
-impl DockerApi {
-    async fn start(signal_reply: SignalReply) -> Result<Self, Box<dyn Error>> {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let endpoint = format!("http://{}", listener.local_addr()?);
-        let remote = Arc::new(RemoteExecution {
-            probe_passes: AtomicBool::new(false),
-            running: AtomicBool::new(false),
-            started: Notify::new(),
-            hold_start: AtomicBool::new(false),
-            start_entered: Notify::new(),
-            allow_start: CancellationToken::new(),
-            release: CancellationToken::new(),
-            lose_stream: CancellationToken::new(),
-            stdout: StdMutex::new(Vec::new()),
-            inspection_observed: Notify::new(),
-            marker_attempts: AtomicUsize::new(0),
-            pid_attempts: AtomicUsize::new(0),
-            exit_during_pid_signal: AtomicBool::new(false),
-            slow_collector: AtomicBool::new(false),
-            signal_exit_reads: AtomicUsize::new(0),
-            signal_reply: StdMutex::new(signal_reply),
-            inspection_exit: StdMutex::new(None),
-            cleanup_fails: AtomicBool::new(false),
-            cleanup_ack_only: AtomicBool::new(false),
-            resource_present: AtomicBool::new(true),
-            cleanup_attempts: AtomicUsize::new(0),
-            sidecar_running: AtomicBool::new(false),
-            stop_answers: AtomicUsize::new(usize::MAX),
-            end_inspections: CancellationToken::new(),
-            image_removals: StdMutex::default(),
-        });
-        let stop = CancellationToken::new();
-        let task = tokio::spawn({
-            let remote = remote.clone();
-            let stop = stop.clone();
-            async move {
-                let mut connections = JoinSet::new();
-                loop {
-                    tokio::select! {
-                        _ = stop.cancelled() => break,
-                        accepted = listener.accept() => {
-                            let (stream, _) = accepted?;
-                            connections.spawn(serve(stream, remote.clone()));
-                        }
-                    }
-                }
-                while let Some(result) = connections.join_next().await {
-                    result??;
-                }
-                Ok(())
-            }
-        });
-        Ok(Self {
-            endpoint,
-            remote,
-            stop,
-            task: Some(task),
-        })
-    }
-
-    async fn shutdown(mut self) -> TestResult {
-        self.remote.release.cancel();
-        self.remote.end_inspections.cancel();
-        self.stop.cancel();
-        match self.task.take() {
-            Some(task) => task.await?.map_err(|error| -> Box<dyn Error> { error }),
-            None => Ok(()),
-        }
-    }
-}
-
-async fn read_request(stream: &mut TcpStream) -> Result<(String, serde_json::Value), FixtureError> {
-    let mut bytes = Vec::new();
-    let (header_end, content_len) = loop {
-        let mut chunk = [0; 4096];
-        let count = stream.read(&mut chunk).await?;
-        if count == 0 {
-            return Err("the Docker client must send its request".into());
-        }
-        bytes.extend_from_slice(&chunk[..count]);
-        if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
-            let header = String::from_utf8_lossy(&bytes[..end]);
-            let content_len = header
-                .lines()
-                .find_map(|line| {
-                    let (name, value) = line.split_once(':')?;
-                    name.eq_ignore_ascii_case("content-length")
-                        .then(|| value.trim().parse::<usize>().ok())
-                        .flatten()
-                })
-                .unwrap_or(0);
-            break (end + 4, content_len);
-        }
-    };
-    while bytes.len() < header_end + content_len {
-        let mut chunk = [0; 4096];
-        let count = stream.read(&mut chunk).await?;
-        if count == 0 {
-            return Err("the Docker client closed before sending its body".into());
-        }
-        bytes.extend_from_slice(&chunk[..count]);
-    }
-    let path = String::from_utf8_lossy(&bytes[..header_end])
-        .split_whitespace()
-        .nth(1)
-        .ok_or("the request line has no path")?
-        .to_string();
-    let body = if content_len == 0 {
-        serde_json::Value::Null
-    } else {
-        serde_json::from_slice(&bytes[header_end..header_end + content_len])?
-    };
-    Ok((path, body))
-}
-
-async fn json_reply(stream: &mut TcpStream, status: &str, body: serde_json::Value) -> Result<(), FixtureError> {
-    let body = serde_json::to_vec(&body)?;
-    let header = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(header.as_bytes()).await?;
-    stream.write_all(&body).await?;
-    Ok(())
-}
-
-async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<(), FixtureError> {
-    let (path, body) = read_request(&mut stream).await?;
-    let path = path.split('?').next().unwrap_or_default();
-    if path.ends_with("/containers/command-fixture/exec") {
-        let command = body["Cmd"].as_array().ok_or("exec create has no command")?;
-        if command.first().and_then(|value| value.as_str()) == Some("held-command") {
-            return json_reply(&mut stream, "201 Created", serde_json::json!({"Id":"held"})).await;
-        }
-        let is_pid = command.first().and_then(|value| value.as_str()) == Some("kill");
-        if is_pid {
-            remote.pid_attempts.fetch_add(1, Ordering::SeqCst);
-            if remote.exit_during_pid_signal.load(Ordering::SeqCst) {
-                *locked(&remote.inspection_exit) = Some(143);
-                remote.release.cancel();
-            }
-        } else {
-            if !command
-                .iter()
-                .any(|arg| arg.as_str().is_some_and(|arg| arg.contains("/proc/[0-9]*/environ")))
-            {
-                return Err("the marker lookup must read the process environments".into());
-            }
-            remote.marker_attempts.fetch_add(1, Ordering::SeqCst);
-            if remote.slow_collector.load(Ordering::SeqCst)
-                && command.last().and_then(|arg| arg.as_str()) == Some("KILL")
-            {
-                *locked(&remote.inspection_exit) = Some(137);
-            }
-        }
-        match remote.signal_reply() {
-            SignalReply::ApiError => {
-                json_reply(
-                    &mut stream,
-                    "503 Service Unavailable",
-                    serde_json::json!({"message":"signal exec unavailable"}),
-                )
-                .await
-            }
-            _ => json_reply(&mut stream, "201 Created", serde_json::json!({"Id":"signal"})).await,
-        }
-    } else if path.ends_with("/exec/held/start") || path.ends_with("/exec/signal/start") {
-        if path.ends_with("/exec/held/start") && remote.hold_start.load(Ordering::SeqCst) {
-            remote.start_entered.notify_one();
-            remote.allow_start.cancelled().await;
-        }
-        stream
-            .write_all(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
-            .await?;
-        if path.ends_with("/exec/held/start") {
-            remote.running.store(true, Ordering::SeqCst);
-            remote.started.notify_one();
-            tokio::select! {
-                _ = remote.release.cancelled() => {},
-                _ = remote.lose_stream.cancelled() => {
-                    drop(stream);
-                    remote.release.cancelled().await;
-                    remote.running.store(false, Ordering::SeqCst);
-                    return Ok(());
-                }
-            }
-            let output = locked(&remote.stdout).clone();
-            if !output.is_empty() {
-                let mut header = vec![1, 0, 0, 0];
-                header.extend_from_slice(&u32::try_from(output.len())?.to_be_bytes());
-                stream.write_all(&header).await?;
-                stream.write_all(&output).await?;
-            }
-            remote.running.store(false, Ordering::SeqCst);
-        } else if matches!(remote.signal_reply(), SignalReply::Success) && !remote.slow_collector.load(Ordering::SeqCst)
-        {
-            remote.release.cancel();
-        }
-        Ok(())
-    } else if path.ends_with("/exec/held/json") {
-        let native_exit = *locked(&remote.inspection_exit);
-        remote.inspection_observed.notify_one();
-        json_reply(
-            &mut stream,
-            "200 OK",
-            serde_json::json!({
-                "ID":"held", "Running":native_exit.is_none() && remote.running.load(Ordering::SeqCst),
-                "Pid":4242, "ExitCode":native_exit.unwrap_or(137),
-            }),
-        )
-        .await
-    } else if path.ends_with("/exec/signal/json") {
-        remote.signal_exit_reads.fetch_add(1, Ordering::SeqCst);
-        json_reply(
-            &mut stream,
-            "200 OK",
-            serde_json::json!({
-                "ID":"signal", "Running":false,
-                "ExitCode":if matches!(remote.signal_reply(), SignalReply::Success) {0} else {1},
-            }),
-        )
-        .await
-    } else if path.ends_with("/containers/command-fixture/json") {
-        if remote.cleanup_attempts.load(Ordering::SeqCst) > 0
-            && remote
-                .stop_answers
-                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
-                .is_err()
-        {
-            remote.end_inspections.cancelled().await;
-            return Ok(());
-        }
-        if remote.resource_present.load(Ordering::SeqCst) {
-            json_reply(
-                &mut stream,
-                "200 OK",
-                serde_json::json!({
-                    "Id":"command-fixture",
-                    "State":{"Paused":false,"Running":remote.running.load(Ordering::SeqCst)},
-                }),
-            )
-            .await
-        } else {
-            json_reply(
-                &mut stream,
-                "404 Not Found",
-                serde_json::json!({"message":"No such container: command-fixture"}),
-            )
-            .await
-        }
-    } else if path.ends_with("/events") {
-        // An event stream that ends at once: the wait resubscribes and counts no progress.
-        json_reply(&mut stream, "200 OK", serde_json::json!({})).await
-    } else if path.ends_with("/info") {
-        json_reply(&mut stream, "200 OK", serde_json::json!({"ExperimentalBuild":true})).await
-    } else if path.ends_with("/containers/probe-source/exec") || path.ends_with("/containers/probe-restored/exec") {
-        if remote.probe_passes.load(Ordering::SeqCst) {
-            let id = if path.contains("probe-source") {
-                "probe-source-ns"
-            } else {
-                "probe-restored-ns"
-            };
-            json_reply(&mut stream, "201 Created", serde_json::json!({"Id":id})).await
-        } else {
-            json_reply(
-                &mut stream,
-                "503 Service Unavailable",
-                serde_json::json!({"message":"probe exec unavailable"}),
-            )
-            .await
-        }
-    } else if path.ends_with("/exec/probe-source-ns/start") || path.ends_with("/exec/probe-restored-ns/start") {
-        let namespace: &[u8] = if path.contains("probe-source") {
-            b"net:[1]\n"
-        } else {
-            b"net:[2]\n"
-        };
-        stream
-            .write_all(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
-            .await?;
-        let mut frame = vec![1, 0, 0, 0];
-        frame.extend_from_slice(&u32::try_from(namespace.len())?.to_be_bytes());
-        frame.extend_from_slice(namespace);
-        stream.write_all(&frame).await?;
-        Ok(())
-    } else if path.ends_with("/exec/probe-source-ns/json") || path.ends_with("/exec/probe-restored-ns/json") {
-        json_reply(
-            &mut stream,
-            "200 OK",
-            serde_json::json!({"ID":"probe", "Running":false, "ExitCode":0}),
-        )
-        .await
-    } else if path.ends_with("/containers/sidecar-fixture/json") {
-        json_reply(
-            &mut stream,
-            "200 OK",
-            serde_json::json!({
-                "Id":"sidecar-fixture",
-                "State":{"Running":remote.sidecar_running.load(Ordering::SeqCst)},
-            }),
-        )
-        .await
-    } else if path.contains("/images/") {
-        let in_use = remote.resource_present.load(Ordering::SeqCst);
-        locked(&remote.image_removals).push(in_use);
-        if in_use {
-            json_reply(
-                &mut stream,
-                "409 Conflict",
-                serde_json::json!({"message":"image is being used by a stopped container"}),
-            )
-            .await
-        } else {
-            json_reply(&mut stream, "200 OK", serde_json::json!([])).await
-        }
-    } else {
-        Err(format!("unexpected Docker API route: {path}").into())
     }
 }
 
@@ -979,7 +644,29 @@ async fn accepted_container_kill_retains_custody_until_exact_resource_absence() 
     Ok(())
 }
 
+/// A worker that drops a request before writing it (#3194) must not fail the fixture's shutdown.
+#[tokio::test]
+async fn the_fake_api_accepts_a_client_that_hangs_up_before_its_request() -> TestResult {
+    let api = DockerApi::start(SignalReply::ApiError).await?;
+    let address = api.endpoint.trim_start_matches("http://").to_string();
+    drop(TcpStream::connect(&address).await?);
+    // The fixture accepts in order, so an answer on a later connection means it took the dropped one too.
+    let mut later = TcpStream::connect(&address).await?;
+    later
+        .write_all(b"GET /v1.47/info HTTP/1.1\r\nHost: fixture\r\n\r\n")
+        .await?;
+    let mut answer = Vec::new();
+    later.read_to_end(&mut answer).await?;
+    assert!(
+        answer.starts_with(b"HTTP/1.1 200"),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+    api.shutdown().await
+}
+
 mod checkpoint_probe_tests;
 mod cpu_limit_tests;
+mod docker_api;
 mod targeted_cleanup_tests;
 mod teardown_tests;

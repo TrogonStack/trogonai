@@ -512,22 +512,7 @@ pub fn apply_promise_create(
                 _ if versioned => now.saturating_add(crate::constants::VERSIONED_TASK_REOFFER_MS),
                 _ => now + state.retry_ttl,
             };
-            let st = StoredTask {
-                id: promise_id.clone(),
-                state: "pending".to_owned(),
-                version: 0,
-                resumes: Vec::new(),
-                ttl: None,
-                pid: None,
-                timeout_at: Some(expires_at),
-                attempt: None,
-                attempt_ended: false,
-                attempt_count: None,
-                policy_id: None,
-                failure_class: None,
-                next_retry_at: None,
-                parked: None,
-            };
+            let st = StoredTask::pending(promise_id.clone(), Some(expires_at));
             state.tasks.insert(promise_id.clone(), st);
             append_task_timeout(state, &promise_id, TASK_TIMEOUT_TYPE_RETRY);
             return (promise_id.clone(), Some(promise_id), true);

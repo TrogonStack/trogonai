@@ -420,6 +420,25 @@ defmodule DurableNats.FunctionVersionTest do
     assert MapSet.size(:sys.get_state(worker).version_mismatch_log) == 1_024
   end
 
+  test "an ownership error mentioning version_mismatch stays ambiguous" do
+    parent = self()
+
+    transport = fn
+      "task.acquire", _ ->
+        send(parent, :acquire)
+        {:error, {409, "task.acquire", "ownership lost during version_mismatch check"}}
+
+      _, _ ->
+        {:ok, %{data: %{}}}
+    end
+
+    {:ok, worker} = Worker.start_link(client(client_nats(), transport), %{"f" => fun()})
+    execute(worker, "http-conflict", 1)
+    assert_receive :acquire, 1_000
+    assert wait_until_released(worker)
+    assert MapSet.size(:sys.get_state(worker).version_mismatch_log) == 0
+  end
+
   test "a Connect version mismatch reason is also treated as not mine" do
     parent = self()
 

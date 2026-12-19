@@ -14,6 +14,7 @@ use trogon_sandbox_actor_agent as agent;
 use trogon_sandbox_contract::*;
 
 use crate::credentials::LeaseCredentials;
+use crate::preflight::Backend;
 
 use crate::constants::{CONTROL_TIMEOUT, MAX_FRAME};
 
@@ -25,7 +26,7 @@ pub struct GuestControl {
 }
 
 impl GuestControl {
-    pub(crate) fn new(port: NonZeroU16, keys: &LeaseCredentials) -> Result<Self> {
+    pub(crate) fn new(port: NonZeroU16, keys: &LeaseCredentials, backend: Backend) -> Result<Self> {
         trogon_std::tls::install_default_crypto_provider();
         let client = Client::builder()
             .use_rustls_tls()
@@ -34,7 +35,13 @@ impl GuestControl {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(2))
-            .pool_max_idle_per_host(0)
+            // Each lease owns its client. Keep one authenticated reverse stream
+            // available between calls, leaving the other slots for concurrent work.
+            .pool_max_idle_per_host(match backend {
+                Backend::AppleVirtualization => 0,
+                Backend::Wasmtime => 1,
+            })
+            .pool_idle_timeout(Duration::from_secs(10))
             .add_root_certificate(keys.root.clone())
             .identity(keys.client.clone())
             .build()?;

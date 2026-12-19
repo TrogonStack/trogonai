@@ -315,7 +315,7 @@ test('the private collector redacts before writing and the offline reader surviv
       '--network',
       project + '_telemetry',
       '-i',
-      'node:24.23.0-bookworm-slim',
+      'node:26.15.1-bookworm-slim',
       'node',
       '--input-type=module',
     ],
@@ -352,8 +352,9 @@ test('the private collector redacts before writing and the offline reader surviv
     '--entrypoint',
     'node',
     'trace-reader',
+    '--input-type=module',
     '-e',
-    `for (const file of ['spans','metrics','logs']) if (require('node:fs').readFileSync('/traces/'+file+'.jsonl', 'utf8').includes('${marker}')) throw new Error('Privacy violation in '+file)`,
+    `import fs from 'node:fs'; for (const file of ['spans','metrics','logs']) if (fs.readFileSync('/traces/'+file+'.jsonl', 'utf8').includes('${marker}')) throw new Error('Privacy violation in '+file)`,
   );
   compose('down');
   assert.deepEqual(read(), before);
