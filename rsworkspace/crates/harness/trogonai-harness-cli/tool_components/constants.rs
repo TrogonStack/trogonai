@@ -7,13 +7,15 @@
 // one is missing from `target/components`, so this list cannot drift from it.
 // Adding a component means adding its name here, and nowhere else in Rust.
 //
-// Two crates keep lists of their own that are not copies of this one, and a
+// Three crates keep lists of their own that are not copies of this one, and a
 // unit test in each `include!`s this file to check it: `trogonai-harness-tool-roles`
 // pairs each file tool with its component (`test_components`), and
-// `trogonai-harness-wasmtime-host` serves a few of them (`native_bootstrap`).
+// `trogonai-harness-wasmtime-host` (`native_bootstrap`) and
+// `trogonai-harness-sdk-native` (`file_tools`) each serve a few of them.
 // Bazel cannot read this file, so `release_tool_components` in
 // `crates/harness/BUILD.bazel` lists the labels itself; the CLI build script
-// fails that build when a name here has no component in that directory.
+// fails that build when a name here has no component in that directory, or the
+// directory holds one that is neither named here nor the `run_check` component.
 
 /// The components a tool-component directory must hold: the ones the CLI embeds
 /// into a release, the agent's tests load, and the terminal tests launch.
