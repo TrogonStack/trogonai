@@ -9,6 +9,11 @@ fn datetime_fields_validate_scalars_and_both_nested_offset_alternatives() {
     assert_field_wire_types::<TimeZone>(&[1, 2], &[]);
 }
 
+#[test]
+fn content_fields_reject_wrong_types_and_truncation_during_decoding() {
+    assert_field_wire_types::<crate::content::v1alpha1::Content>(&[1, 2], &[]);
+}
+
 macro_rules! schema_wire_contracts {
     ($name:ident, $schema:ident) => {
         mod $name {
