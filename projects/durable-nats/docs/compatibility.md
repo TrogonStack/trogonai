@@ -55,7 +55,8 @@ worker group for an in-flight run. The observed journal and replay rules are in
 
 ## Discovery and capability requirements
 
-The engine advertises `engine.info.v1`, `signal.inbox.v1`,
+The engine advertises `engine.info.v1`, `object.state.v1`, `object.turn.v1`,
+`object.turn.fifo.v1`, `object.invoke.v1`, `signal.inbox.v1`,
 `run.cancellation.v1`, `run.compensation.v1`, and the optional record and task capabilities in
 `ENGINE_CAPABILITIES`. Its discovery response has
 `scope: "responding_instance"`. A response describes the process that
@@ -63,6 +64,33 @@ answered, not every engine process behind a load balancer or broker. The
 engine implementation and its live transport test are
 [engine.rs](../src/engine.rs) and
 [engine_discovery_test.rs](../tests/engine_discovery_test.rs).
+
+The [object capability](durable-objects.md) covers `object.get` and
+`object.commit`. New engines read older origin records with an empty object
+map. Upgrade every process that can write an origin before storing objects.
+An older writer can drop the map when it rewrites that origin, even for
+unrelated workflow work. Keep such writers off origins that contain objects
+during rollback.
+
+The [exclusive turn capability](durable-objects.md#exclusive-actor-turns)
+adds `object.turn` and `object.turn.commit`. Upgrade all writers before
+using turns. An engine supporting only `object.state.v1` can discard an
+active lease and its token counter. Exclude those writers during rollback
+as well. Discovery covers only the responding engine.
+
+The four SDKs require `object.turn.fifo.v1` for exclusive calls. Upgrade
+every engine writer first. A turn-aware engine without FIFO support can
+drop the queue and holder's waiter ID when rewriting the origin. New
+engines accept older records with no queue. A legacy `acquire` cannot jump
+a live queue. New SDKs always request `enqueue`, so an older engine rejects
+the call. Drain pending callers and owners before rolling back.
+
+[Durable actor calls](durable-actors.md) require `object.invoke.v1` on
+**every engine writer**. Older writers can drop the inbox, checkpoint,
+result or a waiter's ordering relative to durable submissions on the next
+origin write. Draining active work leaves retained records behind. Keep
+incompatible writers out during rollback. New engines read older origins
+with an empty inbox and treat existing live waiters as preceding new calls.
 
 The signal inbox capability covers `signal.send`, `signal.receive`,
 `signal.bind`, `signal.receipt`, and `signal.close` over NATS and Connect-RPC.

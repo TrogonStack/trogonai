@@ -4,8 +4,8 @@
 Starts a disposable NATS broker and engine unless --nats-url/--engine-url are
 provided, runs every client/worker combination for the resolve and external
 settlement scenarios, adds rejection and unknown outcomes on the same-SDK
-diagonal, drives cross-SDK signal inbox scenarios, probes replay across every
-writer/reader pair, and writes conformance/interop/observed.json.
+diagonal, drives cross-SDK object and signal inbox scenarios, probes replay
+across every writer/reader pair, and writes conformance/interop/observed.json.
 """
 
 from __future__ import annotations
@@ -16,17 +16,21 @@ import json
 import os
 import re
 import select
+import signal
 import socket
 import subprocess
 import sys
 import time
+import urllib.request
 import uuid
+from itertools import product
 from pathlib import Path
 
 HARNESS = Path(__file__).resolve().parent
 ROOT = HARNESS.parents[2]
 INTEROP = ROOT / "conformance" / "interop"
 SDKS = ["rust", "python", "typescript", "elixir"]
+OBJECT_TRANSPORTS = [("nats", "connect"), ("connect", "nats")]
 NATIVE = {("rust", "rust")} | {
     (client, worker)
     for client in ("python", "typescript", "elixir")
@@ -128,7 +132,9 @@ def portable_command(cmd: list[str]) -> str:
 
 
 class ManagedProcess:
-    def __init__(self, name: str, cmd: list[str], cwd: Path, log_dir: Path):
+    def __init__(
+        self, name: str, cmd: list[str], cwd: Path, log_dir: Path, *, own_session: bool = False
+    ):
         self.name = name
         self.log_path = log_dir / f"{name}.log"
         self.log = self.log_path.open("w")
@@ -137,10 +143,11 @@ class ManagedProcess:
             cwd=cwd,
             stdout=subprocess.PIPE,
             stderr=self.log,
+            start_new_session=own_session,
         )
         self.pending = b""
 
-    def read_json_line(self, timeout: float = 45.0) -> dict:
+    def read_json_line(self, timeout: float = 45.0, *, ready_only: bool = True) -> dict:
         # Reads the raw descriptor and splits lines here. A buffered readline
         # can pull several lines out of the pipe at once and return only the
         # first, leaving the ready line where select never reports it.
@@ -154,7 +161,9 @@ class ManagedProcess:
                     payload = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if isinstance(payload, dict) and payload.get("event") == "ready":
+                if isinstance(payload, dict) and (
+                    not ready_only or payload.get("event") == "ready"
+                ):
                     return payload
             ready, _, _ = select.select([fd], [], [], 0.5)
             if not ready:
@@ -435,8 +444,8 @@ def replay_command(
     raise ValueError(reader)
 
 
-def signal_command(
-    sdk: str, steps: list[dict], nats: str, http: str, group: str
+def step_command(
+    sdk: str, mode: str, steps: list[dict], nats: str, http: str, group: str
 ) -> tuple[list[str], Path]:
     common = [
         "--nats",
@@ -457,14 +466,14 @@ def signal_command(
                 str(ROOT / "sdks/python"),
                 "python",
                 str(HARNESS / "python_harness.py"),
-                "signal",
+                mode,
                 *common,
             ],
             ROOT,
         )
     if sdk == "typescript":
         return (
-            ["node", str(HARNESS / "ts/ts_harness.mjs"), "signal", *common],
+            ["node", str(HARNESS / "ts/ts_harness.mjs"), mode, *common],
             ROOT,
         )
     if sdk == "elixir":
@@ -474,7 +483,7 @@ def signal_command(
                 "run",
                 str(HARNESS / "elixir/elixir_harness.exs"),
                 "--",
-                "signal",
+                mode,
                 *common,
             ],
             ROOT / "sdks/elixir/durable_nats_sdk",
@@ -486,12 +495,313 @@ def signal_command(
                     ROOT
                     / "sdks/rust/durable-nats-sdk/target/debug/examples/interop_harness"
                 ),
-                "signal",
+                mode,
                 *common,
             ],
             ROOT,
         )
     raise ValueError(sdk)
+
+
+def run_object_scenarios(run_id: str, nats: str, http: str) -> list[dict]:
+    """Each writer seeds a distinct key for every reader with its native object codec."""
+    origin = f"interop-{run_id}-objects"
+
+    def invoke(sdk: str, transport: str, steps: list[dict]) -> list[dict]:
+        cmd, cwd = step_command(sdk, "object", steps, nats, http, origin)
+        cmd.extend(["--request-transport", transport])
+        try:
+            payload = parse_json_lines(run(cmd, cwd, timeout=90))
+        except (subprocess.SubprocessError, ValueError) as error:
+            # The full command can include connection credentials.
+            raise RuntimeError(
+                f"{sdk} object harness failed over {transport} for {steps[0]['key']} "
+                f"({type(error).__name__})"
+            ) from None
+        if payload["sdk"] != sdk or len(payload["steps"]) != len(steps):
+            raise ValueError(f"{sdk}: incomplete object result")
+        return payload["steps"]
+
+    def deposit(key: str, command: str, amount: int, memo: str) -> dict:
+        return {
+            "op": "deposit",
+            "key": key,
+            "commandId": command,
+            "input": {"amount": amount, "memo": memo},
+        }
+
+    def success(balance: int, memo: str) -> dict:
+        return {"ok": True, "value": {"balance": balance, "memo": memo}}
+
+    # Exercise both base64 alphabets and non-ASCII state without a harness adapter.
+    memo = ">>>???/東京"
+    conflict = {"ok": False, "code": "command_conflict"}
+    rows = []
+    for writer, reader, (outbound, inbound) in product(SDKS, SDKS, OBJECT_TRANSPORTS):
+        key = f"{writer}/{reader}/{outbound}"
+        first = deposit(key, "first", 10, memo)
+        second = deposit(key, "second", 5, writer)
+        third = deposit(key, "third", 2, reader)
+        view = {"op": "view", "key": key}
+        changed = deposit(key, "first", 99, memo)
+        initial = invoke(writer, outbound, [first, second])
+        retried = invoke(reader, inbound, [view, first, changed, third, view])
+        final = invoke(writer, outbound, [third, view])
+        original = success(10, memo)
+        latest = success(15, writer)
+        updated = success(17, reader)
+        passed = (
+            initial == [original, latest]
+            and retried == [latest, original, conflict, updated, updated]
+            and final == [updated, updated]
+        )
+        rows.append(
+            {
+                "writer": writer,
+                "reader": reader,
+                "passed": passed,
+                "writerTransport": outbound,
+                "readerTransport": inbound,
+                "initial": initial,
+                "retried": retried,
+                "final": final,
+            }
+        )
+        print(
+            f"object {writer}/{outbound} -> {reader}/{inbound} passed={passed}",
+            flush=True,
+        )
+    return rows
+
+
+def run_turn_scenarios(run_id: str, nats: str, http: str, log_dir: Path) -> list[dict]:
+    """Start a second process after the owner enters a handler that needs renewal."""
+    origin = f"interop-{run_id}-turns"
+
+    def start(
+        sdk: str, transport: str, steps: list[dict], label: str
+    ) -> ManagedProcess:
+        cmd, cwd = step_command(sdk, "turn", steps, nats, http, origin)
+        cmd.extend(["--request-transport", transport])
+        return ManagedProcess(label, cmd, cwd, log_dir)
+
+    def finish(process: ManagedProcess) -> dict:
+        result = process.read_json_line(ready_only=False)
+        if process.proc.wait(timeout=10):
+            raise RuntimeError(f"{process.name} failed, see {process.log_path}")
+        return result
+
+    rows = []
+    for writer, reader, (outbound, inbound) in product(SDKS, SDKS, OBJECT_TRANSPORTS):
+        key = f"{writer}-{reader}-{outbound}"
+        first = {
+            "key": key,
+            "op": "deposit",
+            "commandId": "first",
+            "input": {"amount": 10, "memo": writer},
+            "delayMs": 1600,
+            "leaseMs": 1000,
+        }
+        second = {
+            "key": key,
+            "op": "deposit",
+            "commandId": "second",
+            "input": {"amount": 5, "memo": reader},
+            "delayMs": 0,
+        }
+        steps = [second, first, {"key": key, "op": "view"}]
+        owner = start(writer, outbound, [first], f"turn-{key}-owner")
+        try:
+            if owner.read_json_line(ready_only=False) != {"entered": True}:
+                raise RuntimeError(f"{key} owner did not enter handler")
+            entered = time.monotonic()
+            waiter = start(reader, inbound, steps, f"turn-{key}-waiter")
+            try:
+                if waiter.read_json_line(ready_only=False) != {"entered": True}:
+                    raise RuntimeError(f"{key} waiter did not enter handler")
+                elapsed = int((time.monotonic() - entered) * 1000)
+                initial = finish(owner)
+                final = finish(waiter)
+            finally:
+                waiter.stop()
+        finally:
+            owner.stop()
+        result = {"ok": True, "value": {"balance": 10, "memo": writer}}
+        updated = {"ok": True, "value": {"balance": 15, "memo": reader}}
+        # A re-evaluation during receipt recovery emits another entry marker.
+        passed = (
+            elapsed >= first["leaseMs"]
+            and initial == {"sdk": writer, "steps": [result]}
+            and final == {"sdk": reader, "steps": [updated, result, updated]}
+        )
+        rows.append(
+            {
+                "writer": writer,
+                "reader": reader,
+                "passed": passed,
+                "writerTransport": outbound,
+                "readerTransport": inbound,
+                "handlerEntryGapMs": elapsed,
+                "initial": initial,
+                "final": final,
+            }
+        )
+        print(
+            f"turn {writer}/{outbound} -> {reader}/{inbound} passed={passed}",
+            flush=True,
+        )
+    return rows
+
+
+def run_fifo_scenarios(run_id: str, nats: str, http: str, log_dir: Path) -> list[dict]:
+    """Verify admission order with all four SDKs waiting behind one lease."""
+    origin = f"interop-{run_id}-fifo"
+
+    def turn(key: str, action: str, **fields: object) -> dict:
+        body = dict(origin=origin, name="account", key=key, action=action, **fields)
+        request = urllib.request.Request(
+            f"{http}/durable_nats.v1.ObjectService/TurnObject",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return json.load(response)
+
+    def wait_for_slot(key: str, count: int, process: ManagedProcess) -> None:
+        # A temporary tail entry observes queue depth through the public API.
+        # Registration, not the order of process starts, establishes the FIFO.
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if process.proc.poll() is not None:
+                raise RuntimeError(f"{process.name} exited, see {process.log_path}")
+            probe = uuid.uuid4().hex
+            try:
+                reply = turn(key, "enqueue", waiterId=probe, leaseMs=1000)
+                if reply.get("position") == count + 1:
+                    return
+                if reply.get("granted"):
+                    raise RuntimeError(f"{key} lost the blocking lease")
+            finally:
+                turn(key, "withdraw", waiterId=probe)
+            time.sleep(0.05)
+        raise TimeoutError(f"{process.name} did not register at position {count}")
+
+    rows = []
+    for index, transports in enumerate(OBJECT_TRANSPORTS):
+        key = f"fifo-{index}"
+        calls = []
+        processes = []
+        token = turn(key, "acquire", leaseMs=90000)["turnToken"]
+        try:
+            for i, sdk in enumerate(SDKS):
+                transport = transports[i % 2]
+                step = {
+                    "key": key,
+                    "op": "deposit",
+                    "commandId": sdk,
+                    "input": {"amount": 1, "memo": sdk},
+                    "delayMs": 0,
+                }
+                cmd, cwd = step_command(sdk, "turn", [step], nats, http, origin)
+                cmd.extend(["--request-transport", transport])
+                process = ManagedProcess(f"{key}-{sdk}", cmd, cwd, log_dir)
+                processes.append(process)
+                wait_for_slot(key, i + 1, process)
+                calls.append({"sdk": sdk, "transport": transport, "position": i + 1})
+            if not turn(key, "release", turnToken=token)["granted"]:
+                raise RuntimeError(f"{key} could not release the blocking lease")
+            token = None
+            for call, process in zip(calls, processes, strict=True):
+                if process.read_json_line(ready_only=False) != {"entered": True}:
+                    raise RuntimeError(f"{process.name} did not enter its handler")
+                result = process.read_json_line(ready_only=False)
+                if process.proc.wait(timeout=10):
+                    raise RuntimeError(f"{process.name} failed, see {process.log_path}")
+                call["result"] = result
+                expected = {"balance": call["position"], "memo": call["sdk"]}
+                call["passed"] = result == {
+                    "sdk": call["sdk"],
+                    "steps": [{"ok": True, "value": expected}],
+                }
+        finally:
+            for process in processes:
+                process.stop()
+            if token is not None:
+                turn(key, "release", turnToken=token)
+        passed = all(call["passed"] for call in calls)
+        rows.append({"calls": calls, "passed": passed})
+        print(f"{key} all SDKs passed={passed}", flush=True)
+    return rows
+
+
+def run_actor_scenarios(run_id: str, nats: str, http: str, log_dir: Path) -> list[dict]:
+    """Rotate caller, crashed worker, replacement and observer across SDKs."""
+    rows = []
+    for i, (offset, transports) in enumerate(product(range(len(SDKS)), OBJECT_TRANSPORTS)):
+        origin = f"interop-{run_id}-actor-{i}"
+        caller, worker, replacement, observer = SDKS[offset:] + SDKS[:offset]
+        outbound, inbound = transports
+
+        def drive(sdk: str, transport: str, steps: list[dict], group: str = origin) -> list[dict]:
+            cmd, cwd = step_command(sdk, "actor", steps, nats, http, group)
+            cmd.extend(["--request-transport", transport])
+            try:
+                result = parse_json_lines(run(cmd, cwd, timeout=45))
+            except subprocess.CalledProcessError as error:
+                raise RuntimeError(f"{sdk} actor over {transport}: {error.stderr}") from error
+            if result["sdk"] != sdk or len(result["steps"]) != len(steps):
+                raise ValueError(f"{sdk}: incomplete actor result")
+            return result["steps"]
+
+        calls = [
+            {"op": "submit", "key": "k", "id": "a", "input": 4},
+            {"op": "submit", "key": "k", "id": "b", "input": 3},
+        ]
+        reads = [{"op": "get", "key": "k", "id": call["id"]} for call in calls]
+        ledger = log_dir / f"actor-{i}-effects"
+        ledger.touch(exist_ok=False)
+        work = {"op": "work", "ledger": str(ledger)}
+        # Both submitters exit before the first worker starts.
+        initial = drive(caller, outbound, calls)
+        duplicate = drive(observer, inbound, [calls[0]])
+        cmd, cwd = step_command(worker, "actor", [{**work, "hold": True}], nats, http, origin)
+        cmd.extend(["--request-transport", inbound])
+        process = ManagedProcess(f"actor-{i}-{worker}", cmd, cwd, log_dir, own_session=True)
+        try:
+            if process.read_json_line(ready_only=False) != {"checkpointed": True}:
+                raise RuntimeError(f"{worker} did not confirm a checkpoint")
+            held = drive(observer, outbound, [*reads, work])
+            # The group includes the SDK process when launched via uv or mix.
+            os.killpg(process.proc.pid, signal.SIGKILL)
+            process.proc.wait(timeout=10)
+        finally:
+            process.stop()
+        time.sleep(2.1)  # The worker requested a two-second lease.
+        recovered = drive(replacement, outbound, [work, *reads, work, work])
+        final = drive(caller, inbound, reads)
+        queued = [
+            {"status": "queued", "sequence": seq, "attempt": 0, "checkpointIndex": 0}
+            for seq in (1, 2)
+        ]
+        effects = ledger.read_text().splitlines()
+        running = {**queued[0], "status": "running", "attempt": 1, "checkpointIndex": 3}
+        a = {**running, "status": "succeeded", "attempt": 2, "checkpointIndex": 4, "result": 4}
+        b = {**running, "status": "succeeded", "sequence": 2, "result": 7}
+        passed = (
+            initial == queued and duplicate == queued[:1]
+            and held == [running, queued[1], {"worked": False}]
+            and recovered == [{"worked": True}, a, queued[1], {"worked": True}, {"worked": False}]
+            and final == [a, b]
+            and effects == ["a 1 1", "a 1 2", "a 1 3", "a 2 4", "b 1 1", "b 1 2", "b 1 3"]
+        )
+        rows.append({
+            "caller": caller, "worker": worker, "replacement": replacement, "observer": observer,
+            "submitTransport": outbound, "claimTransport": inbound,
+            "initial": initial, "duplicate": duplicate, "held": held,
+            "recovered": recovered, "final": final, "effects": effects, "passed": passed,
+        })
+        print(f"actor {worker}/{inbound} -> {replacement}/{outbound} passed={passed}", flush=True)
+    return rows
 
 
 def signal_sender_codec(sender: str, receiver: str) -> str:
@@ -514,7 +824,7 @@ def run_signal_scenarios(
     conflict_codes: dict[str, set[str]] = {sdk: set() for sdk in SDKS}
 
     def invoke(sdk: str, steps: list[dict], origin: str) -> tuple[dict, dict]:
-        cmd, cwd = signal_command(sdk, steps, nats, http, origin)
+        cmd, cwd = step_command(sdk, "signal", steps, nats, http, origin)
         started = time.monotonic()
         try:
             payload = parse_json_lines(run(cmd, cwd, timeout=90))
@@ -1136,6 +1446,12 @@ def build_artifacts(skip_build: bool) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-build", action="store_true")
+    parser.add_argument(
+        "--objects-only",
+        action="store_true",
+        help="test objects including exclusive turns, leaving the full report untouched",
+    )
+    parser.add_argument("--actors-only", action="store_true", help="test actor crash recovery only")
     parser.add_argument("--nats-url")
     parser.add_argument("--engine-url")
     parser.add_argument("--keep", action="store_true")
@@ -1144,7 +1460,7 @@ def main() -> int:
         action="store_true",
         help="exit non-zero when an exercised acceptance expectation fails",
     )
-    parser.add_argument("--output", default=str(INTEROP / "observed.json"))
+    parser.add_argument("--output")
     args = parser.parse_args()
 
     build_artifacts(args.skip_build)
@@ -1221,6 +1537,63 @@ def main() -> int:
                 log_dir,
             )
             wait_tcp("127.0.0.1", port)
+
+        actor_rows = run_actor_scenarios(run_id, nats_url, http_url, log_dir)
+        actors_ok = len(actor_rows) == len(SDKS) * len(OBJECT_TRANSPORTS) and all(
+            row["passed"] for row in actor_rows
+        )
+        observed["actorRows"] = actor_rows
+        if args.actors_only:
+            if args.output:
+                report = {
+                    k: observed[k]
+                    for k in ("schema", "generatedAt", "runId", "engine", "artifacts", "sdkVersions", "actorRows")
+                }
+                report["acceptance"] = {"actors": actors_ok, "passed": actors_ok}
+                write_report(Path(args.output), report)
+            return 0 if actors_ok else 1
+
+        object_rows = run_object_scenarios(run_id, nats_url, http_url)
+        objects_ok = len(object_rows) == len(SDKS) ** 2 * len(
+            OBJECT_TRANSPORTS
+        ) and all(row["passed"] for row in object_rows)
+        observed["objectRows"] = object_rows
+        turn_rows = run_turn_scenarios(run_id, nats_url, http_url, log_dir)
+        turns_ok = len(turn_rows) == len(SDKS) ** 2 * len(OBJECT_TRANSPORTS) and all(
+            row["passed"] for row in turn_rows
+        )
+        observed["turnRows"] = turn_rows
+        fifo_rows = run_fifo_scenarios(run_id, nats_url, http_url, log_dir)
+        fifo_ok = len(fifo_rows) == len(OBJECT_TRANSPORTS) and all(
+            row["passed"] for row in fifo_rows
+        )
+        observed["fifoRows"] = fifo_rows
+        if args.objects_only:
+            if args.output:
+                report = {
+                    k: observed[k]
+                    for k in (
+                        "schema",
+                        "generatedAt",
+                        "runId",
+                        "engine",
+                        "artifacts",
+                        "sdkVersions",
+                        "objectRows",
+                        "turnRows",
+                        "fifoRows",
+                        "actorRows",
+                    )
+                }
+                report["acceptance"] = {
+                    "objects": objects_ok,
+                    "turns": turns_ok,
+                    "fifo": fifo_ok,
+                    "actors": actors_ok,
+                    "passed": objects_ok and turns_ok and fifo_ok and actors_ok,
+                }
+                write_report(Path(args.output), report)
+            return 0 if objects_ok and turns_ok and fifo_ok and actors_ok else 1
 
         worker_groups = {sdk: f"interop-{run_id}-{sdk}" for sdk in SDKS}
         for sdk in SDKS:
@@ -1496,23 +1869,30 @@ def main() -> int:
         if row["qualified"]
     )
     observed["acceptance"] = {
+        "objects": objects_ok,
+        "turns": turns_ok,
+        "fifo": fifo_ok,
+        "actors": actors_ok,
         "invocation": invocation_ok,
         "signal": signal_ok,
         "signalCoverage": signal_counts,
         "signalScenarios": signal_scenarios,
         "sameSdkReplay": replay_ok,
         "crossSdkReplayProbed": len(observed["replayRows"]) == len(SDKS) ** 2,
-        "passed": invocation_ok and signal_ok and replay_ok,
+        "passed": objects_ok and turns_ok and fifo_ok and actors_ok and invocation_ok and signal_ok and replay_ok,
         "expectations": EXPECTED,
         "signalExpectations": SIGNAL_EXPECTED,
     }
-    output = Path(args.output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(observed, indent=2, sort_keys=True) + "\n")
-    print(f"wrote {output}")
+    write_report(Path(args.output) if args.output else INTEROP / "observed.json", observed)
     if args.strict and not observed["acceptance"]["passed"]:
         return 1
     return 0
+
+
+def write_report(output: Path, observed: dict) -> None:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(observed, indent=2, sort_keys=True) + "\n")
+    print(f"wrote {output}")
 
 
 def aggregate_invocation(rows: list[dict], engine_revision: str) -> list[dict]:
