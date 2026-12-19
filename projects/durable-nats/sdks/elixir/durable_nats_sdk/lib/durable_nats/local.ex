@@ -77,6 +77,11 @@ defmodule DurableNats.Local do
   @default_max_runs 1_000
 
   @operation_capabilities %{
+    "object.get" => :object_state,
+    "object.commit" => :object_state,
+    "object.turn" => :object_turn,
+    "object.turn.commit" => :object_turn,
+    "object.invoke" => :object_invoke,
     "promise.get" => :promise_get,
     "promise.search" => :promise_search,
     "promise.create" => :promise_create,
@@ -120,6 +125,10 @@ defmodule DurableNats.Local do
   }
 
   @feature_capabilities %{
+    object_state: true,
+    object_turn: true,
+    object_turn_fifo: true,
+    object_invoke: true,
     durable_timers: true,
     controllable_clock: true,
     payload_limit: true,
@@ -159,6 +168,10 @@ defmodule DurableNats.Local do
   }
 
   @record_capabilities %{
+    "object.state.v1" => true,
+    "object.turn.v1" => true,
+    "object.turn.fifo.v1" => true,
+    "object.invoke.v1" => true,
     "promise.settlement_sequence.v1" => true,
     "task.attempt.v1" => true,
     "task.retry_accounting.v1" => false,
@@ -251,7 +264,20 @@ defmodule DurableNats.Local do
       group: group,
       origin: group,
       request_timeout_ms: Keyword.get(opts, :request_timeout_ms, 30_000),
-      transport: &request(local, &1, &2),
+      transport: fn
+        kind, data
+        when kind in [
+               "object.get",
+               "object.commit",
+               "object.turn",
+               "object.turn.commit",
+               "object.invoke"
+             ] ->
+          request(local, kind, Map.put(data, :object_origin, group))
+
+        kind, data ->
+          request(local, kind, data)
+      end,
       nats_ownership: :external,
       clock_ms: fn -> now(local) end,
       capabilities: capabilities(),
@@ -278,6 +304,7 @@ defmodule DurableNats.Local do
     Agent.get(agent, fn state ->
       %{
         now: state.now,
+        objects: state.objects,
         promises: state.promises,
         tasks: Map.new(state.tasks, fn {id, task} -> {id, public_task(task)} end),
         callbacks: state.callbacks,
@@ -330,7 +357,7 @@ defmodule DurableNats.Local do
       state = %{state | now: state.now + milliseconds}
       {state, expired_promises} = expire_promises(state)
       state = expire_leases(state)
-      {{:ok, expired_promises}, state}
+      {{:ok, expired_promises}, DurableNats.Object.Local.expire(state)}
     end)
   end
 
@@ -477,6 +504,10 @@ defmodule DurableNats.Local do
     %{
       now: now,
       config: config,
+      objects: %{},
+      object_turns: %{},
+      object_waiters: %{},
+      actor_inboxes: %{},
       promises: %{},
       tasks: %{},
       callbacks: %{},
@@ -485,6 +516,13 @@ defmodule DurableNats.Local do
       operations: []
     }
   end
+
+  defp dispatch(state, "object.invoke", data),
+    do: DurableNats.Object.Inbox.dispatch(state, data)
+
+  defp dispatch(state, kind, data)
+       when kind in ["object.get", "object.commit", "object.turn", "object.turn.commit"],
+       do: DurableNats.Object.Local.dispatch(state, kind, data)
 
   defp dispatch(state, "promise.get", data) do
     with {:ok, id} <- required_id(data, "promise.get") do
@@ -1473,7 +1511,10 @@ defmodule DurableNats.Local do
 
   defp encoded_size(state) do
     state
-    |> Map.take([:promises, :tasks])
+    |> Map.take([:promises, :tasks, :objects, :object_turns, :object_waiters, :actor_inboxes])
+    |> Map.reject(fn {k, v} ->
+      k in [:objects, :object_turns, :object_waiters, :actor_inboxes] and v == %{}
+    end)
     |> Jason.encode!()
     |> byte_size()
   end
