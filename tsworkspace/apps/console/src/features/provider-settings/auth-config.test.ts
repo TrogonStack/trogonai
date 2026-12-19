@@ -1,0 +1,61 @@
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { loadPublicAuthConfig } from './auth-config';
+
+const config = {
+  apiVersion: 'trogonai.dev/v1alpha1',
+  kind: 'DashboardAuthentication',
+  metadata: { name: 'console' },
+  spec: {
+    publicOrigin: 'https://console.example',
+    session: { kind: 'gateway', spec: { maxAgeSeconds: 3600, idleTimeoutSeconds: 3600 } },
+    methods: [
+      {
+        id: 'oidc',
+        kind: 'oidc',
+        spec: {
+          issuer: 'https://identity.example',
+          clientId: 'console',
+          callbackPath: '/auth/callback',
+          scopes: ['openid'],
+        },
+      },
+    ],
+  },
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+it('loads the public authentication configuration from the same origin', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+    new Response(JSON.stringify(config), { status: 200, headers: { 'content-type': 'application/json' } }),
+  );
+  vi.stubGlobal('fetch', fetch);
+
+  await expect(loadPublicAuthConfig()).resolves.toEqual(config);
+  expect(fetch).toHaveBeenCalledExactlyOnceWith('/auth/config', {
+    credentials: 'same-origin',
+    mode: 'same-origin',
+    redirect: 'error',
+    cache: 'no-store',
+    signal: undefined,
+  });
+});
+
+it('rejects credential-bearing fields from the browser projection', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        ...config,
+        spec: {
+          ...config.spec,
+          methods: [{ ...config.spec.methods[0], spec: { ...config.spec.methods[0].spec, clientSecretRef: 'secret' } }],
+        },
+      }),
+      { status: 200 },
+    ),
+  );
+  vi.stubGlobal('fetch', fetch);
+
+  await expect(loadPublicAuthConfig()).rejects.toThrow('invalid');
+});

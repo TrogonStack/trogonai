@@ -7,7 +7,7 @@ use a2a_auth_callout::credentials::oidc::{BearerToken, JwksOidcVerifier, OidcCli
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Client, RequestBuilder, StatusCode, header};
 use serde::{Deserialize, de::DeserializeOwned};
-use trogon_dashboard_auth::{DashboardAuthentication, GatewaySessionSpec, OidcSpec};
+use trogon_dashboard_auth::{DashboardAuthentication, GatewaySessionSpec, OidcSpec, PublicDashboardAuthentication};
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
 use trogon_secrets_client::TenantAccount;
 use url::Url;
@@ -51,6 +51,7 @@ pub(super) struct Oidc {
     authorization: Url,
     token: Url,
     jwks: Url,
+    pub(super) authentication: PublicDashboardAuthentication,
 }
 
 fn transport() -> reqwest::ClientBuilder {
@@ -130,6 +131,9 @@ impl Oidc {
                 .filter(|url| url.origin() == base.origin())
                 .ok_or(OidcError::Discovery)
         };
+        let authentication = Self::authentication_contract(issuer.as_str(), client.as_str(), origin)
+            .map_err(|_| OidcError::Configuration)?
+            .public_view();
         Ok(Self {
             http,
             issuer,
@@ -139,6 +143,7 @@ impl Oidc {
             authorization: endpoint(&doc.authorization_endpoint)?,
             token: endpoint(&doc.token_endpoint)?,
             jwks: endpoint(&doc.jwks_uri)?,
+            authentication,
         })
     }
 

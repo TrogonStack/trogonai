@@ -39,6 +39,25 @@ pub struct DashboardAuthenticationSpec {
     pub methods: Vec<AuthenticationMethod>,
 }
 
+/// The browser-safe projection of [`DashboardAuthentication`]. Secret references and other
+/// credential-bearing fields are deliberately absent from this type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicDashboardAuthentication {
+    #[serde(rename = "apiVersion")]
+    pub api_version: String,
+    pub kind: String,
+    pub metadata: Metadata,
+    pub spec: PublicDashboardAuthenticationSpec,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicDashboardAuthenticationSpec {
+    #[serde(rename = "publicOrigin")]
+    pub public_origin: String,
+    pub session: SessionConfiguration,
+    pub methods: Vec<PublicAuthenticationMethod>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthenticationMethod {
     pub id: String,
@@ -49,9 +68,25 @@ pub struct AuthenticationMethod {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicAuthenticationMethod {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(flatten)]
+    pub mechanism: PublicAuthenticationMechanism,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "spec", rename_all = "kebab-case")]
 pub enum AuthenticationMechanism {
     Oidc(OidcSpec),
+    TrustedProxy(TrustedProxySpec),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "spec", rename_all = "kebab-case")]
+pub enum PublicAuthenticationMechanism {
+    Oidc(PublicOidcSpec),
     TrustedProxy(TrustedProxySpec),
 }
 
@@ -65,6 +100,16 @@ pub struct OidcSpec {
     #[serde(default = "default_callback_path", rename = "callbackPath")]
     pub callback_path: String,
     #[serde(default = "default_scopes")]
+    pub scopes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicOidcSpec {
+    pub issuer: String,
+    #[serde(rename = "clientId")]
+    pub client_id: String,
+    #[serde(rename = "callbackPath")]
+    pub callback_path: String,
     pub scopes: Vec<String>,
 }
 
@@ -300,6 +345,44 @@ impl DashboardAuthentication {
         }
         Ok(())
     }
+
+    /// Projects the validated resource into the metadata that a browser may inspect.
+    ///
+    /// Secret references are intentionally dropped before serialization. The resulting value is suitable for a
+    /// pre-login same-origin discovery endpoint and does not grant access to any session or provider credential.
+    pub fn public_view(&self) -> PublicDashboardAuthentication {
+        PublicDashboardAuthentication {
+            api_version: self.api_version.clone(),
+            kind: self.kind.clone(),
+            metadata: self.metadata.clone(),
+            spec: PublicDashboardAuthenticationSpec {
+                public_origin: self.spec.public_origin.clone(),
+                session: self.spec.session.clone(),
+                methods: self
+                    .spec
+                    .methods
+                    .iter()
+                    .map(|method| PublicAuthenticationMethod {
+                        id: method.id.clone(),
+                        label: method.label.clone(),
+                        mechanism: match &method.mechanism {
+                            AuthenticationMechanism::Oidc(spec) => {
+                                PublicAuthenticationMechanism::Oidc(PublicOidcSpec {
+                                    issuer: spec.issuer.clone(),
+                                    client_id: spec.client_id.clone(),
+                                    callback_path: spec.callback_path.clone(),
+                                    scopes: spec.scopes.clone(),
+                                })
+                            }
+                            AuthenticationMechanism::TrustedProxy(spec) => {
+                                PublicAuthenticationMechanism::TrustedProxy(spec.clone())
+                            }
+                        },
+                    })
+                    .collect(),
+            },
+        }
+    }
 }
 
 fn validate_oidc(spec: &OidcSpec) -> Result<(), ValidationError> {
@@ -501,6 +584,14 @@ mod tests {
         assert_eq!(value["spec"]["methods"][0]["kind"], "oidc");
         assert_eq!(value["spec"]["methods"][0]["spec"]["clientId"], "console");
         assert_eq!(value["spec"]["session"]["kind"], "gateway");
+    }
+
+    #[test]
+    fn public_view_omits_secret_references() {
+        let value = serde_json::to_value(gateway_auth(vec![oidc()]).public_view()).unwrap();
+        assert_eq!(value["kind"], RESOURCE_KIND);
+        assert_eq!(value["spec"]["methods"][0]["spec"]["clientId"], "console");
+        assert!(value["spec"]["methods"][0]["spec"].get("clientSecretRef").is_none());
     }
 
     #[test]

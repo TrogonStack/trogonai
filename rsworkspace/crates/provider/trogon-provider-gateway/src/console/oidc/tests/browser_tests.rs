@@ -219,6 +219,23 @@ async fn browser_fixture() -> BrowserFixture {
 }
 
 #[tokio::test]
+async fn public_auth_config_returns_only_browser_safe_configuration() {
+    let fixture = browser_fixture().await;
+    let response = send(
+        &fixture.app,
+        Request::get("/auth/config").body(Body::empty()).unwrap(),
+        StatusCode::OK,
+    )
+    .await;
+    let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    let value: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["kind"], "DashboardAuthentication");
+    assert_eq!(value["spec"]["methods"][0]["kind"], "oidc");
+    assert_eq!(value["spec"]["methods"][0]["spec"]["clientId"], CLIENT);
+    assert!(value["spec"]["methods"][0]["spec"].get("clientSecretRef").is_none());
+}
+
+#[tokio::test]
 async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_pending_replies() {
     let BrowserFixture {
         _server,

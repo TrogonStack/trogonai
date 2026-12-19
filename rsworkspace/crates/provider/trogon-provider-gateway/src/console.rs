@@ -9,7 +9,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use axum::{
-    Router,
+    Json, Router,
     extract::{Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
@@ -67,6 +67,12 @@ async fn login(State(app): State<Arc<Console>>, headers: HeaderMap) -> Response 
     };
     let url = app.oidc.authorize_url(&login.state, &login.nonce, &login.challenge);
     ([(header::SET_COOKIE, login.cookie)], Redirect::to(url.as_str())).into_response()
+}
+
+async fn authentication_config(
+    State(app): State<Arc<Console>>,
+) -> Json<trogon_dashboard_auth::PublicDashboardAuthentication> {
+    Json(app.oidc.authentication.clone())
 }
 
 #[derive(Deserialize)]
@@ -133,6 +139,7 @@ fn router(app: Console, relay: Relay) -> Router {
     let rpc = relay.service(app.origin.clone(), app.sessions.clone());
     Router::new()
         .route("/internal/provider-ready", post(provider_ready))
+        .route("/auth/config", get(authentication_config))
         .route("/auth/login", post(login))
         .route("/auth/callback", get(callback))
         .route("/auth/logout", post(logout))
