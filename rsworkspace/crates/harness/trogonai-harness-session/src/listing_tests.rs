@@ -818,11 +818,18 @@ fn a_migration_that_walked_a_lone_index_walks_the_snapshot_once_another_session_
 }
 
 #[test]
-fn a_snapshot_that_did_not_become_durable_is_taken_again_by_the_next_pass() {
+fn a_snapshot_whose_sync_failed_is_refused_and_the_next_pass_walks_it() {
     let home = Home::new()
         .stored("s1", &snapshot("s1", "/projects/trogonai", 100, ""))
         .stored("s2", &snapshot("s2", "/projects/trogonai", 100, ""));
     indexed_all(&home, &["s1", "s2"]);
+    // The claim's lock file is already there, so the one directory sync the
+    // first pass makes is the snapshot's own.
+    home.sessions.put_file(
+        crate::constants::LATEST_SESSIONS_LOCK_FILE,
+        Vec::new(),
+        Mode::PRIVATE_FILE,
+    );
     let store = home.writable_store();
     let harness = Harness::new();
     home.home.faults().fail_dir_sync_at(1);
@@ -832,17 +839,25 @@ fn a_snapshot_that_did_not_become_durable_is_taken_again_by_the_next_pass() {
         MigrationCursor::default(),
         &harness.host(),
     ));
+
+    assert!(
+        refused.is_err(),
+        "a pass whose snapshot may not survive a crash says so instead of walking it"
+    );
+    assert_eq!(home.home.faults().dir_syncs(), 1, "the failed sync was the snapshot's");
+    assert!(
+        home.sessions
+            .names()
+            .iter()
+            .any(|name| name == crate::constants::MIGRATION_SNAPSHOT_FILE),
+        "the copy reached the directory before its sync failed"
+    );
     let retried = block_on(relationship_migration_candidates(
         &store,
         MigrationCursor::default(),
         &harness.host(),
     ))
-    .expect("a snapshot taken once the directory syncs again");
-
-    assert!(
-        refused.is_err(),
-        "a snapshot that may not survive a crash is not walked"
-    );
+    .expect("the next pass walks the copy");
     assert_eq!(page_ids(&retried), ["s1", "s2"]);
 }
 
