@@ -33,7 +33,10 @@ jobs:
           mise trust
           mise install python github:leanprover/lean4@4.35.0-rc4
       - name: Check committed Lean and TLA+ inputs
-        working-directory: tools
         env:
           MISE_AUTO_INSTALL: "false"
-        run: projects/verification-platform/bin/trogon verify --repo ../project check --json
+        run: |
+          if ! tools/projects/verification-platform/bin/trogon verify --repo project check --markdown >> "$GITHUB_STEP_SUMMARY"; then
+            echo 'Verification failed. Run trogon verify check on this commit to diagnose the failure.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi

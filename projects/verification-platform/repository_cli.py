@@ -43,7 +43,12 @@ def parse():
     def command(name, help_text):
         child = actions.add_parser(name, help=help_text, description=help_text, allow_abbrev=False)
         if name != "review":
-            child.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+            output = child.add_mutually_exclusive_group() if name == "check" else child
+            output.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+            if name == "check":
+                output.add_argument(
+                    "--markdown", action="store_true", help="Print a GitHub summary for a successful full check"
+                )
         return child
 
     init = command("init", "Create the versioned project configuration")
@@ -114,6 +119,8 @@ def parse():
     for field in ("repo", "trust", "signature", "merged", "output"):
         if value := getattr(args, field, None):
             setattr(args, field, (args.cwd / value).absolute())
+    if args.action == "check" and args.markdown and (args.only is not None or args.affected_since is not None):
+        parser.error("A Markdown summary requires a full check")
     return args
 
 
@@ -426,7 +433,10 @@ if __name__ == "__main__":
         options = parse()
         output = dispatch(options)
         if output is not None:
-            show(output, options.json)
+            if options.action == "check" and options.markdown:
+                print(repository_explain.markdown(output))
+            else:
+                show(output, options.json)
             if output.get("stage") == "preflight" and not output["ready"]:
                 sys.exit(1)
     except KeyboardInterrupt:
