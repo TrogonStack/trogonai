@@ -530,3 +530,67 @@ where
         tokio::time::sleep(STOPPED_SERVICE_POLL).await;
     }
 }
+
+#[tokio::test]
+async fn round3_cancelling_partial_registration_retires_discovery() {
+    let server = CoreTestServer::start().await;
+    let observer = connect(&server).await.expect("observer");
+    // On the current-thread runtime, registration must yield when the command
+    // queue fills. Leave room for discovery replies while a send is waiting.
+    let client = async_nats::ConnectOptions::new()
+        .client_capacity(4)
+        .connect(server.address())
+        .await
+        .expect("connect");
+    let mut binding = echo_service_binding();
+    let mut handlers: Vec<Box<dyn EndpointHandler>> = vec![Box::new(SayHandler), Box::new(FailHandler)];
+    for index in 0..16 {
+        binding = binding
+            .with_method(method(&format!("Echo{index}")), DiscoveryMetadata::default())
+            .expect("additional endpoint");
+        handlers.push(Box::new(SayHandler));
+    }
+    let mut registration = Box::pin(grpc_nats_micro::serve(
+        &client,
+        &binding,
+        ServiceOptions::default(),
+        handlers,
+    ));
+    let subject = format!("$SRV.INFO.{SERVICE_NAME}");
+    tokio::time::timeout(REQUEST_TIMEOUT, async {
+        loop {
+            assert!(futures_util::poll!(&mut registration).is_pending());
+            client.flush().await.expect("flush pending subscriptions");
+            if let Ok(Ok(reply)) = tokio::time::timeout(
+                STOPPED_SERVICE_TIMEOUT,
+                observer.request(subject.clone(), bytes::Bytes::new()),
+            )
+            .await
+            {
+                let info: serde_json::Value = serde_json::from_slice(&reply.payload).expect("service info");
+                if info["endpoints"].as_array().is_some_and(|eps| !eps.is_empty()) {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .expect("registered first endpoint");
+    drop(registration);
+    tokio::time::timeout(STOPPED_SERVICE_DEADLINE, async {
+        loop {
+            if let Ok(Err(error)) = tokio::time::timeout(
+                STOPPED_SERVICE_TIMEOUT,
+                observer.request(subject.clone(), bytes::Bytes::new()),
+            )
+            .await
+                && error.kind() == async_nats::RequestErrorKind::NoResponders
+            {
+                break;
+            }
+            tokio::time::sleep(STOPPED_SERVICE_POLL).await;
+        }
+    })
+    .await
+    .expect("partial discovery responder was not stopped");
+}

@@ -4,6 +4,7 @@
 //! client --nats URL --http URL --group GROUP --worker-sdk SDK --scenario SCENARIO --id ID
 //!        [--codec native|url]
 //! replay --nats URL --http URL --root-id ID
+//! object|turn|actor --nats URL --http URL --group GROUP --steps JSON [--request-transport nats|connect]
 //! signal --nats URL --http URL --group GROUP --steps JSON
 
 use std::time::{Duration, Instant};
@@ -355,6 +356,205 @@ async fn run_replay(args: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Account {
+    balance: i64,
+    memo: String,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Deposit {
+    amount: i64,
+    memo: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+enum ObjectStep {
+    Deposit {
+        key: String,
+        input: Deposit,
+        #[serde(rename = "commandId")]
+        command_id: Option<String>,
+        #[serde(rename = "delayMs")]
+        delay_ms: Option<u64>,
+        #[serde(rename = "leaseMs")]
+        lease_ms: Option<u64>,
+    },
+    View {
+        key: String,
+    },
+}
+
+async fn object_client(args: &[String]) -> anyhow::Result<Client> {
+    let nats = required(args, "--nats");
+    let group = required(args, "--group");
+    let config = ClientConfig::new(&nats, required(args, "--http")).group(&group);
+    let client = match option(args, "--request-transport")
+        .as_deref()
+        .unwrap_or("nats")
+    {
+        "nats" => {
+            let network = durable_nats_sdk::network::NatsNetwork::connect(&nats, group).await?;
+            Client::try_with_network(config, std::sync::Arc::new(network))?
+        }
+        "connect" => Client::connect(config).await?,
+        other => anyhow::bail!("unknown request transport {other}"),
+    };
+    Ok(client)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+enum ActorStep {
+    Submit {
+        key: String,
+        id: String,
+        input: i64,
+    },
+    Get {
+        key: String,
+        id: String,
+    },
+    Work {
+        ledger: String,
+        #[serde(default)]
+        hold: bool,
+    },
+}
+
+async fn run_actor(args: &[String]) -> anyhow::Result<()> {
+    let client = object_client(args).await?;
+    let counter = durable_nats_sdk::ObjectDefinition::new("counter", 0_i64)?;
+    let steps: Vec<ActorStep> = serde_json::from_str(&required(args, "--steps"))?;
+    let mut results = Vec::new();
+    for step in steps {
+        let record = match step {
+            ActorStep::Submit { key, id, input } => {
+                client
+                    .actor("counter", key)?
+                    .submit("add", &id, input)
+                    .await?
+            }
+            ActorStep::Get { key, id } => client.actor("counter", key)?.get(&id).await?,
+            ActorStep::Work { hold, ledger } => {
+                let mut worker = client
+                    .actor_worker(&counter)?
+                    .with_lease(Duration::from_secs(2))?;
+                worker.register("add", move |ctx, n: i64| {
+                    let ledger = ledger.clone();
+                    Box::pin(async move {
+                        use std::io::Write;
+                        let mut file = std::fs::OpenOptions::new()
+                            .append(true)
+                            .open(ledger)
+                            .expect("open ledger");
+                        let done = ctx
+                            .invocation()
+                            .progress
+                            .as_ref()
+                            .map_or(0, |p| p.as_i64().unwrap());
+                        for i in (done + 1)..=n {
+                            writeln!(
+                                file,
+                                "{} {} {i}",
+                                ctx.invocation().invocation_id,
+                                ctx.invocation().attempt
+                            )
+                            .expect("append effect");
+                            ctx.state += 1;
+                            ctx.checkpoint(i).await?;
+                            if hold && i == 3 {
+                                emit(json!({"checkpointed":true}));
+                                std::io::stdout().flush().expect("flush checkpoint marker");
+                                tokio::time::sleep(Duration::from_secs(60)).await;
+                            }
+                        }
+                        Ok(ctx.state)
+                    })
+                })?;
+                results.push(json!({"worked":worker.run_once().await?.is_some()}));
+                continue;
+            }
+        };
+        let mut result = json!({"status":record.status,"sequence":record.sequence,
+            "attempt":record.attempt,"checkpointIndex":record.checkpoint_index});
+        if let Some(value) = record.result {
+            result["result"] = value;
+        }
+        results.push(result);
+    }
+    emit(json!({"sdk":"rust","steps":results}));
+    Ok(())
+}
+
+async fn run_object(args: &[String], exclusive: bool) -> anyhow::Result<()> {
+    let client = object_client(args).await?;
+    let account = durable_nats_sdk::ObjectDefinition::new("account", Account::default())?;
+    let steps: Vec<ObjectStep> = serde_json::from_str(&required(args, "--steps"))?;
+    let mut results = Vec::new();
+    for step in steps {
+        let result = match step {
+            ObjectStep::Deposit {
+                key,
+                input,
+                command_id,
+                delay_ms,
+                lease_ms,
+            } => {
+                let handle = client.object(&account, key)?;
+                let apply = |ctx: durable_nats_sdk::ObjectContext<'_, Account>, input: Deposit| {
+                    ctx.state.balance += input.amount;
+                    ctx.state.memo = input.memo;
+                    Ok(ctx.state.clone())
+                };
+                if exclusive {
+                    let mut options = durable_nats_sdk::ObjectTurnOptions::default();
+                    if let Some(ms) = lease_ms {
+                        options.lease = Duration::from_millis(ms);
+                    }
+                    handle
+                        .with_turn_options(options)?
+                        .call_exclusive(
+                            "deposit",
+                            input,
+                            command_id.as_deref(),
+                            async |ctx, input| {
+                                if let Some(delay) = delay_ms {
+                                    use std::io::Write;
+                                    emit(json!({"entered":true}));
+                                    std::io::stdout().flush().expect("flush entry marker");
+                                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                                }
+                                apply(ctx, input)
+                            },
+                        )
+                        .await
+                } else {
+                    handle
+                        .call("deposit", input, command_id.as_deref(), apply)
+                        .await
+                }
+            }
+            ObjectStep::View { key } => {
+                client
+                    .object(&account, key)?
+                    .view(|ctx| ctx.state.clone())
+                    .await
+            }
+        };
+        results.push(match result {
+            Ok(value) => json!({"ok":true,"value":value}),
+            Err(ClientError::ObjectCommandConflict) => {
+                json!({"ok":false,"code":"command_conflict"})
+            }
+            Err(error) => return Err(error.into()),
+        });
+    }
+    emit(json!({"sdk":"rust","steps":results}));
+    Ok(())
+}
+
 async fn run_signal(args: &[String]) -> anyhow::Result<()> {
     let nats = required(args, "--nats");
     let http = required(args, "--http");
@@ -482,7 +682,11 @@ async fn main() -> anyhow::Result<()> {
         "worker" => run_worker(&args[1..]).await,
         "client" => run_client(&args[1..]).await,
         "replay" => run_replay(&args[1..]).await,
+        "object" | "turn" => run_object(&args[1..], command == "turn").await,
+        "actor" => run_actor(&args[1..]).await,
         "signal" => run_signal(&args[1..]).await,
-        _ => anyhow::bail!("usage: interop_harness <worker|client|replay|signal> ..."),
+        _ => anyhow::bail!(
+            "usage: interop_harness <worker|client|replay|signal|object|turn|actor> ..."
+        ),
     }
 }

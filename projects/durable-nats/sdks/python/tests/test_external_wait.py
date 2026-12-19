@@ -5,15 +5,18 @@ from __future__ import annotations
 import asyncio
 import json
 
+import httpx
 import pytest
 
+from durable_nats_sdk import ExternalWaitNotExternalError, NotExternalError
 from durable_nats_sdk.client import Client
 from durable_nats_sdk.codec import JsonCodec
+from durable_nats_sdk.connect_network import ConnectNetwork
 from durable_nats_sdk.context import Context
 from durable_nats_sdk.durable import CoroutineEngine, TaskLease, _make_envelope
-from durable_nats_sdk.errors import AttemptSuspendedError, NotExternalError
+from durable_nats_sdk.errors import AttemptSuspendedError
 from durable_nats_sdk.local_network import LocalNetwork
-from durable_nats_sdk.network import ServerError
+from durable_nats_sdk.network import LazyNatsNetwork, ServerError, UnknownReplyError
 from durable_nats_sdk.replay import replay
 from durable_nats_sdk.report import CallKind, Completed, Failed, NewEffect
 from durable_nats_sdk.waits import (
@@ -180,6 +183,42 @@ async def test_conflicting_settlement_cannot_overwrite_the_first_decision() -> N
         for settled in (conflicting, rejected):
             assert settled.is_resolved
             assert settled.value == first.value
+
+
+@pytest.mark.parametrize("method", ["get", "resolve", "reject", "settle"])
+@pytest.mark.parametrize("settled", [False, True])
+async def test_waits_refuse_ordinary_promises(method: str, settled: bool) -> None:
+    async with Client.local(group="approval-collision") as client:
+        before = await client.promises.create(WAIT_ID)
+        if settled:
+            before = await client.promises.resolve(WAIT_ID, "unrelated")
+
+        with pytest.raises(NotExternalError) as caught:
+            await getattr(client.waits, method)(WAIT_ID)
+
+        assert caught.value.wait_id == WAIT_ID
+        assert isinstance(caught.value, ValueError)
+        assert ExternalWaitNotExternalError is NotExternalError
+        assert await client.promises.get(WAIT_ID) == before
+
+
+@pytest.mark.parametrize("status, code", [(404, "future_error"), (503, "unavailable")])
+async def test_failed_wait_lookup_never_creates_an_approval(status: int, code: str) -> None:
+    paths = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(status, json={"code": code, "message": "lookup failed"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        network = ConnectNetwork(
+            LazyNatsNetwork("nats://localhost:4222", "approval"), "http://engine.test", http
+        )
+        client = Client(network, "approval", "worker-1")
+        with pytest.raises(UnknownReplyError if status == 404 else ServerError) as caught:
+            await client.waits.resolve(WAIT_ID, True)
+        assert caught.value.status == status
+        assert paths == ["/durable_nats.v1.PromiseService/Get"]
 
 
 async def test_an_unrelated_resolved_promise_is_not_accepted_as_approval() -> None:

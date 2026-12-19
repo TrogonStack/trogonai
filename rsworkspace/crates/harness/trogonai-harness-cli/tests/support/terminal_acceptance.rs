@@ -122,6 +122,27 @@ const BUILT_AGENT_BINARY: &str = match option_env!("CARGO_BIN_EXE_trogonai-tui")
 /// directory is no longer the one the test started in.
 pub const AGENT_BINARY_ENV: &str = "TROGONAI_AGENT_TEST_BINARY";
 
+/// Fails at once, with the reason, a test that launches the binary when the
+/// build has no file-tool components.
+///
+/// A binary built without them exits at start-up, so a test that launches it
+/// would wait out its screen timeout and report a dead pane. The tests that
+/// launch it are marked
+/// `#[cfg_attr(trogonai_missing_tool_components, ignore = "..")]`; one that is
+/// not fails here. A test that re-executes itself as a shepherd calls this in
+/// the parent too, because a panic in the re-executed child only shows up
+/// after the parent has waited for it.
+pub fn require_tool_components() {
+    if cfg!(trogonai_missing_tool_components) {
+        panic!(
+            "this test launches the binary, which needs the file-tool components: run \
+             `mise run harness:file-tool-components`, and mark the test \
+             `#[cfg_attr(trogonai_missing_tool_components, ignore = \"needs the tool components\")]` \
+             so a build without them skips it"
+        );
+    }
+}
+
 /// The binary under test: `trogonai-tui` in the test crate that builds it,
 /// which runs every command plus the interactive application, and
 /// `trogonai-agent` otherwise.
@@ -138,6 +159,7 @@ pub const AGENT_BINARY_ENV: &str = "TROGONAI_AGENT_TEST_BINARY";
     )
 )]
 pub fn agent_binary() -> String {
+    require_tool_components();
     if let Some(named) = std::env::var_os(AGENT_BINARY_ENV) {
         return named.to_string_lossy().into_owned();
     }

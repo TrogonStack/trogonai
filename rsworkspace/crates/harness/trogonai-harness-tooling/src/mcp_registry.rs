@@ -20,7 +20,7 @@ use trogonai_harness_mcp::runtime::{
     Access, CallMeta, DynamicToolCaller, RuntimeError, is_advertised_dynamic_tool_name,
 };
 use trogonai_harness_types::hash::ContentHasher;
-use trogonai_harness_types::{ToolActivityKind, ToolName, TurnId};
+use trogonai_harness_types::{SessionId, ToolActivityKind, ToolName, TurnId, WorkId};
 
 mod constants;
 pub use constants::DYNAMIC_TOOL_DESCRIPTION;
@@ -29,7 +29,7 @@ pub use constants::DYNAMIC_TOOL_DESCRIPTION;
 #[derive(Debug)]
 pub enum Resolution {
     /// It does, and this is the tool.
-    Registered(DynamicMcpTool),
+    Registered(Box<DynamicMcpTool>),
     /// There is a runtime, but the model has not selected that tool this step.
     NotSelected,
     /// There is nothing behind that name at all.
@@ -52,7 +52,7 @@ pub fn resolve(advertised: &[&str], caller: Option<&Arc<dyn DynamicToolCaller>>,
     let Ok(tool_name) = ToolName::new(name) else {
         return Resolution::Unsupported;
     };
-    Resolution::Registered(DynamicMcpTool::new(tool_name, Arc::clone(caller)))
+    Resolution::Registered(Box::new(DynamicMcpTool::new(tool_name, Arc::clone(caller))))
 }
 
 /// What the model is told when it calls a name nothing answers to.
@@ -111,11 +111,33 @@ impl RestartNonce {
     }
 }
 
+/// The subagent child turn a call runs in, for its idempotency key.
+///
+/// A child's tool context is cut from its parent's, so the context's session id names the
+/// parent, and every turn of every child is numbered the same. Without this, two child turns of
+/// one session whose models both name a call `call_0` would share a key, and so would a parent
+/// turn with the same number. It names the child's own session and the queued piece of work its
+/// turn runs, which is one per child turn and is kept in the child's record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildTurn {
+    child: SessionId,
+    work: WorkId,
+}
+
+impl ChildTurn {
+    /// The turn child `child` runs for the queued work `work`.
+    #[must_use]
+    pub const fn new(child: SessionId, work: WorkId) -> Self {
+        Self { child, work }
+    }
+}
+
 /// One dynamic MCP tool, standing in front of the runtime that runs it.
 pub struct DynamicMcpTool {
     spec: ToolSpec,
     caller: Arc<dyn DynamicToolCaller>,
     turn: Option<TurnId>,
+    child: Option<ChildTurn>,
     restart: Option<RestartNonce>,
 }
 
@@ -134,6 +156,7 @@ impl DynamicMcpTool {
             },
             caller,
             turn: None,
+            child: None,
             restart: None,
         }
     }
@@ -147,6 +170,15 @@ impl DynamicMcpTool {
     #[must_use]
     pub const fn in_turn(mut self, turn: Option<TurnId>) -> Self {
         self.turn = turn;
+        self
+    }
+
+    /// The same tool, serving a call made in a subagent child's turn `child`, when it is one.
+    ///
+    /// The key then names the child and its work as well; see [`ChildTurn`].
+    #[must_use]
+    pub fn in_child_turn(mut self, child: Option<ChildTurn>) -> Self {
+        self.child = child;
         self
     }
 
@@ -202,12 +234,26 @@ impl Tool for DynamicMcpTool {
 /// restart, because the rerun keeps its turn and call id; it differs between
 /// sessions whose models reuse a call id, and it does not tell a third-party
 /// server the session id. A session with no journal also puts the run in the
-/// key, because its turn numbers start over after a restart.
-fn idempotency_key(context: &ToolContext, turn: Option<TurnId>, restart: Option<RestartNonce>) -> String {
+/// key, because its turn numbers start over after a restart. A subagent child's call also
+/// names the child and the work its turn runs, because it carries its parent's session id and
+/// a turn number every child turn shares; see [`ChildTurn`].
+fn idempotency_key(
+    context: &ToolContext,
+    turn: Option<TurnId>,
+    child: Option<&ChildTurn>,
+    restart: Option<RestartNonce>,
+) -> String {
     let mut hasher = ContentHasher::new();
     hasher.update(b"trogonai.mcp.idempotency-key.v2\0");
     hasher.update(context.session_id.as_str().as_bytes());
     hasher.update(b"\0");
+    if let Some(ChildTurn { child, work }) = child {
+        hasher.update(b"child\0");
+        hasher.update(child.as_str().as_bytes());
+        hasher.update(b"\0");
+        hasher.update(work.as_str().as_bytes());
+        hasher.update(b"\0");
+    }
     match turn {
         Some(turn) => hasher.update(turn.get().to_string().as_bytes()),
         None => hasher.update(b"-"),
@@ -238,7 +284,7 @@ impl DynamicMcpTool {
         // turn's trace when it is traced itself, and so it can recognise a
         // rerun of the same call.
         let traceparent = context.trace_parent.map(|span| span.traceparent());
-        let idempotency_key = idempotency_key(context, self.turn, self.restart);
+        let idempotency_key = idempotency_key(context, self.turn, self.child.as_ref(), self.restart);
         let answer = self
             .caller
             .call_with_meta(

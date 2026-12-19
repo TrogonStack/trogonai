@@ -12,7 +12,7 @@ use clap::Args as ClapArgs;
 use serde::{Deserialize, Serialize};
 
 use durable_nats::constants::{KV_BUCKET, TAG_BRANCH, TAG_ORIGIN, TAG_PARENT};
-use durable_nats::journal::{TAG_FN, TAG_VERSION};
+use durable_nats::journal::{ERROR_HEADER, TAG_FN, TAG_VERSION};
 use durable_nats::protocol::Value;
 use durable_nats::state_blob::{load_at_key, BlobKv, NatsBlobKv};
 use durable_nats::store::{resolve_origin_key_bounded, OriginState, PayloadLimit, StoredPromise};
@@ -36,7 +36,11 @@ pub struct Args {
     #[arg(long)]
     run: String,
 
-    /// New private JSON file, including clear workflow inputs and results
+    /// Export sealed values for offline authentication. Requires an entirely protected run.
+    #[arg(long)]
+    include_protected: bool,
+
+    /// New private JSON file, including workflow inputs and results
     #[arg(long)]
     output: PathBuf,
 }
@@ -80,7 +84,14 @@ pub async fn run(args: Args) -> Result<()> {
         .get_key_value(KV_BUCKET)
         .await
         .map_err(|_| anyhow!("cannot open retained state for reading"))?;
-    let bytes = snapshot(&NatsBlobKv { kv: &kv }, &args.origin, &args.run, limit).await?;
+    let bytes = snapshot(
+        &NatsBlobKv { kv: &kv },
+        &args.origin,
+        &args.run,
+        limit,
+        args.include_protected,
+    )
+    .await?;
     write_private(&args.output, &bytes)
 }
 
@@ -89,6 +100,7 @@ async fn snapshot(
     origin: &str,
     run: &str,
     limit: PayloadLimit,
+    include_protected: bool,
 ) -> Result<Vec<u8>> {
     let key = resolve_origin_key_bounded(io, origin, limit)
         .await
@@ -97,7 +109,7 @@ async fn snapshot(
         .await
         .map_err(|_| anyhow!("cannot read a consistent origin snapshot"))?
         .ok_or_else(|| anyhow!("origin not found"))?;
-    let capture = project(&state, run, revision)?;
+    let capture = project(&state, run, revision, include_protected)?;
     let bytes = serde_json::to_vec(&capture)?;
 
     // Revalidate after projection, including for unchunked records and legacy origin keys.
@@ -116,7 +128,12 @@ async fn snapshot(
     Ok(bytes)
 }
 
-fn project<'a>(state: &'a OriginState, run: &str, revision: u64) -> Result<Capture<'a>> {
+fn project<'a>(
+    state: &'a OriginState,
+    run: &str,
+    revision: u64,
+    include_protected: bool,
+) -> Result<Capture<'a>> {
     let root = state
         .promises
         .get(run)
@@ -236,12 +253,84 @@ fn project<'a>(state: &'a OriginState, run: &str, revision: u64) -> Result<Captu
                 .is_none_or(|origin| origin == &state.origin),
             "record origin mismatch"
         );
-        ensure!(
-            !protected(promise),
-            "protected payloads cannot be exported for Wasm replay"
-        );
+        if include_protected {
+            ensure!(
+                sealed_record(promise),
+                "protected export requires sealed payloads throughout"
+            );
+        } else {
+            ensure!(
+                !protected(promise),
+                "protected payloads cannot be exported for Wasm replay"
+            );
+        }
     }
     Ok(capture)
+}
+
+fn sealed_record(promise: &StoredPromise) -> bool {
+    fn error_kind(value: &Value) -> Option<&str> {
+        value
+            .headers
+            .as_ref()?
+            .get(ERROR_HEADER)
+            .map(String::as_str)
+    }
+
+    if !sealed(&promise.param) || error_kind(&promise.param).is_some() {
+        return false;
+    }
+    let value = &promise.value;
+    match promise.state.as_str() {
+        "pending" => value.data.is_none() && value.headers.as_ref().is_none_or(|h| h.is_empty()),
+        "resolved" => sealed(value) && error_kind(value).is_none(),
+        // Keep in sync with the SDK's protection::ERROR_KINDS.
+        "rejected" => {
+            sealed(value)
+                && matches!(
+                    error_kind(value),
+                    Some(
+                        "application"
+                            | "interrupted"
+                            | "invalid_input"
+                            | "payload_too_large"
+                            | "retry_policy_mismatch"
+                            | "decode_failed"
+                            | "protection_failed"
+                    )
+                )
+        }
+        _ => false,
+    }
+}
+
+// Only check envelope structure here. Authentication belongs to the offline reader.
+fn sealed(value: &Value) -> bool {
+    let Some(headers) = &value.headers else {
+        return false;
+    };
+    if !headers
+        .get("durable-nats:key-alias")
+        .is_some_and(|alias| !alias.is_empty())
+        || headers
+            .keys()
+            .any(|k| !matches!(k.as_str(), "durable-nats:key-alias" | ERROR_HEADER))
+    {
+        return false;
+    }
+    value
+        .data
+        .as_deref()
+        .and_then(|s| URL_SAFE_NO_PAD.decode(s).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|e| {
+            e["v"] == 1
+                && e["alg"] == "A256GCM"
+                && e.as_object().is_some_and(|fields| fields.len() == 5)
+                && ["nonce", "ciphertext", "tag"]
+                    .iter()
+                    .all(|k| e[k].as_str().is_some_and(|s| !s.is_empty()))
+        })
 }
 
 fn protected(promise: &StoredPromise) -> bool {

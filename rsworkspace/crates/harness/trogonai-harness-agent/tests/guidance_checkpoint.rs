@@ -225,6 +225,7 @@ fn resumed_turn_keeps_restored_guidance_when_another_checkpoint_is_built() {
         &compaction_input,
         &mut storage,
         trogonai_harness_agent::context_compaction::ContextCompactionRequest {
+            summary_prompt: None,
             cooperative_pulse: None,
             model: ModelId::new("fixture/compactor").unwrap(),
             retry_count: 0,

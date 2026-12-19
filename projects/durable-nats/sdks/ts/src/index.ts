@@ -5,6 +5,10 @@
 export {
   FUNCTION_VERSION_MAX_LEN,
   MAX_WORKER_DECLARATION_PAIRS,
+  OBJECT_INVOKE_CAPABILITY,
+  OBJECT_STATE_CAPABILITY,
+  OBJECT_TURN_CAPABILITY,
+  OBJECT_TURN_FIFO_CAPABILITY,
   RETRY_ACCOUNTING_CAPABILITY,
   RETRY_AFTER_MAX_MS,
   RETRY_FAILURE_CLASSES,
@@ -31,6 +35,18 @@ export type {
   RequestEnvelope,
   ResponseEnvelope,
   EngineInfo,
+  ActorRequest,
+  ActorRecord,
+  ActorMessage,
+  ActorStatus,
+  ObjectTurnData,
+  ObjectTurnCommitData,
+  ObjectTurnResponseData,
+  ObjectCommitData,
+  ObjectCommitResponseData,
+  ObjectGetData,
+  ObjectGetResponseData,
+  ObjectReceipt,
   PromiseCreateData,
   PromiseSettleData,
   PromiseRegisterListenerData,
@@ -59,6 +75,28 @@ export type {
   TaskParkingReason,
 } from "./wire.js";
 export { isPending, isSettled } from "./wire.js";
+
+export {
+  object,
+  ObjectCommandConflictError,
+  ObjectContentionError,
+  ObjectHandle,
+} from "./objects.js";
+export type {
+  ObjectCallOptions,
+  ExclusiveObjectContext,
+  ObjectContext,
+  ObjectDefinition,
+  ObjectViewContext,
+} from "./objects.js";
+
+export { ActorClient, ActorWorker, ActorConflictError, ActorTerminalError, ActorSuspended } from "./actors.js";
+export type {
+  ActorContext, ActorInvocation, ActorSubmitOptions, ActorWorkerOptions,
+  ActorWorkflowHandle, ActorWorkflowStartOptions, ActorMessageInput,
+} from "./actors.js";
+export { ObjectTurnBusyError, ObjectTurnLostError, ObjectTurnTimeoutError } from "./objectTurn.js";
+export type { ObjectTurnOptions } from "./objectTurn.js";
 
 export { defaultCodec, JsonBase64Codec } from "./codec.js";
 export {

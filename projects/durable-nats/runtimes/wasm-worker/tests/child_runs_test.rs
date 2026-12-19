@@ -393,6 +393,9 @@ async fn detached_starts_a_child_without_waiting_and_hands_back_its_id() {
     assert!(root.is_resolved());
     assert_eq!(int(&root.value), "det-1/0".len() as i64);
     let child = h.promises.get("det-1/0").await.unwrap();
+    assert!(root.tags.contains_key("workflow:module"));
+    assert!(!child.tags.contains_key("workflow:module"));
+    assert_eq!(child.tags["workflow:target"], root.tags["workflow:target"]);
     assert!(child.is_pending());
     assert_eq!(
         ChildIdentity::of(&child),

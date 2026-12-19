@@ -9,7 +9,7 @@
  * Read agent-actor.ts first.
  *
  * Runs on LocalNetwork + Worker.createLocal: no NATS server, no Docker.
- * Run: node --experimental-transform-types docs/samples/agent-actor-generations.ts
+ * Run: node docs/samples/agent-actor-generations.ts
  */
 import assert from "node:assert/strict";
 import {

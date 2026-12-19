@@ -28,7 +28,7 @@ use futures_core::Stream;
 use futures_util::future::{Either, select};
 use trogonai_harness_host::{
     CancelToken, Command, ExitStatus, OutputCompleteness, ParentEnvironment, Pipeline, PipelineEvent, PipelineEvents,
-    PipelineSpawn, PipelineStream, ProcessError, ProcessOutput, ProcessSpawn,
+    PipelineSpawn, PipelineStream, ProcessError, ProcessOutput, ProcessSpawn, RetainedProcess,
 };
 
 pub use trogonai_harness_host::TERMINATION_GRACE;
@@ -80,6 +80,24 @@ impl NativeProcessSpawn {
     }
 
     fn run_with_cancel(&self, command: Command, stop: Option<&RunStop>) -> Result<ProcessOutput, ProcessError> {
+        match self.capture_run(command, stop)? {
+            CapturedRun::Finished(output) => Ok(output),
+            CapturedRun::TimedOut { timeout, .. } => Err(ProcessError::Timeout(timeout)),
+        }
+    }
+
+    fn run_retaining_with_cancel(
+        &self,
+        command: Command,
+        stop: Option<&RunStop>,
+    ) -> Result<RetainedProcess, ProcessError> {
+        match self.capture_run(command, stop)? {
+            CapturedRun::Finished(output) => Ok(RetainedProcess::Finished(output)),
+            CapturedRun::TimedOut { timeout, output } => Ok(RetainedProcess::TimedOut { timeout, output }),
+        }
+    }
+
+    fn capture_run(&self, command: Command, stop: Option<&RunStop>) -> Result<CapturedRun, ProcessError> {
         if stop.is_some_and(|stop| stop.token.is_cancelled()) {
             return Err(ProcessError::Cancelled);
         }
@@ -97,14 +115,35 @@ impl NativeProcessSpawn {
         if let Some(writer) = feeding.filter(JoinHandle::is_finished) {
             let _ = writer.join();
         }
-        let (status, completeness) = ended?;
-        let (stdout, stderr) = captures.take();
-        Ok(ProcessOutput {
-            status,
-            stdout,
-            stderr,
-            completeness,
-        })
+        match ended {
+            Ok((status, completeness)) => {
+                let (stdout, stderr) = captures.take();
+                Ok(CapturedRun::Finished(ProcessOutput {
+                    status,
+                    stdout,
+                    stderr,
+                    completeness,
+                }))
+            }
+            Err(ProcessError::Timeout(timeout)) => {
+                let completeness = if captures.ended() {
+                    OutputCompleteness::Complete
+                } else {
+                    OutputCompleteness::Incomplete
+                };
+                let (stdout, stderr) = captures.take();
+                Ok(CapturedRun::TimedOut {
+                    timeout,
+                    output: ProcessOutput {
+                        status: ExitStatus::Signal(9),
+                        stdout,
+                        stderr,
+                        completeness,
+                    },
+                })
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Waits for a captured command, stopping it on cancellation or at its
@@ -314,6 +353,37 @@ impl ProcessSpawn for NativeProcessSpawn {
             .name("process-run".to_owned())
             .spawn(move || {
                 let _ = answer.send(spawner.run_with_cancel(command, Some(&worker)));
+            })
+            .map_err(|error| ProcessError::SpawnFailed(error.to_string()))?;
+        let answer = match select(answered, pin!(cancel.cancelled())).await {
+            Either::Left((answer, _)) => answer,
+            Either::Right(((), answered)) => {
+                drop(stop);
+                answered.await
+            }
+        };
+        answer.unwrap_or_else(|_| {
+            Err(ProcessError::SpawnFailed(
+                "the process thread ended without an answer".to_owned(),
+            ))
+        })
+    }
+
+    async fn run_cancellable_retaining(
+        &self,
+        command: Command,
+        cancel: &CancelToken,
+    ) -> Result<RetainedProcess, ProcessError> {
+        if cancel.is_cancelled() {
+            return Err(ProcessError::Cancelled);
+        }
+        let (stop, worker) = stop_pair()?;
+        let spawner = *self;
+        let (answer, answered) = futures_channel::oneshot::channel();
+        thread::Builder::new()
+            .name("process-run".to_owned())
+            .spawn(move || {
+                let _ = answer.send(spawner.run_retaining_with_cancel(command, Some(&worker)));
             })
             .map_err(|error| ProcessError::SpawnFailed(error.to_string()))?;
         let answer = match select(answered, pin!(cancel.cancelled())).await {
@@ -1002,6 +1072,13 @@ impl CaptureState {
         }
         self.ended.store(true, Ordering::Release);
     }
+}
+
+/// A captured run that either finished or hit its deadline with the bytes
+/// already read.
+enum CapturedRun {
+    Finished(ProcessOutput),
+    TimedOut { timeout: Duration, output: ProcessOutput },
 }
 
 /// Both captured streams of one command.

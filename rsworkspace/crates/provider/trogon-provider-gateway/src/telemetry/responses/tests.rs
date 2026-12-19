@@ -311,7 +311,7 @@ fn invalid_output_cannot_claim_success_or_billable_usage() {
 
 #[test]
 fn oversized_bodies_stop_observation_without_more_buffering() {
-    let bytes = vec![b'x'; MAX_BYTES + 1];
+    let bytes = vec![b'x'; constants::MAX_BYTES + 1];
     let mut observer = Observer::new(200, None);
     observer.push(&bytes);
     observer.push(DONE.as_bytes());
@@ -338,7 +338,7 @@ fn partial_usage_requires_a_matching_terminal_response() {
 #[test]
 fn part_budget_caps_sparse_indices_and_a_split_oversize_event_stays_incomplete() {
     let mut observer = Observer::new(200, None);
-    for i in 0..=MAX_PARTS {
+    for i in 0..=constants::MAX_PARTS {
         let frame =
             format!("data: {{\"type\":\"response.output_text.delta\",\"delta\":\"x\",\"output_index\":{i}}}\n\n");
         observer.push(frame.as_bytes());
@@ -348,7 +348,7 @@ fn part_budget_caps_sparse_indices_and_a_split_oversize_event_stays_incomplete()
 
     let mut observer = Observer::new(200, Some("text/event-stream"));
     observer.push(b": ");
-    for _ in 0..MAX_BYTES / 4096 {
+    for _ in 0..constants::MAX_BYTES / 4096 {
         observer.push(&[b'x'; 4096]);
     }
     observer.push(b"\n\n");

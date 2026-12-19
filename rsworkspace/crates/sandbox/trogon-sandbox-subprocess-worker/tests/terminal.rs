@@ -191,7 +191,7 @@ async fn a_terminal_payload_cannot_inject_input_with_tiocsti() -> TestResult {
     let Some(backend) = backend() else {
         return Ok(());
     };
-    if which::which("python3").is_err() {
+    if support::python3().is_none() {
         return Ok(());
     }
     let workspace = tempfile::tempdir()?;

@@ -138,9 +138,26 @@ fn provider_order(raw: &str) -> Result<ProviderOrder, AskOptionsError> {
         .ok_or_else(|| invalid("--provider-order: expected a comma-separated list of provider names"))
 }
 
+/// Why `trogonai-agent ask`'s arguments were refused, and the JSON format the
+/// error must be reported in (`None` for text).
+#[derive(Debug)]
+pub(crate) struct RefusedAskOptions {
+    pub(crate) error: AskOptionsError,
+    pub(crate) json_format: Option<OutputFormat>,
+}
+
 /// Parses `trogonai-agent ask`'s arguments, reading the prompt from `stdin` when none of them supply one.
-pub(crate) fn parse_options_with_stdin(args: &[String], stdin: StdinSource) -> Result<AskOptions, AskOptionsError> {
-    let (mut opts, prompt_parts) = parse_flags(args)?;
+pub(crate) fn parse_options_with_stdin(args: &[String], stdin: StdinSource) -> Result<AskOptions, RefusedAskOptions> {
+    let (opts, prompt_parts, json_format) = parse_flags(args)?;
+    complete_options(opts, &prompt_parts, stdin).map_err(|error| RefusedAskOptions { error, json_format })
+}
+
+/// Fills in the prompt and permission rules once the flags are parsed.
+fn complete_options(
+    mut opts: AskOptions,
+    prompt_parts: &[&str],
+    stdin: StdinSource,
+) -> Result<AskOptions, AskOptionsError> {
     opts.prompt = if opts.continue_recovery {
         if opts.resume_target.is_none() || opts.no_save || !prompt_parts.is_empty() || !opts.image_paths.is_empty() {
             return Err(invalid(
@@ -149,7 +166,7 @@ pub(crate) fn parse_options_with_stdin(args: &[String], stdin: StdinSource) -> R
         }
         String::new()
     } else if !prompt_parts.is_empty() {
-        prompt_from_arguments(&prompt_parts)?
+        prompt_from_arguments(prompt_parts)?
     } else {
         read_prompt_from_stdin_source(stdin)?
     };
@@ -169,7 +186,7 @@ pub(crate) fn parse_options_with_stdin(args: &[String], stdin: StdinSource) -> R
 /// touching stdin so startup can select through them before the prompt is
 /// read. Arguments the full parse would refuse ask for nothing.
 pub(crate) fn run_route(args: &[String]) -> RunRoute {
-    let Ok((opts, _)) = parse_flags(args) else {
+    let Ok((opts, ..)) = parse_flags(args) else {
         return RunRoute::saved();
     };
     let mut route = RunRoute::saved();
@@ -185,8 +202,26 @@ pub(crate) fn run_route(args: &[String]) -> RunRoute {
     route
 }
 
-fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsError> {
-    let mut opts = AskOptions {
+/// What the flags read so far add up to.
+struct FlagsRead<'a> {
+    opts: AskOptions,
+    prompt_parts: Vec<&'a str>,
+    /// What `--output-format` named, for the conflict check.
+    output_format: Option<OutputFormat>,
+    /// The JSON format the last `--json` or `--output-format` asked for, even
+    /// one refused as a conflict; `None` for text.
+    json_format: Option<OutputFormat>,
+    /// The flag that set `permission_override`, so a conflict can name both flags.
+    permission_flag: &'a str,
+}
+
+/// The options, the prompt words and the JSON format the flags ask for.
+///
+/// A refusal reports the first flag refused, but the rest of the line is still
+/// read, so it is reported as JSON when a later flag asks for that, and a `--`
+/// given as a flag's value never counts as the end of the flags.
+fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>, Option<OutputFormat>), RefusedAskOptions> {
+    let opts = AskOptions {
         offered_tools: super::offered_tools::OfferedTools::unattended(),
         provider_override: None,
         run_settings: trogonai_harness_config::settings_registry::RunSettings::default(),
@@ -215,15 +250,38 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
         no_color: false,
         continue_recovery: false,
     };
+    let mut flags = FlagsRead {
+        opts,
+        prompt_parts: Vec::new(),
+        output_format: None,
+        json_format: None,
+        permission_flag: "",
+    };
 
-    let mut prompt_parts: Vec<&str> = Vec::new();
-    let mut output_format: Option<OutputFormat> = None;
-    // The flag that set `permission_override`, so a conflict can name both flags.
-    let mut permission_flag: &str = "";
+    let mut unread = args.iter();
+    let Err(error) = read_flags(&mut unread, &mut flags) else {
+        return Ok((flags.opts, flags.prompt_parts, flags.json_format));
+    };
+    while read_flags(&mut unread, &mut flags).is_err() {}
+    Err(RefusedAskOptions {
+        error,
+        json_format: flags.json_format,
+    })
+}
+
+/// Reads the arguments left in `unread` into `flags`, stopping after the first
+/// one refused.
+fn read_flags<'a>(unread: &mut std::slice::Iter<'a, String>, flags: &mut FlagsRead<'a>) -> Result<(), AskOptionsError> {
+    let FlagsRead {
+        opts,
+        prompt_parts,
+        output_format,
+        json_format,
+        permission_flag,
+    } = flags;
     let mut options_ended = false;
-    let mut i = 0usize;
-    while i < args.len() {
-        let arg = args[i].as_str();
+    while let Some(arg) = unread.next() {
+        let arg = arg.as_str();
         if options_ended {
             prompt_parts.push(arg);
         } else if arg == "--" {
@@ -232,8 +290,7 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
             let value = if let Some(value) = arg.strip_prefix("--config=") {
                 value
             } else {
-                i += 1;
-                args.get(i).ok_or_else(|| needs_value("--config"))?
+                unread.next().ok_or_else(|| needs_value("--config"))?
             };
             // The value is not echoed: a preference can hold a credential.
             opts.run_settings
@@ -243,8 +300,7 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
             let value = if let Some(value) = arg.strip_prefix("--provider=") {
                 value
             } else {
-                i += 1;
-                args.get(i).ok_or_else(|| needs_value("--provider"))?
+                unread.next().ok_or_else(|| needs_value("--provider"))?
             };
             opts.provider_override = Some(
                 trogonai_harness_types::ProviderId::parse(value)
@@ -256,8 +312,7 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
             } else if let Some(value) = arg.strip_prefix("--permission-mode=") {
                 value
             } else {
-                i += 1;
-                args.get(i).ok_or_else(|| needs_value("--permission-mode"))?
+                unread.next().ok_or_else(|| needs_value("--permission-mode"))?
             };
             let mode = PermissionMode::parse(value).ok_or_else(|| {
                 invalid(format!(
@@ -268,19 +323,19 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
                 return Err(conflict(permission_flag, flag_name(arg)));
             }
             opts.permission_override = Some(mode);
-            permission_flag = flag_name(arg);
+            *permission_flag = flag_name(arg);
         } else if arg == "--auto" {
             if opts.permission_override.is_some() {
                 return Err(conflict(permission_flag, arg));
             }
             opts.permission_override = Some(PermissionMode::Auto);
-            permission_flag = arg;
+            *permission_flag = arg;
         } else if arg == "--yolo" {
             if opts.permission_override.is_some() {
                 return Err(conflict(permission_flag, arg));
             }
             opts.permission_override = Some(PermissionMode::Yolo);
-            permission_flag = arg;
+            *permission_flag = arg;
         } else if let Some(value) = arg.strip_prefix("--model=") {
             let model = value.trim_matches([' ', '\t', '\r', '\n']);
             if model.is_empty() {
@@ -290,9 +345,8 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
         } else if let Some(value) = arg.strip_prefix("--effort=") {
             opts.effort_override = Some(effort(value)?);
         } else if arg == "--model" {
-            i += 1;
-            let model = args
-                .get(i)
+            let model = unread
+                .next()
                 .ok_or_else(|| needs_value("--model"))?
                 .trim_matches([' ', '\t', '\r', '\n']);
             if model.is_empty() {
@@ -300,8 +354,7 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
             }
             opts.model_override = Some(model.to_owned());
         } else if arg == "--effort" {
-            i += 1;
-            let value = args.get(i).ok_or_else(|| needs_value("--effort"))?;
+            let value = unread.next().ok_or_else(|| needs_value("--effort"))?;
             opts.effort_override = Some(effort(value)?);
         } else if arg == "--ultrafast" || arg == "--no-ultrafast" {
             let tier = trogonai_harness_types::service_tier::ServiceTierPreference::from_enabled(arg == "--ultrafast");
@@ -326,8 +379,7 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
                 opts.service_tier_override = Some(trogonai_harness_types::service_tier::ServiceTierPreference::Off);
             }
         } else if arg == "--provider-order" {
-            i += 1;
-            let raw = args.get(i).ok_or_else(|| needs_value("--provider-order"))?;
+            let raw = unread.next().ok_or_else(|| needs_value("--provider-order"))?;
             opts.provider_routing.set_order(provider_order(raw)?);
         } else if let Some(raw) = arg.strip_prefix("--provider-order=") {
             opts.provider_routing.set_order(provider_order(raw)?);
@@ -336,14 +388,13 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
                 .set_strict(arg == "--provider-strict")
                 .map_err(|_| conflict("--provider-strict", "--no-provider-strict"))?;
         } else if arg == "--resume" || arg == "--resume-id" {
+            // Taken before any refusal, so the rest of the line is still read in step.
+            let value = unread.next();
             if opts.resume_target.is_some() {
                 return Err(invalid("--resume or --resume-id can be given only once"));
             }
             let exact_id = arg == "--resume-id";
-            i += 1;
-            let raw = args
-                .get(i)
-                .ok_or_else(|| invalid(format!("{arg} needs a session id")))?;
+            let raw = value.ok_or_else(|| invalid(format!("{arg} needs a session id")))?;
             let target = raw.trim();
             if target.is_empty() {
                 return Err(invalid(format!("{arg} needs a session id")));
@@ -356,18 +407,17 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
                 )
             });
         } else if arg == "--image" {
-            i += 1;
-            let path = args
-                .get(i)
+            let path = unread
+                .next()
                 .ok_or_else(|| AskOptionsError::MissingFlagValue("--image needs a path".to_owned()))?;
             opts.image_paths.push(std::path::PathBuf::from(path.as_str()));
         } else if arg == "--system" {
-            i += 1;
-            let value = args
-                .get(i)
+            let value = unread
+                .next()
                 .ok_or_else(|| AskOptionsError::MissingFlagValue("--system needs the system prompt text".to_owned()))?;
             opts.system_prompt_override = Some(value.clone());
         } else if arg == "--json" {
+            *json_format = Some(OutputFormat::Json);
             if output_format.is_some_and(|format| format != OutputFormat::Json) {
                 return Err(invalid("--json conflicts with an earlier --output-format"));
             }
@@ -375,16 +425,14 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
         } else if arg == "--output-format" || arg.starts_with("--output-format=") {
             let raw = match arg.strip_prefix("--output-format=") {
                 Some(value) => value,
-                None => {
-                    i += 1;
-                    args.get(i).ok_or_else(|| needs_value("--output-format"))?.as_str()
-                }
+                None => unread.next().ok_or_else(|| needs_value("--output-format"))?.as_str(),
             };
             let format = OutputFormat::parse(raw).ok_or_else(|| {
                 invalid(format!(
                     "--output-format: expected text, json or stream-json, got {raw:?}"
                 ))
             })?;
+            *json_format = (format != OutputFormat::Text).then_some(format);
             if output_format.is_some_and(|current| current != format)
                 || (opts.json_output && format != OutputFormat::Json && output_format.is_none())
             {
@@ -392,7 +440,7 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
                     "--output-format {raw} conflicts with an earlier --json or --output-format"
                 )));
             }
-            output_format = Some(format);
+            *output_format = Some(format);
             opts.json_output = format != OutputFormat::Text;
             opts.stream_events = format == OutputFormat::StreamJson;
         } else if let Some((flag, action)) = [
@@ -404,19 +452,13 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
         {
             let raw = match arg.strip_prefix(&format!("{flag}=")) {
                 Some(value) => value,
-                None => {
-                    i += 1;
-                    args.get(i).ok_or_else(|| needs_value(flag))?.as_str()
-                }
+                None => unread.next().ok_or_else(|| needs_value(flag))?.as_str(),
             };
             opts.permission_rule_sources.push(inline_rule(flag, raw, action)?);
         } else if arg == "--permissions-file" || arg.starts_with("--permissions-file=") {
             let raw = match arg.strip_prefix("--permissions-file=") {
                 Some(value) => value,
-                None => {
-                    i += 1;
-                    args.get(i).ok_or_else(|| needs_path("--permissions-file"))?.as_str()
-                }
+                None => unread.next().ok_or_else(|| needs_path("--permissions-file"))?.as_str(),
             };
             if raw.is_empty() {
                 return Err(needs_path("--permissions-file"));
@@ -426,10 +468,7 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
         } else if arg == "--contract" || arg.starts_with("--contract=") {
             let raw = match arg.strip_prefix("--contract=") {
                 Some(value) => value,
-                None => {
-                    i += 1;
-                    args.get(i).ok_or_else(|| needs_path("--contract"))?.as_str()
-                }
+                None => unread.next().ok_or_else(|| needs_path("--contract"))?.as_str(),
             };
             if raw.is_empty() {
                 return Err(needs_path("--contract"));
@@ -445,12 +484,10 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
         } else if arg == "--timeout" || arg.starts_with("--timeout=") {
             let value = match arg.strip_prefix("--timeout=") {
                 Some(value) => value,
-                None => {
-                    i += 1;
-                    args.get(i)
-                        .ok_or_else(|| AskOptionsError::MissingFlagValue(seconds_expected("--timeout", None)))?
-                        .as_str()
-                }
+                None => unread
+                    .next()
+                    .ok_or_else(|| AskOptionsError::MissingFlagValue(seconds_expected("--timeout", None)))?
+                    .as_str(),
             };
             opts.timeout_ms = Some(
                 parse_timeout_ms(value)
@@ -460,12 +497,10 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
         } else if arg == "--max-duration" || arg.starts_with("--max-duration=") {
             let value = match arg.strip_prefix("--max-duration=") {
                 Some(value) => value,
-                None => {
-                    i += 1;
-                    args.get(i)
-                        .ok_or_else(|| invalid(seconds_expected("--max-duration", None)))?
-                        .as_str()
-                }
+                None => unread
+                    .next()
+                    .ok_or_else(|| invalid(seconds_expected("--max-duration", None)))?
+                    .as_str(),
             };
             opts.max_duration = Some(
                 value
@@ -478,10 +513,7 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
         } else if arg == "--tools" || arg.starts_with("--tools=") {
             let value = match arg.strip_prefix("--tools=") {
                 Some(value) => value,
-                None => {
-                    i += 1;
-                    args.get(i).ok_or_else(|| needs_value("--tools"))?.as_str()
-                }
+                None => unread.next().ok_or_else(|| needs_value("--tools"))?.as_str(),
             };
             opts.offered_tools = super::offered_tools::OfferedTools::parse(value).map_err(|_| {
                 invalid(format!(
@@ -510,9 +542,8 @@ fn parse_flags(args: &[String]) -> Result<(AskOptions, Vec<&str>), AskOptionsErr
         } else {
             prompt_parts.push(arg);
         }
-        i += 1;
     }
-    Ok((opts, prompt_parts))
+    Ok(())
 }
 
 /// A usage error with `message`, which names the flag that was wrong.
@@ -576,37 +607,6 @@ impl OutputFormat {
             _ => None,
         }
     }
-}
-
-/// The JSON format the command line asks for, ignoring anything after a
-/// literal `--`, so a parse failure can still answer in the shape asked for.
-pub(crate) fn json_format_flag(args: &[String]) -> Option<OutputFormat> {
-    let mut found = None;
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        if arg == "--" {
-            break;
-        }
-        let format = if arg == "--json" {
-            Some(OutputFormat::Json)
-        } else if arg == "--output-format" {
-            iter.next().and_then(|value| OutputFormat::parse(value))
-        } else {
-            arg.strip_prefix("--output-format=").and_then(OutputFormat::parse)
-        };
-        match format {
-            Some(OutputFormat::Text) => found = None,
-            Some(format) => found = Some(format),
-            None => {}
-        }
-    }
-    found
-}
-
-/// Whether `--json` or a JSON `--output-format` was given, ignoring anything
-/// after a literal `--`.
-pub(crate) fn has_json_flag(args: &[String]) -> bool {
-    json_format_flag(args).is_some()
 }
 
 /// Parses a `--timeout` value, given in whole seconds, into milliseconds.

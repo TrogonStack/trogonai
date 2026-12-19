@@ -18,6 +18,16 @@ fn built() -> Option<PathBuf> {
 }
 
 #[test]
+fn file_tool_components_are_in_the_shared_list() {
+    for name in FILE_TOOL_COMPONENTS {
+        assert!(
+            constants::shared::TOOL_COMPONENTS.contains(&name),
+            "{name} is not one of the shared file-tool components"
+        );
+    }
+}
+
+#[test]
 fn a_build_without_the_components_opens_no_session() {
     let Error::Runtime(reason) = missing() else {
         panic!("a build without the components refuses with a runtime error");

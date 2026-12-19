@@ -17,6 +17,7 @@ import {
   type NatsConnection,
   type Subscription,
 } from "@nats-io/transport-node";
+import { actorBarrier, dispatchActorMessages, localActor, type ActorInbox, type ActorMessageIntent } from "./localActors.js";
 import { createHash } from "node:crypto";
 import { decodeTaskRetryDecision, VERSION } from "./wire.js";
 import {
@@ -46,6 +47,10 @@ import {
 import type {
   RequestEnvelope,
   ResponseEnvelope,
+  ObjectGetData,
+  ObjectTurnResponseData,
+  ObjectCommitData,
+  ObjectReceipt,
   DurablePromise,
   Task,
   Schedule,
@@ -203,7 +208,7 @@ function encodeWorkerSubjectToken(token: string): string {
       WORKER_TOKEN_ESCAPED.has(char) ||
       code < 0x20 ||
       code === 0x7f ||
-      /\s/u.test(char)
+      /\p{White_Space}/u.test(char)
     ) {
       for (const byte of encoder.encode(char)) {
         encoded += `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
@@ -646,6 +651,11 @@ export const DEFAULT_LOCAL_PAYLOAD_LIMIT_BYTES = 1024 * 1024 - 256;
  * engine covers; it is never a silent success.
  */
 export interface LocalNetworkCapabilities {
+  /** Versioned object state and command receipts are retained in memory. */
+  readonly objectState: boolean;
+  readonly objectTurns: boolean;
+  readonly objectTurnFifo: boolean;
+  readonly objectInvocations: boolean;
   /** Timer promises settle when the local clock reaches timeoutAt. */
   readonly durableTimers: boolean;
   /** task.heartbeat renews the lease deadline recorded for a matching task. */
@@ -761,6 +771,10 @@ export interface LocalNetworkOptions {
 }
 
 const MUTATING_KINDS = new Set([
+  "object.commit",
+  "object.invoke",
+  "object.turn",
+  "object.turn.commit",
   "promise.create",
   "promise.settle",
   "promise.register_listener",
@@ -804,11 +818,23 @@ function cloneCompensation(record: CompensationRecord): CompensationRecord {
   return JSON.parse(JSON.stringify(record)) as CompensationRecord;
 }
 
+interface LocalObject {
+  readonly version: number;
+  readonly state: Value;
+  readonly receipts: Record<string, ObjectReceipt>;
+}
+
 /**
  * In-process Network implementation that stores promises/tasks/schedules in
  * JavaScript Maps. Suitable for unit tests that do not require a live server.
  */
 export class LocalNetwork implements Network {
+  private inboxes = new Map<string, ActorInbox>();
+  private actorMessages = new Map<string, ActorMessageIntent>();
+  private objects = new Map<string, LocalObject>();
+  private turns = new Map<string, { token: string; expiresAt: number; waiterId?: string }>();
+  private turnQueues = new Map<string, { waiterId: string; expiresAt: number; afterSequence: number }[]>();
+  private lastTurnToken = 0;
   private promises: Map<string, StoredPromise> = new Map();
   private tasks: Map<string, StoredTask> = new Map();
   private schedules: Map<string, StoredSchedule> = new Map();
@@ -839,6 +865,10 @@ export class LocalNetwork implements Network {
     }
     this.payloadLimitBytes = limit;
     this.capabilities = Object.freeze({
+      objectState: true,
+      objectTurns: true,
+      objectTurnFifo: true,
+      objectInvocations: true,
       durableTimers: true,
       taskHeartbeat: true,
       promiseSettlementSequence: true,
@@ -1002,12 +1032,149 @@ export class LocalNetwork implements Network {
     return response;
   }
 
+  private objectTurn(address: string, data: Record<string, unknown>, now: number): ObjectTurnResponseData {
+    const { action, turnToken, leaseMs, waiterId } = data;
+    const queued = action === "enqueue" || action === "poll" || action === "withdraw";
+    const owner = action === "renew" || action === "release";
+    if ((!queued && !owner && action !== "acquire") ||
+      (owner !== (turnToken !== undefined)) || (queued !== (waiterId !== undefined)) ||
+      (waiterId !== undefined && (typeof waiterId !== "string" || !waiterId ||
+        waiterId.includes("\0") || [...waiterId].length > 128)) ||
+      (action === "release" || action === "withdraw" ? leaseMs !== undefined :
+        typeof leaseMs !== "number" || !Number.isInteger(leaseMs) || leaseMs < 1000 || leaseMs > 300000)
+    ) throw this.statusError(400, "invalid object turn");
+
+    for (const [id, lease] of this.turns) if (lease.expiresAt <= now) this.turns.delete(id);
+    for (const [id, entries] of this.turnQueues) {
+      const live = entries.filter(entry => entry.expiresAt > now);
+      if (live.length) this.turnQueues.set(id, live);
+      else this.turnQueues.delete(id);
+    }
+    const active = this.turns.get(address);
+    const queue = this.turnQueues.get(address) ?? [];
+    const { last, first } = actorBarrier(this.inboxes.get(address), now);
+    if (owner) {
+      if (!active || active.token !== turnToken) return { granted: false };
+      if (action === "release") {
+        this.turns.delete(address);
+        return { granted: true };
+      }
+    } else if (typeof waiterId === "string") {
+      const index = queue.findIndex(entry => entry.waiterId === waiterId);
+      if (action === "withdraw") {
+        if (index < 0) return { granted: false };
+        queue.splice(index, 1);
+        if (!queue.length) this.turnQueues.delete(address);
+        return { granted: true };
+      }
+      if (active?.waiterId !== waiterId) {
+        if (action === "poll" && index < 0) return { granted: false };
+        const afterSequence = queue[index]?.afterSequence ?? last;
+        if (active || (queue.length && index !== 0) || (first !== undefined && first <= afterSequence)) {
+          const position = index < 0 ? queue.length : index;
+          const entry = queue[position];
+          if (!entry || entry.expiresAt <= now + 2500) {
+            queue[position] = { waiterId, expiresAt: now + 5000, afterSequence };
+          }
+          this.turnQueues.set(address, queue);
+          return { granted: false, position: position + 1 };
+        }
+        queue.shift();
+        if (!queue.length) this.turnQueues.delete(address);
+      }
+    } else if (active || queue.length || first !== undefined) {
+      return { granted: false };
+    }
+    const token = active?.token ?? String(++this.lastTurnToken);
+    this.turns.set(address, {
+      ...active, token, expiresAt: now + (leaseMs as number),
+      ...(typeof waiterId === "string" && { waiterId }),
+    });
+    return { granted: true, turnToken: token };
+  }
+
   private async dispatch<D, R>(env: RequestEnvelope<D>): Promise<ResponseEnvelope<R>> {
     const now = this.clockNow();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- dispatch on kind
     const data = env.data as any;
 
     switch (env.kind) {
+      case "object.invoke": {
+        dispatchActorMessages(this.inboxes, this.actorMessages, now);
+        const result = localActor(this.inboxes, this.objects, this.actorMessages, now, data, (address, sequence) =>
+          (this.turns.get(address)?.expiresAt ?? -Infinity) > now ||
+          !!this.turnQueues.get(address)?.some(entry => entry.expiresAt > now && entry.afterSequence < sequence));
+        dispatchActorMessages(this.inboxes, this.actorMessages, now);
+        return this.ok(env.kind, result as R);
+      }
+      case "object.get":
+      case "object.turn":
+      case "object.turn.commit":
+      case "object.commit": {
+        const { name, key, commandId } = data as ObjectGetData;
+        if ([name, key, ...(commandId === undefined ? [] : [commandId])].some(
+          id => typeof id !== "string" || !id || id.includes("\0"),
+        )) throw this.statusError(400, "invalid object identity");
+        const address = JSON.stringify([name, key]);
+        const held = this.turns.get(address);
+        const active = held && held.expiresAt > now ? held : undefined;
+        const { turnToken } = data;
+        if (turnToken !== undefined && (typeof turnToken !== "string" || !turnToken || turnToken.includes("\0"))) {
+          throw this.statusError(400, "invalid turn token");
+        }
+        if (env.kind === "object.turn") {
+          return this.ok(env.kind, this.objectTurn(address, data, now) as R);
+        }
+        const current = this.objects.get(address);
+        const version = current?.version ?? 0;
+        const prior = current && commandId !== undefined && Object.hasOwn(current.receipts, commandId)
+          ? current.receipts[commandId] : undefined;
+        if (env.kind === "object.get") {
+          return this.ok(env.kind, structuredClone({
+            version,
+            ...(current && { state: current.state }),
+            ...(prior && { receipt: prior }),
+          }) as R);
+        }
+        const { expectedVersion, state, fingerprint, result } = data as ObjectCommitData;
+        if ((env.kind === "object.turn.commit") !== (turnToken !== undefined) ||
+          !Number.isSafeInteger(expectedVersion) || expectedVersion < 0 ||
+          !state || typeof state !== "object" || Array.isArray(state) ||
+          (commandId === undefined
+            ? fingerprint !== undefined || result !== undefined
+            : typeof fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(fingerprint))
+        ) throw this.statusError(400, "invalid object commit");
+        if (prior) {
+          if (prior.fingerprint !== fingerprint) throw this.statusError(409, "command_conflict");
+          return this.ok(env.kind, {
+            version: prior.version, committed: true, duplicate: true, receipt: structuredClone(prior),
+          } as R);
+        }
+        const queued = this.turnQueues.get(address)?.some(entry => entry.expiresAt > now);
+        const pending = actorBarrier(this.inboxes.get(address), now).first !== undefined;
+        if ((active || queued || pending) && turnToken === undefined) throw this.statusError(409, "turn_busy");
+        if (turnToken !== undefined && active?.token !== turnToken) throw this.statusError(409, "turn_lost");
+        if (expectedVersion !== version) {
+          return this.ok(env.kind, { version, committed: false, duplicate: false } as R);
+        }
+        if (version === Number.MAX_SAFE_INTEGER) throw this.statusError(409, "version_exhausted");
+        const receipt = fingerprint === undefined ? undefined : {
+          version: version + 1, fingerprint, ...(result === undefined ? {} : { result }),
+        };
+        this.turns.delete(address);
+        this.objects.set(address, {
+          version: version + 1,
+          state: structuredClone(state),
+          receipts: {
+            ...current?.receipts,
+            ...(commandId !== undefined && receipt ? { [commandId]: structuredClone(receipt) } : {}),
+          },
+        });
+        return this.ok(env.kind, {
+          version: version + 1, committed: true, duplicate: false, ...(receipt && { receipt }),
+        } as R);
+      }
+
       case "promise.get": {
         const id = (data as { id: string }).id;
         const sp = this.promises.get(id);
@@ -2725,6 +2892,11 @@ export class LocalNetwork implements Network {
       this.timerHandle = undefined;
     }
     this.unsubscribeClock?.();
+    this.inboxes.clear();
+    this.actorMessages.clear();
+    this.objects.clear();
+    this.turns.clear();
+    this.turnQueues.clear();
     this.promises.clear();
     this.tasks.clear();
     this.schedules.clear();
@@ -2747,6 +2919,12 @@ export class LocalNetwork implements Network {
       now: this.clockNow,
       payloadLimitBytes: Number.POSITIVE_INFINITY,
     });
+    probe.inboxes = structuredClone(this.inboxes);
+    probe.actorMessages = structuredClone(this.actorMessages);
+    probe.objects = new Map(this.objects);
+    probe.turns = new Map(this.turns);
+    probe.turnQueues = structuredClone(this.turnQueues);
+    probe.lastTurnToken = this.lastTurnToken;
     probe.promises = new Map(
       [...this.promises].map(([id, sp]) => [id, clonePromise(sp)]),
     );
@@ -2771,6 +2949,12 @@ export class LocalNetwork implements Network {
 
   private stateSize(): number {
     const state = {
+      ...(this.inboxes.size ? { inboxes: [...this.inboxes].map(([address, inbox]) =>
+        [address, [...inbox.records], inbox.pending.map(entry => entry.record.invocationId)]) } : {}),
+      ...(this.objects.size ? { objects: [...this.objects] } : {}),
+      ...(this.actorMessages.size ? { actorMessages: [...this.actorMessages] } : {}),
+      ...(this.turnQueues.size ? { turnQueues: [...this.turnQueues] } : {}),
+      ...(this.lastTurnToken ? { lastTurnToken: this.lastTurnToken, turns: [...this.turns] } : {}),
       promises: [...this.promises.values()],
       tasks: [...this.tasks.values()],
       schedules: [...this.schedules.values()],

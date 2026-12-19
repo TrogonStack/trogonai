@@ -42,7 +42,7 @@ pub(super) async fn check_grants(
         audience: NatsToken::new("model-access").unwrap(),
         reader: SubjectPrincipal::from_tokens("person", "other").unwrap(),
         live,
-        deadline: Instant::now() + Duration::from_secs(60),
+        deadline: Instant::now() + AUTHORITY_LIFETIME,
     };
     assert!(matches!(issue(&policy).await, Err(GrantError::Denied)));
     policy.reader = session.history.caller.clone();
@@ -54,7 +54,7 @@ pub(super) async fn check_grants(
     policy.driver = plan::driver(model);
     policy.deadline = Instant::now();
     assert!(matches!(issue(&policy).await, Err(GrantError::Expired)));
-    policy.deadline = Instant::now() + Duration::from_secs(60);
+    policy.deadline = Instant::now() + AUTHORITY_LIFETIME;
 
     let grant = issue(&policy).await.unwrap();
     if policy.model == bedrock::MODEL {
@@ -79,6 +79,8 @@ pub(super) async fn check_grants(
         assert!(matches!(grant.admit(&changed, &proof).await, Err(GrantError::Denied)));
         custody.assert_only_validation();
         harness::check_backend(session, routes, &policy, custody).await;
+        // Provider grants are capped, and the checks above can outlast the first one.
+        let grant = issue(&policy).await.unwrap();
         let body = bedrock::request_body("test", 4096).unwrap();
         let request = PrimaryInvocation { id, body: &body };
         let proof = session

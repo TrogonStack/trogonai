@@ -2,6 +2,7 @@
 
 use crate::active_session::ActiveSessionState;
 use crate::jsonrpc::{RpcError, error_code};
+use crate::prompt::agent_config::{cache_partition, configured_responses};
 use crate::prompt::context::AcpContext;
 use crate::prompt::handle_prompt::SharedTurn;
 use crate::prompt::history_turn::give_up_kept_turn;
@@ -12,7 +13,7 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use trogonai_harness_agent::context_compaction::{CompactionPolicy, ContextCompactionRequest, ResultStorage, compact};
 use trogonai_harness_agent::runtime_deps::{CompactionCommitError, ContextCompactionCommitEffect};
-use trogonai_harness_contracts::provider::{ProviderOptions, ProviderRequest};
+use trogonai_harness_contracts::provider::{ProviderOptions, ProviderRequest, ResponsesOutputLimit};
 use trogonai_harness_host::trace::TraceContext;
 use trogonai_harness_types::history::{
     AssistantHistoryTurn, CompactedSummaryHistoryTurn, ContextHistoryCut, HistoryTurn,
@@ -187,14 +188,27 @@ pub(crate) fn is_compaction_prompt(params: Option<&serde_json::Value>) -> bool {
 pub(crate) async fn compact_prompt<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
     handles: crate::prompt_seam::PromptHandles<T>,
 ) -> crate::prompt_seam::TerminalOutcome {
-    match summarize(&handles).await {
+    match summarize_for(&handles, CompactionTrigger::Requested).await {
         Ok(()) => TerminalOutcome::StopReason(crate::wire::StopReason::EndTurn),
         Err(error) => TerminalOutcome::RpcError(RpcError::new(error_code::INTERNAL_ERROR, error.to_string())),
     }
 }
 
-/// Summarizes every turn of the model's context but the last, commits the
-/// summary in their place, and tells the session's observer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CompactionTrigger {
+    Requested,
+    AfterTurn,
+    OpenTurn,
+}
+
+/// Summarizes older history while a turn is still open, for a later step or retry.
+pub(crate) async fn summarize_open_turn<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
+    handles: &crate::prompt_seam::PromptHandles<T>,
+) -> Result<(), CompactionCommitError> {
+    summarize_for(handles, CompactionTrigger::OpenTurn).await
+}
+
+/// Summarizes older history after a turn, retaining the strategy's recent token region.
 ///
 /// # Errors
 /// Returns why nothing was summarized: too few turns, an interrupted turn
@@ -202,7 +216,14 @@ pub(crate) async fn compact_prompt<T: trogonai_harness_host::http::HttpTransport
 pub(crate) async fn summarize<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
     handles: &crate::prompt_seam::PromptHandles<T>,
 ) -> Result<(), CompactionCommitError> {
-    let summary = run_compaction(handles).await?;
+    summarize_for(handles, CompactionTrigger::AfterTurn).await
+}
+
+async fn summarize_for<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
+    handles: &crate::prompt_seam::PromptHandles<T>,
+    trigger: CompactionTrigger,
+) -> Result<(), CompactionCommitError> {
+    let summary = run_compaction(handles, trigger).await?;
     if let Some(observer) = &handles.observation {
         let turn = trogonai_harness_types::TurnId::new(handles.host.tracer.next_turn().get());
         observer.observe(
@@ -220,6 +241,7 @@ pub(crate) async fn summarize<T: trogonai_harness_host::http::HttpTransport + Cl
 
 async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
     handles: &crate::prompt_seam::PromptHandles<T>,
+    trigger: CompactionTrigger,
 ) -> Result<CompactedSummaryHistoryTurn, CompactionCommitError> {
     // The compaction replaces the prefix the keep-alive re-sends.
     crate::prompt::cache_keepalive::settle(&handles.session, &handles.host).await;
@@ -228,23 +250,25 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
         runtime.history()[runtime.context_history_start()..].to_vec()
     };
     let mut history = current();
-    let raw = trogonai_harness_session::context_history::raw_history_turn_count(&history);
-    if raw < 2 {
+    if trogonai_harness_session::context_history::raw_history_turn_count(&history) < 2 {
         return Err(CompactionCommitError::new("there is no older context to compact"));
     }
-    if handles
-        .session
-        .journal
-        .state()
-        .await
-        .is_some_and(|state| state.open_turn().is_some())
+    if trigger != CompactionTrigger::OpenTurn
+        && handles
+            .session
+            .journal
+            .state()
+            .await
+            .is_some_and(|state| state.open_turn().is_some())
     {
         return Err(CompactionCommitError::new(
             "an interrupted turn must be resolved before compaction",
         ));
     }
     // Committing a compaction clears the checkpoint of a turn that was cut off.
-    let kept = if handles.session.journal.is_attached() {
+    // An overflow compact leaves the open turn in place, so it does not give
+    // that checkpoint up.
+    let kept = if trigger == CompactionTrigger::OpenTurn || handles.session.journal.is_attached() {
         None
     } else {
         kept_checkpoint(&handles.session, handles.session.log.lock().await.as_ref())
@@ -257,16 +281,103 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
         handles.session.last_turn_request.clear();
         history = current();
     }
-    // Giving up a kept turn only adds history, so after the guard above a raw
-    // turn is always left; if one is not, nothing has been compacted yet.
-    let Some(retain) = history
-        .iter()
-        .rposition(|turn| !matches!(turn, HistoryTurn::CompactedSummary(_)))
-    else {
+    // An explicit /compact keeps just the last turn, even for short conversations.
+    let keep_recent = match trigger {
+        CompactionTrigger::Requested => 0,
+        CompactionTrigger::AfterTurn | CompactionTrigger::OpenTurn => handles.cfg.history_strategy.keep_recent_tokens(),
+    };
+    let Some(cut) = trogonai_harness_session::keep_recent_history_cut(&history, keep_recent) else {
+        return Err(CompactionCommitError::new("there is no older context to compact"));
+    };
+    let Some(retain) = raw_turn_index(&history, cut.turns) else {
         return Err(CompactionCommitError::new("there is no older context to compact"));
     };
     let mut messages = Vec::new();
     trogonai_harness_session::history_messages::append_history_messages(&mut messages, &history[..retain]);
+    let cached_prefix = if trigger == CompactionTrigger::OpenTurn {
+        // The recorded request can already contain the active task and its tool steps.
+        None
+    } else {
+        let mut last_turn = Vec::new();
+        trogonai_harness_session::history_messages::append_history_messages(&mut last_turn, &history[retain..]);
+        handles.session.last_turn_request.prefix_for(&last_turn)
+    };
+    let handoff = request_summary(handles, &messages, SummarySource::History(cached_prefix.as_ref())).await?;
+    commit_compaction(
+        &handles.session,
+        &handles.host,
+        CompactedSummaryHistoryTurn::new(handoff, 0, 0),
+        None,
+        Some(cut),
+    )
+    .await
+}
+
+/// Summarizes only the supplied prefix. The last request can include newer
+/// steps that must stay out of the summary and remain in the active turn.
+pub(crate) async fn summarize_active_prefix<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
+    handles: &crate::prompt_seam::PromptHandles<T>,
+    messages: &[trogonai_harness_types::Message],
+    includes_first_task: bool,
+) -> Option<String> {
+    if messages.is_empty() || handles.session.cancel_token.is_cancelled() {
+        return None;
+    }
+    request_summary(handles, messages, SummarySource::ActivePrefix { includes_first_task })
+        .await
+        .ok()
+}
+
+#[derive(Clone, Copy)]
+enum SummarySource<'a> {
+    History(Option<&'a ProviderRequest>),
+    ActivePrefix { includes_first_task: bool },
+}
+
+fn summary_options<T>(
+    handles: &crate::prompt_seam::PromptHandles<T>,
+    source: SummarySource<'_>,
+) -> (
+    ProviderOptions,
+    Option<u32>,
+    Option<trogonai_harness_agent::runtime_config::SummaryPrompt>,
+) {
+    let policy = handles.cfg.turn_policy;
+    let Some(summary) = policy.responses_summary.filter(|_| configured_responses(handles)) else {
+        return (ProviderOptions::default(), Some(2048), None);
+    };
+    let settings = handles.session.settings();
+    let capabilities = handles
+        .connection
+        .borrow()
+        .available_capabilities(settings.provider, &settings.model);
+    let mut options = capabilities.provider_options(&settings.effort, false);
+    options.responses = policy.responses;
+    options.responses.output_limit = ResponsesOutputLimit::Explicit;
+    if !summary.share_cache {
+        options.responses.session_cache = None;
+    }
+    options.prompt_cache_key = cache_partition(options.responses.session_cache, handles.session.session_id.as_str());
+    let limit = trogonai_harness_agent::request_shape::request_max_output_tokens(&capabilities)
+        .map(|budget| summary.ceiling.map_or(budget, |cap| cap.min(budget)).get());
+    let prompt = match source {
+        SummarySource::History(_) => summary.prompt.copied(),
+        SummarySource::ActivePrefix { includes_first_task } => {
+            let mut prompt = summary.active_prompt.or(summary.prompt).copied();
+            if !includes_first_task && let Some(prompt) = &mut prompt {
+                prompt.split = None;
+            }
+            prompt
+        }
+    };
+    (options, limit, prompt)
+}
+
+async fn request_summary<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
+    handles: &crate::prompt_seam::PromptHandles<T>,
+    messages: &[trogonai_harness_types::Message],
+    source: SummarySource<'_>,
+) -> Result<String, CompactionCommitError> {
     let settings = handles.session.settings().clone();
     let provider = crate::server::stream_provider_for(
         &handles.cfg,
@@ -280,30 +391,28 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
         inner: handles.session.journal.guard_provider(provider),
         usage: Default::default(),
     };
-    // A `/compact` is no turn, so its summary request is reported on its
-    // own, as the root of a trace, when this host reports anything.
+    // The summary request has its own trace, separate from normal replies.
     let telemetry = handles
         .host
         .telemetry
         .as_ref()
         .map(|sink| crate::prompt::trace_context::session_telemetry(handles, sink).detached());
-    let mut last_turn = Vec::new();
-    trogonai_harness_session::history_messages::append_history_messages(&mut last_turn, &history[retain..]);
-    let cached_prefix = handles.session.last_turn_request.prefix_for(&last_turn);
+    let (provider_options, max_output_tokens, summary_prompt) = summary_options(handles, source);
     let compacted = compact(
         &provider,
-        &messages,
+        messages,
         &mut ResultStorage::Unavailable,
         ContextCompactionRequest {
+            summary_prompt: summary_prompt.as_ref(),
             cooperative_pulse: None,
             model: settings.model,
             retry_count: 0,
             cancel: &handles.session.cancel_token,
             accepted_tokens: 2048,
-            max_output_tokens: Some(2048),
+            max_output_tokens,
             deadline: None,
             compactor_input_tokens: Some(24_000),
-            provider_options: ProviderOptions::default(),
+            provider_options,
             policy: CompactionPolicy::Legacy,
             usage: None,
             trace: TraceContext::default(),
@@ -314,7 +423,10 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
             observation: None,
             telemetry: telemetry.as_ref(),
             network: Some(handles.session.diagnostics.as_ref()),
-            cached_prefix: cached_prefix.as_ref(),
+            cached_prefix: match source {
+                SummarySource::History(prefix) => prefix,
+                SummarySource::ActivePrefix { .. } => None,
+            },
         },
     )
     .await
@@ -325,19 +437,22 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
         .persist_provider_usage(&handles.host, replies)
         .await
         .map_err(|error| CompactionCommitError::new(error.to_string()))?;
-    commit_compaction(
-        &handles.session,
-        &handles.host,
-        CompactedSummaryHistoryTurn::new(compacted.handoff, 0, 0),
-        None,
-        Some(ContextHistoryCut {
-            turns: raw - 1,
-            tool_steps: 0,
-            steering: 0,
-            external_observations: 0,
-        }),
-    )
-    .await
+    Ok(compacted.handoff)
+}
+
+/// The history index of the raw turn `turns` from the start of `history`.
+fn raw_turn_index(history: &[HistoryTurn], turns: usize) -> Option<usize> {
+    let mut raw = 0usize;
+    for (index, turn) in history.iter().enumerate() {
+        if matches!(turn, HistoryTurn::CompactedSummary(_)) {
+            continue;
+        }
+        if raw == turns {
+            return Some(index);
+        }
+        raw += 1;
+    }
+    None
 }
 
 /// The last request a session's turn sent, shared with the provider that

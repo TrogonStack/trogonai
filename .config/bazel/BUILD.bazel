@@ -16,13 +16,13 @@ py_test(
     args = [
         "--bootstrap=$(rootpath @aspect_rules_js//js/private/node-bootstrap:coverage.cjs)",
         "--reporter=$(rootpath @aspect_rules_js//js/private/coverage:coverage.js)",
-        "--parent=$(rootpath :coverage_test_parent.cjs)",
-        "--child=$(rootpath :coverage_test_child.cjs)",
+        "--parent=$(rootpath :coverage_test_parent.mjs)",
+        "--child=$(rootpath :coverage_test_child.mjs)",
         "--tools=$(rootpath :node_coverage_tools)",
     ],
     data = [
-        "coverage_test_child.cjs",
-        "coverage_test_parent.cjs",
+        "coverage_test_child.mjs",
+        "coverage_test_parent.mjs",
         ":node_coverage_tools",
         "@aspect_rules_js//js/private/coverage:coverage.js",
         "@aspect_rules_js//js/private/node-bootstrap:coverage.cjs",
@@ -141,19 +141,22 @@ sh_test(
     ],
 )
 
-sh_test(
+py_test(
     name = "rust_license_test",
-    srcs = ["rust_license_test.sh"],
+    srcs = ["rust_license_test.py"],
+    args = [
+        "--manifest=$(rootpath //rsworkspace:Cargo.toml)",
+        "--cargo=$(rootpath @rules_rust//cargo:current_cargo_toolchain)",
+        "--rustc=$(rootpath @rules_rust//rust/toolchain:current_rustc_files)",
+    ],
     data = [
+        "//:LICENSE",
+        "//:LICENSES/Apache-2.0.txt",
+        "//:LICENSES/MIT.txt",
         "//rsworkspace:Cargo.toml",
         "@rules_rust//cargo:current_cargo_toolchain",
         "@rules_rust//rust/toolchain:current_rustc_files",
     ],
-    env = {
-        "CARGO": "$(rootpath @rules_rust//cargo:current_cargo_toolchain)",
-        "CARGO_MANIFEST": "$(rootpath //rsworkspace:Cargo.toml)",
-        "RUSTC": "$(rootpath @rules_rust//rust/toolchain:current_rustc_files)",
-    },
     # The member manifests cargo reads are not among the declared inputs, so the
     # test runs outside the sandbox and is never served from the cache.
     tags = [

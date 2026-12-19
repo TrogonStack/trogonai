@@ -2,10 +2,12 @@
 
 use serde::Serialize;
 use serde_json::{Map, Value};
-use trogonai_harness_contracts::provider::{DynamicFunctionTool, ToolChoice};
+use trogonai_harness_contracts::provider::{
+    DynamicFunctionTool, ResponsesMessages, ResponsesPresentation, ToolChoice, ToolErrorPresentation, VerifiedImages,
+};
 use trogonai_harness_contracts::schema::{capped_description, capped_schema_descriptions};
 use trogonai_harness_contracts::tool::ToolSpec;
-use trogonai_harness_types::chat::{ArgumentIntegrity, Message, Provenance, ProviderReplay, ToolStatus};
+use trogonai_harness_types::chat::{ArgumentIntegrity, Message, Provenance, ProviderReplay};
 use trogonai_harness_types::provider::ProviderId;
 use trogonai_harness_types::{Billing, GatewayTimestamp, ModelId, ProviderUsage};
 
@@ -134,6 +136,7 @@ fn replay_part_kept(part: &Value, include_text: bool, include_reasoning: bool) -
     };
     Ok(match kind.as_str() {
         "message" => include_text,
+        "function_call_id" => true,
         "reasoning" => include_reasoning,
         _ => return Err(ResponsesInputError::InvalidProviderState),
     })
@@ -223,13 +226,43 @@ pub fn validate_replay_message(message: &Message, limits: ReplayLimits) -> Resul
 /// Writes the Responses `input` array for one turn.
 ///
 /// System messages are omitted here because Responses carries instructions
-/// separately. Image attachments remain deferred to a later slice.
+/// separately. Configured routes also supply verified prompt images.
 ///
 /// # Errors
 ///
 /// Returns [`ResponsesInputError`] when tool ids cannot be projected or a
 /// message uses a shape this encoder cannot write.
-pub fn write_input(messages: &[Message], limits: ReplayLimits) -> Result<Value, ResponsesInputError> {
+pub(crate) fn write_input_with_options(
+    messages: &[Message],
+    limits: ReplayLimits,
+    tool_errors: ToolErrorPresentation,
+    images: &VerifiedImages,
+) -> Result<Value, ResponsesInputError> {
+    write_presented_input(
+        messages,
+        limits,
+        tool_errors,
+        images,
+        ResponsesPresentation::default(),
+        &Default::default(),
+    )
+}
+
+/// Write the same validated history with the configured route's presentation.
+pub(crate) fn write_presented_input(
+    messages: &[Message],
+    limits: ReplayLimits,
+    tool_errors: ToolErrorPresentation,
+    images: &VerifiedImages,
+    presentation: ResponsesPresentation,
+    statuses: &trogonai_harness_types::context_projection::ProjectedStatuses,
+) -> Result<Value, ResponsesInputError> {
+    let explicit = presentation.messages == ResponsesMessages::Explicit;
+    for index in images.message_indexes() {
+        if !matches!(messages.get(index), Some(Message::User { .. })) {
+            return Err(ResponsesInputError::UnsupportedMessage { index });
+        }
+    }
     let projection = ToolCallProjection::new(messages)?;
     let mut items = Vec::new();
     for (index, message) in messages.iter().enumerate() {
@@ -242,6 +275,7 @@ pub fn write_input(messages: &[Message], limits: ReplayLimits) -> Result<Value, 
                     .render()
                     .map_err(|_| ResponsesInputError::UnsupportedMessage { index })?;
                 items.push(to_value(&RoleContent {
+                    kind: explicit.then_some("message"),
                     role: "user",
                     content: [TextPart {
                         kind: "input_text",
@@ -253,7 +287,29 @@ pub fn write_input(messages: &[Message], limits: ReplayLimits) -> Result<Value, 
                 return Err(ResponsesInputError::UnsupportedMessage { index });
             }
             Message::System { .. } => {}
-            Message::User { content, .. } => {
+            Message::User {
+                content,
+                images: attachments,
+            } => {
+                let snapshots = images.for_message(index);
+                if !attachments.is_empty() && snapshots.is_empty() {
+                    return Err(ResponsesInputError::UnsupportedMessage { index });
+                }
+                if presentation.developer_status
+                    && attachments.is_empty()
+                    && snapshots.is_empty()
+                    && let Some(text) = statuses.text_at(index, content)
+                {
+                    items.push(to_value(&RoleContent {
+                        kind: explicit.then_some("message"),
+                        role: "developer",
+                        content: [TextPart {
+                            kind: "input_text",
+                            text,
+                        }],
+                    }));
+                    continue;
+                }
                 let mut parts = Vec::new();
                 if !content.is_empty() {
                     parts.push(to_value(&TextPart {
@@ -261,26 +317,21 @@ pub fn write_input(messages: &[Message], limits: ReplayLimits) -> Result<Value, 
                         text: content,
                     }));
                 }
+                parts.extend(snapshots.iter().map(|image| {
+                    image_part(
+                        image.media_type(),
+                        &trogonai_harness_text::base64::encode(image.bytes()),
+                        !explicit,
+                    )
+                }));
                 items.push(to_value(&RoleContent {
+                    kind: explicit.then_some("message"),
                     role: "user",
                     content: parts,
                 }));
             }
-            Message::Assistant {
-                content,
-                tool_calls,
-                provider_replay,
-                ..
-            } => {
-                write_assistant_input(
-                    &mut items,
-                    content.as_deref().unwrap_or(""),
-                    provider_replay.as_ref(),
-                    tool_calls,
-                    &projection,
-                    limits,
-                    index,
-                )?;
+            Message::Assistant { .. } => {
+                write_assistant_input(&mut items, message, &projection, limits, index, presentation)?;
             }
             Message::ToolResult {
                 tool_call_id,
@@ -290,12 +341,7 @@ pub fn write_input(messages: &[Message], limits: ReplayLimits) -> Result<Value, 
                 memory,
                 ..
             } => {
-                let failed = *status == ToolStatus::Error;
-                let text = if failed {
-                    format!("Tool error: {content}")
-                } else {
-                    content.clone()
-                };
+                let text = crate::tool_result::projected_text(*status, content, tool_errors);
                 let images = memory
                     .as_ref()
                     .filter(|_| !crate::tool_result::is_denied(*status, content))
@@ -310,12 +356,11 @@ pub fn write_input(messages: &[Message], limits: ReplayLimits) -> Result<Value, 
                             text: &text,
                         }));
                     }
-                    parts.extend(images.iter().map(|image| {
-                        to_value(&InputImage {
-                            kind: "input_image",
-                            image_url: format!("data:{};base64,{}", image.mime_type, image.data),
-                        })
-                    }));
+                    parts.extend(
+                        images
+                            .iter()
+                            .map(|image| image_part(&image.mime_type, &image.data, true)),
+                    );
                     Value::Array(parts)
                 };
                 items.push(to_value(&FunctionCallOutput {
@@ -335,13 +380,23 @@ pub fn write_input(messages: &[Message], limits: ReplayLimits) -> Result<Value, 
 
 fn write_assistant_input(
     items: &mut Vec<Value>,
-    content: &str,
-    provider_replay: Option<&ProviderReplay>,
-    tool_calls: &[trogonai_harness_types::chat::ToolCall],
+    message: &Message,
     projection: &ToolCallProjection,
     limits: ReplayLimits,
     index: usize,
+    presentation: ResponsesPresentation,
 ) -> Result<(), ResponsesInputError> {
+    let Message::Assistant {
+        content,
+        provider_replay,
+        tool_calls,
+        ..
+    } = message
+    else {
+        return Err(ResponsesInputError::UnsupportedMessage { index });
+    };
+    let content = content.as_deref().unwrap_or_default();
+    let mut item_ids = std::collections::BTreeMap::new();
     let mut legacy_phase: Option<AssistantMessagePhase> = None;
     let mut span_end: Option<usize> = None;
     if let Some(replay) = provider_replay {
@@ -357,6 +412,17 @@ fn write_assistant_input(
             let Some(Value::String(kind)) = object.get("type") else {
                 return Err(ResponsesInputError::InvalidProviderState);
             };
+            if kind == "function_call_id" {
+                if presentation.replay_item_ids {
+                    let call = replay_identity(object, "call_id", limits)?;
+                    let id = replay_identity(object, "id", limits)?;
+                    if item_ids.len() >= limits.tool_calls || item_ids.insert(call.to_owned(), id.to_owned()).is_some()
+                    {
+                        return Err(ResponsesInputError::InvalidProviderState);
+                    }
+                }
+                continue;
+            }
             if kind == "message" {
                 let phase = assistant_message_phase(object)?;
                 if object.contains_key("offset") || object.contains_key("length") {
@@ -378,7 +444,12 @@ fn write_assistant_input(
                     } else if offset != 0 {
                         return Err(ResponsesInputError::InvalidProviderState);
                     }
-                    items.push(assistant_text_message(text, phase));
+                    let id = if presentation.replay_item_ids && object.contains_key("id") {
+                        Some(replay_identity(object, "id", limits)?)
+                    } else {
+                        None
+                    };
+                    items.push(assistant_text_message(text, phase, id, presentation.messages));
                     span_end = Some(offset + length);
                 } else {
                     if span_end.is_some() || phase.is_none() {
@@ -405,7 +476,12 @@ fn write_assistant_input(
             return Err(ResponsesInputError::InvalidProviderState);
         }
     } else if !content.is_empty() {
-        items.push(assistant_text_message(content, legacy_phase));
+        items.push(assistant_text_message(
+            content,
+            legacy_phase,
+            None,
+            presentation.messages,
+        ));
     }
     if tool_calls.len() > limits.tool_calls {
         return Err(ResponsesInputError::UnsupportedMessage { index });
@@ -417,14 +493,29 @@ fn write_assistant_input(
         {
             return Err(ResponsesInputError::UnsupportedMessage { index });
         }
+        let id = item_ids.get(call.id.as_str()).map(String::as_str);
         items.push(to_value(&FunctionCall {
             kind: "function_call",
+            id,
+            status: id.map(|_| "completed"),
             call_id: projection.resolve(call.id.as_str()),
             name: call.name.as_str(),
             arguments: &call.arguments_json,
         }));
     }
     Ok(())
+}
+
+fn replay_identity<'a>(
+    object: &'a Map<String, Value>,
+    key: &str,
+    limits: ReplayLimits,
+) -> Result<&'a str, ResponsesInputError> {
+    object
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= limits.tool_identity_bytes)
+        .ok_or(ResponsesInputError::InvalidProviderState)
 }
 
 fn replay_index(object: &Map<String, Value>, name: &str) -> Option<usize> {
@@ -449,11 +540,17 @@ fn assistant_message_phase(object: &Map<String, Value>) -> Result<Option<Assista
     }))
 }
 
-fn assistant_text_message(content: &str, phase: Option<AssistantMessagePhase>) -> Value {
+fn assistant_text_message(
+    content: &str,
+    phase: Option<AssistantMessagePhase>,
+    id: Option<&str>,
+    messages: ResponsesMessages,
+) -> Value {
     to_value(&AssistantMessage {
         kind: "message",
         role: "assistant",
-        status: "completed",
+        id,
+        status: (messages == ResponsesMessages::Standard).then_some("completed"),
         content: [OutputText {
             kind: "output_text",
             text: content,
@@ -469,6 +566,8 @@ fn assistant_text_message(content: &str, phase: Option<AssistantMessagePhase>) -
 /// One conversation item: a role and the parts it said.
 #[derive(Serialize)]
 struct RoleContent<C: Serialize> {
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    kind: Option<&'static str>,
     role: &'static str,
     content: C,
 }
@@ -478,6 +577,16 @@ struct InputImage {
     #[serde(rename = "type")]
     kind: &'static str,
     image_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<&'static str>,
+}
+
+fn image_part(media_type: &str, data: &str, include_detail: bool) -> Value {
+    to_value(&InputImage {
+        kind: "input_image",
+        image_url: format!("data:{media_type};base64,{data}"),
+        detail: include_detail.then_some("auto"),
+    })
 }
 
 #[derive(Serialize)]
@@ -490,6 +599,10 @@ struct FunctionCallOutput<'a> {
 
 #[derive(Serialize)]
 struct FunctionCall<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<&'static str>,
     #[serde(rename = "type")]
     kind: &'static str,
     call_id: &'a str,
@@ -503,7 +616,10 @@ struct AssistantMessage<'a> {
     #[serde(rename = "type")]
     kind: &'static str,
     role: &'static str,
-    status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<&'static str>,
     content: [OutputText<'a>; 1],
     #[serde(skip_serializing_if = "Option::is_none")]
     phase: Option<&'static str>,

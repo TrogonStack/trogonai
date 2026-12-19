@@ -30,6 +30,10 @@ describe("local capabilities", () => {
   it("reports the explicit capability flags", () => {
     const network = new LocalNetwork();
     expect(network.capabilities).toEqual({
+      objectState: true,
+      objectTurns: true,
+      objectTurnFifo: true,
+      objectInvocations: true,
       durableTimers: true,
       taskHeartbeat: true,
       promiseSettlementSequence: true,

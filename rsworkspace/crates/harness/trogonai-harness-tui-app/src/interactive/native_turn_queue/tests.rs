@@ -681,6 +681,13 @@ fn a_discarded_old_publication_cannot_consume_the_new_sessions_commit() {
 #[test]
 fn a_failed_publication_never_steals_the_next_same_session_acknowledgment() {
     super::super::tests::with_native_writable_tool_result_runtime_and_faults(|runtime, faults| {
+        // A session's first turn syncs its derived title ahead of the log, and losing
+        // that sync does not fail the turn. Title the session first, so the next sync
+        // is the one that publishes the turn.
+        let titled = stage_finished_event(runtime);
+        runtime.append_finished_prompt(titled).unwrap();
+        runtime.flush_durable_queue_commits().unwrap();
+        runtime.worker.lock().unwrap().finish_processing(&runtime.tracer);
         let first = stage_finished_event(runtime);
         let first_id = runtime.durable_queue.lock().unwrap().document.records[0].id;
         faults.fail_file_sync_at(1);

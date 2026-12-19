@@ -2,7 +2,11 @@
 
 mod constants;
 mod input;
+mod presentation;
+mod recovery;
+mod shown;
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,50 +16,120 @@ use trogonai_harness_contracts::{
     CallPresentation, CapturedCommandHost, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk,
     ToolSpec,
 };
-use trogonai_harness_host::{Command, ExitStatus, Host, OutputCompleteness, ProcessError, ProcessOutput};
+use trogonai_harness_host::private_state::LeafName;
+use trogonai_harness_host::{Command, Host, ProcessError, ProcessOutput, RetainedProcess};
 use trogonai_harness_tooling::command_admission::CommandExecutionAuthority;
 use trogonai_harness_types::{ToolActivityKind, ToolName};
 
-use crate::duration_text::seconds;
 use crate::output_shape::OutputShape;
 
-use constants::{BASH_PROGRAM, COMBINED_OUTPUT_SCRIPT, DESCRIPTION};
+use constants::BASH_PROGRAM;
 pub use constants::{BASH_TOOL_NAME, DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S};
-use input::{BashInput, decode, input_schema};
+use input::{decode, input_schema};
 
-/// Runs `bash -lc <command>` in the workspace root and waits for it.
+/// The presentation a `bash` tool uses.
 ///
-/// The command runs in a process group of its own. When its time runs out the
-/// whole group is ended, so nothing it started outlives the call. Standard
-/// output and standard error come back as one stream in the order they were
-/// written, shaped by the tool's [`OutputShape`], followed by a footer naming
-/// the exit code and the time the command took. The footer is never cut.
+/// Presentation owns the public schema, argument decoding, shell invocation
+/// and result text. It does not own authorization, the workspace root, or how
+/// long output is kept; those stay on the tool and [`OutputShape`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BashPresentation {
+    /// The original shared schema: `timeout_s` defaulting to 120 seconds, a
+    /// login shell, and an exit footer on every result.
+    Shared,
+    /// FreeHand: a required `description`, `timeout_s`, and a login shell.
+    FreeHand,
+    /// Pi: an optional `timeout` with no default, no `description`, and a
+    /// non-login shell.
+    Pi,
+}
+
+type StartTimer = fn() -> Box<dyn FnOnce() -> Duration>;
+
+/// Runs a Bash command in the workspace. The presentation selects the
+/// shell invocation, argument contract and status formatting. Output
+/// shaping independently limits the combined stdout and stderr.
 ///
 /// A call runs only on a shell authority admitted for exactly its command,
 /// which the agent runtime binds through [`Tool::with_execution_authority`].
 #[derive(Debug, Clone)]
 pub struct BashTool {
     spec: ToolSpec,
+    presentation: BashPresentation,
     shape: OutputShape,
+    session_output: bool,
+    timer: Option<StartTimer>,
+    preferred_leaf: Option<LeafName>,
     authority: Option<CommandExecutionAuthority>,
 }
 
 impl BashTool {
     /// The tool, shaping each command's output with `shape`.
+    ///
+    /// This keeps the original shared schema so a caller that only chooses a
+    /// cut still offers the tool it offered before.
     #[must_use]
     pub fn new(shape: OutputShape) -> Self {
+        Self::presented(BashPresentation::Shared, shape)
+    }
+
+    /// The tool, advertising and decoding `presentation` and shaping output
+    /// with `shape`.
+    #[must_use]
+    pub fn presented(presentation: BashPresentation, shape: OutputShape) -> Self {
         Self {
             spec: ToolSpec {
                 name: ToolName::from_static(BASH_TOOL_NAME),
-                description: DESCRIPTION.to_owned(),
-                input_schema: input_schema(),
+                description: presentation.description().to_owned(),
+                input_schema: input_schema(presentation),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
                 permission_category: None,
             },
+            presentation,
             shape,
+            session_output: false,
+            timer: None,
+            preferred_leaf: None,
             authority: None,
         }
+    }
+
+    /// Selects the wording shown to the model.
+    #[must_use]
+    pub fn with_wording(mut self, wording: &crate::ToolWording<'_>) -> Self {
+        wording.apply(&mut self.spec);
+        self
+    }
+
+    /// Asks the host to bind the shell to its session. A missing or refused
+    /// private store never redirects output into the workspace.
+    #[must_use]
+    pub const fn with_shell_session(mut self) -> Self {
+        self.session_output = !matches!(self.presentation, BashPresentation::Shared);
+        self
+    }
+
+    /// Start a separate stopwatch per native command for the elapsed footer.
+    /// Host scheduling, cancellation and process deadlines use their own clocks.
+    #[must_use]
+    pub const fn with_command_timer(mut self, start: fn() -> Box<dyn FnOnce() -> Duration>) -> Self {
+        self.timer = Some(start);
+        self
+    }
+
+    /// Try this leaf in the granted session output directory before allocating
+    /// a unique name. An existing file is never overwritten.
+    #[must_use]
+    pub fn with_preferred_recovery_name(mut self, leaf: LeafName) -> Self {
+        self.preferred_leaf = Some(leaf);
+        self
+    }
+
+    /// How this tool advertises, decodes, invokes and renders a call.
+    #[must_use]
+    pub const fn bash_presentation(&self) -> BashPresentation {
+        self.presentation
     }
 
     /// The same tool, carrying the authority admission gave the next call.
@@ -92,46 +166,11 @@ impl BashTool {
 
     fn report(
         &self,
-        input: &BashInput,
+        input: &input::BashInput,
         result: Result<ProcessOutput, ProcessError>,
         elapsed: Duration,
     ) -> Result<ToolOutcome, ToolError> {
-        let took = seconds(elapsed);
-        let output = match result {
-            Ok(output) => output,
-            Err(ProcessError::Timeout(_)) => {
-                let footer = format!(
-                    "[timed out after {}s, process group killed, output lost, elapsed {took}]",
-                    input.timeout_s
-                );
-                return Ok(ToolOutcome::text(footer).as_error());
-            }
-            Err(ProcessError::Cancelled) => return Err(ToolError::Cancelled),
-            Err(error @ (ProcessError::NotFound(_) | ProcessError::SpawnFailed(_))) => {
-                return Err(ToolError::Failed(error.to_string()));
-            }
-        };
-        let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
-        combined.push_str(&String::from_utf8_lossy(&output.stderr));
-        let mut content = self.shape.apply(&combined);
-        if !content.is_empty() && !content.ends_with('\n') {
-            content.push('\n');
-        }
-        let ending = match output.status {
-            ExitStatus::Code(code) => format!("exit code {code}"),
-            ExitStatus::Signal(signal) => format!("killed by signal {signal}"),
-        };
-        let incomplete = match output.completeness {
-            OutputCompleteness::Complete => "",
-            OutputCompleteness::Incomplete => ", output incomplete",
-        };
-        content.push_str(&format!("[{ending}{incomplete}, elapsed {took}]"));
-        let outcome = ToolOutcome::text(content);
-        Ok(if output.status.is_success() {
-            outcome
-        } else {
-            outcome.as_error()
-        })
+        self.presentation.report(input, self.shape, result, elapsed)
     }
 }
 
@@ -150,11 +189,11 @@ impl Tool for BashTool {
     }
 
     fn validate(&self, arguments: &Value) -> Result<(), String> {
-        decode(arguments).map(|_| ())
+        decode(self.presentation, arguments).map(|_| ())
     }
 
     fn uses_command_authority(&self, arguments: &Value) -> bool {
-        decode(arguments).is_ok()
+        decode(self.presentation, arguments).is_ok()
     }
 
     fn with_execution_authority(&self, authority: &dyn std::any::Any) -> Option<Arc<dyn Tool>> {
@@ -167,6 +206,10 @@ impl Tool for BashTool {
         true
     }
 
+    fn uses_shell_session(&self) -> bool {
+        self.session_output
+    }
+
     fn captured_command_host(&self) -> CapturedCommandHost {
         CapturedCommandHost::Native
     }
@@ -176,7 +219,7 @@ impl Tool for BashTool {
     }
 
     async fn call(&self, arguments: Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
-        let input = decode(&arguments).map_err(ToolError::InvalidArguments)?;
+        let input = decode(self.presentation, &arguments).map_err(ToolError::InvalidArguments)?;
         self.admit(&input.command)?;
         let process = context
             .host
@@ -185,17 +228,130 @@ impl Tool for BashTool {
         let root = context
             .primary_root()
             .ok_or_else(|| ToolError::Failed("bash needs a workspace root to run in".to_owned()))?;
-        let command = Command::new(BASH_PROGRAM)
+        let mut command = Command::new(BASH_PROGRAM).current_dir(root);
+        let script = self.bind_session(&mut command, context);
+        command = command
             .arg("-c")
-            .arg(COMBINED_OUTPUT_SCRIPT)
+            .arg(script)
             .arg(BASH_PROGRAM)
-            .arg(input.command.as_str())
-            .current_dir(root)
-            .timeout(input.timeout);
+            .arg(input.command.as_str());
+        if let Some(timeout) = input.timeout {
+            command = command.timeout(timeout);
+        }
         let started = context.host.clock().elapsed();
-        let result = process.run_cancellable(command, &context.cancel).await;
-        let elapsed = context.host.clock().elapsed().saturating_sub(started);
-        self.report(&input, result, elapsed)
+        match self.presentation {
+            BashPresentation::Shared => {
+                let result = process.run_cancellable(command, &context.cancel).await;
+                let elapsed = context.host.clock().elapsed().saturating_sub(started);
+                self.report(&input, result, elapsed)
+            }
+            BashPresentation::FreeHand | BashPresentation::Pi => {
+                let timer = self.timer.map(|start| start());
+                let retained = process.run_cancellable_retaining(command, &context.cancel).await;
+                let elapsed =
+                    timer.map_or_else(|| context.host.clock().elapsed().saturating_sub(started), |stop| stop());
+                self.native_report(&input, retained, elapsed, context, root).await
+            }
+        }
+    }
+}
+
+impl BashTool {
+    fn bind_session(&self, command: &mut Command, context: &ToolContext) -> String {
+        let script = self.presentation.output_script();
+        if !self.session_output {
+            return script.to_owned();
+        }
+        let session = context
+            .tool_result_store
+            .as_ref()
+            .and_then(|store| store.shell_session());
+        match self.presentation {
+            BashPresentation::Shared => script.to_owned(),
+            BashPresentation::FreeHand => {
+                if let Some(directory) = session.and_then(|session| session.log.parent()) {
+                    command
+                        .env
+                        .insert("FREEHAND_SESSION".to_owned(), directory.display().to_string());
+                    script.to_owned()
+                } else {
+                    format!("unset FREEHAND_SESSION; {script}")
+                }
+            }
+            BashPresentation::Pi => {
+                command.env.insert("PI_CODING_AGENT".to_owned(), "true".to_owned());
+                command
+                    .env
+                    .insert("PI_SESSION_ID".to_owned(), context.session_id.as_str().to_owned());
+                let clear = if let Some(session) = session {
+                    command
+                        .env
+                        .insert("PI_SESSION_FILE".to_owned(), session.log.display().to_string());
+                    command.env.insert("PI_PROVIDER".to_owned(), session.provider.clone());
+                    command.env.insert("PI_MODEL".to_owned(), session.model.clone());
+                    if let Some(reasoning) = &session.reasoning {
+                        command.env.insert("PI_REASONING_LEVEL".to_owned(), reasoning.clone());
+                        ""
+                    } else {
+                        "unset PI_REASONING_LEVEL; "
+                    }
+                } else {
+                    "unset PI_SESSION_FILE PI_PROVIDER PI_MODEL PI_REASONING_LEVEL; "
+                };
+                format!("{clear}{}{script}", constants::PI_OFFLINE_SCRIPT)
+            }
+        }
+    }
+
+    async fn native_report(
+        &self,
+        input: &input::BashInput,
+        retained: Result<RetainedProcess, ProcessError>,
+        elapsed: Duration,
+        context: &ToolContext,
+        root: &Path,
+    ) -> Result<ToolOutcome, ToolError> {
+        let (output, timed_out) = match retained {
+            Ok(RetainedProcess::Finished(output)) => (output, false),
+            Ok(RetainedProcess::TimedOut { output, .. }) => (output, true),
+            Err(ProcessError::Timeout(_)) => {
+                return self.presentation.native_timeout_without_output(input);
+            }
+            Err(ProcessError::Cancelled) => return Err(ToolError::Cancelled),
+            Err(error) => return Err(ToolError::Failed(error.to_string())),
+        };
+        let combined = presentation::combined(&output);
+        let preview = shown::cut(self.presentation, self.shape, &combined, None);
+        let recovery = if preview.truncated && !context.cancel.is_cancelled() {
+            Some(if self.session_output {
+                // FreeHand records the command in the private file only. The
+                // inline result is still rendered from the process streams.
+                let mut saved = combined;
+                if self.presentation == BashPresentation::FreeHand {
+                    saved.insert_str(0, &format!("$ {}\n", input.command));
+                }
+                recovery::save_private(
+                    context.tool_result_store.as_deref(),
+                    context.call_id.as_str(),
+                    &saved,
+                    self.preferred_leaf.as_ref(),
+                )
+                .await
+            } else {
+                recovery::save(
+                    context.host.files(),
+                    root,
+                    context.session_id.as_str(),
+                    context.call_id.as_str(),
+                    &combined,
+                )
+                .await
+            })
+        } else {
+            None
+        };
+        self.presentation
+            .native_report(input, self.shape, &output, timed_out, recovery.as_ref(), elapsed)
     }
 }
 

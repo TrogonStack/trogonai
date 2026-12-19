@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -9,6 +10,7 @@ import httpx
 from pydantic import TypeAdapter
 
 from durable_nats_sdk.errors import (
+    SIGNAL_ERROR_CODE_CONNECT_HTTP,
     SIGNAL_ERROR_CODE_STATUS,
     SIGNAL_ERROR_CODES,
     PayloadTooLargeError,
@@ -16,7 +18,9 @@ from durable_nats_sdk.errors import (
     compensation_error_from_reply,
     payload_too_large_from_http_body_reply,
     payload_too_large_from_state_reply,
+    signal_error_data_from_details,
     signal_error_code_token,
+    task_error_data_from_message,
 )
 from durable_nats_sdk.network import (
     LazyNatsNetwork,
@@ -100,6 +104,11 @@ _KIND_TO_ENDPOINT: dict[str, tuple[str, str]] = {
     "schedule.create": ("ScheduleService", "Create"),
     "schedule.delete": ("ScheduleService", "Delete"),
     "worker.announce": ("WorkerService", "Announce"),
+    "object.get": ("ObjectService", "Get"),
+    "object.invoke": ("ObjectService", "Invoke"),
+    "object.commit": ("ObjectService", "Commit"),
+    "object.turn": ("ObjectService", "Turn"),
+    "object.turn.commit": ("ObjectService", "CommitTurn"),
     "signal.send": ("SignalService", "Send"),
     "signal.receive": ("SignalService", "Receive"),
     "signal.bind": ("SignalService", "Bind"),
@@ -371,6 +380,28 @@ def _build_http_body(kind: str, data: dict[str, Any], origin: str) -> dict[str, 
         body["outcome"] = data.get("outcome", "")
         body["evidence"] = data.get("evidence", "")
 
+    elif kind == "object.invoke":
+        body.update({k: v for k, v in data.items() if k != "origin"})
+
+    elif kind == "object.turn":
+        for key in ("name", "key", "action", "leaseMs", "turnToken", "waiterId"):
+            if key in data:
+                body[key] = data[key]
+
+    elif kind in ("object.get", "object.commit", "object.turn.commit"):
+        body["name"] = data["name"]
+        body["key"] = data["key"]
+        if "commandId" in data:
+            body["commandId"] = data["commandId"]
+        if kind == "object.turn.commit":
+            body["turnToken"] = data["turnToken"]
+        if kind != "object.get":
+            body["expectedVersion"] = data["expectedVersion"]
+            body["state"] = data["state"]
+            for key in ("fingerprint", "result"):
+                if key in data:
+                    body[key] = data[key]
+
     elif kind == "signal.send":
         body["inbox"] = data["inbox"]
         body["signal"] = data["signal"]
@@ -494,7 +525,8 @@ def _compensation_record(raw: Any) -> dict[str, Any]:
 
 
 def _reconstruct_response(kind: str, corr_id: str, http_body: dict[str, Any], request_data: dict[str, Any]) -> ResponseEnvelope:
-    status = http_body.get("status") or 200
+    # The actor status is part of the invocation record, not the response code.
+    status = 200 if kind == "object.invoke" else (http_body.get("status") or 200)
 
     def _promise(raw: Any) -> dict[str, Any]:
         if not isinstance(raw, dict):
@@ -639,6 +671,19 @@ def _reconstruct_response(kind: str, corr_id: str, http_body: dict[str, Any], re
     elif kind == "schedule.delete":
         data = {}
 
+    elif kind in ("object.turn", "object.invoke"):
+        data = dict(http_body)
+
+    elif kind in ("object.get", "object.commit", "object.turn.commit"):
+        data = dict(http_body)
+        if isinstance(data.get("receipt"), dict):
+            data["receipt"] = dict(data["receipt"])
+        for record in (data, data.get("receipt")):
+            if isinstance(record, dict):
+                value = record.get("version")
+                if isinstance(value, str) and re.fullmatch(r"0|[1-9][0-9]*", value):
+                    record["version"] = int(value)
+
     elif kind == "signal.send":
         data = {
             "receipt": normalize_signal_receipt(http_body.get("receipt")),
@@ -680,7 +725,11 @@ def _reconstruct_response(kind: str, corr_id: str, http_body: dict[str, Any], re
 
 
 def _signal_connect_error(
-    kind: str, code: str, message: object, http_status: int
+    kind: str,
+    code: str,
+    message: object,
+    http_status: int,
+    details: object = None,
 ) -> Exception:
     expected_http_status = SIGNAL_CONNECT_CODE_TO_HTTP.get(code)
     if expected_http_status is None or expected_http_status != http_status:
@@ -691,12 +740,34 @@ def _signal_connect_error(
             code=code or None,
         )
 
+    structured = signal_error_data_from_details(details, message)
+    if structured is not None:
+        if SIGNAL_ERROR_CODE_CONNECT_HTTP[structured["code"]] != http_status:
+            return UnknownReplyError(
+                http_status,
+                kind,
+                message,
+                code=structured["code"],
+            )
+        return ServerError(
+            SIGNAL_ERROR_CODE_STATUS[structured["code"]],
+            kind,
+            structured,
+        )
+
     token = signal_error_code_token(message)
     if token is None:
         return ServerError(expected_http_status, kind, message)
     if token not in SIGNAL_ERROR_CODES:
         return UnknownReplyError(
             expected_http_status,
+            kind,
+            message,
+            code=token,
+        )
+    if SIGNAL_ERROR_CODE_CONNECT_HTTP[token] != http_status:
+        return UnknownReplyError(
+            http_status,
             kind,
             message,
             code=token,
@@ -791,12 +862,14 @@ class ConnectNetwork(Network):
 
         if response.status_code >= 400:
             try:
-                err = response.json()
-                code = err.get("code", "")
-                message = err.get("message", response.text)
-            except Exception:
+                parsed = response.json()
+            except ValueError:
+                parsed = None
+            err = parsed if isinstance(parsed, dict) else {}
+            code = err.get("code", "")
+            if not isinstance(code, str):
                 code = ""
-                message = response.text
+            message = err.get("message", response.text)
             body_limit_error = payload_too_large_from_http_body_reply(
                 kind, response.status_code, code, message
             )
@@ -804,7 +877,11 @@ class ConnectNetwork(Network):
                 raise body_limit_error
             if kind.startswith("signal."):
                 raise _signal_connect_error(
-                    kind, code, message, response.status_code
+                    kind,
+                    code,
+                    message,
+                    response.status_code,
+                    err.get("details"),
                 )
             compensation_status = _CONNECT_ERROR_CODE_TO_STATUS.get(
                 code, response.status_code
@@ -845,6 +922,9 @@ class ConnectNetwork(Network):
             )
             if state_limit_error is not None:
                 raise state_limit_error
+            task_error_data = task_error_data_from_message(kind, status, message)
+            if task_error_data is not None:
+                raise ServerError(status, kind, task_error_data)
             raise ServerError(status, kind, message)
 
         try:

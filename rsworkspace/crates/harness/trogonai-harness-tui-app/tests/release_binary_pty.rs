@@ -118,13 +118,23 @@ const SKIP_ENV: &str = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS";
 /// value beyond "set."
 const CHILD_MARKER_VAR: &str = "TROGONAI_AGENT_RELEASE_PTY_TEST_CHILD";
 
-/// How long any one wait on the child may take.
-const CHILD_TIMEOUT: Duration = Duration::from_secs(12);
+/// A hang guard for one wait on something the child will produce: its first
+/// frame, a prompt, a provider request, its exit. It is not a latency limit.
+/// A fresh profile's startup makes durable (fsynced) writes, and on a shared
+/// box with a busy copy-on-write disk those alone have stalled `trogonai ask`
+/// for over 10 s before its first output. Waits that read the PTY end as soon
+/// as the child closes its terminal, so a crash still fails fast. A test that
+/// asserts a real time limit names its own budget.
+const CHILD_TIMEOUT: Duration = Duration::from_secs(60);
+/// A hang guard for a whole multi-turn workflow (several prompts, approvals
+/// and provider turns), shorter than [`WATCHDOG`] so the test reports which
+/// step stalled before the watchdog kills it.
+const WORKFLOW_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long the outer side gives a whole re-exec'd dance, shutdown included,
 /// before it kills the shepherd's process group outright, so a hang fails the
-/// test instead of blocking the suite forever. A slow disk needs far more room
-/// for the whole dance than any single wait does.
-const DEFAULT_WATCHDOG: Duration = Duration::from_secs(30);
+/// test instead of blocking the suite forever. It outlasts several
+/// [`CHILD_TIMEOUT`] waits, so a test's own assertion reports a stall first.
+const WATCHDOG: Duration = Duration::from_secs(180);
 
 const DIAGNOSTICS_ENV: &str = "TROGONAI_AGENT_RELEASE_PTY_DIAGNOSTIC_LOG";
 
@@ -302,6 +312,7 @@ fn spawn_shepherd_with_fixture_socket(
     let exe = std::env::current_exe().expect("a test binary always knows its own path");
     let mut command = std::process::Command::new(exe);
     if let Some(args) = cli_args {
+        terminal_acceptance::require_tool_components();
         command.env_clear();
         command.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
         command.env("SHELL", "/bin/bash");
@@ -358,14 +369,9 @@ fn spawn_shepherd_with_fixture_socket(
     // A watchdog outside the shepherd's own process group: if the dance
     // below ever hangs, this kills the whole group rather than leaving the
     // test blocked forever.
-    let watchdog_timeout = environment
-        .iter()
-        .find(|(name, _)| *name == "TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS")
-        .map(|(_, seconds)| Duration::from_secs(seconds.parse().expect("fixture watchdog is seconds")))
-        .unwrap_or(DEFAULT_WATCHDOG);
-    diagnostic("watchdog_armed", (child_pid, watchdog_timeout));
+    diagnostic("watchdog_armed", (child_pid, WATCHDOG));
     let watchdog = std::thread::spawn(move || {
-        std::thread::sleep(watchdog_timeout);
+        std::thread::sleep(WATCHDOG);
         if let Some(pid) = rustix::process::Pid::from_raw(i32::try_from(child_pid).expect("a pid fits in an i32")) {
             diagnostic("watchdog_fired_killpg_entry", (-pid.as_raw_pid(), "SIGKILL"));
             let result = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
@@ -824,8 +830,10 @@ impl AcceptancePty {
 
     fn until_all_with_prefix(&self, needles: &[&str], prefix: Vec<u8>) -> Vec<u8> {
         diagnostic("marker_wait_entry", needles.len());
-        let bytes = read_master_until_with_prefix(&self.master, Duration::from_secs(5), prefix, |bytes| {
-            needles.iter().all(|needle| contains(bytes, needle.as_bytes()))
+        // The test's own slave probe keeps the PTY open after the TUI exits,
+        // so the read cannot end on a hangup: a TUI that is gone ends it.
+        let bytes = read_master_until_with_prefix(&self.master, CHILD_TIMEOUT, prefix, |bytes| {
+            needles.iter().all(|needle| contains(bytes, needle.as_bytes())) || find_process_by_pid(self.pid).is_none()
         });
         diagnostic(
             "marker_wait_return",
@@ -865,7 +873,7 @@ impl AcceptancePty {
             send_ctrl_c(&self.master);
         }
         diagnostic("restoration_read_entry", ());
-        restoration.extend(read_master_until(&self.master, Duration::from_secs(5), |bytes| {
+        restoration.extend(read_master_until(&self.master, CHILD_TIMEOUT, |bytes| {
             contains(bytes, b"\x1b]7501;state=clear:id=trogonai\x1b\\")
         }));
         diagnostic(
@@ -875,9 +883,7 @@ impl AcceptancePty {
         assert!(contains(&restoration, b"\x1b]7501;state=clear:id=trogonai\x1b\\"));
         assert!(!contains(&restoration, b"\x1b]7501;state=clear\x1b\\"));
         diagnostic("finish_wait_entry", ());
-        let status = self
-            .shepherd
-            .wait_for_exit_while_draining(&self.master, Duration::from_secs(5));
+        let status = self.shepherd.wait_for_exit_while_draining(&self.master, CHILD_TIMEOUT);
         diagnostic("finish_wait_return", status);
         if status.is_none() {
             self.shepherd.force_kill();
@@ -911,14 +917,12 @@ impl AcceptancePty {
         let pid = rustix::process::Pid::from_raw(i32::try_from(self.pid).expect("a process id fits a pid"))
             .expect("a live process id");
         rustix::process::kill_process(pid, rustix::process::Signal::KILL).expect("the native TUI can be killed");
-        let status = self
-            .shepherd
-            .wait_for_exit_while_draining(&self.master, Duration::from_secs(5));
+        let status = self.shepherd.wait_for_exit_while_draining(&self.master, CHILD_TIMEOUT);
         if status.is_none() {
             self.shepherd.force_kill();
         }
         assert!(
-            wait_for_process_exit(self.pid, Duration::from_secs(5)),
+            wait_for_process_exit(self.pid, CHILD_TIMEOUT),
             "the killed native TUI must be gone"
         );
     }
@@ -1528,13 +1532,8 @@ fn direct_command_cancellation_case(test: &str, setup: DirectCommandSetup) {
     let provider = terminal_acceptance::Provider::new(vec![Reply::Text("TROGONAI_PTY_AFTER_DIRECT_CANCEL")]);
     let profile = terminal_acceptance::Profile::new(test, Some(provider.url()), false);
     provider.retain_requests(&profile);
-    let workflow_deadline = Instant::now() + Duration::from_secs(45);
-    let terminal = AcceptancePty::start_with_environment(
-        test,
-        &profile,
-        &["tui"],
-        &[("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "45")],
-    );
+    let workflow_deadline = Instant::now() + WORKFLOW_TIMEOUT;
+    let terminal = AcceptancePty::start(test, &profile, &["tui"]);
     let tui = ApprovalOwnedProcess::capture(terminal.pid);
     let workspace = profile.home().join("workspace");
     let startup_ready = workspace.join("direct-setup-ready");
@@ -2294,11 +2293,11 @@ fn native_workspace_mcp_reload_preserves_profile_sessions_and_saved_trust() {
     let terminal = AcceptancePty::start(TEST, &profile, &["tui"]);
     let mut vt = prompt_vt::TerminalHistory::new(24, 80);
     vt.feed(&terminal.startup);
-    assert_eq!(primary.initializations(), 1);
-    assert_eq!(
-        workspace.initializations(),
+    wait_for_count("startup connects the profile server", 1, || primary.initializations());
+    wait_for_count(
+        "only the explicitly approved workspace entry may connect; profile collisions, pending and rejected siblings do not connect",
         1,
-        "only the explicitly approved workspace entry may connect; profile collisions, pending and rejected siblings do not connect"
+        || workspace.initializations(),
     );
     let replacement = mcp_acceptance::HttpFixture::start_named(profile.home(), "workspace-reload-replacement");
     std::fs::write(&profile_path, primary_configuration.to_string()).unwrap();
@@ -2893,7 +2892,7 @@ fn read_terminal_ask_prompt(
     let startup_ready = !provider.requests().is_empty();
     let question_started = Instant::now();
     if startup_ready {
-        output = read_master_until_with_prefix(master, Duration::from_secs(5), output, &done);
+        output = read_master_until_with_prefix(master, CHILD_TIMEOUT, output, &done);
     }
     let question_elapsed = question_started.elapsed();
     if !startup_ready || !done(&output) {
@@ -2944,10 +2943,10 @@ fn standalone_terminal_ask_displays_the_actual_assistant_answer() {
         terminal_acceptance::Provider::new(vec![terminal_acceptance::Reply::Text("TROGONAI_ASK_TERMINAL_ANSWER")]);
     let profile = terminal_acceptance::Profile::new("ask-terminal-answer", Some(provider.url()), false);
     let (master, mut shepherd) = start_terminal_ask(TEST, &profile);
-    let output = read_master_until(&master, Duration::from_secs(5), |bytes| {
+    let output = read_master_until(&master, CHILD_TIMEOUT, |bytes| {
         contains(bytes, b"TROGONAI_ASK_TERMINAL_ANSWER")
     });
-    let exit = shepherd.wait_for_exit_while_draining(&master, Duration::from_secs(5));
+    let exit = shepherd.wait_for_exit_while_draining(&master, CHILD_TIMEOUT);
     if exit.is_none() {
         shepherd.force_kill();
     }
@@ -2982,13 +2981,13 @@ fn standalone_terminal_ask_answers_a_real_mcp_form_before_the_model_continues() 
         );
     }
     write_master(&master, b"1\r");
-    let review = read_master_until(&master, Duration::from_secs(5), |bytes| contains(bytes, b"Submit"));
+    let review = read_master_until(&master, CHILD_TIMEOUT, |bytes| contains(bytes, b"Submit"));
     assert!(contains(&review, b"Submit"), "{}", String::from_utf8_lossy(&review));
     write_master(&master, b"1\r");
-    let output = read_master_until(&master, Duration::from_secs(5), |bytes| {
+    let output = read_master_until(&master, CHILD_TIMEOUT, |bytes| {
         contains(bytes, b"TROGONAI_ASK_FORM_ANSWERED")
     });
-    let exit = shepherd.wait_for_exit_while_draining(&master, Duration::from_secs(5));
+    let exit = shepherd.wait_for_exit_while_draining(&master, CHILD_TIMEOUT);
     if exit.is_none() {
         shepherd.force_kill();
     }
@@ -3050,13 +3049,8 @@ fn run_native_mcp_progress(test: &str, cancel: bool) {
     let profile = terminal_acceptance::Profile::new("tui-progress", Some(provider.url()), false);
     let wire = configure_mcp_question_fixture(&profile, "progress");
     provider.retain_requests(&profile);
-    let workflow_deadline = Instant::now() + Duration::from_secs(45);
-    let terminal = AcceptancePty::start_with_environment(
-        test,
-        &profile,
-        &["tui"],
-        &[("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "45")],
-    );
+    let workflow_deadline = Instant::now() + WORKFLOW_TIMEOUT;
+    let terminal = AcceptancePty::start(test, &profile, &["tui"]);
     let tui = ApprovalOwnedProcess::capture(terminal.pid);
     terminal.submit("Run the controlled terminal acceptance request.");
     let output = read_master_until(&terminal.master, Duration::from_secs(8), |bytes| {
@@ -3196,7 +3190,7 @@ fn assert_standalone_terminal_ask_abandonment(test: &str, fixture_mode: &str) {
         contains(bytes, b"Pick the wire acceptance colour")
     });
     assert!(contains(&question, b"Pick the wire acceptance colour"));
-    let output = read_master_until_with_prefix(&master, Duration::from_secs(5), question, |bytes| {
+    let output = read_master_until_with_prefix(&master, CHILD_TIMEOUT, question, |bytes| {
         contains(bytes, b"TROGONAI_ASK_ABANDON_CLEAR")
     });
     if !contains(&output, b"TROGONAI_ASK_ABANDON_CLEAR") {
@@ -3207,7 +3201,7 @@ fn assert_standalone_terminal_ask_abandonment(test: &str, fixture_mode: &str) {
             std::fs::read_to_string(wire).unwrap_or_default()
         );
     }
-    let exit = shepherd.wait_for_exit_while_draining(&master, Duration::from_secs(5));
+    let exit = shepherd.wait_for_exit_while_draining(&master, CHILD_TIMEOUT);
     if exit.is_none() {
         shepherd.force_kill();
     }
@@ -3261,10 +3255,10 @@ fn standalone_terminal_ask_shares_permission_and_form_input_without_stealing() {
         String::from_utf8_lossy(&permission)
     );
     write_master(&master, b"y\r1\r1\r");
-    let output = read_master_until(&master, Duration::from_secs(5), |bytes| {
+    let output = read_master_until(&master, CHILD_TIMEOUT, |bytes| {
         contains(bytes, b"TROGONAI_ASK_FORM_ANSWERED")
     });
-    let exit = shepherd.wait_for_exit_while_draining(&master, Duration::from_secs(5));
+    let exit = shepherd.wait_for_exit_while_draining(&master, CHILD_TIMEOUT);
     if exit.is_none() {
         shepherd.force_kill();
     }
@@ -3333,7 +3327,7 @@ fn standalone_terminal_ask_opens_only_the_explicitly_approved_mcp_url() {
     ));
     assert!(!launched.exists(), "the launcher must not run before consent");
     write_master(&master, b"1\r");
-    let output = read_master_until(&master, Duration::from_secs(5), |bytes| {
+    let output = read_master_until(&master, CHILD_TIMEOUT, |bytes| {
         contains(bytes, b"TROGONAI_ASK_URL_ANSWERED") || contains(bytes, b"trogonai-agent could not open the browser")
     });
     if contains(&output, b"trogonai-agent could not open the browser") {
@@ -3343,7 +3337,7 @@ fn standalone_terminal_ask_opens_only_the_explicitly_approved_mcp_url() {
             String::from_utf8_lossy(&output)
         );
     }
-    let exit = shepherd.wait_for_exit_while_draining(&master, Duration::from_secs(5));
+    let exit = shepherd.wait_for_exit_while_draining(&master, CHILD_TIMEOUT);
     if exit.is_none() {
         shepherd.force_kill();
     }
@@ -3872,13 +3866,7 @@ fn native_program_status_settles_a_paused_provider_turn_idle() {
     let profile = terminal_acceptance::Profile::new("status-paused", Some(provider.url()), false);
     provider.retain_requests(&profile);
     let pause_deadline = Duration::from_secs(15);
-    let watchdog_seconds = (pause_deadline.as_secs() + 20).to_string();
-    let terminal = AcceptancePty::start_with_environment(
-        TEST,
-        &profile,
-        &["tui"],
-        &[("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", &watchdog_seconds)],
-    );
+    let terminal = AcceptancePty::start(TEST, &profile, &["tui"]);
     terminal.submit("Pause this status probe when its request budget is exhausted.");
     let paused = read_master_until(&terminal.master, pause_deadline, |bytes| {
         contains(bytes, status_report("idle").as_bytes())
@@ -6422,7 +6410,8 @@ fn a_tty_shell_left_running_ends_with_the_headless_ask_that_started_it() {
     let (output, session, shell_pid, host_pid) = std::thread::scope(|scope| {
         let ask = scope.spawn(|| run_headless_ask(&profile, &["Start the heartbeat and leave it running."]));
         let started: serde_json::Value =
-            serde_json::from_str(&tool_result(&provider.request(1), "ask-tty-run")).expect("the tty run answers JSON");
+            serde_json::from_str(&tool_result(&request_while_running(&provider, 1, &ask), "ask-tty-run"))
+                .expect("the tty run answers JSON");
         assert_eq!(started["state"], "running", "{started}");
         let session = started["session_id"]
             .as_str()
@@ -6483,6 +6472,26 @@ fn trogonai_command(profile: &terminal_acceptance::Profile, args: &[&str]) -> st
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     command
+}
+
+/// Provider request `index`, waited for under [`CHILD_TIMEOUT`] as a hang
+/// guard while `ask` still runs: a fresh profile's startup and the tty
+/// shell's start both sit ahead of it and can stall for seconds on a
+/// busy disk, but an ask that has already ended will never send it.
+fn request_while_running(
+    provider: &terminal_acceptance::Provider,
+    index: usize,
+    ask: &std::thread::ScopedJoinHandle<'_, std::process::Output>,
+) -> serde_json::Value {
+    let deadline = Instant::now() + CHILD_TIMEOUT;
+    loop {
+        if let Some(request) = provider.requests().get(index) {
+            return request.clone();
+        }
+        assert!(!ask.is_finished(), "the ask ended before provider request {index}");
+        assert!(Instant::now() < deadline, "provider request {index} never arrived");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn run_headless_ask(profile: &terminal_acceptance::Profile, args: &[&str]) -> std::process::Output {
@@ -7372,13 +7381,8 @@ fn native_semantic_output_waits_for_a_slow_admitted_command() {
     let profile = terminal_acceptance::Profile::new(TEST, Some(provider.url()), false);
     provider.retain_requests(&profile);
     let effect = profile.home().join("workspace/slow-workflow-effect");
-    let workflow_deadline = Instant::now() + Duration::from_secs(45);
-    let terminal = AcceptancePty::start_with_environment(
-        TEST,
-        &profile,
-        &["tui"],
-        &[("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "45")],
-    );
+    let workflow_deadline = Instant::now() + WORKFLOW_TIMEOUT;
+    let terminal = AcceptancePty::start(TEST, &profile, &["tui"]);
     let tui = ApprovalOwnedProcess::capture(terminal.pid);
     terminal.submit("Run the controlled slow command once after approval.");
     wait_for_native_workflow_output(
@@ -7504,15 +7508,12 @@ fn persistent_tty_approval_ctrl_c_case(test: &str, denied_arguments_for: fn(&str
     ]);
     let profile = terminal_acceptance::Profile::new(test, Some(provider.url()), false);
     provider.retain_requests(&profile);
-    let workflow_deadline = Instant::now() + Duration::from_secs(45);
+    let workflow_deadline = Instant::now() + WORKFLOW_TIMEOUT;
     let terminal = AcceptancePty::start_with_environment(
         test,
         &profile,
         &["tui"],
-        &[
-            ("TROGONAI_AGENT_TERMINAL_HOST_IDLE_MS", "500"),
-            ("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "45"),
-        ],
+        &[("TROGONAI_AGENT_TERMINAL_HOST_IDLE_MS", "500")],
     );
     let tui = ApprovalOwnedProcess::capture(terminal.pid);
     let workspace = profile.home().join("workspace");
@@ -7697,13 +7698,8 @@ fn persistent_shell_approval_ctrl_c_preserves_the_default_user_startup_cache() {
     assert!(!denied_marker.exists());
     let workspace = profile.home().join("workspace").canonicalize().unwrap();
     provider.retain_requests(&profile);
-    let workflow_deadline = Instant::now() + Duration::from_secs(45);
-    let terminal = AcceptancePty::start_with_environment(
-        TEST,
-        &profile,
-        &["tui"],
-        &[("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "45")],
-    );
+    let workflow_deadline = Instant::now() + WORKFLOW_TIMEOUT;
+    let terminal = AcceptancePty::start(TEST, &profile, &["tui"]);
     let tui = ApprovalOwnedProcess::capture(terminal.pid);
     terminal.submit("Offer the first default USER captured command for approval.");
     wait_for_native_workflow_output(
@@ -7773,9 +7769,7 @@ fn ask_shell_approval_prompt(
     provider: &terminal_acceptance::Provider,
     request_count: usize,
 ) {
-    let output = read_master_until(master, Duration::from_secs(5), |bytes| {
-        contains(bytes, b"Approve? [y/N]")
-    });
+    let output = read_master_until(master, CHILD_TIMEOUT, |bytes| contains(bytes, b"Approve? [y/N]"));
     assert!(
         contains(&output, b"Approve? [y/N]"),
         "the real ask readline approval is pending for request {request_count} (actual {}): output={} stderr={}",
@@ -7911,15 +7905,9 @@ fn persistent_shell_approval_ask_tty_matrix(test: &str, interrupt: bool, seed_re
     };
     let profile = terminal_acceptance::Profile::new(test, Some(provider.url()), false);
     provider.retain_requests(&profile);
-    let workflow_deadline = Instant::now() + Duration::from_secs(45);
-    let (master, mut shepherd) = start_terminal_ask_with_environment(
-        test,
-        &profile,
-        &[
-            ("TROGONAI_AGENT_TERMINAL_HOST_IDLE_MS", "500"),
-            ("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "45"),
-        ],
-    );
+    let workflow_deadline = Instant::now() + WORKFLOW_TIMEOUT;
+    let (master, mut shepherd) =
+        start_terminal_ask_with_environment(test, &profile, &[("TROGONAI_AGENT_TERMINAL_HOST_IDLE_MS", "500")]);
     let ask_pid = wait_for_sentinel(&shepherd.stderr_buffer, SPAWNED_SENTINEL, CHILD_TIMEOUT)
         .expect("actual ask pid")
         .parse()
@@ -8145,11 +8133,11 @@ fn persistent_shell_approval_ask_tty_matrix(test: &str, interrupt: bool, seed_re
         );
         shell.assert_running();
         write_master(&master, b"y\r");
-        let output = read_master_until(&master, Duration::from_secs(5), |bytes| {
+        let output = read_master_until(&master, CHILD_TIMEOUT, |bytes| {
             contains(bytes, b"TROGONAI_ASK_PERSISTENT_DONE")
         });
         assert!(contains(&output, b"TROGONAI_ASK_PERSISTENT_DONE"));
-        let exit = shepherd.wait_for_exit_while_draining(&master, Duration::from_secs(5));
+        let exit = shepherd.wait_for_exit_while_draining(&master, CHILD_TIMEOUT);
         if exit.is_none() {
             shepherd.force_kill();
         }
@@ -8242,8 +8230,7 @@ fn persistent_shell_approval_ask_denial_preserves_default_user_startup_cache() {
     assert!(!counter.exists());
     assert!(!marker.exists());
     provider.retain_requests(&profile);
-    let (master, mut shepherd) =
-        start_terminal_ask_with_environment(TEST, &profile, &[("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "45")]);
+    let (master, mut shepherd) = start_terminal_ask(TEST, &profile);
     ask_shell_approval_prompt(&master, &shepherd, &provider, 1);
     write_master(&master, b"y\r");
     ask_shell_approval_prompt(&master, &shepherd, &provider, 2);
@@ -8262,11 +8249,11 @@ fn persistent_shell_approval_ask_denial_preserves_default_user_startup_cache() {
     assert!(!marker.exists());
     assert_eq!(std::fs::read_to_string(&counter).unwrap(), "startup\n");
     write_master(&master, b"y\r");
-    let output = read_master_until(&master, Duration::from_secs(5), |bytes| {
+    let output = read_master_until(&master, CHILD_TIMEOUT, |bytes| {
         contains(bytes, b"TROGONAI_ASK_CACHE_CHECKED")
     });
     assert!(contains(&output, b"TROGONAI_ASK_CACHE_CHECKED"));
-    let exit = shepherd.wait_for_exit_while_draining(&master, Duration::from_secs(5));
+    let exit = shepherd.wait_for_exit_while_draining(&master, CHILD_TIMEOUT);
     if exit.is_none() {
         shepherd.force_kill();
     }
@@ -8609,10 +8596,7 @@ fn info_panel_terminal(
         test,
         profile,
         &["tui"],
-        &[
-            ("TROGONAI_AGENT_RELEASE_PTY_ACCEPTANCE_SIZE", "[12,60]"),
-            ("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "60"),
-        ],
+        &[("TROGONAI_AGENT_RELEASE_PTY_ACCEPTANCE_SIZE", "[12,60]")],
     );
     let mut vt = prompt_vt::TerminalHistory::new(12, 60);
     vt.feed(&terminal.startup);
@@ -8674,15 +8658,18 @@ fn native_info_panels_preserve_a_running_turn_and_composer_at_60_by_12() {
             if command == "/status" {
                 assert!(screen.contains('▼'), "overflow must advertise scrolling: {screen}");
             }
+            // The panel has one row here. The app paints every scroll position, even for
+            // buffered presses, but one read can hold several of those frames, so the
+            // rows come from the frames and not from the screen between reads.
             let mut all = screen;
-            for _ in 0..25 {
-                write_master(&terminal.master, b"\x1b[B");
-                drain_prompt_terminal(&terminal, &mut vt);
-                all.push_str(&vt.screen());
-            }
+            let scroll_start = vt.frames.len();
+            write_master(&terminal.master, &b"\x1b[B".repeat(25));
             let bottom = info_panel_screen(&terminal, &mut vt, &profile, &format!("{title}-bottom"), |screen| {
                 screen.contains("more above")
             });
+            all.extend(vt.frames[scroll_start..].iter().map(|frame| frame.join("\n")));
+            // That wait can return before the bottom frame has ended.
+            all.push_str(&bottom);
             assert!(
                 bottom.contains("LIVE_PANEL_LAST_ROW"),
                 "scrolling must preserve the last transcript row: {bottom}"

@@ -22,6 +22,7 @@ use crate::conversation_storage::{
     inspect_conversation_state,
 };
 use crate::discovery::{cleanup_candidate_diagnostic, compaction_growth_diagnostic};
+use crate::doctor_recovered_copies::unreferenced_copies;
 use crate::latest_pointer::LATEST_SESSIONS_DIR;
 use crate::layout;
 use crate::loaded_writable::open_conversation_writable_session_settling;
@@ -322,7 +323,7 @@ pub async fn inspect_session(
     let conversation = PrivateStore::new(Arc::clone(session_dir));
     match admit_session_format(&conversation).await {
         AdmittedFormat::Conversation(manifest) => {
-            inspect_conversation_session(store, &conversation, manifest, session_id, diagnostics).await;
+            inspect_conversation_session(store, &conversation, manifest, session_id, inspection, diagnostics).await;
             return;
         }
         AdmittedFormat::Unreadable(error) => {
@@ -370,6 +371,7 @@ async fn inspect_conversation_session(
     conversation: &PrivateStore,
     manifest: String,
     session_id: &SessionId,
+    inspection: &Inspection<'_>,
     diagnostics: &mut Vec<DoctorDiagnostic>,
 ) {
     let session_dir = conversation.handle();
@@ -395,8 +397,13 @@ async fn inspect_conversation_session(
 
     let state = match inspect_conversation_state(conversation, session_id, AlreadyKnown::of(manifest, event_stat)).await
     {
-        Ok(ConversationRead::Unsettled) => {
+        Ok(ConversationRead::Unsettled(boundary)) => {
             report(diagnostics, session_id, DoctorIssueKind::CleanupCandidate);
+            if let Some(boundary) = boundary {
+                for copy in unreferenced_copies(store, conversation, session_id, boundary, inspection).await {
+                    report(diagnostics, &copy, DoctorIssueKind::RecoveredCopyUnreferenced);
+                }
+            }
             return;
         }
         Ok(ConversationRead::State(state)) => Some(*state),

@@ -54,7 +54,7 @@ use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_session::writable::commit::CommitError;
 use trogonai_harness_session::{DurableHistory, ReplacementReason};
-use trogonai_harness_skills::{ROOT_POLICY, SkillRuntime, trace_diagnostics};
+use trogonai_harness_skills::{ROOT_POLICY, SkillHost, SkillRuntime, trace_diagnostics};
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::{
     CacheLimits, HookRuntime, HookRuntimeView, Modes, SearchProvider, WebFetchCache, WebSearchRuntime,
@@ -467,21 +467,34 @@ pub async fn refresh_model_catalog_for_options<Transport: HttpTransport>(
             state.cfg.gateway_models_path.clone(),
         )
     };
-    let Some(api_key) = api_key else {
-        return Ok(());
+    // A host-managed catalog owns its authentication. It can describe the
+    // model before the first turn even when there is no local credential.
+    let (loader, access) = match &state.cfg.model_catalog {
+        Some(source) => (
+            CatalogLoader::new(source.as_ref()),
+            trogonai_harness_auth::CatalogAccess::HostManaged,
+        ),
+        None => {
+            let Some(api_key) = api_key.as_ref() else {
+                return Ok(());
+            };
+            (
+                loader,
+                catalog_access_for_credential(credential_source, api_key, gateway_team.as_deref()),
+            )
+        }
     };
-    let access = catalog_access_for_credential(credential_source, &api_key, gateway_team.as_deref());
     let request = CatalogRequest {
         access,
         endpoint: endpoint.as_str(),
         view: CatalogView::Full,
     };
     let mut capability_resolver = std::mem::take(&mut state.connection.borrow_mut().capability_resolver);
-    capability_resolver
+    let result = capability_resolver
         .refresh_if_due(&loader, &request, state.host.clock.as_ref())
-        .await?;
+        .await;
     state.connection.borrow_mut().capability_resolver = capability_resolver;
-    Ok(())
+    result
 }
 
 /// `handleKernelCheckpoint`.
@@ -2241,7 +2254,7 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         .replace(startup.skill_symlink_authorities.clone());
     let loaded_skills = load_skills(
         state.host.environment.as_ref(),
-        state.host.files.as_ref(),
+        SkillHost::new(state.host.files.as_ref(), state.host.platform.directories()),
         startup.workspace_root.as_path(),
         &ROOT_POLICY,
         &startup.skill_symlink_authorities,
