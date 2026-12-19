@@ -135,6 +135,47 @@ class LocalActors:
         again = retry and record["attempt"] < record["maxAttempts"]
         self._finish(record, "queued" if again else "failed")
 
+    def dispatch_messages(self, now: int) -> int:
+        """Accept committed actor messages into their recipient inboxes."""
+        delivered = 0
+        pending = sorted(
+            (message for message in self.messages.values() if not message.get("delivered")),
+            key=lambda message: message["messageId"],
+        )
+        for intent in pending:
+            address = (intent["targetName"], intent["targetKey"])
+            self.head(address, now)
+            records = self.records.setdefault(address, {})
+            existing = records.get(intent["messageId"])
+            if existing is not None:
+                if (
+                    existing["method"] == "message"
+                    and existing["input"] == intent["payload"]
+                ):
+                    intent["delivered"] = True
+                    delivered += 1
+                continue
+            if len(records) == _MAX_UINT32:
+                continue
+            record = {
+                "name": intent["targetName"],
+                "key": intent["targetKey"],
+                "invocationId": intent["messageId"],
+                "method": "message",
+                "input": deepcopy(intent["payload"]),
+                "maxAttempts": 3,
+                "status": "queued",
+                "sequence": len(records) + 1,
+                "attempt": 0,
+                "checkpointIndex": 0,
+                "_acceptedAt": now,
+            }
+            records[intent["messageId"]] = record
+            self.pending.setdefault(address, {})[intent["messageId"]] = None
+            intent["delivered"] = True
+            delivered += 1
+        return delivered
+
     def head(self, address: _Address, now: int) -> _Record | None:
         queue = self.pending.get(address)
         if not queue:
@@ -276,6 +317,7 @@ class LocalActors:
                 "targetName": data["targetName"],
                 "targetKey": data["targetKey"],
                 "payload": deepcopy(data["payload"]),
+                "delivered": False,
             }
             existing = self.messages.get(data["messageId"])
             if existing is not None and any(
@@ -313,6 +355,7 @@ class LocalActors:
                     "targetName": message["targetName"],
                     "targetKey": message["targetKey"],
                     "payload": deepcopy(message["payload"]),
+                    "delivered": False,
                 }
                 existing = self.messages.get(message["messageId"])
                 if existing is not None and any(

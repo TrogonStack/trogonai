@@ -282,6 +282,48 @@ describe("durable actor inbox", () => {
     await network.close();
   });
 
+  it("dispatches local actor messages to recipient workers and deduplicates retries", async () => {
+    const network = new LocalNetwork();
+    const sender = new ActorClient(network, "sender", "source");
+    const received: Array<[string, unknown]> = [];
+    const receiver = new ActorWorker(network, "receiver", 0)
+      .register("message", (ctx, value) => {
+        received.push([ctx.invocationId, value]);
+        return value;
+      });
+    const senderWorker = new ActorWorker(network, "sender", 0)
+      .register("checkpoint", async ctx => {
+        await ctx.checkpoint({ sent: true }, {
+          messages: [{
+            messageId: "message-1", targetName: "receiver", targetKey: "target", payload: { value: 7 },
+          }],
+        });
+        return "checkpointed";
+      });
+
+    await sender.submit("checkpoint", null, { invocationId: "checkpoint" });
+    expect(await senderWorker.runOnce()).toMatchObject({ status: "succeeded" });
+    expect(await receiver.runOnce()).toMatchObject({ invocationId: "message-1", result: { value: 7 } });
+    expect(received).toEqual([["message-1", { value: 7 }]]);
+
+    senderWorker.register("retry", async ctx => {
+      await ctx.send({
+        messageId: "message-2", targetName: "receiver", targetKey: "target", payload: { value: 8 },
+      });
+      if (ctx.attempt === 1) throw new Error("retry");
+      return "retried";
+    });
+    await sender.submit("retry", null, { invocationId: "retry" });
+    expect(await senderWorker.runOnce()).toMatchObject({ status: "queued" });
+    expect(await senderWorker.runOnce()).toMatchObject({ status: "succeeded" });
+    expect(await receiver.runOnce()).toMatchObject({ invocationId: "message-2", result: { value: 8 } });
+    expect(await receiver.runOnce()).toBeUndefined();
+    expect(received).toEqual([
+      ["message-1", { value: 7 }],
+      ["message-2", { value: 8 }],
+    ]);
+    await network.close();
+  });
   it("starts an actor-to-workflow call with a stable root ID", async () => {
     const client = Client.local({ group: "actor-workers" });
     const actor = client.actor("counter", "a");

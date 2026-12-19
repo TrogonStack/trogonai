@@ -587,6 +587,88 @@ defmodule DurableNats.ActorTest do
            ]
   end
 
+  test "local actor messages dispatch to recipient workers and deduplicate retries", %{
+    client: client
+  } do
+    sender = Client.actor(client, "sender", "source")
+    observer = self()
+
+    receiver =
+      ActorWorker.new(client,
+        name: "receiver",
+        initial_state: 0,
+        handlers: %{
+          "message" => fn ctx, value ->
+            send(observer, {:received, ctx.invocation_id, value})
+            {ctx.state, value}
+          end
+        },
+        lease_ms: 1_000
+      )
+
+    sender_worker =
+      ActorWorker.new(client,
+        name: "sender",
+        initial_state: 0,
+        handlers: %{
+          "checkpoint" => fn ctx, value ->
+            :ok =
+              ActorWorker.checkpoint(ctx, ctx.state, "saved",
+                messages: [
+                  %{
+                    message_id: "message-1",
+                    target_name: "receiver",
+                    target_key: "target",
+                    payload: value
+                  }
+                ]
+              )
+
+            {ctx.state, "checkpointed"}
+          end
+        },
+        lease_ms: 1_000
+      )
+
+    assert {:ok, _} =
+             ActorClient.submit(sender, "checkpoint", %{"value" => 7},
+               invocation_id: "checkpoint"
+             )
+
+    assert {:ok, %{status: :succeeded}} = ActorWorker.run_once(sender_worker)
+
+    assert {:ok, %{method: "message", invocation_id: "message-1", result: %{"value" => 7}}} =
+             ActorWorker.run_once(receiver)
+
+    assert_received {:received, "message-1", %{"value" => 7}}
+
+    retry_worker =
+      ActorWorker.new(client,
+        name: "sender",
+        initial_state: 0,
+        handlers: %{
+          "retry" => fn ctx, value ->
+            :ok = ActorWorker.send_intent(ctx, "message-2", "receiver", "target", value)
+            if ctx.attempt == 1, do: raise("retry")
+            {ctx.state, "retried"}
+          end
+        },
+        lease_ms: 1_000
+      )
+
+    assert {:ok, _} =
+             ActorClient.submit(sender, "retry", %{"value" => 8}, invocation_id: "retry")
+
+    assert {:ok, %{status: :queued}} = ActorWorker.run_once(retry_worker)
+    assert {:ok, %{status: :succeeded}} = ActorWorker.run_once(retry_worker)
+
+    assert {:ok, %{method: "message", invocation_id: "message-2", result: %{"value" => 8}}} =
+             ActorWorker.run_once(receiver)
+
+    assert {:ok, :idle} = ActorWorker.run_once(receiver)
+    assert_received {:received, "message-2", %{"value" => 8}}
+  end
+
   test "actor client starts a workflow with a stable ID", %{actor: actor} do
     assert {:ok, promise} = ActorClient.start_workflow(actor, "workflow-from-actor", "workflow")
     assert promise.id == "workflow-from-actor"

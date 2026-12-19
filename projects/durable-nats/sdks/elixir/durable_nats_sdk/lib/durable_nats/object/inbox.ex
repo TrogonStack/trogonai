@@ -59,6 +59,16 @@ defmodule DurableNats.Object.Inbox do
     end
   end
 
+  @doc false
+  def dispatch_messages(state) do
+    state = expire(state)
+
+    state.actor_messages
+    |> Enum.filter(fn {_id, intent} -> not intent["delivered"] end)
+    |> Enum.sort_by(fn {id, _intent} -> id end)
+    |> Enum.reduce(state, fn {id, intent}, current -> dispatch_message(current, id, intent) end)
+  end
+
   defp valid?(%{"action" => action, "name" => name} = request)
        when is_map_key(@required_fields, action) do
     required = @required_fields[action]
@@ -351,8 +361,17 @@ defmodule DurableNats.Object.Inbox do
         intent = Map.take(request, ["messageId", "targetName", "targetKey", "payload"])
 
         case append_messages(record, [intent]) do
-          {:ok, updated} -> reply(state, key, save(inbox, updated), record["invocationId"])
-          {:error, code} -> error(state, 409, code)
+          {:ok, updated} ->
+            case register_messages(state, inbox.origin, record, [intent]) do
+              {:ok, registered} ->
+                reply(registered, key, save(inbox, updated), record["invocationId"])
+
+              {:error, code} ->
+                error(state, 409, code)
+            end
+
+          {:error, code} ->
+            error(state, 409, code)
         end
     end
   end
@@ -368,7 +387,10 @@ defmodule DurableNats.Object.Inbox do
         error(state, 409, "checkpoint_exhausted")
 
       true ->
-        with {:ok, with_messages} <- append_messages(record, request["messages"] || []) do
+        messages = request["messages"] || []
+
+        with {:ok, with_messages} <- append_messages(record, messages),
+             {:ok, registered} <- register_messages(state, inbox.origin, record, messages) do
           updated =
             if request["action"] == "checkpoint" do
               changed =
@@ -382,7 +404,7 @@ defmodule DurableNats.Object.Inbox do
             end
 
           object = Map.merge(object, %{state: request["state"], version: object.version + 1})
-          reply(put_in(state, [:objects, key], object), key, updated, record["invocationId"])
+          reply(put_in(registered, [:objects, key], object), key, updated, record["invocationId"])
         else
           {:error, code} -> error(state, 409, code)
         end
@@ -425,6 +447,86 @@ defmodule DurableNats.Object.Inbox do
           end
       end
     end)
+  end
+
+  defp register_messages(state, origin, record, messages) do
+    Enum.reduce_while(messages, {:ok, state}, fn intent, {:ok, current} ->
+      actor_intent = %{
+        "messageId" => intent["messageId"],
+        "sourceName" => record["name"],
+        "sourceKey" => record["key"],
+        "targetName" => intent["targetName"],
+        "targetKey" => intent["targetKey"],
+        "payload" => intent["payload"],
+        "origin" => origin,
+        "delivered" => false
+      }
+
+      case current.actor_messages[actor_intent["messageId"]] do
+        nil ->
+          {:cont, {:ok, put_in(current.actor_messages[actor_intent["messageId"]], actor_intent)}}
+
+        existing ->
+          if existing["targetName"] == actor_intent["targetName"] and
+               existing["targetKey"] == actor_intent["targetKey"] and
+               existing["payload"] == actor_intent["payload"] do
+            {:cont, {:ok, current}}
+          else
+            {:halt, {:error, "message_conflict"}}
+          end
+      end
+    end)
+  end
+
+  defp dispatch_message(state, id, intent) do
+    key = Jason.encode!([intent["origin"], intent["targetName"], intent["targetKey"]])
+
+    inbox =
+      Map.get(state.actor_inboxes, key, %{
+        origin: intent["origin"],
+        name: intent["targetName"],
+        last: 0,
+        order: [],
+        records: %{},
+        owner: nil
+      })
+
+    existing = inbox.records[id]
+
+    cond do
+      is_map(existing) and existing["method"] == "message" and
+          existing["input"] == intent["payload"] ->
+        put_in(state.actor_messages[id]["delivered"], true)
+
+      is_nil(existing) and inbox.last < @max_u32 ->
+        sequence = inbox.last + 1
+
+        record = %{
+          "name" => intent["targetName"],
+          "key" => intent["targetKey"],
+          "invocationId" => id,
+          "method" => "message",
+          "input" => intent["payload"],
+          "maxAttempts" => 3,
+          "status" => "queued",
+          "sequence" => sequence,
+          "attempt" => 0,
+          "checkpointIndex" => 0
+        }
+
+        updated =
+          save(
+            %{inbox | last: sequence, order: inbox.order ++ [%{id: id, at: state.now}]},
+            record
+          )
+
+        state
+        |> put_in([:actor_inboxes, key], updated)
+        |> put_in([:actor_messages, id, "delivered"], true)
+
+      true ->
+        state
+    end
   end
 
   defp save(inbox, record), do: put_in(inbox, [:records, record["invocationId"]], record)
