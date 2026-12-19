@@ -106,7 +106,8 @@ pub use catalog::{
     ActivityAge, LoadState, ResumeFailure, UNKNOWN_WORKSPACE, filtered_count, summary_at, workspace_path,
 };
 pub use context_history::{
-    ContextHistoryError, context_history_range, prepare_compacted_history, raw_history_turn_count,
+    ContextHistoryError, context_history_range, keep_recent_history_cut, prepare_compacted_history,
+    raw_history_turn_count,
 };
 pub use conversation_history::{
     ConversationHistoryError, ConversationHistoryReader, load_conversation_archive, load_conversation_history_range,

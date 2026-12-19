@@ -14,14 +14,16 @@ import { providerConsole } from './provider-console.ts';
 async function start() {
   const compose = process.env.TROGONAI_COMPOSE_DEMO === '1';
   const port = Number(process.env.TROGONAI_LOCAL_CONSOLE_PORT ?? '8443');
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error();
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+    throw new Error('TROGONAI_LOCAL_CONSOLE_PORT must be a port from 1024 to 65535');
+  }
   const origin = 'https://localhost:' + port;
   const exportTraces = process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT || process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
   const directory = join(homedir(), '.local', 'share', 'trogonai', 'console');
   const deployment = loadPlanDeployment(process.env.TROGONAI_CONSOLE_CONFIG_FILE);
   const client = managedLocal(join(directory, 'backend-' + port + '.sock'), origin);
   const ready = await client.request('/ready', '', undefined);
-  if (!ready.ok) throw new Error();
+  if (!ready.ok) throw new Error('The local backend is not ready: HTTP ' + ready.status);
   const config = await ready.json();
   if (
     config.origin !== origin ||
@@ -29,7 +31,7 @@ async function start() {
     config.environment !== deployment.environment ||
     config.displayName !== deployment.displayName
   )
-    throw new Error();
+    throw new Error('The local backend serves a different port or deployment');
   const backend = localOAuth(origin, client, deployment, exportTraces ? new OTLPTraceExporter() : undefined);
   const handler = providerConsole({
     dist: process.env.TROGONAI_CONSOLE_TEST_DIST ?? resolve(import.meta.dirname, '../../dist'),
@@ -57,11 +59,13 @@ async function start() {
 
 try {
   await start();
-} catch {
+} catch (error) {
+  // The Compose path parses the saved leaf key, so its errors can quote it.
   console.error(
     process.env.TROGONAI_COMPOSE_DEMO === '1'
       ? 'Cannot start the Compose Console. Verify setup and backend health.'
-      : 'Cannot start the local Console. Run mise run provider-demo:up from the repository root. Check the deployment, port, build and mkcert.',
+      : 'Cannot start the local Console. Run mise run provider-demo:up from the repository root. Check the deployment, port, build and mkcert. Cause: ' +
+          (error instanceof Error ? error.message : String(error)),
   );
   process.exitCode = 1;
 }

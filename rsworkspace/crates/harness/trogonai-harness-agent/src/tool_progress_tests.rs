@@ -461,3 +461,13 @@ fn steering_restarts_a_wait_on_a_running_command() {
     progress.finish_step(&clock);
     assert_eq!(progress.ending(), None);
 }
+
+#[test]
+fn a_silent_stall_still_ends_at_the_configured_limit() {
+    let mut progress = ToolProgress::new(ToolProgressPolicy::DEFAULT.without_stall_reminder());
+    for round in 0..=8 {
+        progress.observe(settled(0));
+        assert_eq!(step(&mut progress).is_some(), round == 8);
+        assert_eq!(progress.take_warning(), None);
+    }
+}

@@ -59,6 +59,20 @@ impl OutputShape {
     }
 }
 
+/// Pi displays sizes with one decimal place and rounds positive ties up.
+pub(crate) fn pi_size(bytes: usize) -> String {
+    if bytes < 1024 {
+        return format!("{bytes}B");
+    }
+    let (unit, label) = if bytes < 1024 * 1024 {
+        (1024, "KB")
+    } else {
+        (1024 * 1024, "MB")
+    };
+    let tenths = (bytes as u128 * 10 + unit / 2) / unit;
+    format!("{}.{}{label}", tenths / 10, tenths % 10)
+}
+
 fn middle(output: &str, max_chars: usize) -> String {
     let total = output.chars().count();
     if total <= max_chars {

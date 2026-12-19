@@ -25,6 +25,7 @@ pub use trogonai_harness_agent_definition::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentDefinition {
     parts: [Arc<str>; DefinitionPart::ALL.len()],
+    verbatim_identity: bool,
 }
 
 impl AgentDefinition {
@@ -32,6 +33,7 @@ impl AgentDefinition {
     #[must_use]
     pub fn builtin() -> Self {
         Self {
+            verbatim_identity: false,
             parts: DefinitionPart::ALL.map(|part| Arc::from(part.builtin())),
         }
     }
@@ -41,8 +43,19 @@ impl AgentDefinition {
     #[must_use]
     pub fn empty() -> Self {
         Self {
+            verbatim_identity: false,
             parts: DefinitionPart::ALL.map(|_| Arc::from("")),
         }
+    }
+
+    /// A complete host prompt, including its final whitespace. Turn guidance
+    /// and review can still be supplied separately. Editing a system section
+    /// switches back to the normal section join.
+    #[must_use]
+    pub fn verbatim_system_prompt(text: impl Into<Arc<str>>) -> Self {
+        let mut definition = Self::empty().with_part(DefinitionPart::Identity, text);
+        definition.verbatim_identity = true;
+        definition
     }
 
     /// The same definition, with `text` in place of `part`.
@@ -50,6 +63,9 @@ impl AgentDefinition {
     /// Blank text leaves the part out of the prompt it would join.
     #[must_use]
     pub fn with_part(mut self, part: DefinitionPart, text: impl Into<Arc<str>>) -> Self {
+        if part.is_system_prompt_section() {
+            self.verbatim_identity = false;
+        }
         self.parts[part as usize] = text.into();
         self
     }
@@ -65,6 +81,9 @@ impl AgentDefinition {
     /// same way the built-in ones do, and a blank section leaves no gap.
     #[must_use]
     pub fn system_prompt(&self) -> String {
+        if self.verbatim_identity {
+            return self.part(DefinitionPart::Identity).to_owned();
+        }
         let sections: Vec<&str> = DefinitionPart::ALL
             .into_iter()
             .filter(|part| part.is_system_prompt_section())

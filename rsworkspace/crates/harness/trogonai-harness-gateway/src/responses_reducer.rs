@@ -191,6 +191,7 @@ impl TextPart {
 struct MessageItem {
     output_index: i64,
     id_hash: Option<IdHash>,
+    replay_id: Option<String>,
     phase: Option<AssistantMessagePhase>,
     offset: usize,
     length: usize,
@@ -204,10 +205,11 @@ impl MessageItem {
         });
         #[expect(
             clippy::expect_used,
-            reason = "a struct of two counts and two static strings always serializes as JSON"
+            reason = "a struct of counts and strings always serializes as JSON"
         )]
         let encoded = serde_json::to_string(&MessageReplay {
             kind: "message",
+            id: self.replay_id.as_deref(),
             offset: self.offset,
             length: self.length,
             phase,
@@ -219,12 +221,24 @@ impl MessageItem {
 
 /// The replay record of one assistant message: where its text sits and the phase it was in.
 #[derive(Serialize)]
-struct MessageReplay {
+struct MessageReplay<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<&'a str>,
     #[serde(rename = "type")]
     kind: &'static str,
     offset: usize,
     length: usize,
     phase: Option<&'static str>,
+}
+
+/// A reference to a tool already present in the assistant turn. Replay
+/// cannot supply executable arguments, names or additional calls.
+#[derive(Serialize)]
+struct FunctionIdentity<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    call_id: &'a str,
+    id: &'a str,
 }
 
 #[derive(Debug)]
@@ -306,6 +320,7 @@ impl ToolAccumulator {
 /// Accumulates one Responses SSE stream into a completion.
 #[derive(Debug, Default)]
 pub struct Reducer {
+    replay_item_ids: bool,
     content: String,
     /// Whether the capture limit cut text off, so no later text joins it.
     content_capped: bool,
@@ -332,6 +347,13 @@ impl Reducer {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn with_item_ids(replay_item_ids: bool) -> Self {
+        Self {
+            replay_item_ids,
+            ..Self::default()
+        }
     }
 
     /// The usage the stream has reported so far.
@@ -424,7 +446,7 @@ impl Reducer {
                     } else {
                         TextKind::Text
                     },
-                    item_id_hash: text_identity(&root, "item_id")?,
+                    item_id: text_identity(&root, "item_id")?,
                     text: string_field(&root, "delta").ok_or(ReducerError::InvalidEvent)?,
                     mode: TextMode::Delta,
                 },
@@ -438,7 +460,7 @@ impl Reducer {
                 TextUpdate {
                     key: text_key(&root)?,
                     kind: if refusal { TextKind::Refusal } else { TextKind::Text },
-                    item_id_hash: text_identity(&root, "item_id")?,
+                    item_id: text_identity(&root, "item_id")?,
                     text: string_field(&root, if refusal { "refusal" } else { "text" })
                         .ok_or(ReducerError::InvalidEvent)?,
                     mode: TextMode::Final,
@@ -687,7 +709,7 @@ impl Reducer {
         limits: StreamLimits,
     ) -> Result<(), ReducerError> {
         self.check_output_kind(output_index, OutputKind::Reasoning)?;
-        let id_hash = text_identity(fields, "id")?;
+        let id_hash = text_identity(fields, "id")?.map(identity_hash);
         let found = insert_index(&self.reasoning_items, output_index, |item| item.output_index);
         if let Some(id) = id_hash {
             for prior in &self.reasoning_items {
@@ -766,11 +788,16 @@ impl Reducer {
     fn reconcile_message(
         &mut self,
         output_index: i64,
-        id_hash: Option<IdHash>,
+        item_id: Option<&str>,
         phase: Option<AssistantMessagePhase>,
         limits: StreamLimits,
     ) -> Result<&mut MessageItem, ReducerError> {
         self.check_output_kind(output_index, OutputKind::Message)?;
+        let id_hash = item_id.map(identity_hash);
+        let replay_id = item_id.filter(|_| self.replay_item_ids);
+        if replay_id.is_some_and(|id| id.len() > limits.tool_identity_bytes) {
+            return Err(ReducerError::ResourceLimitExceeded);
+        }
         let insert_at = insert_index(&self.message_items, output_index, |item| item.output_index);
         if let Some(id) = id_hash {
             for prior in &self.message_items {
@@ -798,6 +825,9 @@ impl Reducer {
             }
             if id_hash.is_some() {
                 prior.id_hash = id_hash;
+                if prior.replay_id.is_none() {
+                    prior.replay_id = replay_id.map(str::to_owned);
+                }
             }
             return Ok(prior);
         }
@@ -809,6 +839,7 @@ impl Reducer {
             MessageItem {
                 output_index,
                 id_hash,
+                replay_id: replay_id.map(str::to_owned),
                 phase,
                 offset: 0,
                 length: 0,
@@ -852,7 +883,7 @@ impl Reducer {
         if self.text_parts.len() >= limits.events && !self.text_parts.contains_key(&update.key) {
             return Err(ReducerError::ResourceLimitExceeded);
         }
-        let _ = self.reconcile_message(update.key.output_index, update.item_id_hash, None, limits)?;
+        let _ = self.reconcile_message(update.key.output_index, update.item_id, None, limits)?;
         let part = self
             .text_parts
             .entry(update.key)
@@ -933,7 +964,7 @@ impl Reducer {
     fn finalize_text_part(
         &mut self,
         key: TextKey,
-        item_id_hash: Option<IdHash>,
+        item_id: Option<&str>,
         fields: &Map<String, Value>,
         sink: &mut dyn ResponsesStreamSink,
         capture_limit: Option<usize>,
@@ -948,7 +979,7 @@ impl Reducer {
             TextUpdate {
                 key,
                 kind: if refusal { TextKind::Refusal } else { TextKind::Text },
-                item_id_hash,
+                item_id,
                 text: string_field(fields, if refusal { "refusal" } else { "text" })
                     .ok_or(ReducerError::InvalidEvent)?,
                 mode: TextMode::Final,
@@ -1026,7 +1057,7 @@ impl Reducer {
 struct TextUpdate<'a> {
     key: TextKey,
     kind: TextKind,
-    item_id_hash: Option<IdHash>,
+    item_id: Option<&'a str>,
     text: &'a str,
     mode: TextMode,
 }
@@ -1086,7 +1117,7 @@ fn build_provider_state(
         if message.length == 0 {
             continue;
         }
-        if reducer.message_items.len() == 1 && message.phase.is_none() {
+        if reducer.message_items.len() == 1 && message.phase.is_none() && message.replay_id.is_none() {
             continue;
         }
         append_replay_item(&mut out, &message.replay_json(), limits.provider_state_bytes)?;
@@ -1097,6 +1128,22 @@ fn build_provider_state(
         }
         if let Some(json) = &item.json {
             append_replay_item(&mut out, json, limits.provider_state_bytes)?;
+        }
+    }
+    if reducer.replay_item_ids {
+        for tool in &reducer.tools {
+            if cancel.is_cancelled() {
+                return Err(ReducerError::Cancelled);
+            }
+            if let Some(id) = &tool.item_id {
+                let identity = FunctionIdentity {
+                    kind: "function_call_id",
+                    call_id: &tool.id,
+                    id,
+                };
+                let json = serde_json::to_string(&identity).map_err(|_| ReducerError::InvalidEvent)?;
+                append_replay_item(&mut out, &json, limits.provider_state_bytes)?;
+            }
         }
     }
     if out.is_empty() {
@@ -1216,7 +1263,11 @@ fn text_key(fields: &Map<String, Value>) -> Result<TextKey, ReducerError> {
     })
 }
 
-fn text_identity(fields: &Map<String, Value>, name: &str) -> Result<Option<IdHash>, ReducerError> {
+fn identity_hash(text: &str) -> IdHash {
+    Sha256::digest(text.as_bytes()).into()
+}
+
+fn text_identity<'a>(fields: &'a Map<String, Value>, name: &str) -> Result<Option<&'a str>, ReducerError> {
     let Some(value) = fields.get(name) else {
         return Ok(None);
     };
@@ -1226,7 +1277,7 @@ fn text_identity(fields: &Map<String, Value>, name: &str) -> Result<Option<IdHas
     if text.is_empty() {
         return Err(ReducerError::InvalidEvent);
     }
-    Ok(Some(Sha256::digest(text.as_bytes()).into()))
+    Ok(Some(text))
 }
 
 fn assistant_message_phase(fields: &Map<String, Value>) -> Result<Option<AssistantMessagePhase>, ReducerError> {

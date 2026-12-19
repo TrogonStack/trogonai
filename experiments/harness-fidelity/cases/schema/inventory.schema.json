@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trogonai.invalid/schemas/harness-fidelity/cases/inventory.v1.json",
+  "title": "Harness fidelity case inventory",
+  "type": "object",
+  "required": [
+    "schema_id",
+    "inventory_version",
+    "pins",
+    "evidence_policy",
+    "finding_map",
+    "cases"
+  ],
+  "properties": {
+    "schema_id": { "const": "harness-fidelity.cases.v1" },
+    "inventory_version": { "type": "string" },
+    "pins": { "type": "object" },
+    "evidence_policy": { "type": "object" },
+    "finding_map": { "type": "array" },
+    "cases": { "type": "array", "minItems": 1 }
+  }
+}

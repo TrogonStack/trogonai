@@ -758,3 +758,16 @@ fn exhausted_command_retention_closes_work_instead_of_disabling_cancellation() {
         trogonai_harness_permissions::PromptAnswer::Deny
     );
 }
+
+#[test]
+fn opening_model_reports_the_active_route_until_close() {
+    let runtime = runtime();
+    assert_eq!(
+        runtime.opening_model(),
+        Some(("gpt-4".to_owned(), "gateway".to_owned()))
+    );
+    runtime.active.settings_mut().provider = trogonai_harness_types::ProviderId::parse("custom").unwrap();
+    assert_eq!(runtime.opening_model(), Some(("gpt-4".to_owned(), "custom".to_owned())));
+    runtime.close();
+    assert!(runtime.opening_model().is_none());
+}

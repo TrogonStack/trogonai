@@ -198,11 +198,13 @@ pub async fn execute_tool_call<Transport>(
     let prelude = begin_tool_call_execution(ctx, &request);
     let mut outcome = ctx.handles().session.journal.run_effect(prelude.execute(request)).await;
     if let Ok(result) = &mut outcome {
-        trogonai_harness_agent::runtime_execution_memory::retain_durable_tool_text(
+        let inline = ctx.handles().cfg.inline_tool_results;
+        trogonai_harness_agent::runtime_execution_memory::retain_tool_text_with_display(
             result_writer.as_mut(),
             &prelude.call,
             result,
             limit,
+            inline,
         )
         .await;
     }

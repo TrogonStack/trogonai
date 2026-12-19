@@ -467,21 +467,34 @@ pub async fn refresh_model_catalog_for_options<Transport: HttpTransport>(
             state.cfg.gateway_models_path.clone(),
         )
     };
-    let Some(api_key) = api_key else {
-        return Ok(());
+    // A host-managed catalog owns its authentication. It can describe the
+    // model before the first turn even when there is no local credential.
+    let (loader, access) = match &state.cfg.model_catalog {
+        Some(source) => (
+            CatalogLoader::new(source.as_ref()),
+            trogonai_harness_auth::CatalogAccess::HostManaged,
+        ),
+        None => {
+            let Some(api_key) = api_key.as_ref() else {
+                return Ok(());
+            };
+            (
+                loader,
+                catalog_access_for_credential(credential_source, api_key, gateway_team.as_deref()),
+            )
+        }
     };
-    let access = catalog_access_for_credential(credential_source, &api_key, gateway_team.as_deref());
     let request = CatalogRequest {
         access,
         endpoint: endpoint.as_str(),
         view: CatalogView::Full,
     };
     let mut capability_resolver = std::mem::take(&mut state.connection.borrow_mut().capability_resolver);
-    capability_resolver
+    let result = capability_resolver
         .refresh_if_due(&loader, &request, state.host.clock.as_ref())
-        .await?;
+        .await;
     state.connection.borrow_mut().capability_resolver = capability_resolver;
-    Ok(())
+    result
 }
 
 /// `handleKernelCheckpoint`.
