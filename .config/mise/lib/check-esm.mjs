@@ -39,6 +39,10 @@ const REQUIRE_MESSAGE = `CommonJS ${'req'}${'uire'}() is forbidden`;
 const MODULE_EXPORTS_MESSAGE = `CommonJS ${'module'}.${'exports'} is forbidden`;
 const CJS_REF_MESSAGE = `${CJS_EXT} reference is forbidden`;
 const TSCONFIG_COMMONJS = /"module"\s*:\s*"commonjs"/i;
+const WORKFLOW_FORBIDDEN_NODE_ACTION = new RegExp(
+  `^[ \\t]*(?:-[ \\t]*)?uses[ \\t]*:[ \\t]*['"]?(${'actions/setup-node'}|${'pnpm/action-setup'})(?:@|['"]|[ \\t]|#|$)`,
+  'gm',
+);
 
 function lineNumberAt(content, index) {
   let line = 1;
@@ -80,8 +84,25 @@ export function checkFile(relativePath, content) {
     return violations;
   }
 
+  const isWorkflow =
+    normalized.startsWith('.github/workflows/') && (ext === '.yml' || ext === '.yaml');
+  if (isWorkflow) {
+    const seenLines = new Set();
+    for (const match of content.matchAll(WORKFLOW_FORBIDDEN_NODE_ACTION)) {
+      const lineNumber = lineNumberAt(content, match.index ?? 0);
+      if (seenLines.has(lineNumber)) {
+        continue;
+      }
+      seenLines.add(lineNumber);
+      violations.push(
+        `${normalized}:${lineNumber}: use jdx/mise-action with .config/mise/config.toml instead of ${match[1]}`,
+      );
+    }
+  }
+
   const isJs = JS_EXTENSIONS.has(ext);
-  const isEmbedded = EMBEDDED_TEXT_EXTENSIONS.has(ext) || basename.includes('Dockerfile');
+  const isMiseTask = normalized.startsWith('.config/mise/tasks/') && ext === '';
+  const isEmbedded = EMBEDDED_TEXT_EXTENSIONS.has(ext) || basename.includes('Dockerfile') || isMiseTask;
   if (!isJs && !isEmbedded) {
     return violations;
   }
