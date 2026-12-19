@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 
 use trogon_sandbox_contract::{
-    ArtifactType, CapabilitySupport, DormancyCapability, EgressEnforcementLevel, IngressCapability,
+    ArtifactType, CapabilitySupport, DormancyCapability, EgressEnforcementLevel, GuestRuntime, IngressCapability,
     IsolationCapability, IsolationTier, LifecycleCapability, PerformanceProfile, PlacementCapability,
     ProviderCapabilityProfile, ProviderKind, SnapshotCapability, VolumeCapability,
 };
@@ -102,7 +102,11 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
             max_concurrent_sandboxes: None,
         },
         resources: Default::default(),
-        placement: PlacementCapability::container_only(),
+        // KVM runs a guest natively, so it has the architecture of the host this worker was built for.
+        placement: PlacementCapability {
+            guest: std::env::consts::ARCH.parse().ok().map(GuestRuntime::native_linux),
+            ..PlacementCapability::container_only()
+        },
         ingress: IngressCapability {
             max_exposed_ports: Some(0),
         },

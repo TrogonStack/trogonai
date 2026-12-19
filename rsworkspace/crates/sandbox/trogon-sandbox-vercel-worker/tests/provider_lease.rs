@@ -68,10 +68,9 @@ async fn tags_reach_the_create_body_and_long_values_are_refused() -> TestResult 
     let tagged = request_with(|wire| wire["tags"] = json!({"team": "x"}))?;
     provider.lease(&tagged, &lease_id("l1")).await?;
     let calls = fake.calls("POST", "/v2/sandboxes");
-    assert_eq!(
-        calls.first().ok_or("no create call")?.body["tags"],
-        json!({"team": "x"})
-    );
+    let body = &calls.first().ok_or("no create call")?.body;
+    assert_eq!(body["tags"], json!({"team": "x"}));
+    assert!(body.get("architecture").is_none(), "a runtime names no architecture");
 
     let long = request_with(|wire| wire["tags"] = json!({"team": "x".repeat(257)}))?;
     let refused = provider.lease(&long, &lease_id("l2")).await.err().ok_or("accepted")?;
@@ -93,10 +92,9 @@ async fn a_native_snapshot_restores_through_the_snapshot_source() -> TestResult 
     })?;
     provider.lease(&restore, &lease_id("l1")).await?;
     let calls = fake.calls("POST", "/v3/sandboxes");
-    assert_eq!(
-        calls.first().ok_or("no create call")?.body["source"],
-        json!({"type": "snapshot", "snapshotId": "snap_1"})
-    );
+    let body = &calls.first().ok_or("no create call")?.body;
+    assert_eq!(body["source"], json!({"type": "snapshot", "snapshotId": "snap_1"}));
+    assert!(body.get("architecture").is_none());
 
     let foreign = request_with(|wire| {
         wire["spec"]["image"] = json!({"kind": "native_snapshot", "reference": {"provider": "daytona", "id": "x"}});

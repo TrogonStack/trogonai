@@ -167,6 +167,8 @@ trogon-sandbox-k8s-worker:
 
 In a cluster with both, install one worker release per architecture. They can share a namespace: a worker only claims and counts warm pods of its own architecture. The worker's own pod can run on any node its image supports.
 
+The KubeVirt worker has the same setting, `guestArchitecture` (`SANDBOX_KUBEVIRT_GUEST_ARCHITECTURE`). It creates every VM with that `architecture`, and KubeVirt schedules the VM on a matching node. Leave it unset if the cluster enables KubeVirt's `CrossArchitectureVirtualization` feature gate: KubeVirt may then emulate the architecture on another node, and the worker advertises native execution.
+
 The broker sends guest leases only to workers with targeted dispatch, so enable `dispatchStorage` and `global.dispatchAuth.verify` as described above.
 
 ### Verify cross-node recovery before rollout

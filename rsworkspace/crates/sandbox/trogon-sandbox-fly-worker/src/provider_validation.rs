@@ -23,12 +23,20 @@ impl FlyProvider {
             matches!(spec.network_policy(), None | Some(NetworkPolicy::AllowAll)),
             FlyProviderError::Rejected("network policy is unavailable on Fly"),
         )?;
+        let mut platform = spec.platform().clone();
+        let guest = platform.guest.take();
+        ensure(
+            guest.is_none_or(|target| profile.placement.guest.is_some_and(|runtime| target.matches(runtime))),
+            FlyProviderError::Rejected("Fly Machines do not run the requested guest platform"),
+        )?;
         ensure(
             spec.fs_policy().is_none_or(|policy| policy.is_empty())
                 && spec.secret_bindings().is_empty()
-                && spec.platform().is_default()
+                && platform.is_default()
                 && spec.user().is_none(),
-            FlyProviderError::Rejected("filesystem policy, secret bindings, platform and user options are unavailable"),
+            FlyProviderError::Rejected(
+                "filesystem policy, secret bindings, other platform options and user are unavailable",
+            ),
         )?;
         ensure(
             request.ttl_seconds > 0
