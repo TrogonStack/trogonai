@@ -219,6 +219,8 @@ fn agent(fixture: &Fixture, args: &[&str]) -> Command {
         .current_dir(fixture.dir.join("work"))
         // Nothing of the developer's home, such as an installed skill, may reach the prompt.
         .env_clear()
+        // A coverage run names where each child writes its profile.
+        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|profile| ("LLVM_PROFILE_FILE", profile)))
         .env("HOME", fixture.dir.join("user-home"))
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("SHELL", "/bin/bash")
