@@ -945,6 +945,30 @@ mod invocations {
     }
 
     #[test]
+    fn resume_requires_the_recorded_wait_id() {
+        let mut s = OriginState::new("one");
+        invoke(&mut s, submit("a"), 0);
+        let mut suspend = inspect("a", "suspend");
+        suspend["waitId"] = json!("approval");
+        assert_eq!(invoke(&mut s, suspend, 1)["status"], "suspended");
+
+        assert_eq!(
+            at(&mut s, "object.invoke", inspect("a", "resume"), 409, 2)["code"],
+            "not_suspended"
+        );
+        let mut wrong = inspect("a", "resume");
+        wrong["waitId"] = json!("different");
+        assert_eq!(
+            at(&mut s, "object.invoke", wrong, 409, 3)["code"],
+            "not_suspended"
+        );
+        assert_eq!(
+            invoke(&mut s, inspect("a", "get"), 3)["status"],
+            "suspended"
+        );
+    }
+
+    #[test]
     fn an_external_suspend_only_parks_a_queued_invocation() {
         let mut s = OriginState::new("one");
         invoke(&mut s, submit("a"), 0);

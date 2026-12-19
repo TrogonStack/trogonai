@@ -235,8 +235,10 @@ contract remains future work.
 A suspended actor invocation receives a five-minute default wait deadline. If
 no matching resume arrives before that deadline, the engine marks the suspended
 head failed and removes it from the inbox so later FIFO work can proceed. A
-caller that needs a longer wait must use an explicit durable workflow wait or
-re-submit a new invocation according to its application policy.
+resume must include the exact recorded wait ID. A missing or different wait ID
+is rejected and leaves the suspension unchanged. A caller that needs a longer
+wait must use an explicit durable workflow wait or re-submit a new invocation
+according to its application policy.
 
 ### Then change workflow code
 

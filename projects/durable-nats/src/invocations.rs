@@ -658,11 +658,7 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             entry.resume_value = None;
         }
         Action::Resume { wait_id, value } => {
-            if entry.task.state != "suspended"
-                || wait_id
-                    .as_ref()
-                    .is_some_and(|wait| entry.wait_id.as_ref() != Some(wait))
-            {
+            if entry.task.state != "suspended" || entry.wait_id.as_ref() != wait_id.as_ref() {
                 return conflict(corr_id, "not_suspended");
             }
             // A resumed suspension continues the same attempt. `mark_pending`
@@ -788,6 +784,17 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
                     }
                 }
             }
+            let next_checkpoint = if let Action::Checkpoint {
+                checkpoint_index, ..
+            } = &action
+            {
+                let Some(next) = checkpoint_index.checked_add(1) else {
+                    return conflict(corr_id, "checkpoint_exhausted");
+                };
+                Some(next)
+            } else {
+                None
+            };
             let object = origin
                 .objects
                 .entry(name.clone())
@@ -806,11 +813,8 @@ pub(crate) fn handle(origin: &mut OriginState, corr_id: &str, raw: &RawValue, no
             }
             match action {
                 Action::Checkpoint { progress, .. } => {
-                    let Some(next) = checkpoint_index.checked_add(1) else {
-                        return conflict(corr_id, "checkpoint_exhausted");
-                    };
                     entry.progress = Some(progress);
-                    entry.checkpoint_index = next;
+                    entry.checkpoint_index = next_checkpoint.expect("checkpoint has next index");
                 }
                 Action::Complete { result, .. } => {
                     entry.result = Some(result);
@@ -1001,6 +1005,39 @@ mod tests {
         send["targetKey"] = json!("k");
         send["payload"] = json!({"data":"b2s", "headers":{"x":"2"}});
         assert_eq!(invoke(&mut origin, send, 4)["code"], "message_conflict");
+    }
+
+    #[test]
+    fn checkpoint_overflow_does_not_insert_messages_or_objects() {
+        let mut origin = OriginState::new("origin");
+        invoke(&mut origin, submit("a"), 0);
+        let grant = invoke(&mut origin, claim(), 1);
+        origin
+            .actor_inboxes
+            .get_mut("accounts")
+            .and_then(|keys| keys.get_mut("alice"))
+            .and_then(|inbox| inbox.records.get_mut("a"))
+            .expect("submitted invocation")
+            .checkpoint_index = u32::MAX;
+        let mut checkpoint = action("a", "checkpoint");
+        checkpoint["turnToken"] = grant["turnToken"].clone();
+        checkpoint["checkpointIndex"] = json!(u32::MAX);
+        checkpoint["state"] = json!({"data":"Mw"});
+        checkpoint["progress"] = json!({"data":"Mw"});
+        checkpoint["messages"] = json!([
+            {"messageId":"m1", "targetName":"sink", "targetKey":"k", "payload":{"data":"b2s"}}
+        ]);
+
+        assert_eq!(
+            invoke(&mut origin, checkpoint, 2)["code"],
+            "checkpoint_exhausted"
+        );
+        assert!(origin.objects.is_empty());
+        assert!(origin.actor_messages.is_empty());
+        assert_eq!(
+            origin.actor_inboxes["accounts"]["alice"].records["a"].checkpoint_index,
+            u32::MAX
+        );
     }
 
     #[test]
