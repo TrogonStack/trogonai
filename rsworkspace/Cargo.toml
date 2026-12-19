@@ -602,6 +602,13 @@ opt-level = 3
 [profile.dev.package.tar]
 opt-level = 3
 
+# For the build cache, not speed. Below 3, aws-lc-sys's build script leaves the
+# registry source path in its C objects, so mbx reuses them only at the same
+# checkout path and a new checkout can recompile them all. At 3 it strips the
+# path, and any checkout can reuse them (#3567).
+[profile.dev.package.aws-lc-sys]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 strip = "symbols"
