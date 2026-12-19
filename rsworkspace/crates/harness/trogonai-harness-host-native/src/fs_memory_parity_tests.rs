@@ -12,10 +12,11 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use trogonai_harness_host::memory::MemoryFileSystem;
-use trogonai_harness_host::{FilePermissions, FileSystem, FsError};
+use trogonai_harness_host::{Child, Directory, DirectoryTree, FilePermissions, FileSystem, FsError};
 use trogonai_harness_types::FileKind;
 
 use super::NativeFileSystem;
+use crate::directory::NativeDirectoryTree;
 
 enum Seed {
     Dir(&'static str),
@@ -420,5 +421,128 @@ fn nothing_is_renamed_under_a_parent_that_is_not_a_directory() {
         (Op::Rename("lnk", "x/moved"), "WrongKind"),
     ] {
         Twins::seeded("rename-parent").agree(&op, outcome, &[]);
+    }
+}
+
+#[test]
+fn a_directory_is_not_written_over() {
+    for name in ["real", "real/empty", "alias", "link/.."] {
+        Twins::seeded("write-directory").agree(&Op::Write(name, "new"), "WrongKind", &[]);
+    }
+}
+
+#[test]
+fn a_rename_answers_for_what_already_sits_at_the_target() {
+    for (op, outcome) in [
+        (Op::Rename("x", "real/empty"), "WrongKind"),
+        (Op::Rename("lnk", "real/empty"), "WrongKind"),
+        (Op::Rename("real/empty", "x"), "WrongKind"),
+        (Op::Rename("real/empty", "lnk"), "WrongKind"),
+        (Op::Rename("real/empty", "alias"), "WrongKind"),
+        (Op::Rename("real/empty", "real/deep"), "NotEmpty"),
+        (Op::Rename("real/deep", "real"), "NotEmpty"),
+        // A link named at either end is the link itself, and it is replaced.
+        (Op::Rename("x", "lnk"), "ok"),
+        (Op::Rename("lnk", "x"), "ok"),
+        // Nothing to move comes before anything about the target.
+        (Op::Rename("nowhere", "real/empty"), "NotFound"),
+        // An empty directory is replaced, and a name moved onto itself stays.
+        (Op::Rename("real/deep", "real/empty"), "ok"),
+        (Op::Rename("real", "real"), "ok"),
+    ] {
+        Twins::seeded("rename-target").agree(&op, outcome, &[]);
+    }
+}
+
+#[test]
+fn a_directory_is_not_renamed_into_its_own_subtree() {
+    for op in [
+        Op::Rename("real", "real/made"),
+        Op::Rename("real", "real/empty"),
+        Op::Rename("real", "link/inside"),
+        Op::Rename("real/deep", "alias/deep/inside"),
+    ] {
+        Twins::seeded("rename-subtree").agree(&op, "Other", &[]);
+    }
+}
+
+async fn open_directory(tree: &dyn DirectoryTree, path: &Path) -> Box<dyn Directory> {
+    let mut directory = tree.root().await.unwrap();
+    for name in path.components().skip(1) {
+        let Child::Directory(child) = directory.open_child(name.as_os_str().to_str().unwrap()).await.unwrap() else {
+            panic!("{} is not a directory", path.display());
+        };
+        directory = child;
+    }
+    directory
+}
+
+impl Twins {
+    /// Runs `op` through each side's directory handles and requires the same
+    /// outcome and the same tree.
+    fn agree_through_handles(
+        &self,
+        label: &str,
+        outcome: &str,
+        op: impl Fn(&dyn FileSystem, &dyn DirectoryTree) -> Result<(), FsError>,
+    ) {
+        let native = shape(op(&self.native, &NativeDirectoryTree::new()), |()| String::new());
+        let memory = shape(op(&self.memory, &self.memory), |()| String::new());
+        assert_eq!(
+            native, outcome,
+            "the real host answers {label} differently from the case"
+        );
+        assert_eq!(memory, native, "the in-memory host answers {label} differently");
+        let native_tree = block_on(self.observe(&self.native));
+        let memory_tree = block_on(self.observe(&self.memory));
+        assert_eq!(memory_tree, native_tree, "the tree after {label} differs");
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum HandleOp {
+    CreateFile,
+    CreateDir,
+    RenameIn,
+}
+
+#[test]
+fn nothing_is_stored_through_a_handle_whose_directory_was_removed() {
+    for op in [HandleOp::CreateFile, HandleOp::CreateDir, HandleOp::RenameIn] {
+        let twins = Twins::seeded("removed-handle");
+        twins.agree_through_handles(&format!("{op:?}"), "NotFound", |files, tree| {
+            block_on(async {
+                let real = open_directory(tree, &twins.root.join("real")).await;
+                let gone = open_directory(tree, &twins.root.join("real/empty")).await;
+                files.remove_dir(&twins.root.join("real/empty")).await.unwrap();
+                match op {
+                    HandleOp::CreateFile => gone
+                        .create_child_file("new", FilePermissions::DEFAULT_FILE)
+                        .await
+                        .map(drop),
+                    HandleOp::CreateDir => gone.create_child_dir("new").await,
+                    HandleOp::RenameIn => real.rename_child_to("x", gone.as_ref(), "moved", true).await,
+                }
+            })
+        });
+    }
+}
+
+#[test]
+fn a_rename_through_handles_answers_for_what_sits_at_the_target() {
+    for (from, to, replace, outcome) in [
+        ("x", "empty", true, "WrongKind"),
+        ("empty", "x", true, "WrongKind"),
+        ("empty", "deep", true, "NotEmpty"),
+        ("deep", "empty", true, "ok"),
+        ("nowhere", "x", false, "NotFound"),
+    ] {
+        let twins = Twins::seeded("rename-handles");
+        twins.agree_through_handles(&format!("{from} -> {to}"), outcome, |_, tree| {
+            block_on(async {
+                let real = open_directory(tree, &twins.root.join("real")).await;
+                real.rename_child_to(from, real.as_ref(), to, replace).await
+            })
+        });
     }
 }

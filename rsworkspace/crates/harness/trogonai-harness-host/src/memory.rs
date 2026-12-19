@@ -447,6 +447,7 @@ impl Contents {
     }
 
     fn remove_directory(&mut self, path: &Path) {
+        self.directories.remove(path);
         if self.created.remove(path) {
             self.children.remove(path);
         }
@@ -715,6 +716,56 @@ impl Contents {
         }
     }
 
+    /// Whether any name is stored beneath this one.
+    fn holds_names(&self, directory: &Path) -> bool {
+        self.children.0.contains_key(directory)
+    }
+
+    /// Refuses a name a handle would store in a directory that has been removed,
+    /// as a host refuses it through the descriptor.
+    fn require_held_parent(&self, name: &Path) -> Result<(), FsError> {
+        self.require_parent(name)
+            .map_err(|_| FsError::NotFound(name.to_path_buf()))
+    }
+
+    /// Moves an entry that is there onto another name as `rename(2)` does.
+    ///
+    /// Both names have the links above them followed already, and the new one's
+    /// directory is there. A refusal is reported at `blamed`.
+    fn move_entry(&mut self, from: &Path, to: &Path, blamed: &Path) -> Result<(), FsError> {
+        if from == to {
+            return Ok(());
+        }
+        if self.is_directory(from) {
+            if to.starts_with(from) {
+                return Err(FsError::Other {
+                    path: blamed.to_path_buf(),
+                    message: "a directory cannot be moved inside itself".to_owned(),
+                });
+            }
+            if self.files.contains_key(to) || self.links.contains_key(to) {
+                return Err(FsError::WrongKind(blamed.to_path_buf()));
+            }
+            if self.holds_names(to) {
+                return Err(FsError::NotEmpty(blamed.to_path_buf()));
+            }
+            self.remove_directory(to);
+            self.rekey(from, to);
+            return Ok(());
+        }
+        if self.is_directory(to) {
+            return Err(FsError::WrongKind(blamed.to_path_buf()));
+        }
+        self.take_file(to);
+        self.take_link(to);
+        if let Some(stored) = self.take_file(from) {
+            self.put_file(to.to_path_buf(), stored);
+        } else if let Some(stored) = self.take_link(from) {
+            self.put_link(to.to_path_buf(), stored);
+        }
+        Ok(())
+    }
+
     /// Which file a name points at, without following a link.
     fn identity(&mut self, path: &Path) -> Result<FileIdentity, FsError> {
         if let Some(stored) = self.files.get(path) {
@@ -951,6 +1002,9 @@ impl FileSystem for MemoryFileSystem {
         };
         contents.permitted(&landing)?;
         contents.require_parent(&landing).map_err(|error| error.at(path))?;
+        if contents.is_directory(&landing) {
+            return Err(FsError::WrongKind(path.to_path_buf()));
+        }
         contents.insert(landing, bytes.to_vec());
         Ok(())
     }
@@ -1162,19 +1216,10 @@ impl FileSystem for MemoryFileSystem {
         let source = contents.resolve_parent(from).map_err(|error| error.at(from))?;
         let destination = contents.resolve_parent(to).map_err(|error| error.at(to))?;
         contents.require_parent(&destination).map_err(|error| error.at(to))?;
-        if let Some(stored) = contents.take_file(&source) {
-            contents.put_file(destination, stored);
-            return Ok(());
-        }
-        if let Some(stored) = contents.take_link(&source) {
-            contents.put_link(destination, stored);
-            return Ok(());
-        }
-        if !contents.is_directory(&source) {
+        if !contents.occupied(&source) {
             return Err(FsError::NotFound(from.to_path_buf()));
         }
-        contents.rekey(&source, &destination);
-        Ok(())
+        contents.move_entry(&source, &destination, from)
     }
 
     /// Removes the named file or link, with the links above it followed.
@@ -1206,10 +1251,7 @@ impl FileSystem for MemoryFileSystem {
         if !contents.is_directory(&entry) {
             return Err(FsError::NotFound(path.to_path_buf()));
         }
-        let occupied = contents
-            .names()
-            .any(|candidate| candidate.as_path() != entry && candidate.starts_with(&entry));
-        if occupied {
+        if contents.holds_names(&entry) {
             return Err(FsError::NotEmpty(path.to_path_buf()));
         }
         contents.remove_directory(&entry);
@@ -1497,6 +1539,7 @@ impl Directory for MemoryDirectory {
     async fn create_child_dir(&self, name: &str) -> Result<(), FsError> {
         let child = self.path.join(name);
         let mut contents = crate::lock(&self.contents);
+        contents.require_held_parent(&child)?;
         if contents.occupied(&child) {
             return Err(FsError::AlreadyExists(child));
         }
@@ -1513,10 +1556,7 @@ impl Directory for MemoryDirectory {
         if !contents.is_directory(&child) {
             return Err(FsError::NotFound(child));
         }
-        let holds_a_name = contents
-            .names()
-            .any(|candidate| candidate.as_path() != child && candidate.starts_with(&child));
-        if holds_a_name {
+        if contents.holds_names(&child) {
             return Err(FsError::NotEmpty(child));
         }
         contents.remove_directory(&child);
@@ -1543,6 +1583,7 @@ impl Directory for MemoryDirectory {
         let child = self.path.join(name);
         let mut contents = crate::lock(&self.contents);
         contents.permitted(&child)?;
+        contents.require_held_parent(&child)?;
         if contents.occupied(&child) {
             return Err(FsError::AlreadyExists(child));
         }
@@ -1592,24 +1633,16 @@ impl Directory for MemoryDirectory {
             });
         }
         let source = self.path.join(from);
-        let destination = destination.path.join(to);
+        let target = destination.path.join(to);
         let mut contents = crate::lock(&self.contents);
-        if !replace && contents.occupied(&destination) {
-            return Err(FsError::AlreadyExists(destination));
+        contents.require_held_parent(&target)?;
+        if !contents.occupied(&source) {
+            return Err(FsError::NotFound(source));
         }
-        if let Some(stored) = contents.take_file(&source) {
-            contents.put_file(destination, stored);
-            return Ok(());
+        if !replace && contents.occupied(&target) {
+            return Err(FsError::AlreadyExists(target));
         }
-        if let Some(stored) = contents.take_link(&source) {
-            contents.put_link(destination, stored);
-            return Ok(());
-        }
-        if contents.is_directory(&source) {
-            contents.rekey(&source, &destination);
-            return Ok(());
-        }
-        Err(FsError::NotFound(source))
+        contents.move_entry(&source, &target, &target)
     }
 }
 
