@@ -289,7 +289,10 @@ async fn take_back(files: &dyn FileSystem, change: &mut FileChange) -> Result<Un
             overwritten,
         } => {
             if !moved.is_at(files, to).await {
-                files.metadata(to).await?;
+                // A link is an entry even when it points at nothing.
+                if files.read_link(to).await?.is_none() {
+                    files.metadata(to).await?;
+                }
                 return Err(UndoError::Replaced(to.clone()));
             }
             restore_parent(files, from).await?;

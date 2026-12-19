@@ -536,6 +536,19 @@ fn a_file_put_where_the_moved_one_was_is_not_moved_back_in_its_place() {
 }
 
 #[test]
+fn a_dangling_link_put_where_the_moved_file_was_counts_as_a_replacement() {
+    let files = MemoryFileSystem::new().with_file("/w/old.txt", "moved");
+    let mut tracker = moved(&files, "/w/old.txt", "/w/new.txt");
+    block_on(files.remove(Path::new("/w/new.txt"))).expect("a removal");
+    let files = files.with_link("/w/new.txt", "/w/nowhere");
+
+    let refused = block_on(tracker.undo_last(&files));
+
+    assert!(matches!(refused, Err(UndoError::Replaced(_))), "{refused:?}");
+    assert_eq!(tracker.len(), 1, "nothing was taken back, so the record stays");
+}
+
+#[test]
 fn a_move_taken_half_back_is_finished_by_the_next_undo() {
     let inner = MemoryFileSystem::new()
         .with_file("/w/old.txt", "moved")
