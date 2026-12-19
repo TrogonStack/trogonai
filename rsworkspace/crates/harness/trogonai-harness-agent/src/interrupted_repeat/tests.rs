@@ -132,6 +132,23 @@ fn a_repeat_that_never_reached_the_server_does_not_use_up_the_operation() {
     }
 }
 
+/// The second identical refusal is stored with a note the first one does not have.
+#[test]
+fn a_repeat_refused_twice_before_reaching_the_server_does_not_use_up_the_operation() {
+    let refused = stale_definition_output(TOOL);
+    let escalated = crate::tool_admission::append_identical_failure_escalation(&refused, 2);
+    let turn = [
+        asked(&[call("a")]),
+        interrupted("a"),
+        asked(&[call("b")]),
+        answered("b", &refused, ToolStatus::Error),
+        asked(&[call("c")]),
+        answered("c", &escalated, ToolStatus::Error),
+        asked(&[call("d")]),
+    ];
+    assert_eq!(operation_of(&turn, &call("d")), repeat_of("a"));
+}
+
 #[test]
 fn a_call_that_only_awaited_approval_has_nothing_to_repeat() {
     let turn = [

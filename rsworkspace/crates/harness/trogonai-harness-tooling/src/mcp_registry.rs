@@ -315,10 +315,11 @@ impl DynamicMcpTool {
         if !is_error && self.operation.as_ref().is_some_and(|operation| operation.repeats) {
             // Ahead of the answer, where a cut to the output ceiling cannot drop it.
             result.model_output.insert_str(0, REPEATED_CALL_NOTE);
-            // A long answer is shown from its complete text instead.
-            result.durable_text = result
-                .durable_text
-                .and_then(|complete| DurableToolText::new(format!("{REPEATED_CALL_NOTE}{}", complete.as_str())).ok());
+            // A long answer is shown from its complete text instead, which is worth more than the
+            // note when there is no room for both.
+            result.durable_text = result.durable_text.map(|complete| {
+                DurableToolText::new(format!("{REPEATED_CALL_NOTE}{}", complete.as_str())).unwrap_or(complete)
+            });
         }
         if !result.images.is_empty() || result.durable_text.is_some() {
             let mut outcome = ToolOutcome::text(result.model_output).with_images(result.images);

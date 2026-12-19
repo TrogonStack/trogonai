@@ -83,6 +83,8 @@ fn operation(repeated: Option<ToolCallId>, call: &ToolCall) -> CallOperation {
 
 /// Whether the answer says the harness stopped the call before any server saw it.
 fn never_sent(call: &ToolCall, content: &str, status: ToolStatus) -> bool {
+    // A refusal the model ran into twice is stored with a note behind it.
+    let content = crate::tool_admission::without_identical_failure_escalation(content);
     status == ToolStatus::Denied
         || content == AWAITING_APPROVAL_TOOL_OUTPUT
         || content == not_selected_output(call.name.as_str())
