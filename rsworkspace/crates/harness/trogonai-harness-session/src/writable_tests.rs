@@ -2019,3 +2019,52 @@ fn a_staged_session_whose_one_sync_fails_is_never_published() {
         names(sessions.as_ref())
     );
 }
+
+/// A home on the real filesystem, taken away again when the test is over.
+struct NativeHome(std::path::PathBuf);
+
+impl NativeHome {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("trogonai-session-{name}-{}", std::process::id()));
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&path)
+            .expect("a writable temporary directory");
+        Self(path.canonicalize().expect("the home was just created"))
+    }
+}
+
+impl Drop for NativeHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_file_beside_a_started_session_s_log_moves_up_into_the_session() {
+    let scratch = NativeHome::new("move-into-started");
+    let homes: [(&str, Arc<dyn PrivateDirHandle>); 2] = [
+        ("memory", MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR)),
+        (
+            "native",
+            trogonai_harness_host_native::open_private_dir(&scratch.0).expect("the home is a plain directory"),
+        ),
+    ];
+
+    for (host, home) in homes {
+        let root = block_on(SessionsRoot::from_home(home.as_ref(), &scratch.0, OpenMode::Writable))
+            .expect("a root under a fresh home");
+        let session = start(&root, &Harness::new(), &options(Arc::new(NoWatcher))).expect("a fresh name");
+        let leaf = LeafName::from_static("record.json");
+        let beside = block_on(session.store().child(&LeafName::from_static("beside"))).expect("a child directory");
+        block_on(beside.replace(&leaf, b"{}")).expect("the child is writable");
+
+        let moved = block_on(
+            beside
+                .handle()
+                .rename_child_into(&leaf, session.store().handle().as_ref(), &leaf),
+        );
+
+        assert_eq!(moved, Ok(()), "{host}: the session's own directory is this host's");
+        assert_eq!(read(session.store().handle().as_ref(), "record.json"), b"{}", "{host}");
+    }
+}

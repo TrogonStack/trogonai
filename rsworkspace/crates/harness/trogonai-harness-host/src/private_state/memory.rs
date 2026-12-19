@@ -834,7 +834,7 @@ impl PrivateDirHandle for MemoryPrivateDir {
         if self.faults.read(|state| state.rename) {
             return Err(HostFailureError::Other("rename refused".to_owned()));
         }
-        let Some(target) = (into as &dyn Any).downcast_ref::<Self>() else {
+        let Some(target) = (into.host_dir() as &dyn Any).downcast_ref::<Self>() else {
             return Err(HostFailureError::Other(
                 "the directory moved into is not this host's".to_owned(),
             ));
