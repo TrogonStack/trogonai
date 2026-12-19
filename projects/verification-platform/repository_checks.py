@@ -3,11 +3,13 @@
 import json
 import os
 import re
+import shutil
 import tempfile
 import tomllib
 from pathlib import Path
 
 import evidence as ev
+import repository_inputs as sources
 
 _FIELDS = {
     "lean": {"file", "control", "theorems"},
@@ -16,8 +18,6 @@ _FIELDS = {
 }
 _NAME = r"[a-zA-Z_][a-zA-Z_0-9]*"
 _PATH = r"(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*"
-_TLC = ev.ROOT / ".config/mise/tasks/tla/check"
-_HYDRO = ev.ROOT / "projects/hydro-verification"
 
 
 def _require(condition, message):
@@ -105,12 +105,6 @@ def validate(checks: list) -> None:
             )
 
 
-def _read(root, name):
-    path = root / name
-    _require(path.resolve() == path, f"expected a regular, unlinked input for {name}")
-    return ev.artifact(path)
-
-
 def _execute(argv, timeout=180, expected=0, **settings):
     env = {
         k: os.environ[k]
@@ -182,30 +176,17 @@ def _lean(spec, inputs):
     return names, [spec["control"]], {"toolchain": ev.TOOLCHAIN, "refuted": names[0]}
 
 
-def _tlc(root, spec, inputs):
+def _tlc(spec, inputs):
     configs = (spec["file"], spec["control"])
     outcomes = ("pass", "violation " + spec["violation"])
-    models = set()
-    for config, outcome in zip(configs, outcomes):
-        lines = inputs[config].decode().splitlines()
-        _require(
-            lines and lines[0] == r"\* expect: " + outcome,
-            f"wrong expectation in {config}",
+    with tempfile.TemporaryDirectory() as stage:
+        for key, data in inputs.items():
+            path = Path(stage) / key
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        output = _execute(
+            (str(sources.TLC), *configs), timeout=1800, MISE_PROJECT_ROOT=stage
         )
-        # Keep the model selected by the launcher inside the same checked directory.
-        folder = Path(config).parent
-        if len(lines) > 1 and lines[1].startswith(r"\* spec:"):
-            model = lines[1].split(":", 1)[1].strip()
-        else:
-            files = list((root / folder).glob("*.tla"))
-            _require(len(files) == 1, "select a TLC model on the second config line")
-            model = files[0].name
-        _require(_match(_NAME + r"\.tla", model), "invalid TLC model name")
-        models.add(str(folder / model))
-    _require(len(models) == 1, "both TLC configs must select the same model")
-    module = models.pop()
-    inputs[module] = _read(root, module)
-    output = _execute((str(_TLC), *configs), timeout=1800, MISE_PROJECT_ROOT=str(root))
     counts = {}
     for config, outcome in zip(configs, outcomes):
         prefix = re.escape(f"{config}: {outcome}")
@@ -222,49 +203,37 @@ def _tlc(root, spec, inputs):
         {
             "states": counts[spec["file"]],
             "violation": spec["violation"],
-            "launcher": ev.digest(_TLC.read_bytes()),
+            "launcher": ev.digest(sources.TLC.read_bytes()),
         },
     )
 
 
-def _hydro(root, spec, inputs):
-    _require(
-        not any(os.environ.get(k) for k in ("GITHUB_ACTIONS", "CI")),
-        "Hydro is local only",
-    )
-    manifest = spec["manifest"]
-    package = tomllib.loads(inputs[manifest].decode())
-    _require(
-        any(
-            "hydro_lang" in package.get(k, {})
-            for k in ("dependencies", "dev-dependencies")
-        ),
-        "expected a direct hydro_lang dependency",
-    )
-    lock = str(Path(manifest).with_name("Cargo.lock"))
-    inputs[lock] = _read(root, lock)
+def _hydro(root, spec):
     names = spec["tests"] + spec["controls"]
-    output = _execute(
-        (
-            "mise",
-            "-C",
-            str(_HYDRO),
-            "exec",
-            "--",
-            "cargo",
-            "test",
-            "--locked",
-            "--manifest-path",
-            str(root / manifest),
-            "--test",
-            spec["target"],
-            "--",
-            "--show-output",
-            "--exact",
-            *names,
-        ),
-        timeout=3600,
-    )
+    # Keep Cargo's generated files out of this and subsequent source inventories.
+    with tempfile.TemporaryDirectory(dir=root.parent) as stage:
+        copy = shutil.copytree(root, Path(stage) / "source")
+        output = _execute(
+            (
+                "mise",
+                "-C",
+                str(sources.HYDRO),
+                "exec",
+                "--",
+                "cargo",
+                "test",
+                "--locked",
+                "--manifest-path",
+                str(copy / spec["manifest"]),
+                "--test",
+                spec["target"],
+                "--",
+                "--show-output",
+                "--exact",
+                *names,
+            ),
+            timeout=3600,
+        )
     ev.single(
         rf"^test result: ok\. {len(names)} passed; 0 failed; 0 ignored; 0 measured; .*",
         output,
@@ -295,29 +264,30 @@ def run(root: Path, checks: list, directory: Path) -> list[dict]:
     for spec in checks:
         method = spec["method"]
         try:
-            inputs = {
-                spec[k]: _read(root, spec[k])
-                for k in ("file", "control", "manifest")
-                if k in spec
-            }
+            if method == "hydro":
+                _require(
+                    not any(os.environ.get(k) for k in ("GITHUB_ACTIONS", "CI")),
+                    "Hydro is local only",
+                )
+            inputs = sources.collect(root, spec)
             if method == "lean":
-                inventory, controls, observation = _lean(spec, inputs)
+                inventory, controls, observation = _lean(spec, inputs.files)
             elif method == "tlc":
-                inventory, controls, observation = _tlc(root, spec, inputs)
+                inventory, controls, observation = _tlc(spec, inputs.files)
             else:
-                inventory, controls, observation = _hydro(root, spec, inputs)
+                inventory, controls, observation = _hydro(root, spec)
             _require(
-                all(_read(root, name) == data for name, data in inputs.items()),
-                "input changed during check",
+                inputs == sources.collect(root, spec), "input changed during check"
             )
-            packet = ev.encode(
-                {
-                    "schema": 1,
-                    "check": spec,
-                    "observation": observation,
-                    "inputs": {k: ev.digest(v) for k, v in inputs.items()},
-                }
-            )
+            record = {
+                "schema": 1,
+                "check": spec,
+                "observation": observation,
+                "inputs": inputs.digests,
+                "tools": inputs.tools,
+            }
+            validate_packet(spec, record)
+            packet = ev.encode(record)
             _require(len(packet) <= 2 << 20, "evidence too large")
         except (
             OSError,
@@ -345,3 +315,138 @@ def run(root: Path, checks: list, directory: Path) -> list[dict]:
             }
         )
     return rows
+
+
+def validate_packet(spec: dict, packet: dict, row: dict | None = None) -> None:
+    """Check historical facts against their declaration, independently of today's tools."""
+    validate([spec])
+    _require(
+        isinstance(packet, dict)
+        and packet.keys() == {"schema", "check", "inputs", "tools", "observation"}
+        and type(packet["schema"]) is int
+        and packet["schema"] == 1
+        and packet["check"] == spec,
+        "evidence does not match the check definition or schema",
+    )
+    method = spec["method"]
+    files, tools, observed = packet["inputs"], packet["tools"], packet["observation"]
+    _require(
+        isinstance(files, dict)
+        and all(
+            isinstance(k, str) and _match("[a-f0-9]{64}", v) for k, v in files.items()
+        ),
+        "invalid input digests",
+    )
+    toolchain = {
+        "lean": r"github:leanprover/lean4@[a-zA-Z0-9._-]{1,64}",
+        "tlc": r"TLC [0-9]+\.[0-9]+\.[0-9]+",
+        "hydro": r"rust [0-9]+\.[0-9]+\.[0-9]+",
+    }[method]
+    identities = {"adapter", "inventory", "runner"}
+    if method != "lean":
+        identities.add("launcher")
+    _require(
+        isinstance(tools, dict)
+        and tools.keys() == identities | {"toolchain"}
+        and all(_match("[a-f0-9]{64}", tools[k]) for k in identities)
+        and _match(toolchain, tools["toolchain"]),
+        "missing or invalid tool identity",
+    )
+    _require(isinstance(observed, dict), "expected an observation")
+    if method == "lean":
+        _require(
+            files.keys() == {spec["file"], spec["control"]}
+            and observed
+            == {"toolchain": tools["toolchain"], "refuted": spec["theorems"][0]},
+            "expected Lean theorem and control evidence",
+        )
+    elif method == "tlc":
+        configs = {spec["file"], spec["control"]}
+        folder = Path(spec["file"]).parent
+        _require(
+            configs < files.keys()
+            and Path(spec["control"]).parent == folder
+            and all(
+                Path(key).parent == folder
+                and sources.MODULE.fullmatch(Path(key).name)
+                and key == str(Path(key))
+                for key in files.keys() - configs
+            )
+            and observed.keys() == {"states", "violation", "launcher"}
+            and observed["launcher"] == tools["launcher"]
+            and type(observed["states"]) is int
+            and observed["states"] > 0
+            and observed["violation"] == spec["violation"],
+            "expected TLC model, state count and violation evidence",
+        )
+    else:
+        manifest = spec["manifest"]
+        counts = observed.get("executions")
+        _require(
+            files.keys() == {manifest, str(Path(manifest).with_name("Cargo.lock")), "."}
+            and observed.keys() == {"executions"}
+            and isinstance(counts, dict)
+            and counts.keys() == set(spec["tests"] + spec["controls"])
+            and all(type(n) is int and n > 1 for n in counts.values()),
+            "expected Hydro source, lock and execution evidence",
+        )
+    if row is not None:
+        _require(
+            row
+            == {
+                "id": spec["id"],
+                "method": method,
+                "objective": spec["objective"],
+                "inventory": spec.get("theorems")
+                or spec.get("tests")
+                or [spec["file"]],
+                "controls": spec.get("controls") or [spec["control"]],
+                "digest": ev.digest(ev.encode(packet)),
+            },
+            "check label, inventory, controls or digest changed",
+        )
+
+
+def compare(root: Path, spec: dict, packet: dict) -> list[str]:
+    """Describe advisory misses. A match never approves or runs the check."""
+    validate([spec])
+    if not isinstance(packet, dict) or packet.get("check") != spec:
+        return ["check definition changed"]
+    try:
+        validate_packet(spec, packet)
+    except ValueError as error:
+        return [str(error)]
+    try:
+        current = sources.collect(root.resolve(), spec)
+    except (
+        OSError,
+        KeyError,
+        RuntimeError,
+        TypeError,
+        UnicodeError,
+        tomllib.TOMLDecodeError,
+    ):
+        raise ValueError(f"{spec['id']}: cannot read source or tool inputs") from None
+    reasons = []
+    for label, previous, actual in (
+        ("input", packet["inputs"], current.digests),
+        ("tool", packet["tools"], current.tools),
+    ):
+        for name in actual.keys() | previous.keys():
+            if name not in previous:
+                reasons.append(f"{label} added: {name}")
+            elif name not in actual:
+                reasons.append(f"{label} removed: {name}")
+            elif previous[name] != actual[name]:
+                reasons.append(f"{label} changed: {name}")
+    if spec["method"] == "hydro":
+        reasons.append("Hydro build scripts may depend on external inputs")
+    if spec["method"] == "lean" and any(
+        re.search(
+            rb"\b(include_str|include_bytes|run_cmd|run_elab|run_tac|unsafe|IO)\b|#eval",
+            data,
+        )
+        for data in current.files.values()
+    ):
+        reasons.append("Lean metaprogramming may depend on external inputs")
+    return sorted(reasons)
