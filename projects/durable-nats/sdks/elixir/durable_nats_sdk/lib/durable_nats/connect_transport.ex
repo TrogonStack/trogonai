@@ -4,6 +4,11 @@ defmodule DurableNats.ConnectTransport do
   alias DurableNats.{Compensation, SignalWire, Wire}
 
   @kind_to_endpoint %{
+    "object.get" => {"ObjectService", "Get"},
+    "object.invoke" => {"ObjectService", "Invoke"},
+    "object.commit" => {"ObjectService", "Commit"},
+    "object.turn" => {"ObjectService", "Turn"},
+    "object.turn.commit" => {"ObjectService", "CommitTurn"},
     "engine.info" => {"EngineService", "Info"},
     "promise.get" => {"PromiseService", "Get"},
     "promise.search" => {"PromiseService", "Search"},
@@ -69,8 +74,12 @@ defmodule DurableNats.ConnectTransport do
 
   @doc false
   @spec validate_signal_error(term(), integer()) :: :ok | {:error, atom()}
-  def validate_signal_error(body, http_status),
-    do: SignalWire.validate_connect_error(body, http_status)
+  def validate_signal_error(body, http_status) do
+    case SignalWire.validate_connect_error(body, http_status) do
+      :ok -> SignalWire.validate_error_details(body, http_status)
+      {:error, _reason} = error -> error
+    end
+  end
 
   @fence_kind_map %{
     "promise.create" => "TASK_FENCE_KIND_PROMISE_CREATE",
@@ -338,6 +347,16 @@ defmodule DurableNats.ConnectTransport do
     Map.put(body, "id", data["id"])
   end
 
+  defp do_build(kind, data, body)
+       when kind in [
+              "object.get",
+              "object.commit",
+              "object.turn",
+              "object.turn.commit",
+              "object.invoke"
+            ],
+       do: Map.merge(data, body)
+
   defp do_build(_kind, data, body) do
     Map.merge(body, data)
   end
@@ -409,16 +428,26 @@ defmodule DurableNats.ConnectTransport do
       code = body_map["code"]
       message = body_map["message"] || "http error"
 
-      status = error_status(kind, code, message, http_status)
+      signal_data =
+        if SignalWire.signal_kind?(kind) do
+          SignalWire.error_data_for_http(body_map["details"], message, http_status)
+        end
+
+      status = error_status(kind, code, message, http_status, signal_data)
 
       data =
-        if SignalWire.signal_kind?(kind) do
-          case SignalWire.engine_code_from_message(kind, message) do
-            nil -> message
-            engine_code -> %{"code" => engine_code, "message" => message}
-          end
-        else
-          message
+        cond do
+          not is_nil(signal_data) ->
+            signal_data
+
+          SignalWire.signal_kind?(kind) ->
+            case SignalWire.engine_code_from_message(kind, message) do
+              nil -> message
+              engine_code -> %{"code" => engine_code, "message" => message}
+            end
+
+          true ->
+            task_error_data(kind, status, message)
         end
 
       %{
@@ -445,9 +474,9 @@ defmodule DurableNats.ConnectTransport do
     end
   end
 
-  defp error_status(kind, code, message, http_status) do
+  defp error_status(kind, code, message, http_status, signal_data) do
     if SignalWire.signal_kind?(kind) do
-      signal_error_status(kind, code, message, http_status)
+      signal_error_status(kind, code, message, http_status, signal_data)
     else
       case Map.get(@connect_error_code_to_status, code) do
         nil when kind == "engine.info" -> http_status
@@ -457,19 +486,36 @@ defmodule DurableNats.ConnectTransport do
     end
   end
 
-  defp signal_error_status(kind, code, message, http_status) do
-    case SignalWire.engine_code_from_message(kind, message) do
-      nil ->
-        case SignalWire.connect_code_http_status(code) do
-          nil when is_binary(code) -> 500
-          nil -> http_status
-          mapped -> mapped
-        end
-
-      engine_code ->
+  defp signal_error_status(kind, code, message, http_status, signal_data) do
+    case signal_data do
+      %{"code" => engine_code} ->
         SignalWire.code_status(engine_code) || http_status
+
+      _ ->
+        case SignalWire.engine_code_from_message(kind, message) do
+          nil ->
+            case SignalWire.connect_code_http_status(code) do
+              nil when is_binary(code) -> 500
+              nil -> http_status
+              mapped -> mapped
+            end
+
+          engine_code ->
+            SignalWire.code_status(engine_code) || http_status
+        end
     end
   end
+
+  defp task_error_data(kind, 409, message)
+       when kind in ["task.acquire", "task.create"] and is_binary(message) do
+    if String.starts_with?(message, kind <> " failed: version_mismatch: ") do
+      %{"code" => "version_mismatch", "reason" => "version_mismatch", "message" => message}
+    else
+      message
+    end
+  end
+
+  defp task_error_data(_kind, _status, message), do: message
 
   defp build_response_data(kind, _corr_id, body, _req)
        when kind in [

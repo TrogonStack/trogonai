@@ -62,5 +62,93 @@
     "suffix": "",
     "requestSubject": "workflow.requests.dzE9cmVzZXJ2ZWQ",
     "workerSubject": "workers.w1=jQtJdHRYIX5-HoQcShPhKTM-1Vny5MRDZyvHKIBBn1o"
+  },
+  {
+    "name": "dot_separator_preserved",
+    "text": "orders.eu",
+    "repeat": 1,
+    "suffix": "",
+    "requestSubject": "workflow.requests.b3JkZXJzLmV1",
+    "workerSubject": "workers.orders.eu"
+  },
+  {
+    "name": "percent_escape",
+    "text": "100%real",
+    "repeat": 1,
+    "suffix": "",
+    "requestSubject": "workflow.requests.MTAwJXJlYWw",
+    "workerSubject": "workers.100%25real"
+  },
+  {
+    "name": "wildcard_tokens",
+    "text": "a*b>c",
+    "repeat": 1,
+    "suffix": "",
+    "requestSubject": "workflow.requests.YSpiPmM",
+    "workerSubject": "workers.a%2Ab%3Ec"
+  },
+  {
+    "name": "subject_and_authority_separators",
+    "text": "team:orders/eu?x#y",
+    "repeat": 1,
+    "suffix": "",
+    "requestSubject": "workflow.requests.dGVhbTpvcmRlcnMvZXU_eCN5",
+    "workerSubject": "workers.team%3Aorders%2Feu%3Fx%23y"
+  },
+  {
+    "name": "authority_reserved",
+    "text": "user@host[one]",
+    "repeat": 1,
+    "suffix": "",
+    "requestSubject": "workflow.requests.dXNlckBob3N0W29uZV0",
+    "workerSubject": "workers.user%40host%5Bone%5D"
+  },
+  {
+    "name": "angle_backslash_caret_pipe",
+    "text": "a<b>c\\d^e|f",
+    "repeat": 1,
+    "suffix": "",
+    "requestSubject": "workflow.requests.YTxiPmNcZF5lfGY",
+    "workerSubject": "workers.a%3Cb%3Ec%5Cd%5Ee%7Cf"
+  },
+  {
+    "name": "control_octets",
+    "text": "a\u0000b\u001fc\u007fd",
+    "repeat": 1,
+    "suffix": "",
+    "requestSubject": "workflow.requests.YQBiH2N_ZA",
+    "workerSubject": "workers.a%00b%1Fc%7Fd"
+  },
+  {
+    "name": "whitespace_octets",
+    "text": "a b\tc\u00a0d\u2003e",
+    "repeat": 1,
+    "suffix": "",
+    "requestSubject": "workflow.requests.YSBiCWPCoGTigINl",
+    "workerSubject": "workers.a%20b%09c%C2%A0d%E2%80%83e"
+  },
+  {
+    "name": "unicode_literal",
+    "text": "caf\u00e9\ud83d\udca7",
+    "repeat": 1,
+    "suffix": "",
+    "requestSubject": "workflow.requests.Y2Fmw6nwn5Kn",
+    "workerSubject": "workers.caf\u00e9\ud83d\udca7"
+  },
+  {
+    "name": "unicode_next_line_whitespace",
+    "text": "a\u0085b",
+    "repeat": 1,
+    "suffix": "",
+    "requestSubject": "workflow.requests.YcKFYg",
+    "workerSubject": "workers.a%C2%85b"
+  },
+  {
+    "name": "unicode_format_literal",
+    "text": "a\ufeffb",
+    "repeat": 1,
+    "suffix": "",
+    "requestSubject": "workflow.requests.Ye-7v2I",
+    "workerSubject": "workers.a\ufeffb"
   }
 ]

@@ -18,7 +18,6 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::StreamExt;
 use opentelemetry::trace::TraceContextExt;
 use serde::Deserialize;
-use serde_json::json;
 use tokio::io::AsyncReadExt;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 use trogon_identity_types::SubjectPrincipal;
@@ -194,6 +193,34 @@ pub(in crate::console) async fn test_prompt(
     Ok(result)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Trace<'a> {
+    id: String,
+    started_at: u128,
+    model: &'a str,
+    operation: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<u128>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    http_status: Option<u16>,
+}
+
+#[derive(serde::Serialize)]
+struct Answer<'a> {
+    model: &'a str,
+    text: String,
+    trace: &'a Trace<'a>,
+}
+
+#[derive(serde::Serialize)]
+struct Failure<'a> {
+    error: &'static str,
+    trace: &'a Trace<'a>,
+}
+
 impl Route {
     async fn invoke(&self, pin: &str, prompt: &str) -> Response {
         let started = Instant::now();
@@ -208,19 +235,39 @@ impl Route {
         } else {
             Uuid::new_v4().simple().to_string()
         };
-        let mut trace = json!({"id":id, "startedAt":now, "model":self.model, "operation":"responses"});
+        let mut trace = Trace {
+            id,
+            started_at: now,
+            model: &self.model,
+            operation: "responses",
+            duration_ms: None,
+            error: None,
+            http_status: None,
+        };
         let result = self.send(pin, prompt, &mut trace).await;
-        trace["durationMs"] = json!(started.elapsed().as_millis());
+        trace.duration_ms = Some(started.elapsed().as_millis());
         match result {
-            Ok(text) => Json(json!({"model":self.model,"text":text,"trace":trace})).into_response(),
+            Ok(text) => Json(Answer {
+                model: &self.model,
+                text,
+                trace: &trace,
+            })
+            .into_response(),
             Err(kind) => {
-                trace["error"] = json!(kind);
-                (StatusCode::BAD_GATEWAY, Json(json!({"error":kind,"trace":trace}))).into_response()
+                trace.error = Some(kind);
+                (
+                    StatusCode::BAD_GATEWAY,
+                    Json(Failure {
+                        error: kind,
+                        trace: &trace,
+                    }),
+                )
+                    .into_response()
             }
         }
     }
 
-    async fn send(&self, pin: &str, prompt: &str, trace: &mut serde_json::Value) -> Result<String, &'static str> {
+    async fn send(&self, pin: &str, prompt: &str, trace: &mut Trace<'_>) -> Result<String, &'static str> {
         let response = trogon_provider_gateway::llm::send_test_prompt(
             self.port,
             &self.bearer,
@@ -231,7 +278,7 @@ impl Route {
         )
         .await
         .map_err(|_| "incomplete")?;
-        trace["httpStatus"] = json!(response.status().as_u16());
+        trace.http_status = Some(response.status().as_u16());
         match response.status() {
             StatusCode::OK => {}
             StatusCode::TOO_MANY_REQUESTS => return Err("rate-limit"),

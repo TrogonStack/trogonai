@@ -1,0 +1,59 @@
+{
+  "decisions": [
+    {
+      "applies_to": [
+        "fh.prompt.interactive-extras",
+        "fh.loop.interrupt",
+        "fh.upstream.cancel-lock"
+      ],
+      "decision": "Interactive rendering, progress reminders, interrupt tidy-up and cancel-lock behavior stay outside the headless baseline.",
+      "id": "scope.interactive-ui"
+    },
+    {
+      "applies_to": [
+        "fh.context.mcp-note",
+        "fh.mcp.off"
+      ],
+      "decision": "MCP listing and the FreeHand MCP CLI stay in the scope register. Host policy keeps MCP disabled for the style baseline.",
+      "id": "scope.mcp-cli"
+    },
+    {
+      "applies_to": [
+        "fh.loop.stream-stall",
+        "fh.upstream.stream-stall"
+      ],
+      "decision": "Stream stall detection and gateway transport retries are recorded as host transport, not style-loop cases.",
+      "id": "scope.transport"
+    },
+    {
+      "applies_to": [
+        "fh.transcript.provider-native"
+      ],
+      "decision": "Provider-native transcript items stay out of the TrogonAI canonical message contract. Structure and write timing remain in-scope cases.",
+      "id": "scope.provider-native-items"
+    },
+    {
+      "applies_to": [],
+      "decision": "External session-file interchange, including Pi JSONL layout, is a separate scope. Continuation still has an in-scope next-request case.",
+      "id": "scope.session-file-interchange"
+    },
+    {
+      "applies_to": [
+        "pi.gap.host-ui"
+      ],
+      "decision": "Pi steering, follow-up queues, third-party extensions, TUI streaming and documentation path listings stay outside the default print-mode baseline.",
+      "id": "scope.pi-host-ui"
+    },
+    {
+      "applies_to": [],
+      "decision": "Exact upstream prompt and description bytes are TODO-023. These cases compare structure, required fields, placement and effects.",
+      "id": "scope.wording-bytes"
+    },
+    {
+      "applies_to": [],
+      "decision": "No upstream clone is executed in this phase. Every case remains source-derived until TODO-022.",
+      "id": "scope.runtime-unmeasured"
+    }
+  ],
+  "schema_id": "harness-fidelity.scope.v1"
+}

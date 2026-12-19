@@ -1,6 +1,6 @@
 /**
  * Mirrors docs/workflows.md § "Registering a generator workflow".
- * Run: node --experimental-transform-types docs/samples/generator-workflow.ts
+ * Run: node docs/samples/generator-workflow.ts
  */
 import { Client } from "@durable-nats/sdk";
 import type { Context } from "@durable-nats/sdk";

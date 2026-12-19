@@ -6,6 +6,8 @@ use futures_util::StreamExt;
 use std::time::Duration;
 #[path = "sdk/browser_session.rs"]
 mod browser_session_tests;
+#[path = "sdk/browser_sign_in.rs"]
+mod browser_sign_in_tests;
 #[path = "sdk/browser.rs"]
 mod browser_tests;
 #[path = "sdk/cli.rs"]

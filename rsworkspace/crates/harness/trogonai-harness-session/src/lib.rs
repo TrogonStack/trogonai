@@ -37,6 +37,7 @@ pub mod conversation_writer;
 pub mod discovery;
 pub mod display_metadata;
 pub mod doctor;
+mod doctor_recovered_copies;
 pub mod durable;
 pub mod durable_state;
 pub mod durable_state_codec;
@@ -57,6 +58,7 @@ pub mod legacy_background_migration;
 pub mod listing;
 pub mod loaded_writable;
 pub mod log;
+mod log_frames;
 pub mod log_markers;
 mod logical_read;
 pub mod migration;
@@ -104,7 +106,8 @@ pub use catalog::{
     ActivityAge, LoadState, ResumeFailure, UNKNOWN_WORKSPACE, filtered_count, summary_at, workspace_path,
 };
 pub use context_history::{
-    ContextHistoryError, context_history_range, prepare_compacted_history, raw_history_turn_count,
+    ContextHistoryError, context_history_range, keep_recent_history_cut, prepare_compacted_history,
+    raw_history_turn_count,
 };
 pub use conversation_history::{
     ConversationHistoryError, ConversationHistoryReader, load_conversation_archive, load_conversation_history_range,
@@ -171,8 +174,8 @@ pub use layout::{
 pub use listing::{
     IndexWriteError, InvalidSessionListLimit, InvalidSessionListLimitError, NoLatestSession, NoLatestSessionError,
     SESSION_LIST_MAX_LIMIT, invalidate_index, latest_summary, latest_workspace_summary, list, list_for_workspace,
-    list_page, list_resumable_page, list_resumable_search_page, list_workspace_page, load_history_page,
-    refresh_missing_display_metadata, relationship_migration_candidates, scan, set_indexed_title,
+    list_page, list_resumable_page, list_resumable_search_page, list_resumable_sessions_page, list_workspace_page,
+    load_history_page, refresh_missing_display_metadata, relationship_migration_candidates, scan, set_indexed_title,
     subagent_control_candidates,
 };
 pub use loaded_writable::{

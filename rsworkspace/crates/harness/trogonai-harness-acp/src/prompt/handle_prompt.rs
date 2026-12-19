@@ -38,8 +38,8 @@ use trogonai_harness_mcp::runtime::DynamicToolCaller;
 use trogonai_harness_session::durable_state::RecoveryCheckpoint;
 use trogonai_harness_session::loaded_writable::LoadedWritableError;
 use trogonai_harness_skills::{
-    Catalog, LoadEnv, SkillExecution, SkillOutput, SkillRequest, explicit_binding_plan, explicit_prompt_section,
-    load_skill,
+    Catalog, LoadEnv, SkillExecution, SkillHost, SkillOutput, SkillRequest, explicit_binding_plan,
+    explicit_prompt_section, load_skill,
 };
 use trogonai_harness_text::diff::DiffEntryPayload;
 use trogonai_harness_types::history::{FinishedPrompt, HistoryTurn};
@@ -290,6 +290,55 @@ impl<Transport> ParentTurnContext for SharedTurn<Transport> {
 
     async fn acknowledge(&self, acknowledgements: &[ParentTurnDeliveryAck]) {
         self.detached().acknowledge(acknowledgements).await;
+    }
+}
+
+#[async_trait(?Send)]
+impl<Transport: HttpTransport + Clone + 'static> trogonai_harness_agent::history_recovery::HistoryRecovery
+    for SharedTurn<Transport>
+{
+    fn summarizes_first_task(&self) -> bool {
+        let turn = self.turn.borrow();
+        let handles = turn.handles();
+        handles
+            .cfg
+            .turn_policy
+            .responses_summary
+            .and_then(|settings| settings.active_prompt)
+            .is_some_and(|prompt| prompt.split.is_some())
+            && super::agent_config::configured_responses(handles)
+    }
+
+    async fn summarize_steps(&self, messages: &[trogonai_harness_types::Message]) -> Option<String> {
+        let handles = self.turn.borrow().handles().clone();
+        crate::prompt::context_compaction::summarize_active_prefix(&handles, messages, false).await
+    }
+
+    async fn summarize_first_task(&self, messages: &[trogonai_harness_types::Message]) -> Option<String> {
+        let handles = self.turn.borrow().handles().clone();
+        crate::prompt::context_compaction::summarize_active_prefix(&handles, messages, true).await
+    }
+
+    async fn compact_overflow(&self) -> Option<Vec<trogonai_harness_types::Message>> {
+        let handles = {
+            let turn = self.turn.borrow();
+            turn.handles().clone()
+        };
+        crate::prompt::context_compaction::summarize_open_turn(&handles)
+            .await
+            .ok()?;
+        let runtime = handles.session.runtime.borrow();
+        let start = runtime.context_history_start();
+        let history = runtime.snapshot_history();
+        let visible = history.get(start..).unwrap_or_default();
+        let mut messages = Vec::new();
+        trogonai_harness_session::history_messages::append_history_messages_budgeted_with_steering(
+            &mut messages,
+            visible,
+            trogonai_harness_session::history_messages::HistoryBudget::UNLIMITED,
+            trogonai_harness_agent::runtime_execution_memory::restored_steering_message,
+        );
+        Some(messages)
     }
 }
 
@@ -568,11 +617,13 @@ impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Tra
             begin_tool_call_execution(&mut self.turn.borrow_mut(), &request).with_dynamic_tools(mcp_caller);
         let mut outcome = journal.run_effect(prelude.execute(request)).await;
         if let Ok(result) = &mut outcome {
-            trogonai_harness_agent::runtime_execution_memory::retain_durable_tool_text(
+            let inline = self.turn.borrow().handles().cfg.inline_tool_results;
+            trogonai_harness_agent::runtime_execution_memory::retain_tool_text_with_display(
                 result_writer.as_mut(),
                 prelude.call(),
                 result,
                 limit,
+                inline,
             )
             .await;
         }
@@ -1045,7 +1096,7 @@ impl AcpPromptHandler {
             };
             let execution = load_skill(
                 LoadEnv {
-                    files: handles.host.files.as_ref(),
+                    host: SkillHost::new(handles.host.files.as_ref(), handles.host.platform.directories()),
                     tracer: &handles.host.tracer,
                     catalog,
                     limits: &limits,
@@ -1434,6 +1485,7 @@ impl AcpPromptHandler {
             adoptions: adopted_transcripts
                 .as_ref()
                 .map(|transcripts| transcripts as &dyn trogonai_harness_agent::model_call_hook::AdoptedTranscripts),
+            history_recovery: Some(&shared),
         };
         let turn_run = TurnRun {
             config: &config,

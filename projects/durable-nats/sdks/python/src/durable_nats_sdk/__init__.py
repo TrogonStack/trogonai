@@ -1,5 +1,15 @@
 """Public imports for the durable-nats Python SDK."""
 
+from durable_nats_sdk.actors import (
+    ActorClient,
+    ActorContext,
+    ActorInvocation,
+    ActorInvocationConflictError,
+    ActorWorkflowHandle,
+    ActorSuspended,
+    ActorTerminalError,
+    ActorWorker,
+)
 from durable_nats_sdk.cancellation import (
     CANCEL_REASON_VERSION,
     CancelCertainty,
@@ -176,6 +186,22 @@ from durable_nats_sdk.protection import (
     redact_value,
     restore_receipt,
 )
+from durable_nats_sdk.objects import (
+    DurableObject,
+    ObjectCommandConflictError,
+    ObjectContentionError,
+    ObjectContext,
+    ObjectHandle,
+    ObjectTurnBusyError,
+    ObjectTurnLostError,
+    ObjectViewContext,
+)
+from durable_nats_sdk.wire import (
+    OBJECT_INVOKE_CAPABILITY,
+    OBJECT_STATE_CAPABILITY,
+    OBJECT_TURN_CAPABILITY,
+    OBJECT_TURN_FIFO_CAPABILITY,
+)
 from durable_nats_sdk.race import RaceResult, TimedWaitResult
 from durable_nats_sdk.replay import ReadOnlyNetwork, ReplayWriteError
 from durable_nats_sdk.retry import retry_policy_id
@@ -215,6 +241,26 @@ from durable_nats_sdk.worker import (
 )
 
 __all__ = [
+    "ActorClient",
+    "ActorContext",
+    "ActorInvocation",
+    "ActorInvocationConflictError",
+    "ActorWorkflowHandle",
+    "ActorSuspended",
+    "ActorTerminalError",
+    "ActorWorker",
+    "OBJECT_INVOKE_CAPABILITY",
+    "OBJECT_STATE_CAPABILITY",
+    "OBJECT_TURN_CAPABILITY",
+    "OBJECT_TURN_FIFO_CAPABILITY",
+    "DurableObject",
+    "ObjectCommandConflictError",
+    "ObjectContentionError",
+    "ObjectContext",
+    "ObjectHandle",
+    "ObjectTurnBusyError",
+    "ObjectTurnLostError",
+    "ObjectViewContext",
     "CANCEL_ACK_CONFLICT_CODE",
     "CANCEL_ERROR_CODES",
     "CANCEL_ID_CONFLICT_CODE",

@@ -1,0 +1,115 @@
+edition = "2024";
+
+package trogonai.rex.v1;
+
+import "google/protobuf/timestamp.proto";
+import "trogonai/rex/v1/common.proto";
+
+message ListSessionsResponse {
+  repeated SessionSummary sessions = 1;
+  ProjectionFreshness freshness = 2;
+}
+
+message OpenSessionResponse {
+  string session_id = 1;
+  repeated string window_ids = 2;
+  repeated string block_ids = 3;
+  uint64 session_revision = 4;
+  ProjectionFreshness freshness = 5;
+}
+
+message GetHostStatusResponse {
+  string host_id = 1;
+  string rex_instance_id = 2;
+  string rex_version = 3;
+  uint32 api_revision = 4;
+  uint32 api_min_revision = 5;
+  uint32 api_server_revision = 6;
+  string adapter_version = 7;
+  string state_epoch = 8;
+  ProjectionState projection_state = 9;
+  uint64 host_revision = 10;
+  repeated string supported_methods = 11;
+  google.protobuf.Timestamp observed_at = 12;
+}
+
+message GetStateSnapshotResponse {
+  string snapshot_id = 1;
+  string state_epoch = 2;
+  uint64 host_revision = 3;
+  string rex_instance_id = 4;
+  uint32 part = 5;
+  uint32 parts = 6;
+  string sha256 = 7;
+  bytes payload = 8;
+  ProjectionFreshness freshness = 9;
+}
+
+message ListWindowsResponse {
+  string session_id = 1;
+  uint64 session_revision = 2;
+  repeated WindowSummary windows = 3;
+  ProjectionFreshness freshness = 4;
+}
+
+message ListBlocksResponse {
+  string session_id = 1;
+  repeated BlockSummary blocks = 2;
+  ProjectionFreshness freshness = 3;
+}
+
+message OpenWindowResponse {
+  string window_id = 1;
+  repeated string block_ids = 2;
+  uint64 session_revision = 3;
+}
+
+message OpenPaneResponse {
+  string anchor_id = 1;
+  repeated string block_ids = 2;
+  repeated string split_ids = 3;
+  uint64 session_revision = 4;
+}
+
+message CloseSessionResponse {}
+
+message RenameSessionResponse {
+  uint64 session_revision = 1;
+}
+
+message CloseWindowResponse {
+  uint64 session_revision = 1;
+}
+
+message RenameWindowResponse {
+  uint64 session_revision = 1;
+}
+
+message CloseBlockResponse {}
+
+message ReadScreenResponse {
+  string content = 1;
+  ScreenFormat format = 2;
+  uint64 blob_id = 3;
+  uint64 total_bytes = 4;
+  bool eof = 5;
+}
+
+message SendInputResponse {
+  uint64 bytes_written = 1;
+}
+
+message SendKeysResponse {
+  uint32 accepted_keys = 1;
+}
+
+message RenameBlockResponse {
+  uint64 session_revision = 1;
+}
+
+message GetProgramStatusResponse {
+  string session_id = 1;
+  string block_id = 2;
+  repeated ProgramStatusRecord records = 3;
+  ProjectionFreshness freshness = 4;
+}

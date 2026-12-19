@@ -88,7 +88,9 @@ impl ConfiguredProviderBundle {
             ConfiguredProtocol::AnthropicMessages(options) => {
                 Ok(crate::anthropic_messages::encode(&self.spec, options, self.provider_id, input, true)?.body)
             }
-            ConfiguredProtocol::OpenaiResponses { .. } => Ok(crate::openai_responses::encode(self.provider_id, input)?),
+            ConfiguredProtocol::OpenaiResponses { .. } => {
+                Ok(crate::openai_responses::encode(&self.spec, self.provider_id, input)?)
+            }
         }
     }
 
@@ -118,11 +120,6 @@ impl ConfiguredProviderBundle {
             .as_deref()
             .and_then(crate::model_catalog::ModelDisplayName::new);
         entry.has_explicit_caching = self.places_cache_breakpoints();
-        // The Responses encoder writes no image a person attaches, so no
-        // model on it is offered as seeing one, whatever a listing says.
-        if matches!(self.spec.protocol, ConfiguredProtocol::OpenaiResponses { .. }) {
-            entry.has_vision = false;
-        }
         Ok(entry)
     }
 

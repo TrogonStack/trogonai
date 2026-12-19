@@ -5,7 +5,7 @@
  * remember the conversation. Mirrors docs/actors.md.
  *
  * Runs on LocalNetwork + Worker.createLocal: no NATS server, no Docker.
- * Run: node --experimental-transform-types docs/samples/agent-actor.ts
+ * Run: node docs/samples/agent-actor.ts
  */
 import assert from "node:assert/strict";
 import { LocalNetwork, PromiseNamespace, WaitNamespace, Worker, defaultCodec } from "@durable-nats/sdk";

@@ -1,11 +1,11 @@
 use super::{Caller, TurnRequest};
 use crate::provider_connection::session_rpc::MessagesEndpoint;
-use crate::provider_connection::validation::session::tests::managed::native;
+use crate::provider_connection::validation::session::tests::{AUTHORITY_LIFETIME, managed::native};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand_core::{OsRng, RngCore as _};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tokio::net::TcpListener;
 use zeroize::Zeroizing;
 
@@ -28,7 +28,7 @@ pub(super) async fn test_endpoint(caller: &Caller) -> (MessagesEndpoint, Http) {
             person: caller.person.clone(),
         },
         Sha256::digest(auth.as_bytes()).into(),
-        Instant::now() + Duration::from_secs(60),
+        Instant::now() + AUTHORITY_LIFETIME,
     )
     .unwrap();
     let client = reqwest::Client::builder()

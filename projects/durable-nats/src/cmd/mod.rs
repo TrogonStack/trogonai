@@ -9,6 +9,7 @@ pub mod promises;
 pub mod repair;
 pub mod schedules;
 pub mod serve;
+pub(crate) mod shutdown;
 pub mod status;
 pub mod tasks;
 pub mod versions;

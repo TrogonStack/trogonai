@@ -189,6 +189,9 @@ pub const DISPATCH_CLIENT_METHOD: &str = "dispatch_client_method";
 /// Enroute hook ingestion
 pub const ENROUTE_HOOK: &str = "enroute.hook";
 
+/// Finish a ChatGPT enrollment attempt with the provider's receipt
+pub const FINISH_ENROLLMENT: &str = "finish enrollment";
+
 /// GitHub webhook ingestion
 pub const GITHUB_WEBHOOK: &str = "github.webhook";
 
@@ -242,6 +245,9 @@ pub const SENTRY_WEBHOOK: &str = "sentry.webhook";
 
 /// Slack webhook ingestion
 pub const SLACK_WEBHOOK: &str = "slack.webhook";
+
+/// Start a ChatGPT enrollment attempt for an authenticated owner
+pub const START_ENROLLMENT: &str = "start enrollment";
 
 /// Telegram webhook ingestion
 pub const TELEGRAM_WEBHOOK: &str = "telegram.webhook";

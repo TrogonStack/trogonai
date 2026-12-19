@@ -65,12 +65,16 @@ async fn run(bytes: &[u8], limits: Limits) -> (DurablePromise, PromiseClient) {
     (promises.get("run").await.unwrap(), promises)
 }
 
-fn capture(root: &DurablePromise, children: &[DurablePromise]) -> Capture {
+fn snapshot(root: &DurablePromise, children: &[DurablePromise]) -> Vec<u8> {
     let snapshot = json!({
         "version": 1, "origin": "test", "revision": 1,
         "root": root, "children": children, "references": []
     });
-    Capture::parse(&serde_json::to_vec(&snapshot).unwrap()).unwrap()
+    serde_json::to_vec(&snapshot).unwrap()
+}
+
+fn capture(root: &DurablePromise, children: &[DurablePromise]) -> Capture {
+    Capture::parse(&snapshot(root, children)).unwrap()
 }
 
 #[tokio::test]
@@ -210,6 +214,7 @@ async fn component_memory_uses_the_worker_limit() {
     let (root, _) = run(&binary, limits).await;
     assert!(root.is_rejected());
     assert!(root.value.data.as_ref().unwrap().contains("memory cap"));
+    compare::compare(&snapshot(&root, &[]), &binary).await;
     let report = capture(&root, &[]).replay(&binary, None).await;
     assert_eq!(report.original.outcome, Outcome::ReproducedFailure);
     assert_eq!(
@@ -249,4 +254,44 @@ async fn replay_reproduces_a_rejection_under_the_recorded_fuel_budget() {
     assert_eq!(patch.outcome, Outcome::ReproducedFailure);
     assert_eq!(patch.engine_failure, Some(EngineFailure::FuelExhausted));
     assert_eq!(patch.runtime.unwrap().fuel, 32);
+}
+
+#[path = "common/compare.rs"]
+mod compare;
+
+#[tokio::test]
+async fn replay_on_both_sides_of_the_first_successful_fuel_budget() {
+    let binary = component(
+        "(loop $count
+        (local.set $input (i64.add (local.get $input) (i64.const 1)))
+        (br_if $count (i64.ne (local.get $input) (i64.const 0))))
+        (local.get $input)",
+    );
+    let limits = |fuel| Limits {
+        fuel: Fuel::new(fuel),
+        ..Limits::default()
+    };
+    let (mut low, mut high) = (1, 4096);
+    while high - low > 1 {
+        let mid = (low + high) / 2;
+        if run(&binary, limits(mid)).await.0.is_resolved() {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    for budget in [low, high] {
+        let (root, _) = run(&binary, limits(budget)).await;
+        let report = capture(&root, &[]).replay(&binary, None).await.original;
+        if budget == low {
+            assert!(root.is_rejected());
+            assert_eq!(report.outcome, Outcome::ReproducedFailure);
+            assert_eq!(report.engine_failure, Some(EngineFailure::FuelExhausted));
+        } else {
+            assert!(root.is_resolved());
+            assert_eq!(report.outcome, Outcome::Match);
+            assert!(report.fuel_used.unwrap() <= high);
+        }
+        compare::compare(&snapshot(&root, &[]), &binary).await;
+    }
 }

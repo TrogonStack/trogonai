@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{CapabilityNeed, EgressEnforcementLevel, EnvDigest, IsolationTier, SuspendLevel};
+use crate::{CapabilityNeed, EgressEnforcementLevel, EnvDigest, ImageKind, IsolationTier, SuspendLevel};
 
 /// What a lease asks of a worker, one `needs_*` flag or limit per capability.
 ///
@@ -156,6 +156,10 @@ pub struct CapabilityRequirements {
     /// [`Self::NO_TTL_LIFETIME`] stands for a `no_ttl` lease.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease_lifetime_seconds: Option<u32>,
+    /// The kind of registry image the lease boots. A worker that lists image kinds must list
+    /// this one. Absent means not stated, which any worker may serve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_kind: Option<ImageKind>,
 }
 
 impl CapabilityRequirements {

@@ -3,6 +3,9 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use std::cell::Cell;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -412,13 +415,13 @@ impl TmuxTrogonai {
     fn launch_command(&self) -> String {
         let generation = self.generation.get();
         let output = self.home.join(format!("native-{generation}.pty.internal.trogonai.md"));
-        let command = format!("{} tui", env!("CARGO_BIN_EXE_trogonai-tui"));
+        let command = format!("{} tui", tui_binary::path());
         std::fs::write(
             self.home
                 .join(format!("native-{generation}.launch.internal.trogonai.md")),
             serde_json::to_vec_pretty(&serde_json::json!({
                 "generation": generation,
-                "executable": env!("CARGO_BIN_EXE_trogonai-tui"),
+                "executable": tui_binary::path(),
                 "arguments": ["tui"],
                 "pty_output": output,
                 "stderr": "original pane PTY; included in pty_output",
@@ -745,7 +748,7 @@ fn a_failed_effort_pane_retains_startup_stderr_scrollback_and_profile() {
         // until some later child exit makes it look again.
         let command = format!(
             "printf '%s\\n' EFFORT_EXPECTED_FAILURE_HISTORY; if [ -t 2 ]; then printf '%s\\n' EFFORT_STDERR_IS_TTY; fi; {} mcp auth; cli_status=$?; printf 'EFFORT_EXIT_STATUS=%s\\n' \"$cli_status\"; exit \"$cli_status\"",
-            shell_argument(env!("CARGO_BIN_EXE_trogonai-tui")),
+            shell_argument(tui_binary::path()),
         );
         trogonai.tmux(&[
             "respawn-pane",

@@ -1,6 +1,6 @@
 /**
  * Mirrors docs/getting-started.md § "Generator workflows".
- * Run: node --experimental-transform-types docs/samples/onboarding-workflow.ts
+ * Run: node docs/samples/onboarding-workflow.ts
  */
 import { Client } from "@durable-nats/sdk";
 import type { Context } from "@durable-nats/sdk";

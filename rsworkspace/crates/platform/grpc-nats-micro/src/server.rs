@@ -147,6 +147,18 @@ async fn serve_registered(
     serve_endpoints(client, binding.descriptor(), content_type_policy, endpoints).await
 }
 
+// Dropping async-nats' handle detaches its discovery task. Retire that
+// responder if registration fails or the caller cancels during endpoint setup.
+struct PendingRegistration(Option<async_nats::service::Service>);
+
+impl Drop for PendingRegistration {
+    fn drop(&mut self) {
+        if let Some(service) = self.0.take() {
+            tokio::spawn(service.stop());
+        }
+    }
+}
+
 async fn serve_endpoints(
     client: &Client,
     descriptor: &ServiceDescriptor,
@@ -165,6 +177,10 @@ async fn serve_endpoints(
         .await
         .map_err(ServeError::Start)?;
 
+    let mut pending = PendingRegistration(Some(service));
+    let Some(service) = pending.0.as_ref() else {
+        unreachable!("new registration owns the service");
+    };
     let content_type_policy = Arc::new(content_type_policy);
     for endpoint in endpoints {
         let RegisteredEndpoint {
@@ -202,7 +218,10 @@ async fn serve_endpoints(
         });
     }
 
-    Ok(service)
+    let Some(registered) = pending.0.take() else {
+        unreachable!("registration owns the service until handoff");
+    };
+    Ok(registered)
 }
 
 /// Admission is the only path to negotiation, execution and either reply channel.
