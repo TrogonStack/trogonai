@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-lean-contract https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-native-preflight https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -173,6 +173,8 @@ Without a separate implication check, the graph lists the missing argument and i
 The job runs `check --json` on pushes to `main` and manual runs. It uses read-only repository access, separate tool and project checkouts, and no signing credentials. Inspect the result under **Actions → Verify committed proofs**. Only run it on trusted revisions. It does not submit claims or grant approvals. Keep Hydro in a local-only project because the adapter rejects CI.
 
 ## Open the dashboard for a commit
+
+Submission checks that the installed native service supports the dashboard and the selected workflow. A Cargo build without `scheduler-target` can replace the executable. If the CLI reports missing support, repeat the [native build](#set-up-the-cli-once) in the tool checkout. This check happens before the first submission collects evidence or saves a review policy.
 
 Choose the review policy **before the first submission**. For a proposal that cannot be approved, use the following commands.
 

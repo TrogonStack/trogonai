@@ -152,9 +152,32 @@ def trust_inputs(repo, source):
     return files
 
 
+def check_native(profile):
+    # Cargo writes feature-reduced builds to the same path as the dashboard binary.
+    message = (
+        "The verification service needs dashboard and review support. From the trusted TrogonAI checkout run "
+        "(cd rsworkspace && mise exec -- cargo build --locked -p trogon-verification --features scheduler-target)"
+    )
+    require(dashboard.CLI.is_file(), message)
+    for command in ("dashboard", "workflow" if profile == "scheduler" else "repository"):
+        try:
+            probe = subprocess.run(
+                [dashboard.CLI, command, "--help"],
+                cwd=service.TOOL,
+                env=service.environment(),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            raise ValueError(message) from None
+        require(probe.returncode == 0, message)
+
+
 def prepare(repo, args):
     repo.clean()
-    require(dashboard.CLI.is_file(), "Build trogon-verification with the scheduler-target feature first")
     if repo.profile == "scheduler":
         check_scheduler_inputs()
     reviewer = args.reviewer or "reviewer"
@@ -265,6 +288,7 @@ def dispatch(args):
         if args.action == "submit":
             require(args.port is None or 1024 <= args.port <= 65535, "Use an unprivileged port")
             service.check_service(repo, args.port)
+            check_native(repo.profile)
             prepare(repo, args)
         require(repo.session.is_dir(), "Run trogon verify submit for this revision first")
         settings = inspect_inputs(repo)

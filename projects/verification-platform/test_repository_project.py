@@ -193,6 +193,24 @@ class ProjectTests(RepositoryCase):
                 with self.assertRaises(ValueError):
                     repo.report()
 
+    def test_a_build_without_the_repository_feature_cannot_pin_a_submission(self):
+        repo = self.example()
+        args = SimpleNamespace(action="submit", port=None, repo=self.root, reviewer=None, trust=None)
+        unsupported = self.home / "unavailable"
+        unsupported.write_text("#!/bin/sh\nexit 2\n")
+        unsupported.chmod(0o700)
+        with (
+            patch.object(service, "check_service"),
+            patch.object(cli.dashboard, "CLI", unsupported),
+            patch.object(project.Project, "collect") as collect,
+            self.assertRaisesRegex(
+                ValueError, "cargo build --locked -p trogon-verification --features scheduler-target"
+            ),
+        ):
+            cli.dispatch(args)
+        self.assertFalse(repo.session.exists())
+        collect.assert_not_called()
+
     def test_busy_port_never_pins_first_submission(self):
         repo = self.example()
         with socket.socket() as listener:
