@@ -83,12 +83,15 @@ impl Deployment {
             }
         });
 
+        let (delivery, cid) =
+            common::subscriptions::delivery(&server.nats_url, transport.origin()).await;
         let worker = Worker::new(
             WorkerConfig::new(server.nats_url.clone(), "wasm", pid, 30_000),
             registry,
             transport.clone(),
             Arc::new(DependencyMap::new()),
-        );
+        )
+        .with_delivery_network(delivery);
         let (stop, shutdown) = oneshot::channel();
         let mut worker = tokio::spawn(async move {
             worker
@@ -98,7 +101,7 @@ impl Deployment {
                 .await
         });
         server
-            .wait_for_worker_tasks("wasm", [(pid, &mut worker)])
+            .wait_for_worker_tasks("wasm", [(pid, cid, &mut worker)])
             .await;
         Self {
             failures,
@@ -224,6 +227,8 @@ async fn rehearse(server: &LiveServer, path: Path) {
             "expected suspension, failed lookup and recovery for {id}"
         );
         assert_eq!(task.attempt_count.unwrap_or_default(), 0);
+        assert!(task.failure_class.is_none());
+        assert!(task.next_retry_at.is_none());
         let root = promises.get(id).await.unwrap();
         assert!(root.is_resolved());
         assert_eq!(root.tags[MODULE_TAG], pin.as_str());
