@@ -622,10 +622,11 @@ fn a_recovery_stopped_before_publishing_its_latest_pointer_leaves_a_whole_sessio
         )
         .expect("the next run recovers the session again");
     assert_eq!(next.status, crate::store_types::SessionRecoveryStatus::Recovered);
-    assert_ne!(
+    assert_eq!(
         next.recovered_session_id, orphan,
-        "each run recovers into a session of its own"
+        "the next run takes up the copy the stopped run left"
     );
+    assert_eq!(block_on(adapter.list()).unwrap().len(), 1);
     assert_eq!(
         block_on(adapter.store.latest_pointer(&project))
             .unwrap()
@@ -642,6 +643,151 @@ fn a_recovery_stopped_before_publishing_its_latest_pointer_leaves_a_whole_sessio
     ))
     .expect("the project's last session opens");
     assert_eq!(resumed.state().id, next.recovered_session_id);
+}
+
+/// A session torn after its safe prefix, and what recovering it needs.
+fn torn_source(adapter: &NativeEmbedSessionStore, home: &Arc<MemoryPrivateDir>, id: &str) -> DurableSessionState {
+    let first = state(id, 200, &[("safe prefix", "answer")]);
+    let envelope = crate::session_envelope::encode_session_envelope(
+        std::str::from_utf8(&encoded(&first)).unwrap(),
+        &std::collections::BTreeMap::new(),
+        &[],
+    );
+    block_on(adapter.commit_component(envelope.as_bytes(), None)).unwrap();
+    tear_events_tail(home, &first.id);
+    first
+}
+
+fn stopping_before_latest() -> Options {
+    Options {
+        crash_points: Arc::new(StopsAt(crate::log::Boundary::BeforeRecoveryLatestPublication)),
+        ..Options::default()
+    }
+}
+
+#[test]
+fn two_stopped_recoveries_and_one_that_finishes_leave_one_recovered_session() {
+    let (adapter, home) = adapter_with_home();
+    let first = torn_source(&adapter, &home, "torn-twice");
+    let project = WorkspaceRoot::new("/projects/trogonai").unwrap();
+    let support = crate::recover_copy::RecoverySupport {
+        snapshots: &Snapshots,
+        replay: &Replay,
+    };
+    let entropy = Counting(std::sync::atomic::AtomicU8::new(1));
+    let mut host = adapter.host();
+    host.entropy = &entropy;
+    let source_before = contents_of(&home, &first.id);
+
+    for run in 0..2 {
+        let stopped = block_on(adapter.store.recover_session_copy(
+            &first.id,
+            &stopping_before_latest(),
+            &support,
+            &adapter.wait(),
+            &host,
+        ));
+        assert!(
+            matches!(stopped, Err(crate::recover_copy::SessionRecoveryError::Indeterminate)),
+            "run {run}: {stopped:?}"
+        );
+        let left = block_on(adapter.list()).unwrap();
+        assert_eq!(left.len(), 1, "run {run} left one copy, not one more: {left:?}");
+    }
+    let copy = block_on(adapter.list()).unwrap()[0].id.clone();
+
+    let finished =
+        block_on(
+            adapter
+                .store
+                .recover_session_copy(&first.id, &Options::default(), &support, &adapter.wait(), &host),
+        )
+        .expect("the third run finishes");
+
+    assert_eq!(finished.status, crate::store_types::SessionRecoveryStatus::Recovered);
+    assert_eq!(finished.recovered_session_id, copy);
+    let left = block_on(adapter.list()).unwrap();
+    assert_eq!(left.len(), 1, "one recovered session, not three: {left:?}");
+    let restored = block_on(adapter.load_encoded(&copy)).unwrap().unwrap();
+    let restored = decode_state(std::str::from_utf8(&restored.value).unwrap(), DecodeLimits::default()).unwrap();
+    assert_eq!(
+        restored.history.len(),
+        1,
+        "the copy holds the safe prefix and nothing else"
+    );
+    assert_eq!(restored.history.turns()[0].user().unwrap().text, "safe prefix");
+    assert_eq!(
+        block_on(adapter.store.latest_pointer(&project))
+            .unwrap()
+            .map(|pointer| pointer.session_id),
+        Some(copy)
+    );
+    assert_eq!(contents_of(&home, &first.id), source_before);
+}
+
+#[test]
+fn a_recovered_copy_written_to_after_a_stopped_run_is_kept_and_the_next_run_names_another() {
+    let (adapter, home) = adapter_with_home();
+    let first = torn_source(&adapter, &home, "torn-then-continued");
+    let project = WorkspaceRoot::new("/projects/trogonai").unwrap();
+    let support = crate::recover_copy::RecoverySupport {
+        snapshots: &Snapshots,
+        replay: &Replay,
+    };
+    let entropy = Counting(std::sync::atomic::AtomicU8::new(1));
+    let mut host = adapter.host();
+    host.entropy = &entropy;
+    let stopped = block_on(adapter.store.recover_session_copy(
+        &first.id,
+        &stopping_before_latest(),
+        &support,
+        &adapter.wait(),
+        &host,
+    ));
+    assert!(matches!(
+        stopped,
+        Err(crate::recover_copy::SessionRecoveryError::Indeterminate)
+    ));
+    let copy = block_on(adapter.list()).unwrap()[0].id.clone();
+    let loaded = block_on(adapter.load_encoded(&copy)).unwrap().unwrap();
+    let mut continued = decode_state(std::str::from_utf8(&loaded.value).unwrap(), DecodeLimits::default()).unwrap();
+    continued.history = DurableHistory::new(
+        continued
+            .history
+            .turns()
+            .iter()
+            .cloned()
+            .chain([HistoryTurn::from(AssistantHistoryTurn::new(
+                UserTurn::new("written after the stop"),
+                "kept",
+            ))])
+            .collect(),
+    );
+    block_on(adapter.commit_encoded(&encoded(&continued), Some(&loaded.revision))).unwrap();
+    let written = contents_of(&home, &copy);
+
+    let finished =
+        block_on(
+            adapter
+                .store
+                .recover_session_copy(&first.id, &Options::default(), &support, &adapter.wait(), &host),
+        )
+        .expect("the next run recovers the session again");
+
+    assert_eq!(finished.status, crate::store_types::SessionRecoveryStatus::Recovered);
+    assert_ne!(
+        finished.recovered_session_id, copy,
+        "a copy somebody wrote to is theirs, not this recovery's"
+    );
+    assert_eq!(contents_of(&home, &copy), written, "the written copy is left as it was");
+    assert_eq!(block_on(adapter.list()).unwrap().len(), 2);
+    assert_eq!(
+        block_on(adapter.store.latest_pointer(&project))
+            .unwrap()
+            .map(|pointer| pointer.session_id),
+        Some(copy),
+        "the latest pointer stays on the session somebody wrote to"
+    );
 }
 
 #[test]

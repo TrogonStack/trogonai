@@ -4,8 +4,8 @@ use serde_json::error::Category::Data;
 use serde_json::json;
 use trogon_sandbox_contract::{
     ArtifactType, CapabilityProfile, CapabilitySupport, Digest, DigestError, DormancyCapability, EgressCapability,
-    EgressEnforcementLevel, EnvDigest, IngressCapability, IsolationCapability, IsolationTier, LifecycleCapability,
-    ListCapabilitiesRequest, ListCapabilitiesResponse, PerformanceProfile, PlacementCapability,
+    EgressEnforcementLevel, EnvDigest, ImageKind, IngressCapability, IsolationCapability, IsolationTier,
+    LifecycleCapability, ListCapabilitiesRequest, ListCapabilitiesResponse, PerformanceProfile, PlacementCapability,
     ProviderCapabilityProfile, ProviderKind, ResourceCapability, ResourceLimitMechanism, ResourceRange,
     ResourceRangeError, SdkFeature, SnapshotCapability, SuspendLevel, SuspendRequestLevel, VolumeCapability,
     VolumeMode, WorkerCapabilities, WorkerCapabilitiesError,
@@ -109,6 +109,7 @@ fn profile() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
             supports_native_passthrough: CapabilitySupport::Unsupported,
             env_digest: Some(EnvDigest::new(ENV_DIGEST)?),
             template: None,
+            image_kinds: vec![ImageKind::Container],
         },
         ingress: IngressCapability {
             max_exposed_ports: Some(4),
@@ -193,6 +194,10 @@ fn provider_profile_round_trips_and_defaults_axes_missing_from_older_peers() -> 
 
     let empty_placement = serde_json::to_value(PlacementCapability::default())?;
     assert_eq!(empty_placement, json!({ "supports_native_passthrough": false }));
+    let placement: PlacementCapability = serde_json::from_value(json!({ "supports_native_passthrough": false }))?;
+    assert!(placement.image_kinds.is_empty());
+    assert!(placement.boots_image_kind(ImageKind::Container));
+    assert!(placement.boots_image_kind(ImageKind::WasmComponent));
     Ok(())
 }
 

@@ -1,4 +1,6 @@
 mod common;
+#[path = "common/compare.rs"]
+mod compare;
 
 use std::env;
 use std::net::SocketAddr;
@@ -28,6 +30,7 @@ use tokio::time::{sleep, timeout};
 const GUEST: &str = "examples/wit-guest/target/wit-guest.wasm";
 const INVENTORY: &str = "https://inventory.example.test/reservations";
 const PROVIDER_ADDR: &str = "WIT_TEST_PROVIDER_ADDR";
+const DELIVERY_ID: &str = "WIT_TEST_DELIVERY_ID_FILE";
 const LEASE_MS: i64 = 3_000;
 
 // Forward each guest request to the parent, which owns the reservation across
@@ -56,23 +59,34 @@ async fn run_worker(provider: SocketAddr, wasm: &[u8]) {
         Ok(url) => Arc::new(ConnectNetwork::new(&nats, &origin, url)),
         Err(_) => Arc::new(NatsNetwork::connect(&nats, &origin).await.unwrap()),
     };
-    let transport = Arc::new(Transport::new(network, origin));
+    let transport = Arc::new(Transport::new(network, &origin));
     let guest = WasmWorker::new(wasm, transport.clone())
         .unwrap()
         .http_client(Arc::new(Inventory(provider)));
-    let config = WorkerConfig::new(nats, "wasm", std::process::id().to_string(), LEASE_MS);
-    Worker::new(
+    let config = WorkerConfig::new(&nats, "wasm", std::process::id().to_string(), LEASE_MS);
+    let mut worker = Worker::new(
         config,
         guest.registry("wf"),
         transport,
         Arc::new(DependencyMap::new()),
-    )
-    .start()
-    .await
-    .unwrap();
+    );
+    if let Some(path) = env::var_os(DELIVERY_ID) {
+        let (delivery, cid) = common::subscriptions::delivery(&nats, &origin).await;
+        worker = worker.with_delivery_network(delivery);
+        let staged = std::path::Path::new(&path).with_extension("staged");
+        std::fs::write(&staged, cid.to_string()).unwrap();
+        std::fs::rename(staged, path).unwrap();
+    }
+    worker.start().await.unwrap();
 }
 
-fn spawn_worker(server: &LiveServer, path: Path, origin: &str, provider: &TcpListener) -> Child {
+fn spawn_worker(
+    server: &LiveServer,
+    path: Path,
+    origin: &str,
+    provider: &TcpListener,
+    delivery_id: Option<&std::path::Path>,
+) -> Child {
     let mut command = Command::new(env::current_exe().unwrap());
     command
         .args([
@@ -84,8 +98,12 @@ fn spawn_worker(server: &LiveServer, path: Path, origin: &str, provider: &TcpLis
         .env(PROVIDER_ADDR, provider.local_addr().unwrap().to_string())
         .env("WIT_TEST_NATS", &server.nats_url)
         .env("WIT_TEST_ORIGIN", origin)
+        .env_remove(DELIVERY_ID)
         .env_remove("WIT_TEST_CONNECT")
         .kill_on_drop(true);
+    if let Some(path) = delivery_id {
+        command.env(DELIVERY_ID, path);
+    }
     if path == Path::Connect {
         command.env("WIT_TEST_CONNECT", &server.http_url);
     }
@@ -124,10 +142,26 @@ async fn recover(server: &LiveServer, path: Path, origin: &str, wasm: &[u8], rec
     let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let transport = server.transport(path, origin).await;
     let promises = PromiseClient::new(transport.clone());
-    let mut first = spawn_worker(server, path, origin, &provider);
+    let dir = tempfile::tempdir().unwrap();
+    let delivery_id = dir.path().join("delivery-id");
+    let mut first = spawn_worker(server, path, origin, &provider, Some(&delivery_id));
     tokio::select! {
-        () = server.wait_for_workers("wasm", 1) => (),
+        biased;
         status = first.wait() => panic!("worker exited during startup: {status:?}"),
+        () = async {
+            timeout(Duration::from_secs(30), async {
+                while !delivery_id.try_exists().unwrap() {
+                    sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("worker did not report its delivery connection during startup");
+            let cid = std::fs::read_to_string(&delivery_id)
+                .unwrap()
+                .parse::<u64>()
+                .unwrap();
+            server.wait_for_workers("wasm", &[cid]).await;
+        } => (),
     }
     WasmWorker::new(wasm, transport.clone())
         .unwrap()
@@ -146,7 +180,7 @@ async fn recover(server: &LiveServer, path: Path, origin: &str, wasm: &[u8], rec
     first.kill().await.unwrap();
     drop(unanswered);
 
-    let mut second = spawn_worker(server, path, origin, &provider);
+    let mut second = spawn_worker(server, path, origin, &provider, None);
     let (mut reply, lookup) = request(&provider, &mut second).await;
     assert_eq!(lookup.method.as_str(), "GET", "duplicate provider write");
     assert_eq!(lookup.url.as_str(), format!("{INVENTORY}/{key}"));
@@ -194,7 +228,9 @@ async fn recover(server: &LiveServer, path: Path, origin: &str, wasm: &[u8], rec
         codec::decode::<HttpOutcome>(&get.value).unwrap(),
         Some(HttpOutcome::Response(response))
     );
-    let capture = Capture::parse(&server.capture(origin, "run").await).unwrap();
+    let bytes = server.capture(origin, "run").await;
+    compare::compare(&bytes, wasm).await;
+    let capture = Capture::parse(&bytes).unwrap();
     let replay = capture.replay(wasm, None).await.original;
     assert_eq!(replay.outcome, Outcome::Match);
     assert_eq!((replay.denied_writes, replay.denied_subscriptions), (0, 0));

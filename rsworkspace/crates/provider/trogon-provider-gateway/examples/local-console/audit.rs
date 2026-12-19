@@ -59,7 +59,7 @@ impl Audit {
     ) -> Result<(), Code> {
         let actor = match caller {
             Some(caller) => Actor::Agent {
-                agent_id: AuditName::new(caller.agent()).map_err(|_| DOWN)?,
+                agent_id: AuditName::new(caller.agent()).map_err(|_| constants::DOWN)?,
             },
             None => Actor::Unattributed,
         };
@@ -69,22 +69,26 @@ impl Audit {
         } else {
             DecisionOutcome::Deny
         };
-        let mut facts = DecisionFacts::new(Surface::Egress, AuditName::new(op).map_err(|_| DOWN)?, outcome);
+        let mut facts = DecisionFacts::new(
+            Surface::Egress,
+            AuditName::new(op).map_err(|_| constants::DOWN)?,
+            outcome,
+        );
         if let Some((id, revision)) = permit {
             let reference = hex::encode(&Sha256::digest(id.as_bytes())[..8]);
             facts
                 .rule_ids
-                .push(AuditName::new(format!("connection-{reference}")).map_err(|_| DOWN)?);
+                .push(AuditName::new(format!("connection-{reference}")).map_err(|_| constants::DOWN)?);
             facts.projection_revision = Some(revision);
-            facts.policy_source = Some(AuditName::new("AGENT_CONNECTION_PERMISSIONS").map_err(|_| DOWN)?);
+            facts.policy_source = Some(AuditName::new("AGENT_CONNECTION_PERMISSIONS").map_err(|_| constants::DOWN)?);
         }
         let result = self
             .writer
             .write(Record::decision(scope, facts, self.stamper.stamp()))
             .await
-            .map_err(|_| DOWN)?;
+            .map_err(|_| constants::DOWN)?;
         if permit.is_some() && result != Disposition::Stored {
-            return Err(DOWN);
+            return Err(constants::DOWN);
         }
         Ok(())
     }

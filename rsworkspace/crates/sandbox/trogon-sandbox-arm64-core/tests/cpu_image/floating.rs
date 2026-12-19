@@ -1,6 +1,70 @@
 use super::*;
 
 #[test]
+fn scalar_fused_multiply_subtract_decodes_the_faulting_kernel_instruction() -> Result<(), Fault> {
+    let program = [
+        0xd2a0_0600,
+        0xd518_1040,
+        0x1c00_00a0,
+        0x1c00_00a1,
+        0x1f01_8000, // fmsub s0, s0, s1, s0
+        0x1000_0083,
+        0xbd00_0060,
+        0x4040_0000, // 3.0f32
+        0x4000_0000, // 2.0f32
+        0,
+    ];
+    let mut machine = Machine::boot(&image(&program), 1)?;
+    for _ in 0..8 {
+        machine.instruction()?;
+    }
+    assert_eq!(machine.load(0x4000_1064, 4)?, 0xc040_0000);
+    Ok(())
+}
+
+#[test]
+fn scalar_precision_conversion_decodes_the_faulting_guest_instruction() -> Result<(), Fault> {
+    let program = [
+        0xd2a0_0600,
+        0xd518_1040,
+        0x1c00_0081,
+        0x1e22_c021, // fcvt d1, s1
+        0x1000_0083,
+        0xfd00_0061,
+        0x3f80_0000, // 1.0f32
+        0,
+        0,
+        0,
+    ];
+    let mut machine = Machine::boot(&image(&program), 1)?;
+    for _ in 0..7 {
+        machine.instruction()?;
+    }
+    assert_eq!(machine.load(0x4000_1060, 8)?, 0x3ff0_0000_0000_0000);
+    Ok(())
+}
+
+#[test]
+fn scalar_float_to_unsigned_integer_decodes_the_faulting_kernel_instruction() -> Result<(), Fault> {
+    let program = [
+        0xd2a0_0600,
+        0xd518_1040,
+        0x1c00_0081,
+        0x1e39_0022, // fcvtzu w2, s1
+        0x1000_0063,
+        0xb900_0062,
+        0x4079_999a, // 3.9f32
+        0,
+    ];
+    let mut machine = Machine::boot(&image(&program), 1)?;
+    for _ in 0..7 {
+        machine.instruction()?;
+    }
+    assert_eq!(machine.load(0x4000_105c, 4)?, 3);
+    Ok(())
+}
+
+#[test]
 fn scalar_fmov_double_decodes_the_faulting_kernel_instruction() -> Result<(), Fault> {
     let result = vector_instruction(0x1e60_4000, [0xff; 16])?;
     assert_eq!(result, u128::from(u64::MAX).to_le_bytes());

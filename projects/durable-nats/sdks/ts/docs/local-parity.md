@@ -16,6 +16,10 @@ unknown operation with a typed error`).
 
 | Flag | Local behavior |
 | --- | --- |
+| `objectInvocations` | True. The shared network stores [actor calls](../../../docs/durable-actors.md), checkpoints and results in memory. The local clock controls lease expiry. |
+| `objectTurnFifo` | True. Exclusive calls register in order on the shared local network. A local clock controls waiter expiry. |
+| `objectTurns` | True. Callers sharing the local network contend for the same leases. A local clock controls expiry. The client uses wall time to schedule renewal. |
+| `objectState` | True. Each local network holds [object state](../../../docs/durable-objects.md), versions and command receipts in memory. |
 | `durableTimers` | True. Timer promises settle when the local clock reaches `timeoutAt`, and a subscribed worker resumes. The clock is `LocalClock`; advancing it does not wait on a wall-clock sleep. |
 | `taskHeartbeat` | True. `task.heartbeat` renews the lease deadline recorded for the matching task and version. |
 | `promiseSettlementSequence` | True. Settled promises expose the origin-scoped `settlementSeq`, including timeout ordering and already-expired creates. |

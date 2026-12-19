@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const [hosting,packageDirectory,url,channel,key]=process.argv.slice(2);
-const require=createRequire(join(packageDirectory,'package.json'));
-const {z}=await import(pathToFileURL(require.resolve('zod')));
+const resolve=createRequire(join(packageDirectory,'package.json')).resolve;
+const {z}=await import(pathToFileURL(resolve('zod')));
 const settings=z.object({url:z.string().url(),channel:z.string().min(1),key:z.string().min(1),token:z.string().min(1)}).parse({url,channel,key,token:process.env.BOARD_GENERIC_SYNC_TOKEN});
-assert.equal(require('@vercel/board/package.json').version,'0.57.0');
-const {SyncProvider}=await import(pathToFileURL(require.resolve('@vercel/board/sync')));
+assert.equal(JSON.parse(readFileSync(resolve('@vercel/board/package.json'),'utf8')).version,'0.57.0');
+const {SyncProvider}=await import(pathToFileURL(resolve('@vercel/board/sync')));
 const {trogonBoard}=await import(pathToFileURL(createRequire(join(hosting, 'package.json')).resolve('@trogonai/board-hosting')));
 const sent=[];
 const seen=[];

@@ -1,6 +1,6 @@
 /**
  * Mirrors docs/testing.md § "Mocking dependencies".
- * Run: node --experimental-transform-types docs/samples/mocking-dependencies.ts
+ * Run: node docs/samples/mocking-dependencies.ts
  */
 import assert from "node:assert/strict";
 import { Client } from "@durable-nats/sdk";

@@ -3,7 +3,30 @@
 This page covers the race and timed-wait surface. The client, worker, replay,
 and error contracts are described in the [README](../README.md) and the
 guides in this directory. The durable signal inbox client and workflow
-helpers are in [signals](signals.md).
+helpers are in [signals](signals.md). See [durable objects](objects.md) for
+`Client.object/4`, `Object.call/4`, `Object.call_exclusive/4` and `Object.view/3`.
+
+## Durable actor invocations
+
+See the [actor example](objects.md#submit-a-durable-actor-invocation) for
+a checkpoint and retry. The actor client returns `{:ok, %ActorInvocation{}}`
+or `{:error, reason}`. The statuses are `:queued`, `:running`, `:suspended`,
+`:succeeded`, `:failed` and `:cancelled`. Read `result` only after success.
+
+| Function | Behavior |
+| --- | --- |
+| `Client.actor(client, name, key, opts)` | Bind a key. The optional transport is `:connect` or `:nats`. |
+| `ActorClient.submit(actor, method, input, opts)` | Require `:invocation_id`. Set `:max_attempts` from 1 to 100, default 3. |
+| `ActorClient.get(actor, id)` | Return the current record or `{:error, :invocation_not_found}`. |
+| `ActorClient.cancel(actor, id)` | Cancel active or queued work. Retain terminal records. |
+| `ActorClient.suspend(actor, id, wait_id)` and `ActorClient.resume(actor, id, value, opts)` | Release a running lease at a durable wait and make the same FIFO head eligible again. |
+| `ActorClient.steer(actor, id, instruction)` | Retain an instruction for the next actor attempt. |
+| `ActorClient.call_actor(actor, target_name, target_key, method, input, invocation_id: ...)` | Submit a child actor call with a required stable invocation ID. |
+| `ActorClient.start_workflow(actor, workflow_id, function, opts)` | Start a workflow with a stable workflow ID through the existing client workflow API. |
+| `ActorWorker.new(client, opts)` | Supply `:name`, `:initial_state` and `:handlers` keyed by method. Optional settings are `:transport`, `:lease_ms` (1,000 to 300,000, default 30,000) and `:poll_ms` (default 50). |
+| `ActorWorker.run_once(worker)` | Return the updated record, `{:ok, :idle}` when no compatible head is ready, or an error. |
+| `ActorWorker.start_link(worker)` and `ActorWorker.stop(pid)` | Start or stop continuous polling. |
+| `ActorWorker.checkpoint(ctx, state, progress, messages: [...])` | Save state, progress and optional outgoing intents synchronously from the running handler. Return `:ok` on acknowledgement. A handler may return `{state, result, messages}` for atomic completion. |
 
 ## `DurableNats.Context.race/2`
 

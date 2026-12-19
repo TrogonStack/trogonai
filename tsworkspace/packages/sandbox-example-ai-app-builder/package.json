@@ -10,10 +10,10 @@
     "dev": "next dev",
     "build": "next build",
     "typecheck": "tsc --noEmit",
-    "smoke": "SANDBOX_EXAMPLE_MODEL=scripted SANDBOX_PROVIDER=memory node run-typescript.mjs smoke.ts",
-    "test": "node run-typescript.mjs --test server/*.test.ts app/api/*/route.test.ts",
-    "test:docker": "node run-typescript.mjs --test server/workspace.docker.ts",
-    "test:gateway": "SANDBOX_EXAMPLE_MODEL=scripted node run-typescript.mjs --env-file-if-exists=.env.local --test gateway-smoke.ts",
+    "smoke": "SANDBOX_EXAMPLE_MODEL=scripted SANDBOX_PROVIDER=memory node smoke.ts",
+    "test": "node --test server/*.test.ts app/api/*/route.test.ts",
+    "test:docker": "node --test server/workspace.docker.ts",
+    "test:gateway": "SANDBOX_EXAMPLE_MODEL=scripted node --env-file-if-exists=.env.local --test gateway-smoke.ts",
     "lint": "oxlint --deny-warnings ."
   },
   "dependencies": {
@@ -34,6 +34,6 @@
     "typescript": "6.0.3"
   },
   "engines": {
-    "node": ">=22.7"
+    "node": ">=26.15.1"
   }
 }

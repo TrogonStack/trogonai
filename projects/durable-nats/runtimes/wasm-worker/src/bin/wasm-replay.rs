@@ -3,9 +3,29 @@ use std::{env, fs, process::ExitCode};
 use durable_nats_wasm_worker::{Capture, CaptureError, Report};
 use serde_json::json;
 
-const USAGE: &str = "usage: wasm-replay CAPTURE ORIGINAL [--patch MODULE] [--json]";
+#[path = "wasm-replay/keys.rs"]
+mod keys;
 
-async fn run(args: &[String]) -> Result<Report, &'static str> {
+const USAGE: &str = "usage: wasm-replay CAPTURE ORIGINAL [--patch MODULE | --protected-key-file FILE --origin ORIGIN] [--json]";
+
+enum Output {
+    Clear(Box<Report>),
+    Protected(&'static str, bool),
+}
+
+async fn run(args: &[String]) -> Result<Output, &'static str> {
+    if let [capture, original, flag, file, scope, origin] = args {
+        if flag != "--protected-key-file" || scope != "--origin" {
+            return Err(USAGE);
+        }
+        let codec = keys::load(file, origin).ok_or("protected_key_unavailable")?;
+        let bytes = fs::read(capture).map_err(|_| "capture_unreadable")?;
+        let guest = fs::read(original).map_err(|_| "original_unreadable")?;
+        let (label, reproduced) = Capture::replay_protected(&bytes, &guest, &codec)
+            .await
+            .map_err(|_| "protected_capture_refused")?;
+        return Ok(Output::Protected(label, reproduced));
+    }
     let (files, patch) = match args {
         [_, _] => (args, None),
         [_, _, flag, path] if flag == "--patch" => (&args[..2], Some(path)),
@@ -23,7 +43,9 @@ async fn run(args: &[String]) -> Result<Report, &'static str> {
         .map(fs::read)
         .transpose()
         .map_err(|_| "patch_unreadable")?;
-    Ok(capture.replay(&original, patch.as_deref()).await)
+    Ok(Output::Clear(Box::new(
+        capture.replay(&original, patch.as_deref()).await,
+    )))
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -38,7 +60,22 @@ async fn main() -> ExitCode {
         args.pop();
     }
     match run(&args).await {
-        Ok(report) => {
+        Ok(Output::Protected(label, reproduced)) => {
+            if json {
+                println!(
+                    "{}",
+                    json!({"protected":true,"original":{"outcome":{"type":label}}})
+                );
+            } else {
+                println!("protected: {label}");
+            }
+            if reproduced {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Ok(Output::Clear(report)) => {
             if json {
                 println!("{}", json!(report));
             } else {

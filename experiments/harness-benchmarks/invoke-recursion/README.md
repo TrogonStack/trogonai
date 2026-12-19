@@ -7,7 +7,7 @@ Decision 0 says nothing is built until a measurement shows it pays. This is
 that measurement.
 
 The prototype runs outside the shipped harness: `trial.py` drives the model
-directly over Chat Completions, and programs run in `sandbox.js` (Node `vm`).
+directly over Chat Completions, and programs run in `sandbox.mjs` (Node `vm`).
 Nothing here is a shipped host function.
 
 ## Workload

@@ -14,8 +14,8 @@ workspace_crate(
         "local-console": {
             "compile_data": [
                 "src/test_gateway_history.rs",
-                "src/console/oidc/tests/browser_tests/oauth_tests/local_gateway.rs",
-                "src/console/oidc/tests/browser_tests/oauth_tests/local_gateway/*.rs",
+                "src/console/oidc/tests/browser_tests/oauth_tests/local_gateway_tests/mod.rs",
+                "src/console/oidc/tests/browser_tests/oauth_tests/local_gateway_tests/**/*.rs",
                 "//devops/openbao/policies:secrets_service_policies",
                 "//rsworkspace/crates/credential/trogon-secrets-service:managed_broker_support",
             ],

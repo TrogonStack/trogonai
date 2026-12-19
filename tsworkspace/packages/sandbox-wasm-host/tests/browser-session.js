@@ -87,11 +87,60 @@ async function exchangeFile(assets, machine, session, file, signal, controller) 
   );
   try {
     if (controller) watchColdMachine(returned, controller);
-    await command(returned, resumed, 'cat ' + file.path + '; echo', /[\r\n]managed-update[\r\n]/, true, signal);
+    await command(
+      returned,
+      resumed,
+      `while IFS= read -r line || [ -n "$line" ]; do printf '%s\\n' "$line"; done <${file.path}`,
+      /[\r\n]managed-update[\r\n]/,
+      true,
+      signal,
+    );
     return (await command(machine, session, 'cksum ' + file.path, file.checksum, false, signal)).replace(/\s+/g, ' ');
   } finally {
     returned.close();
   }
+}
+
+async function cloneSample(machine, session, signal, parent = false) {
+  const row = await command(
+    machine,
+    session,
+    parent
+      ? 'trg_ram=parent; /usr/bin/clone-probe'
+      : '[ "$trg_ram" = parent ] && { trg_ram=child; /usr/bin/clone-probe; }',
+    /[\r\n]clone-probe \d+ \d+ [a-f0-9]{32}[\r\n]/,
+    false,
+    signal,
+  );
+  const [, seconds, ticks, digest] = row.trim().split(' ');
+  return { seconds: Number(seconds), ticks: BigInt(ticks), digest };
+}
+
+async function verifyClones(assets, machine, session, signal, controller) {
+  await stage('RAM clones', signal);
+  const parent = await cloneSample(machine, session, signal, true);
+  const seen = new Set([parent.digest]);
+  const state = await machine.checkpoint();
+  for (const useFork of [false, false, true]) {
+    const terminalState = terminal();
+    const options = { onConsole: terminalState.onConsole, signal };
+    const lower = Math.floor(Date.now() / 1000);
+    const child = useFork
+      ? await machine.fork(options)
+      : await BrowserMachine.open(assets, { kind: 'checkpoint', state }, options);
+    try {
+      watchColdMachine(child, controller);
+      const sample = await cloneSample(child, terminalState, signal);
+      if (sample.seconds < lower || sample.seconds > Math.floor(Date.now() / 1000) + 5)
+        throw new Error('Clone calendar missed host UTC');
+      if (sample.ticks <= parent.ticks || seen.has(sample.digest))
+        throw new Error('Clone monotonic time or entropy check failed');
+      seen.add(sample.digest);
+    } finally {
+      child.close();
+    }
+  }
+  await command(machine, session, 'printf "%s%s\\n" ram- "$trg_ram"', /[\r\n]ram-parent[\r\n]/, false, signal);
 }
 
 export async function proveFirstPartyCold(assets, fixture) {
@@ -107,7 +156,8 @@ export async function proveFirstPartyCold(assets, fixture) {
       kernel: fixture.kernel,
       initrd: fixture.initrd,
       initrdGzip: true,
-      arguments: 'serial=3 rd=disk0s2 -s',
+      arguments: 'serial=3 rd=disk0s2 -s -trgclone',
+      entropy: 'darwin-xnu',
     },
     { onConsole: session.onConsole, signal },
   );
@@ -116,8 +166,16 @@ export async function proveFirstPartyCold(assets, fixture) {
     const guest = (await command(machine, session, 'uname -s -m', /[\r\n]Darwin[ \t]+arm64[\r\n]/, true, signal))
       .trim()
       .replace(/\s+/g, ' ');
+    await verifyClones(assets, machine, session, signal, controller);
     const original = await exchangeFile(assets, machine, session, coldFile, signal, controller);
-    return { boot: 'cold', guest, moduleSha256: assets.module.sha256, original, portableFile: 'managed-update' };
+    return {
+      boot: 'cold',
+      ramClones: 3,
+      guest,
+      moduleSha256: assets.module.sha256,
+      original,
+      portableFile: 'managed-update',
+    };
   } finally {
     machine.close();
   }
@@ -180,7 +238,8 @@ async function prove() {
       kernel: fixture.kernel,
       initrd: fixture.initrd,
       initrdGzip: true,
-      arguments: 'serial=3 rd=disk0s2 -s',
+      arguments: 'serial=3 rd=disk0s2 -s -trgclone',
+      entropy: 'darwin-xnu',
     },
     { metal: { sharedMemoryMiB: 64 }, onConsole },
   );

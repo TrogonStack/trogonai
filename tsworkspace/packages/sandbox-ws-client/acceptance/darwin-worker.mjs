@@ -6,14 +6,21 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { Sandbox, SandboxWsClient, tenantId } from '../dist/index.js';
+import { LeaseDeniedError, Sandbox, SandboxWsClient, tenantId } from '../dist/index.js';
+import { darwinWorkerCommands } from './darwin-guest-commands.mjs';
 import { darwinGuest } from './darwin-target.mjs';
+import {
+  DARWIN_WORKER_CPU_SECONDS,
+  DARWIN_WORKER_NETWORK_POLICY,
+  darwinWorkerCreateCliFlags,
+  darwinWorkerSpec,
+} from './darwin-worker-bounds.mjs';
 
 const env = process.env;
 const exec = promisify(execFile);
 const input = 'Hello, World!\n';
 const expected = 'Goodbye, World!\n';
-const transform = `sed 's/^Hello, World!$/Goodbye, World!/' "$1" > "$2" && cat "$2" || exit 1; printf diagnostic >&2; exit 7`;
+const commands = darwinWorkerCommands(env);
 const grantWaitMs = (Number(env.SANDBOX_DARWIN_STARTUP_SECONDS) + 60) * 1000;
 const metalFixtures = env.TROGON_SANDBOX_TEST_METAL_FIXTURES;
 const guest = {
@@ -57,6 +64,57 @@ async function cli(args, status = 0) {
   return result;
 }
 
+async function checkRequestLimits(client) {
+  const baseline = await client.limits();
+  for (const [field, cap] of [
+    ['cpu_seconds', baseline.max_cpu_seconds_per_request],
+    ['memory_mib', baseline.max_memory_mib_per_request],
+  ]) {
+    assert.ok(Number.isSafeInteger(cap) && cap > 0);
+    let unexpected;
+    try {
+      await assert.rejects(
+        async () => {
+          unexpected = await Sandbox.create(client, {
+            tenant: tenantId(env.SANDBOX_TENANT),
+            guest,
+            spec: { ...darwinWorkerSpec(image), [field]: cap + 1 },
+            networkPolicy: DARWIN_WORKER_NETWORK_POLICY,
+            timeoutMs: grantWaitMs,
+          });
+        },
+        (error) =>
+          error instanceof LeaseDeniedError && error.outcomeUnknown === false && error.variant === 'invalid_spec',
+      );
+    } finally {
+      await unexpected?.delete();
+    }
+  }
+  const after = await client.limits();
+  assert.equal(after.active_leases, baseline.active_leases);
+  assert.equal(after.cpu_seconds_used, baseline.cpu_seconds_used);
+  console.log('Guest resource refusals passed');
+  return baseline;
+}
+
+async function checkCliAccounting(id, baseline) {
+  const started = await cli(['exec', id, '--detached', '--', '/bin/sh', '-c', 'printf out; printf err >&2; exit 7']);
+  const replay = await cli(['logs', id, started.stdout.trim()], 7);
+  assert.equal(replay.stdout, 'out');
+  assert.equal(replay.stderr, 'err');
+  const usage = JSON.parse((await cli(['usage', id])).stdout);
+  assert.equal(usage.status, 'running');
+  assert.equal(usage.commands_run, 4);
+  assert.equal(
+    usage.command_output_bytes,
+    Buffer.byteLength(expected + 'diagnostic' + expected + replay.stdout + replay.stderr),
+  );
+  const limits = JSON.parse((await cli(['limits'])).stdout);
+  assert.equal(limits.active_leases, baseline.active_leases + 1);
+  assert.equal(limits.cpu_seconds_used, baseline.cpu_seconds_used + DARWIN_WORKER_CPU_SECONDS);
+  console.log('Guest CLI logs and usage passed');
+}
+
 async function acceptance() {
   const client = await SandboxWsClient.connect({
     gatewayHttpUrl: env.SANDBOX_GATEWAY_HTTP_URL,
@@ -64,21 +122,15 @@ async function acceptance() {
     apiKey: env.SANDBOX_API_KEY,
   });
   try {
+    const baseline = guest.execution_mode === 'wasm' ? await checkRequestLimits(client) : undefined;
     const snapshotMarker = '/var/tmp/restore-' + randomUUID();
     let receipt;
     const startedAt = Date.now();
     const sandbox = await Sandbox.create(client, {
       tenant: tenantId(env.SANDBOX_TENANT),
       guest,
-      spec: {
-        image: { kind: 'registry', reference: image },
-        workspace: { empty: {} },
-        working_dir: '/tmp',
-        env: {},
-        cpu_seconds: 60,
-        memory_mib: 512,
-      },
-      networkPolicy: 'deny-all',
+      spec: darwinWorkerSpec(image),
+      networkPolicy: DARWIN_WORKER_NETWORK_POLICY,
       timeoutMs: grantWaitMs,
     });
     try {
@@ -99,24 +151,42 @@ async function acceptance() {
       }
       const command = await sandbox.runCommand({
         cmd: '/bin/sh',
-        args: ['-c', transform, 'sh', path, artifact],
+        args: ['-c', commands.transform, 'sh', path, artifact],
       });
       assert.equal(command.exitCode, 7);
       assert.equal(command.stdout(), expected);
       assert.equal(command.stderr(), 'diagnostic');
       assert.equal(await sandbox.readFile({ path: artifact }), expected);
+      if (baseline) {
+        const usage = await sandbox.usage();
+        assert.equal(usage.status, 'running');
+        assert.equal(usage.commandsRun, 1);
+        assert.equal(usage.commandOutputBytes, Buffer.byteLength(expected + 'diagnostic'));
+        assert.equal(usage.fileBytesIn, Buffer.byteLength(input));
+        assert.equal(usage.fileBytesOut, Buffer.byteLength(input + expected));
+        console.log('Guest SDK usage passed');
+      }
       for (const [signal, exitCode] of [
         ['term', 143],
         ['kill', 137],
       ]) {
-        const sleeping = await sandbox.runCommand({ cmd: '/bin/sh', args: ['-c', 'exec sleep 300'], detached: true });
+        const sleeping = await sandbox.runCommand(commands.wait);
         await sleeping.kill(signal);
         const finished = await sleeping.wait();
         assert.equal(finished.exitCode, exitCode);
         assert.equal(finished.timedOut, false);
       }
       console.log('Guest command signals passed observed SIGTERM 143 and SIGKILL 137.');
-      assert.equal((await sandbox.runCommand({ cmd: '/bin/rm', args: ['-f', path, artifact] })).exitCode, 0);
+      if (commands.remove.kind === 'command') {
+        assert.equal(
+          (await sandbox.runCommand({ cmd: commands.remove.cmd, args: [...commands.remove.args, path, artifact] }))
+            .exitCode,
+          0,
+        );
+      } else {
+        assert.equal(await client.removePath(sandbox.sandboxId, path), true);
+        assert.equal(await client.removePath(sandbox.sandboxId, artifact), true);
+      }
       const term = await sandbox.terminal({
         cmd: ['/bin/sh', '-c', 'read word; printf "received %s\n" "$word"; exit 3'],
       });
@@ -157,7 +227,8 @@ async function acceptance() {
         const child = await Sandbox.fromSnapshot(client, receipt, {
           tenant: tenantId(env.SANDBOX_TENANT),
           guest,
-          networkPolicy: 'deny-all',
+          ...(guest.execution_mode === 'wasm' ? { spec: darwinWorkerSpec(image) } : {}),
+          networkPolicy: DARWIN_WORKER_NETWORK_POLICY,
           timeoutMs: grantWaitMs,
         });
         try {
@@ -182,9 +253,8 @@ async function acceptance() {
           guest.execution_mode,
           ...(metalFixtures ? ['--accelerator', 'metal'] : []),
           '--network-policy',
-          'deny-all',
-          '--working-dir',
-          '/tmp',
+          DARWIN_WORKER_NETWORK_POLICY,
+          ...(guest.execution_mode === 'wasm' ? darwinWorkerCreateCliFlags() : ['--working-dir', '/tmp']),
           '--json',
         ])
       ).stdout,
@@ -194,14 +264,35 @@ async function acceptance() {
       const path = '/tmp/work-' + randomUUID();
       const artifact = path + '.out';
       await cli(['exec', human.lease_id, '--', '/bin/sh', '-c', 'printf "%s" "$1" > "$2"', 'sh', input, path]);
-      const output = await cli(['exec', human.lease_id, '--', '/bin/sh', '-c', transform, 'sh', path, artifact], 7);
+      const output = await cli(
+        ['exec', human.lease_id, '--', '/bin/sh', '-c', commands.transform, 'sh', path, artifact],
+        7,
+      );
       assert.equal(output.stdout, expected);
       assert.equal(output.stderr, 'diagnostic');
-      const retrieved = await cli(['exec', human.lease_id, '--', '/bin/cat', artifact]);
+      const retrieved = await cli([
+        'exec',
+        human.lease_id,
+        '--',
+        commands.printFile.cmd,
+        ...commands.printFile.args,
+        artifact,
+      ]);
       assert.equal(retrieved.stdout, expected);
-      await cli(['exec', human.lease_id, '--', '/bin/rm', '-f', path, artifact]);
+      if (baseline) await checkCliAccounting(human.lease_id, baseline);
+      if (commands.remove.kind === 'command') {
+        await cli(['exec', human.lease_id, '--', commands.remove.cmd, ...commands.remove.args, path, artifact]);
+      } else {
+        assert.equal(await client.removePath(human.lease_id, path), true);
+        assert.equal(await client.removePath(human.lease_id, artifact), true);
+      }
     } finally {
       await cli(['remove', human.lease_id]);
+    }
+    if (baseline) {
+      const settled = await client.limits();
+      assert.equal(settled.active_leases, baseline.active_leases);
+      assert.equal(settled.cpu_seconds_used, baseline.cpu_seconds_used);
     }
     for (const lease of (await client.listLeases()).leases) {
       if (lease.lease_id === human.lease_id || lease.lease_id === sandbox.sandboxId) {

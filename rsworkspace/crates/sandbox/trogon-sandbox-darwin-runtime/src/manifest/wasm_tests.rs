@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt as _;
 
 type TestResult = Result<()>;
 struct Fixture {
@@ -122,5 +123,76 @@ fn changed_verified_wasm_module_is_refused_before_dispatch() -> TestResult {
         manifest.validate(&payload).is_err(),
         "changed Wasm module passed verified identity guard"
     );
+    Ok(())
+}
+
+impl Fixture {
+    fn template(&self) -> Result<Value> {
+        let path = self.directory.path().join("template");
+        std::fs::write(&path, b"synthetic pre-identity template")?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        let mut value = self.value.clone();
+        value["ram_template"] = json!({"path":"template","digest":digest_boot_file(&path)?});
+        value["boot_args"] = json!("serial=3 -trgclone");
+        Ok(value)
+    }
+}
+
+#[test]
+fn ram_template_requires_private_verified_wasm_assets_and_clone_gate() -> TestResult {
+    let fixture = Fixture::new()?;
+    let value = fixture.template()?;
+    let manifest = fixture.load(&value)?;
+    let payload = fixture.payload(&manifest)?;
+    manifest.validate(&payload)?;
+    for args in ["", "serial=3 -trgclonex", "other=-trgclone"] {
+        let mut invalid = value.clone();
+        invalid["boot_args"] = json!(args);
+        assert!(fixture.load(&invalid).is_err());
+    }
+    let mut native = value.clone();
+    native["module"] = Value::Null;
+    native["packed_disk_digest"] = Value::Null;
+    assert!(fixture.load(&native).is_err());
+    let template = fixture.directory.path().join("template");
+    std::fs::set_permissions(&template, std::fs::Permissions::from_mode(0o640))?;
+    assert!(fixture.load(&value).is_err());
+    std::fs::set_permissions(&template, std::fs::Permissions::from_mode(0o600))?;
+    std::fs::write(&template, b"tampered")?;
+    assert!(manifest.validate(&payload).is_err());
+    assert!(fixture.load(&value).is_err());
+    Ok(())
+}
+
+#[test]
+fn ram_template_fresh_launch_requires_the_pinned_memory_size() -> TestResult {
+    let fixture = Fixture::new()?;
+    let mut value = fixture.template()?;
+    value["max_memory_mib"] = json!(128);
+    let manifest = fixture.load(&value)?;
+    let payload = fixture.payload(&manifest)?;
+    assert!(manifest.validate(&payload).is_err());
+    value["ram_template"] = Value::Null;
+    fixture.load(&value)?.validate(&payload)?;
+    Ok(())
+}
+
+#[test]
+fn ram_template_and_cold_disk_restore_arguments_are_mutually_exclusive() -> TestResult {
+    let fixture = Fixture::new()?;
+    let manifest = fixture.load(&fixture.template()?)?;
+    let path = fixture.directory.path().join("template").canonicalize()?;
+    let digest = digest_boot_file(&path)?;
+    let mut fresh = tokio::process::Command::new(&manifest.host.path);
+    manifest.configure_wasm_restore(&mut fresh, None);
+    assert!(fresh.as_std().get_args().eq([
+        std::ffi::OsStr::new("--ram-template"),
+        path.as_os_str(),
+        std::ffi::OsStr::new("--ram-template-sha256"),
+        std::ffi::OsStr::new(digest.hex()),
+    ]));
+    let mut restore = tokio::process::Command::new(&manifest.host.path);
+    manifest.configure_wasm_restore(&mut restore, Some(Path::new("overlay")));
+    assert!(restore.as_std().get_args().eq(["--disk-snapshot", "overlay"]));
     Ok(())
 }

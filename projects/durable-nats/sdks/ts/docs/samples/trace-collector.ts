@@ -1,6 +1,6 @@
 /**
  * Mirrors docs/testing.md § "Trace assertions with `RecordingCollector`".
- * Run: node --experimental-transform-types docs/samples/trace-collector.ts
+ * Run: node docs/samples/trace-collector.ts
  */
 import assert from "node:assert/strict";
 import { Client } from "@durable-nats/sdk";

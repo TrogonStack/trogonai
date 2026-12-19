@@ -6,7 +6,7 @@ use futures_executor::block_on;
 use futures_util::StreamExt;
 use trogonai_harness_host::{
     Command, ExitStatus, OutputCompleteness, Pipeline, PipelineEvent, PipelineEvents, PipelineSpawn, PipelineStream,
-    ProcessError, ProcessSpawn,
+    ProcessError, ProcessSpawn, RetainedProcess,
 };
 
 use super::{
@@ -261,6 +261,37 @@ fn a_command_that_outlives_its_deadline_is_reported_as_late_not_as_output() {
         started.elapsed() < Duration::from_secs(5),
         "a deadline that has to wait for the command is not a deadline"
     );
+}
+
+#[test]
+fn a_retaining_deadline_keeps_bytes_printed_before_the_kill() {
+    let retained = block_on(NativeProcessSpawn::new().run_cancellable_retaining(
+        shell("printf 'kept\\n'; sleep 30").timeout(Duration::from_millis(200)),
+        &trogonai_harness_host::CancelToken::new(),
+    ))
+    .expect("the retaining run answered");
+
+    match retained {
+        RetainedProcess::TimedOut { timeout, output } => {
+            assert_eq!(timeout, Duration::from_millis(200));
+            assert!(
+                text(&output.stdout).contains("kept"),
+                "timeout dropped the bytes already printed: {:?}",
+                output.stdout
+            );
+        }
+        other => panic!("expected a timeout that still holds output, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_ordinary_deadline_still_hides_the_captured_bytes() {
+    let error = block_on(
+        NativeProcessSpawn::new().run(shell("printf 'kept\\n'; sleep 30").timeout(Duration::from_millis(200))),
+    )
+    .expect_err("ordinary callers still see a timeout");
+
+    assert!(matches!(error, ProcessError::Timeout(_)));
 }
 
 #[test]

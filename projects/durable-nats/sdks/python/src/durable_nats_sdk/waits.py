@@ -15,7 +15,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from durable_nats_sdk.errors import NotExternalError
-from durable_nats_sdk.network import ServerError
+from durable_nats_sdk.network import ServerError, UnknownReplyError
 from durable_nats_sdk.wire import DurablePromise, PromiseCreateData, Value
 
 if TYPE_CHECKING:
@@ -78,6 +78,11 @@ def is_external_wait(promise: DurablePromise) -> bool:
     return promise.tags.get(EXTERNAL_WAIT_TAG) == "true"
 
 
+def _require_external_wait(promise: DurablePromise) -> None:
+    if not is_external_wait(promise):
+        raise NotExternalError(promise.id)
+
+
 class Waits:
     """Client-side settlement for one-time external waits.
 
@@ -92,7 +97,9 @@ class Waits:
 
     async def get(self, wait_id: str) -> DurablePromise:
         """Fetch the promise backing an external wait."""
-        return await self._promises.get(ExternalWaitId.parse(wait_id).value)
+        promise = await self._promises.get(ExternalWaitId.parse(wait_id).value)
+        _require_external_wait(promise)
+        return promise
 
     async def settle(
         self,
@@ -142,8 +149,7 @@ class Waits:
             existing = await self._promises._create_data(
                 external_wait_create_data(wait_id, timeout_at)
             )
-        if not is_external_wait(existing):
-            raise NotExternalError(wait_id.value)
+        _require_external_wait(existing)
         if settlement is Settlement.RESOLVED:
             return await self._promises.resolve(wait_id.value, value)
         return await self._promises.reject(wait_id.value, value)
@@ -152,6 +158,6 @@ class Waits:
         try:
             return await self._promises.get(wait_id.value)
         except ServerError as e:
-            if e.status == 404:
+            if e.status == 404 and not isinstance(e, UnknownReplyError):
                 return None
             raise

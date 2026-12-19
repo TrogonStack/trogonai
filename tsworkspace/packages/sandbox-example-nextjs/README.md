@@ -13,7 +13,7 @@ A Next.js App Router example of the patterns in the [Next.js guide](../sandbox-w
 
 ## Run it against a real stack
 
-Needs Node 22.7 or newer and a reachable `trogon-sandbox-ws-gateway` with a worker that runs commands (`local_docker` today). Preload `alpine:latest` on that worker's Docker daemon. From `tsworkspace/`, install the workspace and build the client this example links, then start it from this directory:
+Needs Node 26.15.1 or newer and a reachable `trogon-sandbox-ws-gateway` with a worker that runs commands (`local_docker` today). Preload `alpine:latest` on that worker's Docker daemon. From `tsworkspace/`, install the workspace and build the client this example links, then start it from this directory:
 
 ```bash
 docker pull alpine:latest

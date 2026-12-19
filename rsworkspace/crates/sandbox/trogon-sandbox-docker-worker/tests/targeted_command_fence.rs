@@ -28,10 +28,10 @@ mod trusted_observer_support;
 use targeted_process_support::{Native as NativeAssets, Nats, fresh_id};
 use trusted_observer_support::{Binding, Identity, Native, Observer, Operation, Request, Response, TrackedState};
 
-const FAMILY: &str = r#"const fs=require('node:fs'),cp=require('node:child_process'),base=process.argv[1],marker=process.argv[2];
-fs.mkdirSync(require('node:path').dirname(base),{recursive:true});
-const child="const fs=require('node:fs'),base=process.argv[1],marker=process.argv[2];process.on('SIGTERM',()=>{});const v=fs.readFileSync('/proc/self/stat','utf8');fs.writeFileSync(base+'.child.json.tmp',JSON.stringify({pid:process.pid,startTime:v.slice(v.lastIndexOf(')')+1).trim().split(/\\s+/)[19],marker}));fs.renameSync(base+'.child.json.tmp',base+'.child.json');setInterval(()=>{},1000);";
-process.on('SIGTERM',()=>{});cp.spawn(process.execPath,['-e',child,base,marker],{stdio:'ignore'});
+const FAMILY: &str = r#"import fs from 'node:fs';import cp from 'node:child_process';import path from 'node:path';const base=process.argv[1],marker=process.argv[2];
+fs.mkdirSync(path.dirname(base),{recursive:true});
+const child="import fs from 'node:fs';const base=process.argv[1],marker=process.argv[2];process.on('SIGTERM',()=>{});const v=fs.readFileSync('/proc/self/stat','utf8');fs.writeFileSync(base+'.child.json.tmp',JSON.stringify({pid:process.pid,startTime:v.slice(v.lastIndexOf(')')+1).trim().split(/\\s+/)[19],marker}));fs.renameSync(base+'.child.json.tmp',base+'.child.json');setInterval(()=>{},1000);";
+process.on('SIGTERM',()=>{});cp.spawn(process.execPath,['--input-type=module','-e',child,base,marker],{stdio:'ignore'});
 const v=fs.readFileSync('/proc/self/stat','utf8');fs.appendFileSync(base+'.starts',marker+'\n');
 fs.writeFileSync(base+'.root.json.tmp',JSON.stringify({pid:process.pid,startTime:v.slice(v.lastIndexOf(')')+1).trim().split(/\s+/)[19],marker}));fs.renameSync(base+'.root.json.tmp',base+'.root.json');setInterval(()=>{},1000);"#;
 
@@ -112,7 +112,7 @@ impl Family {
         };
         let command = serde_json::from_value(json!({
             "lease_id": binding.lease,
-            "command": ["node","-e",FAMILY,base,marker],
+            "command": ["node","--input-type=module","-e",FAMILY,base,marker],
             "env": {"SANDBOX_ACCEPTANCE_FAMILY": marker},
             "detached": true,
             "deadline": "lease",

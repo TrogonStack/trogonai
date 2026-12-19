@@ -2,6 +2,9 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+#[path = "support/tui_binary.rs"]
+mod tui_binary;
+
 use std::time::{Duration, Instant};
 
 #[path = "../../trogonai-harness-cli/tests/support/pty_harness.rs"]
@@ -86,11 +89,11 @@ fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
     let mut command = {
         let mut command = std::process::Command::new("/usr/bin/sandbox-exec");
         command.args(["-p", &terminal_acceptance::sandbox_policy(profile.home())]);
-        command.arg(env!("CARGO_BIN_EXE_trogonai-tui"));
+        command.arg(tui_binary::path());
         command
     };
     #[cfg(not(target_os = "macos"))]
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_trogonai-tui"));
+    let mut command = std::process::Command::new(tui_binary::path());
     command
         .args([
             "ask",

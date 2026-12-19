@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 pub enum ModelPurpose {
     Worker,
     Reviewer,
+    DecisionReviewer,
     Title,
     Summary,
     Compaction,
