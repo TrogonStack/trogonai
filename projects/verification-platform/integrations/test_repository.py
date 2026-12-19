@@ -1,4 +1,4 @@
-"""Opt-in integration across Git, Lean, detached reviews, JetStream and the live dashboard."""
+"""Opt-in integration across Git, proof tools, detached reviews, JetStream and the live dashboard."""
 
 import json
 import os
@@ -22,6 +22,8 @@ CLI = ROOT / "projects/verification-platform/bin/trogon"
 
 
 class Checkout(unittest.TestCase):
+    submit_timeout = 240
+
     def cmd(self, args, role=None, fail=False):
         env = {
             k: v
@@ -36,7 +38,7 @@ class Checkout(unittest.TestCase):
             env=env,
             capture_output=True,
             check=False,
-            timeout=3300 if "build" in args else 240,
+            timeout={"build": 3300, "submit": self.submit_timeout}.get(args[2], 240) if args[0] == CLI else 240,
         )
         if fail:
             self.assertNotEqual(p.returncode, 0)
@@ -64,16 +66,13 @@ class Checkout(unittest.TestCase):
         self.url = f"http://127.0.0.1:{self.number}/api/project"
         self.addCleanup(self.invoke, "stop")
 
-
-@unittest.skipUnless(os.environ.get("VERIFY_REPOSITORY") == "1", "requires the native service, Lean and NATS")
-class RepositoryTest(Checkout):
-    def setUp(self):
+    def clone_examples(self, *examples):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         original = self.home / "source"
         original.mkdir()
         self.repo = original
         self.cmd(["git", "init", "--quiet"])
-        self.invoke("init", "--project", "repo-test", "--example")
+        self.invoke("init", "--project", "repo-test", *examples)
         self.cmd(["git", "add", "."])
         self.cmd(
             [
@@ -94,6 +93,12 @@ class RepositoryTest(Checkout):
         self.cmd(["git", "clone", "-q", "--no-local", original, self.home / "checkout"])
         self.repo = self.home / "checkout"
         self.enroll("reviewer", "verifier")
+
+
+@unittest.skipUnless(os.environ.get("VERIFY_REPOSITORY") == "1", "requires the native service, Lean and NATS")
+class RepositoryTest(Checkout):
+    def setUp(self):
+        self.clone_examples("--example")
 
     def test_publish(self):
         options = ("--trust", self.trust, "--port", self.number)
@@ -181,6 +186,64 @@ class RepositoryTest(Checkout):
         self.invoke("approve", "0" * 64, role="reviewer", fail=True)
         self.invoke("release", fail=True)
         self.assertEqual(self.view()["position"], 2)
+
+
+@unittest.skipUnless(
+    os.environ.get("VERIFY_REPOSITORY_MIXED") == "1" and not (os.getenv("CI") or os.getenv("GITHUB_ACTIONS")),
+    "requires local Lean, TLC, Docker, Hydro, the native service and NATS",
+)
+class MixedRepositoryTest(Checkout):
+    # The first submission runs the Lean, TLC and Cargo producers serially.
+    submit_timeout = 5700
+
+    def test_publish_all(self):
+        self.clone_examples("--example", "lean", "--example", "tlc", "--example", "hydro")
+        options = ("--trust", self.trust, "--port", self.number)
+        state = self.invoke("submit", *options)
+        claims = ["removal", "journal", "scheduler-interleavings"]
+        self.assertEqual(state["position"], 1 + len(claims))
+        self.assertEqual(set(self.view()["claims"]), set(claims))
+        evidence = self.invoke("explain", "--submission")
+        facts = {item["id"]: item["observation"] for item in evidence["observations"]}
+        self.assertEqual(list(facts), claims)
+        self.assertEqual(facts["removal"]["refuted"], "removalPreventsResume")
+        self.assertEqual(facts["journal"]["violation"], "AtMostOnce")
+        self.assertGreater(facts["journal"]["states"], 0)
+        self.assertEqual(
+            facts["scheduler-interleavings"]["executions"],
+            {"removal_stays_terminal": 6, "resurrection_is_detected": 6},
+        )
+        for index, claim in enumerate(claims):
+            if index:
+                self.invoke("release", fail=True)
+                self.invoke("stop")
+                self.assertEqual(self.invoke("submit", *options), state)
+            for stage in ("admission", "support", "acceptance", "publication"):
+                role = "verifier" if stage == "support" else "reviewer"
+                print(claim, stage, state["position"], flush=True)
+                self.assertEqual((state["claim"], state["stage"], state["role"]), (claim, stage, role))
+                request = self.cmd([CLI, "verify", "review"])
+                self.assertEqual(digest(request), state["request_digest"])
+                self.assertEqual(json.loads(request)["head"], state["head"])
+                state = self.invoke("approve", state["request_digest"], role=role)
+            rows = self.view()["proof"]["claims"]
+            self.assertEqual({name for name, row in rows.items() if row["reusable"]}, set(claims[: index + 1]))
+        self.assertEqual(state["stage"], "complete")
+        self.cmd(
+            [
+                "node",
+                ROOT / "tsworkspace/apps/console/test/verification-repository-dashboard.mjs",
+                self.number,
+                state["commit"],
+                "mixed",
+            ]
+        )
+        released = self.invoke("release", "--output", self.home / "receipt.json")
+        self.assertEqual(set(released["guarantees"]), set(claims))
+        self.assertEqual(len(set(released["guarantees"].values())), len(claims))
+        self.assertEqual(released["head"], self.view()["head"])
+        self.assertEqual(released["commit"], evidence["commit"])
+        self.assertFalse(self.cmd(["git", "status", "--porcelain"]))
 
 
 @unittest.skipUnless(
