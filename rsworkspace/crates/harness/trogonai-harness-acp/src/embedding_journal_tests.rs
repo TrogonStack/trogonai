@@ -3,7 +3,7 @@ use crate::prompt::mcp_catalog_tests::{BrokeredEcho, ECHO};
 use futures_executor::block_on;
 use trogonai_harness_agent::portable_journal::{InputDisposition, Journal};
 use trogonai_harness_host::journal::JournalId;
-use trogonai_harness_host::memory::MemoryJournalStore;
+use trogonai_harness_host::memory::{MemoryJournalStore, ScriptedAction, ScriptedSandbox};
 
 fn journal_id() -> JournalId {
     JournalId::new("lifecycle").unwrap()
@@ -1738,8 +1738,6 @@ fn scripted_runtime(
     broker: &Arc<BrokeredEcho>,
     calls: &[&str],
 ) -> SessionRuntime<trogonai_harness_host::memory::OfflineTransport> {
-    use trogonai_harness_host::memory::{ScriptedAction, ScriptedSandbox};
-
     let runtime = brokered_runtime(provider, broker);
     let mut actions: Vec<_> = calls
         .iter()
