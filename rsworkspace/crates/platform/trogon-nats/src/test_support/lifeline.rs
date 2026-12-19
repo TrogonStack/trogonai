@@ -47,7 +47,7 @@ use testcontainers_modules::testcontainers::bollard::{
     query_parameters::{KillContainerOptions, ListContainersOptionsBuilder, RemoveContainerOptionsBuilder},
 };
 use testcontainers_modules::testcontainers::{
-    ContainerAsync, ContainerRequest, GenericImage, Image, ImageExt, TestcontainersError,
+    ContainerAsync, ContainerRequest, GenericImage, Image, ImageExt,
     core::{IntoContainerPort, client::docker_client_instance},
     runners::AsyncRunner,
 };
@@ -56,7 +56,10 @@ use tokio::net::TcpStream;
 use tokio::sync::OnceCell;
 use trogon_std::env::{ReadEnv, SystemEnv};
 
-use super::{NATS_IMAGE_TAG, START_TIMEOUT, failed_start, published_port, start_failure, start_retries::StartRetries};
+use super::{
+    ContainerStartError, NATS_IMAGE_TAG, START_TIMEOUT, failed_start, published_port, start_failure,
+    start_retries::start_with_retries,
+};
 
 /// Names the lifeline a container is tied to, or that removes it once it ends; see the module docs.
 /// `trogon_sandbox_providers::TEST_LIFELINE_LABEL` names the same label for the containers a Docker worker creates.
@@ -103,16 +106,21 @@ pub async fn process_lifeline_label() -> String {
 }
 
 /// Starts a container of any image tied to the process lifeline, so it goes with the test process however that
-/// process ends, and Docker removes it once it stops. A test that starts its own container calls `.start_tied()`
-/// where it would call `.start()`. Not for a container that is stopped and started again: Docker would remove it at
-/// the first stop.
-pub trait StartTied<I: Image>: Into<ContainerRequest<I>> + Send {
-    fn start_tied(self) -> impl Future<Output = Result<ContainerAsync<I>, TestcontainersError>> + Send {
-        async move { tie(self.into(), true).await.start().await }
-    }
+/// process ends, and Docker removes it once it stops. A test that starts its own container calls
+/// `start_tied(|| request)` where it would call `request.start()`. Not for a container that is stopped and started
+/// again: Docker would remove it at the first stop.
+///
+/// `build` makes the request of one attempt: a start that meets a taken host port or another Docker server error is
+/// repeated like the brokers' are, and testcontainers cannot repeat a request it was given.
+pub async fn start_tied<I: Image>(
+    build: impl Fn() -> ContainerRequest<I>,
+) -> Result<ContainerAsync<I>, ContainerStartError> {
+    start_with_retries("start a tied test container", || async {
+        let request = tie(build(), true).await;
+        failed_start::start_or_remove(request, |request| request.start()).await
+    })
+    .await
 }
-
-impl<I: Image, R: Into<ContainerRequest<I>> + Send> StartTied<I> for R {}
 
 /// Joins the request to the process lifeline. With `remove_on_exit`, Docker also removes the container once it
 /// stops, which a container that is stopped and started again must not ask for.
@@ -163,17 +171,7 @@ pub(super) fn listener_request() -> ContainerRequest<GenericImage> {
             "echo ready; exec cat >/dev/null",
         ])
         .with_startup_timeout(START_TIMEOUT)
-        .with_host_config_modifier(|host| {
-            host.auto_remove = Some(true);
-            for mapping in host
-                .port_bindings
-                .as_mut()
-                .into_iter()
-                .flat_map(|bindings| bindings.values_mut().flatten().flatten())
-            {
-                mapping.host_ip = Some("127.0.0.1".to_owned());
-            }
-        })
+        .with_host_config_modifier(|host| host.auto_remove = Some(true))
 }
 
 /// Retried like the brokers: the daemon of a loaded host answers some creates and starts with a server error.
@@ -181,19 +179,11 @@ pub(super) async fn start_listener_container(
     build: impl Fn() -> ContainerRequest<GenericImage>,
 ) -> ContainerAsync<GenericImage> {
     const WHAT: &str = "start the test process lifeline container";
-    let mut retries = StartRetries::any_server_error();
-    loop {
-        let error = match failed_start::start_or_remove(build(), |request| request.start()).await {
-            Ok(container) => return container,
-            Err(error) => error,
-        };
-        let attempts = retries.attempts();
-        let Some(pause) = retries.retry_after(&error) else {
-            panic!("{}", start_failure(WHAT, attempts, &error));
-        };
-        eprintln!("{WHAT}: attempt {attempts} met a Docker server error; retrying");
-        tokio::time::sleep(pause).await;
-    }
+    start_with_retries(WHAT, || {
+        failed_start::start_or_remove(build(), |request| request.start())
+    })
+    .await
+    .unwrap_or_else(|error| panic!("{}", start_failure(WHAT, error.attempts, &error.source)))
 }
 
 async fn start_listener() -> Lifeline {

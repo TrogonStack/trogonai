@@ -3,7 +3,7 @@ use testcontainers_modules::testcontainers::{
     ContainerAsync, GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
 };
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::start_tied;
 use trogon_secret_store::{
     OpenBaoSecretStore, OpenBaoTransport, SecretStoreCreateTokenSet, TokenSetCreatePolicy, TokenSetRef,
 };
@@ -27,20 +27,21 @@ pub(crate) struct OpenBaoFixture {
 
 impl OpenBaoFixture {
     pub(crate) async fn start() -> Self {
-        let container = GenericImage::new(OPENBAO_IMAGE, OPENBAO_IMAGE_TAG)
-            .with_wait_for(WaitFor::message_on_stdout(
-                "Development mode should NOT be used in production",
-            ))
-            .with_exposed_port(OPENBAO_PORT.tcp())
-            .with_cmd(vec![
-                "server",
-                "-dev",
-                &format!("-dev-root-token-id={OPENBAO_DEV_ROOT_TOKEN}"),
-                "-dev-listen-address=0.0.0.0:8200",
-            ])
-            .start_tied()
-            .await
-            .expect("start OpenBao testcontainer");
+        let container = start_tied(|| {
+            GenericImage::new(OPENBAO_IMAGE, OPENBAO_IMAGE_TAG)
+                .with_wait_for(WaitFor::message_on_stdout(
+                    "Development mode should NOT be used in production",
+                ))
+                .with_exposed_port(OPENBAO_PORT.tcp())
+                .with_cmd(vec![
+                    "server",
+                    "-dev",
+                    &format!("-dev-root-token-id={OPENBAO_DEV_ROOT_TOKEN}"),
+                    "-dev-listen-address=0.0.0.0:8200",
+                ])
+        })
+        .await
+        .expect("start OpenBao testcontainer");
         let host = container.get_host().await.expect("OpenBao host");
         let port = container.get_host_port_ipv4(OPENBAO_PORT).await.expect("OpenBao port");
         let address = format!("http://{host}:{port}");

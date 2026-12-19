@@ -12,7 +12,7 @@ use testcontainers_modules::{
     },
 };
 use tokio::io::AsyncReadExt;
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::start_tied;
 
 #[test]
 fn invalid_startup_reports_only_safe_failure() {
@@ -35,20 +35,23 @@ fn invalid_startup_reports_only_safe_failure() {
 
 #[tokio::test]
 async fn configured_binary_authenticates_http_and_stops_on_termination() {
-    let postgres = Postgres::default().with_tag("18.3-alpine").start_tied().await.unwrap();
-    let spicedb = GenericImage::new("authzed/spicedb", "v1.53.0")
-        .with_exposed_port(50051.tcp())
-        .with_wait_for(WaitFor::message_on_either_std("grpc server started serving"))
-        .with_cmd([
-            "serve",
-            "--datastore-engine",
-            "memory",
-            "--grpc-preshared-key",
-            "startup-test-token",
-        ])
-        .start_tied()
+    let postgres = start_tied(|| Postgres::default().with_tag("18.3-alpine"))
         .await
         .unwrap();
+    let spicedb = start_tied(|| {
+        GenericImage::new("authzed/spicedb", "v1.53.0")
+            .with_exposed_port(50051.tcp())
+            .with_wait_for(WaitFor::message_on_either_std("grpc server started serving"))
+            .with_cmd([
+                "serve",
+                "--datastore-engine",
+                "memory",
+                "--grpc-preshared-key",
+                "startup-test-token",
+            ])
+    })
+    .await
+    .unwrap();
     let endpoint = format!(
         "http://{}:{}",
         spicedb.get_host().await.unwrap(),

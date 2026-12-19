@@ -13,7 +13,7 @@ use testcontainers_modules::{
     postgres::Postgres,
     testcontainers::{ContainerAsync, ImageExt},
 };
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::start_tied;
 use url::Url;
 
 struct Permissions;
@@ -53,18 +53,19 @@ impl Fixture {
             .unwrap()
             .signed_by(&server_key, &Issuer::from_params(&ca_params, &ca_key))
             .unwrap();
-        let container = Postgres::default()
-            .with_tag("18.3-alpine")
-            .with_copy_to("/tmp/server.crt", server.pem().into_bytes())
-            .with_copy_to("/tmp/server.key", server_key.serialize_pem().into_bytes())
-            .with_cmd([
-                "sh",
-                "-c",
-                "chown postgres:postgres /tmp/server.key && chmod 600 /tmp/server.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key",
-            ])
-            .start_tied()
-            .await
-            .unwrap();
+        let container = start_tied(|| {
+            Postgres::default()
+                .with_tag("18.3-alpine")
+                .with_copy_to("/tmp/server.crt", server.pem().into_bytes())
+                .with_copy_to("/tmp/server.key", server_key.serialize_pem().into_bytes())
+                .with_cmd([
+                    "sh",
+                    "-c",
+                    "chown postgres:postgres /tmp/server.key && chmod 600 /tmp/server.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key",
+                ])
+        })
+        .await
+        .unwrap();
         let port = container.get_host_port_ipv4(5432).await.unwrap();
         let host = container.get_host().await.unwrap();
         let admin = PgPool::connect(&format!(
@@ -170,7 +171,9 @@ async fn a_trusted_certificate_for_another_hostname_is_rejected() {
 
 #[tokio::test]
 async fn verify_full_refuses_a_server_without_tls() {
-    let container = Postgres::default().with_tag("18.3-alpine").start_tied().await.unwrap();
+    let container = start_tied(|| Postgres::default().with_tag("18.3-alpine"))
+        .await
+        .unwrap();
     let host = container.get_host().await.unwrap();
     let port = container.get_host_port_ipv4(5432).await.unwrap();
     let dsn = format!("postgres://postgres:postgres@{host}:{port}/postgres");

@@ -10,25 +10,26 @@ use testcontainers::{
     core::{IntoContainerPort, Mount, WaitFor},
     GenericImage, ImageExt,
 };
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::start_tied;
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn real_broker_recovers_exact_cap_legacy_state_and_debug_reads_its_manifest(
 ) -> anyhow::Result<()> {
-    let container = GenericImage::new("nats", "2.14.6")
-        .with_exposed_port(4222.tcp())
-        .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
-        .with_mount(Mount::bind_mount(
-            format!(
-                "{}/tests/fixtures/nats-small.conf",
-                env!("CARGO_MANIFEST_DIR")
-            ),
-            "/nats.conf",
-        ))
-        .with_cmd(["-c", "/nats.conf"])
-        .start_tied()
-        .await?;
+    let container = start_tied(|| {
+        GenericImage::new("nats", "2.14.6")
+            .with_exposed_port(4222.tcp())
+            .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+            .with_mount(Mount::bind_mount(
+                format!(
+                    "{}/tests/fixtures/nats-small.conf",
+                    env!("CARGO_MANIFEST_DIR")
+                ),
+                "/nats.conf",
+            ))
+            .with_cmd(["-c", "/nats.conf"])
+    })
+    .await?;
     let port = container.get_host_port_ipv4(4222).await?;
     let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
     let js = async_nats::jetstream::new(nc.clone());
@@ -84,19 +85,20 @@ async fn real_broker_recovers_exact_cap_legacy_state_and_debug_reads_its_manifes
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn real_broker_migrates_a_large_origin_without_receipt_headroom() -> anyhow::Result<()> {
-    let container = GenericImage::new("nats", "2.14.6")
-        .with_exposed_port(4222.tcp())
-        .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
-        .with_mount(Mount::bind_mount(
-            format!(
-                "{}/tests/fixtures/nats-receipt-capacity.conf",
-                env!("CARGO_MANIFEST_DIR")
-            ),
-            "/nats.conf",
-        ))
-        .with_cmd(["-c", "/nats.conf"])
-        .start_tied()
-        .await?;
+    let container = start_tied(|| {
+        GenericImage::new("nats", "2.14.6")
+            .with_exposed_port(4222.tcp())
+            .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+            .with_mount(Mount::bind_mount(
+                format!(
+                    "{}/tests/fixtures/nats-receipt-capacity.conf",
+                    env!("CARGO_MANIFEST_DIR")
+                ),
+                "/nats.conf",
+            ))
+            .with_cmd(["-c", "/nats.conf"])
+    })
+    .await?;
     let port = container.get_host_port_ipv4(4222).await?;
     let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
     let js = async_nats::jetstream::new(nc.clone());
