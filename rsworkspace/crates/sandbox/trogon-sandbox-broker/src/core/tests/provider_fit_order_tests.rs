@@ -1,8 +1,9 @@
 use super::*;
 use trogon_sandbox_contract::{CapabilityRequirements, ImageKind, PlacementCapability};
 
-/// A live legacy worker of `provider` whose vendor ends a lease after `max_lifetime` seconds and that boots only
-/// registry images of `image_kinds` (any kind when empty).
+/// A live worker of `provider` whose vendor ends a lease after `max_lifetime` seconds and that boots only
+/// registry images of `image_kinds` (any kind when empty). It uses targeted dispatch only where the provider
+/// requires it.
 async fn inject_live(
     registry: &InMemoryWorkerRegistry,
     provider: ProviderKind,
@@ -13,9 +14,11 @@ async fn inject_live(
     profile.provider = provider;
     profile.lifecycle.max_lease_lifetime_seconds = max_lifetime;
     profile.placement.image_kinds = image_kinds.to_vec();
-    registry
-        .inject(worker_heartbeat(&format!("{provider:?}-w1"), provider, profile)?)
-        .await;
+    let mut heartbeat = worker_heartbeat(&format!("{provider:?}-w1"), provider, profile)?;
+    if crate::worker_registry::requires_targeted_dispatch(provider) {
+        heartbeat.dispatch_protocol = trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1;
+    }
+    registry.inject(heartbeat).await;
     Ok(())
 }
 
@@ -101,32 +104,88 @@ async fn a_wasm_component_lease_skips_a_live_first_provider_that_boots_only_cont
     Ok(())
 }
 
-#[tokio::test]
-async fn a_hyperlight_module_skips_a_live_first_provider_that_boots_only_containers() -> TestResult {
-    let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
-    let container_kinds = PlacementCapability::container_only().image_kinds;
-    inject_live(&registry, ProviderKind::LocalDocker, None, &container_kinds).await?;
-    inject_live(&registry, ProviderKind::Hyperlight, None, &[ImageKind::WasmComponent]).await?;
-    let core = make_core_with_registry(mock_provider_response()?, registry, false)?;
-    let image = SandboxImage::HyperlightModule {
+fn hyperlight_module() -> anyhow::Result<SandboxImage> {
+    Ok(SandboxImage::HyperlightModule {
         reference: OciArtifactRef {
             registry: "registry.trogon.internal".to_string(),
             repository: "modules/echo".to_string(),
             digest: test_digest()?,
             artifact_type: ArtifactType::HyperlightSnapshotV1,
         },
-    };
-    let request = edit_request_spec(
-        make_request(vec![ProviderKind::LocalDocker, ProviderKind::Hyperlight])?,
-        |parts| parts.image = image,
-    )?;
+    })
+}
 
-    let response = core.handle_lease_request(request).await;
-
-    match response {
-        LeaseResponse::Granted(granted) => assert_eq!(granted.provider, ProviderKind::Hyperlight),
-        other => return Err(format!("lease was not granted: {other:?}").into()),
+/// The provider granted a Hyperlight module lease when every provider in `pref` has a live worker with its real
+/// image kinds and the registry is not enforced.
+async fn hyperlight_module_provider(pref: Vec<ProviderKind>) -> anyhow::Result<ProviderKind> {
+    let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+    for provider in pref.iter().copied() {
+        let placement = match provider {
+            ProviderKind::LocalDocker => PlacementCapability::container_only(),
+            _ => PlacementCapability::wasm_component_only(),
+        };
+        inject_live(&registry, provider, None, &placement.image_kinds).await?;
     }
+    let core = make_core_with_registry(mock_provider_response()?, registry, false)?;
+    let image = hyperlight_module()?;
+    let request = edit_request_spec(make_request(pref)?, |parts| parts.image = image)?;
+    match core.handle_lease_request(request).await {
+        LeaseResponse::Granted(granted) => Ok(granted.provider),
+        other => anyhow::bail!("lease was not granted: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_hyperlight_module_skips_a_live_first_provider_that_boots_only_containers() -> TestResult {
+    let provider = hyperlight_module_provider(vec![ProviderKind::LocalDocker, ProviderKind::Hyperlight]).await?;
+
+    assert_eq!(provider, ProviderKind::Hyperlight);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hyperlight_module_skips_a_live_wasmcloud_worker_listed_first() -> TestResult {
+    let provider = hyperlight_module_provider(vec![ProviderKind::Wasmcloud, ProviderKind::Hyperlight]).await?;
+
+    assert_eq!(provider, ProviderKind::Hyperlight);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hyperlight_module_skips_a_live_wasmcloud_worker_listed_after_a_container_provider() -> TestResult {
+    let pref = vec![
+        ProviderKind::LocalDocker,
+        ProviderKind::Wasmcloud,
+        ProviderKind::Hyperlight,
+    ];
+
+    assert_eq!(hyperlight_module_provider(pref).await?, ProviderKind::Hyperlight);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hyperlight_module_stays_on_a_first_v8_worker() -> TestResult {
+    let provider = hyperlight_module_provider(vec![ProviderKind::V8Wasm, ProviderKind::Hyperlight]).await?;
+
+    assert_eq!(provider, ProviderKind::V8Wasm);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_provider_list_is_kept_when_no_live_provider_takes_a_hyperlight_module() -> TestResult {
+    let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+    let container_kinds = PlacementCapability::container_only().image_kinds;
+    inject_live(&registry, ProviderKind::Wasmcloud, None, &[ImageKind::WasmComponent]).await?;
+    inject_live(&registry, ProviderKind::LocalDocker, None, &container_kinds).await?;
+    let requirements = CapabilityRequirements {
+        image_kind: Some(ImageKind::WasmComponent),
+        ..Default::default()
+    };
+    let mut pref = vec![ProviderKind::Wasmcloud, ProviderKind::LocalDocker];
+
+    crate::worker_registry::drop_known_unfit(registry.as_ref(), &mut pref, &requirements, &hyperlight_module()?).await;
+
+    assert_eq!(pref, [ProviderKind::Wasmcloud, ProviderKind::LocalDocker]);
     Ok(())
 }
 
