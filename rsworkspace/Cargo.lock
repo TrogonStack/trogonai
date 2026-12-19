@@ -80,48 +80,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "a2a-gateway"
-version = "0.1.0"
-dependencies = [
- "a2a-auth-callout",
- "a2a-lf",
- "a2a-nats",
- "a2a-pack",
- "a2a-redaction",
- "async-nats",
- "async-trait",
- "buffa",
- "bytes",
- "cel-interpreter",
- "clap",
- "futures",
- "nkeys",
- "opentelemetry",
- "opentelemetry_sdk",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "spicedb-grpc-tonic",
- "tempfile",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tokio-util",
- "toml",
- "tonic",
- "tracing",
- "tracing-subscriber",
- "trogon-audit",
- "trogon-identity-types",
- "trogon-nats",
- "trogon-semconv",
- "trogon-std",
- "trogon-telemetry",
- "trogonai-proto",
- "uuid",
-]
-
-[[package]]
 name = "a2a-identity-types"
 version = "0.1.0"
 dependencies = [
@@ -214,45 +172,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "a2a-nats-server"
-version = "0.1.0"
-dependencies = [
- "a2a-lf",
- "a2a-nats",
- "async-nats",
- "async-trait",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "trogon-nats",
- "trogon-std",
-]
-
-[[package]]
-name = "a2a-nats-stdio"
-version = "0.1.0"
-dependencies = [
- "a2a-identity-types",
- "a2a-lf",
- "a2a-nats",
- "async-nats",
- "base64 0.23.1",
- "bytes",
- "futures",
- "jsonrpc-nats",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "trogon-identity-types",
- "trogon-nats",
- "trogon-std",
-]
-
-[[package]]
 name = "a2a-pack"
 version = "0.1.0"
 dependencies = [
@@ -279,32 +198,6 @@ dependencies = [
  "toml",
  "tracing",
  "wasmtime 51.0.1",
-]
-
-[[package]]
-name = "acp-host"
-version = "0.0.1"
-dependencies = [
- "acp-nats",
- "acp-nats-agent",
- "agent-client-protocol",
- "anyhow",
- "async-compat",
- "async-nats",
- "async-trait",
- "bytes",
- "futures",
- "jsonrpc-nats",
- "opentelemetry",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "trogon-nats",
- "trogon-std",
- "trogon-telemetry",
 ]
 
 [[package]]
@@ -355,54 +248,6 @@ dependencies = [
  "tracing-subscriber",
  "trogon-nats",
  "trogon-std",
-]
-
-[[package]]
-name = "acp-nats-server"
-version = "0.1.0"
-dependencies = [
- "acp-nats",
- "agent-client-protocol",
- "agent-client-protocol-http",
- "anyhow",
- "async-nats",
- "axum",
- "bytes",
- "clap",
- "futures-util",
- "opentelemetry",
- "reqwest 0.12.28",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "tower",
- "tracing",
- "tracing-subscriber",
- "trogon-nats",
- "trogon-std",
- "trogon-telemetry",
-]
-
-[[package]]
-name = "acp-nats-stdio"
-version = "0.0.1"
-dependencies = [
- "acp-nats",
- "agent-client-protocol",
- "anyhow",
- "async-compat",
- "async-nats",
- "bytes",
- "clap",
- "futures",
- "opentelemetry",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "trogon-nats",
- "trogon-std",
- "trogon-telemetry",
 ]
 
 [[package]]
@@ -476,18 +321,13 @@ dependencies = [
  "agent-client-protocol-derive",
  "agent-client-protocol-schema",
  "anyhow",
- "async-io",
- "async-process",
  "futures",
  "futures-concurrency",
  "rustc-hash 2.1.2",
- "rustix 1.1.6",
  "serde",
  "serde_json",
- "shell-words",
  "tracing",
  "uuid",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -498,23 +338,6 @@ checksum = "28022fad62329e9d350c3ddf818b6966b91196ef948e772d9a4d27f441f955f3"
 dependencies = [
  "quote",
  "syn 3.0.6",
-]
-
-[[package]]
-name = "agent-client-protocol-http"
-version = "5.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "887435469649c7a1e596c6a82589b2157c60152af5c72bfa0c0ba306b982a969"
-dependencies = [
- "agent-client-protocol",
- "async-stream",
- "axum",
- "futures",
- "serde_json",
- "tokio",
- "tower-http 0.7.1",
- "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -874,18 +697,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "async-channel"
-version = "2.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "924ed96dd52d1b75e9c1a3e6275715fd320f5f9439fb5a4a11fa51f4221158d2"
-dependencies = [
- "concurrent-queue",
- "event-listener-strategy",
- "futures-core",
- "pin-project-lite",
-]
-
-[[package]]
 name = "async-compat"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -908,24 +719,6 @@ dependencies = [
  "compression-core",
  "pin-project-lite",
  "tokio",
-]
-
-[[package]]
-name = "async-io"
-version = "2.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "456b8a8feb6f42d237746d4b3e9a178494627745c3c56c6ea55d92ba50d026fc"
-dependencies = [
- "autocfg",
- "cfg-if",
- "concurrent-queue",
- "futures-io",
- "futures-lite",
- "parking",
- "polling",
- "rustix 1.1.6",
- "slab",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -974,42 +767,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "async-process"
-version = "2.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d70bec07044e0c42fcd4189783da1f378c3664e63145570fe43599b76a7dfba"
-dependencies = [
- "async-channel",
- "async-io",
- "async-lock",
- "async-signal",
- "async-task",
- "blocking",
- "cfg-if",
- "event-listener",
- "futures-lite",
- "rustix 1.1.6",
-]
-
-[[package]]
-name = "async-signal"
-version = "0.2.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "779776577c3b472c39320a898d999b19e3d31f416bfb5818df71c2f50dc5b17b"
-dependencies = [
- "async-io",
- "async-lock",
- "atomic-waker",
- "cfg-if",
- "futures-core",
- "futures-io",
- "rustix 1.1.6",
- "signal-hook-registry",
- "slab",
- "windows-sys 0.101.0",
-]
-
-[[package]]
 name = "async-stream"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1030,12 +787,6 @@ dependencies = [
  "quote",
  "syn 2.0.118",
 ]
-
-[[package]]
-name = "async-task"
-version = "4.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba73fde82d895a41b0f864a3657264424d9804474e343edc5ca2a4a804218736"
 
 [[package]]
 name = "async-trait"
@@ -1276,29 +1027,6 @@ checksum = "4372b9543397a4b86050cc5e7ee36953edf4bac9518e8a774c2da694977fb6e4"
 
 [[package]]
 name = "bindgen"
-version = "0.66.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2b84e06fc203107bfbad243f4aba2af864eb7db3b1cf46ea0a023b0b433d2a7"
-dependencies = [
- "bitflags 2.13.0",
- "cexpr",
- "clang-sys",
- "lazy_static",
- "lazycell",
- "log",
- "peeking_take_while",
- "prettyplease 0.2.37",
- "proc-macro2",
- "quote",
- "regex",
- "rustc-hash 1.1.0",
- "shlex 1.3.0",
- "syn 2.0.118",
- "which 4.4.2",
-]
-
-[[package]]
-name = "bindgen"
 version = "0.70.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f49d8fed880d473ea71efb9bf597651e77201bdd4893efe54c9e5d65ae04ce6f"
@@ -1476,19 +1204,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "blocking"
-version = "1.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a70e4329df6cb94385eed412ec92375c3cdd8a6e502493d1229b6414e4036dfa"
-dependencies = [
- "async-channel",
- "async-task",
- "futures-io",
- "futures-lite",
- "piper",
-]
-
-[[package]]
 name = "blowfish"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1496,43 +1211,6 @@ checksum = "62ce3946557b35e71d1bbe07ec385073ce9eda05043f95de134eb578fcf1a298"
 dependencies = [
  "byteorder",
  "cipher 0.5.2",
-]
-
-[[package]]
-name = "board-acp-worker"
-version = "0.1.0"
-dependencies = [
- "acp-nats",
- "acp-nats-agent",
- "agent-client-protocol",
- "anyhow",
- "async-nats",
- "async-trait",
- "axum",
- "board-client",
- "board-domain",
- "board-runtime",
- "board-server",
- "clap",
- "connectrpc",
- "hex",
- "humantime",
- "opentelemetry",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "testcontainers-modules",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "trogon-nats",
- "trogon-sandbox-client",
- "trogon-sandbox-contract",
- "trogon-std",
- "trogon-telemetry",
- "ulid",
 ]
 
 [[package]]
@@ -1552,30 +1230,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tokio",
- "trogon-std",
- "ulid",
-]
-
-[[package]]
-name = "board-demo"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-nats",
- "async-trait",
- "axum",
- "board-client",
- "board-domain",
- "board-runtime",
- "board-server",
- "clap",
- "connectrpc",
- "humantime",
- "serde",
- "serde_json",
- "tempfile",
- "testcontainers-modules",
  "tokio",
  "trogon-std",
  "ulid",
@@ -1603,34 +1257,6 @@ dependencies = [
  "trogon-scheduler-domain",
  "trogonai-proto",
  "url",
-]
-
-[[package]]
-name = "board-mcp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-nats",
- "async-trait",
- "axum",
- "board-client",
- "board-domain",
- "board-runtime",
- "board-server",
- "connectrpc",
- "heck",
- "jsonschema",
- "prost 0.14.6",
- "prost-types 0.14.6",
- "rmcp",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "tempfile",
- "testcontainers-modules",
- "tokio",
- "trogon-std",
- "ulid",
 ]
 
 [[package]]
@@ -1711,8 +1337,8 @@ dependencies = [
  "opentelemetry-proto",
  "opentelemetry_sdk",
  "percent-encoding",
- "prost 0.14.6",
- "prost-types 0.14.6",
+ "prost",
+ "prost-types",
  "pulldown-cmark",
  "rcgen",
  "reqwest 0.12.28",
@@ -1792,8 +1418,8 @@ version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85a885520bf6249ab931a764ffdb87b0ceef48e6e7d807cfdb21b751e086e1ad"
 dependencies = [
- "prost 0.14.6",
- "prost-types 0.14.6",
+ "prost",
+ "prost-types",
  "tonic",
  "tonic-prost",
  "ureq",
@@ -1808,7 +1434,7 @@ dependencies = [
  "base64 0.22.1",
  "bollard-buildkit-proto",
  "bytes",
- "prost 0.14.6",
+ "prost",
  "serde",
  "serde_json",
  "serde_repr",
@@ -2187,46 +1813,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "channel-bridge-discord"
-version = "0.1.0"
-dependencies = [
- "agent-client-protocol",
- "anyhow",
- "channel-acp-port",
- "channel-discord",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "trogon-channel",
- "trogon-std",
- "trogon-telemetry",
- "twilight-http",
- "twilight-model",
-]
-
-[[package]]
-name = "channel-bridge-slack"
-version = "0.1.0"
-dependencies = [
- "agent-client-protocol",
- "anyhow",
- "channel-acp-port",
- "channel-slack",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "serde_urlencoded",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "trogon-channel",
- "trogon-std",
- "trogon-telemetry",
- "wiremock",
-]
-
-[[package]]
 name = "channel-bridge-telegram"
 version = "0.1.0"
 dependencies = [
@@ -2301,70 +1887,6 @@ dependencies = [
  "twilight-http",
  "twilight-model",
  "wiremock",
-]
-
-[[package]]
-name = "channel-downloader-slack"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "channel-acp-port",
- "channel-downloader",
- "channel-slack",
- "reqwest 0.12.28",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "trogon-channel",
- "trogon-std",
- "trogon-telemetry",
- "url",
- "wiremock",
-]
-
-[[package]]
-name = "channel-downloader-telegram"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "channel-acp-port",
- "channel-downloader",
- "channel-telegram",
- "futures",
- "serde_json",
- "teloxide",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "trogon-channel",
- "trogon-std",
- "trogon-telemetry",
- "wiremock",
-]
-
-[[package]]
-name = "channel-media-mcp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-nats",
- "base64 0.23.1",
- "bytes",
- "confique",
- "rmcp",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "trogon-channel",
- "trogon-nats",
- "trogon-service-config",
- "trogon-std",
 ]
 
 [[package]]
@@ -3387,15 +2909,16 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0-rc.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f359e08ca85e7bd759e1fd933ff2bccd81864c60a8fba0e259c7f822b0924bf"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.0",
  "curve25519-dalek-derive",
  "digest 0.11.2",
  "fiat-crypto 0.3.0",
+ "rand_core 0.10.1",
  "rustc_version",
  "subtle",
  "zeroize",
@@ -3622,7 +3145,7 @@ dependencies = [
  "indexmap 2.14.0",
  "inventory",
  "libc",
- "num-bigint",
+ "num-bigint 0.4.6",
  "parking_lot",
  "percent-encoding",
  "pin-project",
@@ -3750,7 +3273,7 @@ dependencies = [
  "asn1-rs",
  "displaydoc",
  "nom",
- "num-bigint",
+ "num-bigint 0.4.6",
  "num-traits",
  "rusticata-macros",
 ]
@@ -4066,14 +3589,14 @@ dependencies = [
 
 [[package]]
 name = "ecdsa"
-version = "0.17.0-rc.18"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54fb064faabbee66e1fc8e5c5a9458d4269dc2d8b638fe86a425adb2510d1a96"
+checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
 dependencies = [
  "der 0.8.3",
  "digest 0.11.2",
- "elliptic-curve 0.14.0-rc.33",
- "rfc6979 0.5.0",
+ "elliptic-curve 0.14.3",
+ "rfc6979 0.6.0",
  "signature 3.0.0",
  "spki 0.8.1",
  "zeroize",
@@ -4117,11 +3640,11 @@ dependencies = [
 
 [[package]]
 name = "ed25519-dalek"
-version = "3.0.0-rc.0"
+version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b011170fe4f04665565b4110afef66774fe9ffff278f3eb5b81cc73d26e27d60"
+checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
 dependencies = [
- "curve25519-dalek 5.0.0-rc.0",
+ "curve25519-dalek 5.1.0",
  "ed25519 3.0.0",
  "rand_core 0.10.1",
  "serde",
@@ -4175,9 +3698,9 @@ dependencies = [
 
 [[package]]
 name = "elliptic-curve"
-version = "0.14.0-rc.33"
+version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "102d3643d30dd8b559613c5cced68317199597fffb278cdc88daa2ef7fafc935"
+checksum = "900f37e7e18d74a2347389af6cd69e3a30d5cc9e697f40004865679aa75e9c7c"
 dependencies = [
  "base16ct 1.0.0",
  "crypto-bigint 0.7.11",
@@ -4187,7 +3710,6 @@ dependencies = [
  "group 0.14.0",
  "hkdf 0.13.0",
  "hybrid-array",
- "once_cell",
  "pem-rfc7468 1.0.0",
  "pkcs8 0.11.0",
  "rand_core 0.10.1",
@@ -4791,7 +4313,6 @@ version = "1.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fb130435a959a8d525e6bca66ff6c40981a300ee96d70e3ef56f046556d614a3"
 dependencies = [
- "generic-array 0.14.7",
  "rustversion",
  "typenum",
 ]
@@ -4943,195 +4464,6 @@ dependencies = [
  "log",
  "plain",
  "scroll",
-]
-
-[[package]]
-name = "google-cloud-api"
-version = "1.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4212525a72252d4d5359dfc0b19dd8039cb898f54458fb6357f56162c5b35a33"
-dependencies = [
- "bytes",
- "google-cloud-wkt",
- "serde",
- "serde_json",
- "serde_with",
-]
-
-[[package]]
-name = "google-cloud-auth"
-version = "1.18.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d563c7b987f40249c274a4e6a671661df6be2d084f08476dda2f0f931576cfcf"
-dependencies = [
- "async-trait",
- "base64 0.23.1",
- "bytes",
- "google-cloud-gax",
- "hex",
- "hmac 0.13.0",
- "http",
- "jiff 0.2.46",
- "reqwest 0.13.4",
- "rustc_version",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "google-cloud-gax"
-version = "1.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc64ee071c0d22cb68662b454f1bea5424506cafeaddc51260fbc585bac1d29d"
-dependencies = [
- "bytes",
- "futures",
- "google-cloud-rpc",
- "google-cloud-wkt",
- "http",
- "pin-project",
- "rand 0.10.1",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-stream",
-]
-
-[[package]]
-name = "google-cloud-gax-internal"
-version = "0.7.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ad2379de0de5562c27eb79acd9c36143719a9271191df5d0ac6eb162a1b9d7e"
-dependencies = [
- "bytes",
- "futures",
- "google-cloud-api",
- "google-cloud-auth",
- "google-cloud-gax",
- "google-cloud-rpc",
- "google-cloud-wkt",
- "h2",
- "http",
- "http-body",
- "http-body-util",
- "hyper",
- "lazy_static",
- "opentelemetry",
- "opentelemetry-semantic-conventions",
- "opentelemetry_sdk",
- "percent-encoding",
- "pin-project",
- "prost 0.14.6",
- "prost-types 0.14.6",
- "reqwest 0.13.4",
- "rustc_version",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-stream",
- "tonic",
- "tonic-prost",
- "tower",
- "tracing",
- "tracing-opentelemetry",
-]
-
-[[package]]
-name = "google-cloud-iam-v1"
-version = "1.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48f0895fa7b7bd70629ae58daaa962677e93a72c251b2f297bc058a035940821"
-dependencies = [
- "async-trait",
- "bytes",
- "google-cloud-gax",
- "google-cloud-gax-internal",
- "google-cloud-type",
- "google-cloud-wkt",
- "serde",
- "serde_json",
- "serde_with",
- "tracing",
-]
-
-[[package]]
-name = "google-cloud-pubsub"
-version = "1.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54dc4630db20c4a79e33218a527e964c6284da630b13f00551382dcbfef4d238"
-dependencies = [
- "async-trait",
- "base64 0.23.1",
- "bytes",
- "futures",
- "google-cloud-auth",
- "google-cloud-gax",
- "google-cloud-gax-internal",
- "google-cloud-iam-v1",
- "google-cloud-wkt",
- "http",
- "prost 0.14.6",
- "prost-types 0.14.6",
- "serde",
- "serde_json",
- "serde_with",
- "thiserror 2.0.21",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "google-cloud-rpc"
-version = "1.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2162c08a89118130979ba261080e960e44cdcb2d6e2ab8ca9b1da245285d353"
-dependencies = [
- "bytes",
- "google-cloud-wkt",
- "serde",
- "serde_json",
- "serde_with",
-]
-
-[[package]]
-name = "google-cloud-type"
-version = "1.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63acc3a92a85f96bab021c3a3e29b53bbacc97651e1b524d4c2991960a63eb82"
-dependencies = [
- "bytes",
- "google-cloud-wkt",
- "serde",
- "serde_json",
- "serde_with",
-]
-
-[[package]]
-name = "google-cloud-wkt"
-version = "1.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75d00ec306dbc2cf7adf222409ec22515c39308124e3d357ecb163ffa61172ba"
-dependencies = [
- "base64 0.23.1",
- "bytes",
- "serde",
- "serde_json",
- "serde_with",
- "thiserror 2.0.21",
- "time",
- "url",
 ]
 
 [[package]]
@@ -6143,18 +5475,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "internal-russh-num-bigint"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae8e22120c32fb4d19ec55fba35015f57095cd95a2e3b732e44457f5915b2ee8"
-dependencies = [
- "num-integer",
- "num-traits",
- "rand 0.10.1",
- "rand_core 0.10.1",
-]
-
-[[package]]
 name = "inventory"
 version = "0.3.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6705,12 +6025,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lazycell"
-version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "830d08ce1d1d941e6b30645f1a0eb5643013d835ce3779a5fc208261dbe10f55"
-
-[[package]]
 name = "leb128"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6960,40 +6274,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mcp-postgres"
-version = "0.0.1"
-dependencies = [
- "async-trait",
- "axum",
- "base64 0.23.1",
- "futures-util",
- "http",
- "jsonwebtoken",
- "pg_query",
- "rcgen",
- "reqwest 0.12.28",
- "rmcp",
- "rsa",
- "rustls",
- "serde",
- "serde_json",
- "spicedb-grpc-tonic",
- "sqlx",
- "tempfile",
- "testcontainers-modules",
- "thiserror 2.0.21",
- "tokio",
- "toml",
- "tonic",
- "tower-http 0.7.1",
- "tracing",
- "tracing-subscriber",
- "trogon-nats",
- "trogon-std",
- "url",
-]
-
-[[package]]
 name = "md-5"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7113,7 +6393,7 @@ dependencies = [
  "module-lattice",
  "pkcs8 0.11.0",
  "rand_core 0.10.1",
- "sha3 0.12.0",
+ "sha3",
  "shake",
 ]
 
@@ -7332,7 +6612,7 @@ version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35bd024e8b2ff75562e5f34e7f4905839deb4b22955ef5e73d2fea1b9813cb23"
 dependencies = [
- "num-bigint",
+ "num-bigint 0.4.6",
  "num-complex",
  "num-integer",
  "num-iter",
@@ -7348,6 +6628,18 @@ checksum = "a5e44f723f1133c9deac646763579fdb3ac745e418f2a7af9cd0c431da1f20b9"
 dependencies = [
  "num-integer",
  "num-traits",
+]
+
+[[package]]
+name = "num-bigint"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93e7820bc0a80a0238e650327316f929ba18d5be054b647490a3a6a339f3e7c0"
+dependencies = [
+ "num-integer",
+ "num-traits",
+ "rand 0.10.1",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -7413,7 +6705,7 @@ version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
 dependencies = [
- "num-bigint",
+ "num-bigint 0.4.6",
  "num-integer",
  "num-traits",
 ]
@@ -7465,7 +6757,7 @@ version = "5.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51e219e79014df21a225b1860a479e2dcd7cbd9130f4defd4bd0e191ea31d67d"
 dependencies = [
- "base64 0.21.7",
+ "base64 0.22.1",
  "chrono",
  "getrandom 0.2.17",
  "http",
@@ -7582,17 +6874,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7216bd11cbda54ccabcab84d523dc93b858ec75ecfb3a7d89513fa22464da396"
 dependencies = [
  "objc2-core-foundation",
-]
-
-[[package]]
-name = "objc2-virtualization"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8edb98625ad1f7dea2e82ab54d5bdf3f477e6645b550f4a7cced1818be9ff59d"
-dependencies = [
- "block2",
- "objc2",
- "objc2-foundation",
 ]
 
 [[package]]
@@ -7846,7 +7127,7 @@ dependencies = [
  "opentelemetry-http",
  "opentelemetry-proto",
  "opentelemetry_sdk",
- "prost 0.14.6",
+ "prost",
  "reqwest 0.13.4",
  "serde_json",
  "thiserror 2.0.21",
@@ -7862,15 +7143,9 @@ dependencies = [
  "const-hex",
  "opentelemetry",
  "opentelemetry_sdk",
- "prost 0.14.6",
+ "prost",
  "serde",
 ]
-
-[[package]]
-name = "opentelemetry-semantic-conventions"
-version = "0.33.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a3cf639fefd3e852869114f9925b578da6dd8e99281a2089bb0e773ead46962"
 
 [[package]]
 name = "opentelemetry_sdk"
@@ -7943,14 +7218,14 @@ dependencies = [
 
 [[package]]
 name = "p256"
-version = "0.14.0-rc.10"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41adc63effe99d48837a8cc0e6d7a77e32ae6a07f6000df466178dbc2193093e"
+checksum = "d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a"
 dependencies = [
- "ecdsa 0.17.0-rc.18",
- "elliptic-curve 0.14.0-rc.33",
+ "ecdsa 0.17.1",
+ "elliptic-curve 0.14.3",
  "primefield",
- "primeorder 0.14.0-rc.10",
+ "primeorder 0.14.0",
  "sha2 0.11.3",
 ]
 
@@ -7968,29 +7243,29 @@ dependencies = [
 
 [[package]]
 name = "p384"
-version = "0.14.0-rc.10"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9bd5333afa5ae0347f39e6a0f2c9c155da431583fd71fe5555bd0521b4ccaf02"
+checksum = "d17b851e6b3e378ab4ecb07fa2ed23f4d15f075735f8fec9fa1e7bdce5f8301f"
 dependencies = [
- "ecdsa 0.17.0-rc.18",
- "elliptic-curve 0.14.0-rc.33",
+ "ecdsa 0.17.1",
+ "elliptic-curve 0.14.3",
  "fiat-crypto 0.3.0",
  "primefield",
- "primeorder 0.14.0-rc.10",
+ "primeorder 0.14.0",
  "sha2 0.11.3",
 ]
 
 [[package]]
 name = "p521"
-version = "0.14.0-rc.10"
+version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a3a5297f53dc16d35909060ba3032cff7867e8809f01e273ff325579d5f0ceae"
+checksum = "8e6634cd83c1e13e476d1ffefb06c9c070ec60c3f556cd6f5191fe495759dc08"
 dependencies = [
  "base16ct 1.0.0",
- "ecdsa 0.17.0-rc.18",
- "elliptic-curve 0.14.0-rc.33",
+ "ecdsa 0.17.1",
+ "elliptic-curve 0.14.3",
  "primefield",
- "primeorder 0.14.0-rc.10",
+ "primeorder 0.14.0",
  "sha2 0.11.3",
 ]
 
@@ -8119,12 +7394,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "peeking_take_while"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19b17cddbe7ec3f8bc800887bab5e717348c95ea2ca0b1bf0837fb964dc67099"
-
-[[package]]
 name = "pem"
 version = "3.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8243,24 +7512,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pg_query"
-version = "6.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da43168013d137b3ca49b0044c1108ec09ff596a0626d4db89209c0a1d450cd2"
-dependencies = [
- "bindgen 0.66.1",
- "cc",
- "fs_extra",
- "glob",
- "itertools 0.10.5",
- "prost 0.13.5",
- "prost-build 0.13.5",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "phc"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8375,17 +7626,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
-name = "piper"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c835479a4443ded371d6c535cbfd8d31ad92c5d23ae9770a61bc155e4992a3c1"
-dependencies = [
- "atomic-waker",
- "fastrand",
- "futures-io",
-]
-
-[[package]]
 name = "pkcs1"
 version = "0.7.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8458,20 +7698,6 @@ dependencies = [
  "fdeflate",
  "flate2",
  "miniz_oxide 0.8.9",
-]
-
-[[package]]
-name = "polling"
-version = "3.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ef68681b8567f8908e84dbaf3e0ca8d6200671d9c4b6b791b6ced20341465bb"
-dependencies = [
- "cfg-if",
- "concurrent-queue",
- "hermit-abi",
- "pin-project-lite",
- "rustix 1.1.6",
- "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -8618,11 +7844,15 @@ dependencies = [
 
 [[package]]
 name = "primeorder"
-version = "0.14.0-rc.10"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d2793f22b9b6fd11ef3ac1d59bf003c2573593e4968702341605c2748fd90bf"
+checksum = "5c9f42978c78a00e3d68f69fc03e57a234debae69da4020a4fb588fcdcd07b06"
 dependencies = [
- "elliptic-curve 0.14.0-rc.33",
+ "elliptic-curve 0.14.3",
+ "once_cell",
+ "primefield",
+ "serdect",
+ "wnaf",
 ]
 
 [[package]]
@@ -8705,42 +7935,12 @@ dependencies = [
 
 [[package]]
 name = "prost"
-version = "0.13.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2796faa41db3ec313a31f7624d9286acf277b52de526150b7e69f3debf891ee5"
-dependencies = [
- "bytes",
- "prost-derive 0.13.5",
-]
-
-[[package]]
-name = "prost"
 version = "0.14.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ef0b569d1d907ab3a28596aee62cf1f61dacb0529a4bedcd8e7460e2d5228b4"
 dependencies = [
  "bytes",
- "prost-derive 0.14.6",
-]
-
-[[package]]
-name = "prost-build"
-version = "0.13.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be769465445e8c1474e9c5dac2018218498557af32d9ed057325ec9a41ae81bf"
-dependencies = [
- "heck",
- "itertools 0.14.0",
- "log",
- "multimap",
- "once_cell",
- "petgraph 0.6.5",
- "prettyplease 0.2.37",
- "prost 0.13.5",
- "prost-types 0.13.5",
- "regex",
- "syn 2.0.118",
- "tempfile",
+ "prost-derive",
 ]
 
 [[package]]
@@ -8755,26 +7955,13 @@ dependencies = [
  "multimap",
  "petgraph 0.8.3",
  "prettyplease 0.2.37",
- "prost 0.14.6",
- "prost-types 0.14.6",
+ "prost",
+ "prost-types",
  "pulldown-cmark",
  "pulldown-cmark-to-cmark",
  "regex",
  "syn 2.0.118",
  "tempfile",
-]
-
-[[package]]
-name = "prost-derive"
-version = "0.13.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a56d757972c98b346a9b766e3f02746cde6dd1cd1d1d563472929fdd74bec4d"
-dependencies = [
- "anyhow",
- "itertools 0.14.0",
- "proc-macro2",
- "quote",
- "syn 2.0.118",
 ]
 
 [[package]]
@@ -8797,9 +7984,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "01b80ea363c31af2de2b92e3c07ed1156628f7838c4afb4df75ee78a37fedbd1"
 dependencies = [
  "base64 0.22.1",
- "prost 0.14.6",
+ "prost",
  "prost-reflect-derive",
- "prost-types 0.14.6",
+ "prost-types",
  "serde",
  "serde-value",
 ]
@@ -8810,7 +7997,7 @@ version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "95a9e8261adf6617d5dc2a5a9e75cce5ab9d546a007f6f870f809a1ad25386b6"
 dependencies = [
- "prost-build 0.14.3",
+ "prost-build",
  "prost-reflect",
 ]
 
@@ -8827,20 +8014,11 @@ dependencies = [
 
 [[package]]
 name = "prost-types"
-version = "0.13.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52c2c1bf36ddb1a1c396b3601a3cec27c2462e45f07c386894ec3ccf5332bd16"
-dependencies = [
- "prost 0.13.5",
-]
-
-[[package]]
-name = "prost-types"
 version = "0.14.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f29a7c4c7a84cef41a53d338a2d10d4f1b043ea5c3dde26db22ee2c9c1b1c75b"
 dependencies = [
- "prost 0.14.6",
+ "prost",
 ]
 
 [[package]]
@@ -9480,12 +8658,12 @@ dependencies = [
 
 [[package]]
 name = "rfc6979"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5236ce872cac07e0fb3969b0cbf468c7d2f37d432f1b627dcb7b8d34563fb0c3"
+checksum = "b4a459cddafb3fe76b31fd8f1108007566c40301feb64dc7b54656eb7388172b"
 dependencies = [
+ "crypto-bigint 0.7.11",
  "hmac 0.13.0",
- "subtle",
 ]
 
 [[package]]
@@ -9531,7 +8709,6 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "rand 0.10.1",
- "reqwest 0.13.4",
  "rmcp-macros",
  "schemars 1.2.3",
  "serde",
@@ -9621,9 +8798,9 @@ dependencies = [
 
 [[package]]
 name = "russh"
-version = "0.61.2"
+version = "0.65.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbf893f64684e58da8a68d56a5e84d1cf0440226274c515770fe267707a7d0b0"
+checksum = "94be3d86c71b9ed220a675c405e35c7a02565a009bf8da2e9cc13a700320a5c5"
 dependencies = [
  "aes",
  "aws-lc-rs",
@@ -9635,14 +8812,14 @@ dependencies = [
  "cipher 0.5.2",
  "crypto-bigint 0.7.11",
  "ctr",
- "curve25519-dalek 5.0.0-rc.0",
+ "curve25519-dalek 5.1.0",
  "data-encoding",
  "delegate",
  "der 0.8.3",
  "digest 0.11.2",
- "ecdsa 0.17.0-rc.18",
- "ed25519-dalek 3.0.0-rc.0",
- "elliptic-curve 0.14.0-rc.33",
+ "ecdsa 0.17.1",
+ "ed25519-dalek 3.0.0",
+ "elliptic-curve 0.14.3",
  "enum_dispatch",
  "flate2",
  "futures",
@@ -9652,15 +8829,14 @@ dependencies = [
  "hex-literal",
  "hmac 0.13.0",
  "inout 0.2.6",
- "internal-russh-num-bigint",
  "keccak",
  "log",
  "md5",
  "ml-kem",
  "module-lattice",
- "num-bigint",
- "p256 0.14.0-rc.10",
- "p384 0.14.0-rc.10",
+ "num-bigint 0.5.1",
+ "p256 0.14.0",
+ "p384 0.14.0",
  "p521",
  "pageant",
  "pbkdf2",
@@ -9676,7 +8852,7 @@ dependencies = [
  "sec1 0.8.1",
  "sha1 0.11.0",
  "sha2 0.11.3",
- "sha3 0.11.0",
+ "sha3",
  "signature 3.0.0",
  "spki 0.8.1",
  "ssh-encoding",
@@ -9691,9 +8867,9 @@ dependencies = [
 
 [[package]]
 name = "russh-cryptovec"
-version = "0.61.0"
+version = "0.62.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "443f6bbcfacb34a1aab2b12b99bf08e0c63abdc5a0db261901365df9d57fff51"
+checksum = "3aec6cb630dbe85d72ffd7bcd95f07e1bd69f9f270ee8adfa1afe443a6331438"
 dependencies = [
  "log",
  "nix 0.31.4",
@@ -10177,7 +9353,7 @@ checksum = "7bd22781911de0ca6debda95f073c8f18bec65d1a94f1fa9573f3102e514cea4"
 dependencies = [
  "ahash",
  "annotate-snippets",
- "base64 0.21.7",
+ "base64 0.22.1",
  "encoding_rs_io",
  "getrandom 0.3.4",
  "granit-parser",
@@ -10324,7 +9500,7 @@ checksum = "6349532f5adb72d8cac5d7b3dc8a894d8be494ca079bc174337189c227581cf7"
 dependencies = [
  "deno_error",
  "deno_v8",
- "num-bigint",
+ "num-bigint 0.4.6",
  "serde",
  "smallvec",
  "thiserror 2.0.21",
@@ -10461,16 +9637,6 @@ dependencies = [
 
 [[package]]
 name = "sha3"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be176f1a57ce4e3d31c1a166222d9768de5954f811601fb7ca06fc8203905ce1"
-dependencies = [
- "digest 0.11.2",
- "keccak",
-]
-
-[[package]]
-name = "sha3"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bc9bad02c26382724b2d2692c6f179285e4b54eeecd7968f52a50059c3c11759"
@@ -10499,12 +9665,6 @@ checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
 dependencies = [
  "lazy_static",
 ]
-
-[[package]]
-name = "shell-words"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc6fe69c597f9c37bfeeeeeb33da3530379845f10be461a66d16d03eca2ded77"
 
 [[package]]
 name = "shellexpand"
@@ -10640,11 +9800,11 @@ checksum = "423fc484041de8195cf21dc8888463e74e8cbb3487e36c14373abeaef1f96125"
 dependencies = [
  "anyhow",
  "glob",
- "prost 0.14.6",
- "prost-build 0.14.3",
+ "prost",
+ "prost-build",
  "prost-reflect",
  "prost-reflect-build",
- "prost-types 0.14.6",
+ "prost-types",
  "serde",
  "serde_json",
  "sigstore-protobuf-specs-derive",
@@ -10688,7 +9848,7 @@ version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d585997b0ac10be3c5ee635f1bab02d512760d14b7c468801ac8a01d9ae5f1d"
 dependencies = [
- "num-bigint",
+ "num-bigint 0.4.6",
  "num-traits",
  "thiserror 2.0.21",
  "time",
@@ -10781,8 +9941,8 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06f14ba9151ca67327f59d4b5d7bbd21dc7f3df6e1da94790f1156b513cec7c1"
 dependencies = [
- "prost 0.14.6",
- "prost-types 0.14.6",
+ "prost",
+ "prost-types",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
@@ -10796,17 +9956,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bb3330f98f1b0c56c42e8d25f4793b242ffd2df57cb21d0cfdd8dfc24cc444b8"
 dependencies = [
  "arc-swap",
- "base64ct",
  "fastrand",
  "futures",
  "hyper-util",
  "pkcs8 0.11.0",
- "prost 0.14.6",
- "prost-types 0.14.6",
- "serde",
- "serde_json",
+ "prost",
+ "prost-types",
  "thiserror 2.0.21",
- "time",
  "tokio",
  "tokio-util",
  "tonic",
@@ -11078,17 +10234,15 @@ dependencies = [
 
 [[package]]
 name = "ssh-cipher"
-version = "0.3.0-rc.9"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10db6f219196a8528f9ec904d9d45cdad692d65b0e57e72be4dedd1c5fddce36"
+checksum = "d801accda99469cde6d73da741422610fdf6508a72d9a69d1b55cb241c720597"
 dependencies = [
  "aead 0.6.1",
  "aes",
  "aes-gcm",
- "cbc",
  "chacha20",
  "cipher 0.5.2",
- "ctr",
  "ctutils",
  "des",
  "poly1305 0.9.1",
@@ -11098,9 +10252,9 @@ dependencies = [
 
 [[package]]
 name = "ssh-encoding"
-version = "0.3.0-rc.9"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7abf34aa716da5d5b4c496936d042ea282ab392092cd68a72ef6a8863ff8c96a"
+checksum = "7b54d0ed0498daf3f78d82e00e28c8eec9d75a067c4cfbcc7a0f7d0f4077749e"
 dependencies = [
  "base64ct",
  "bytes",
@@ -11112,18 +10266,18 @@ dependencies = [
 
 [[package]]
 name = "ssh-key"
-version = "0.7.0-rc.10"
+version = "0.7.0-rc.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45735ce3dea95690e4a9e414c4cfde7f79835063c3dcd35881df85a84118e74b"
+checksum = "f9a32fae177b74a22aa9c5b01bf7e68b33545be32d9e381e248058d2adc15ce3"
 dependencies = [
  "argon2",
  "bcrypt-pbkdf",
  "ctutils",
- "ed25519-dalek 3.0.0-rc.0",
+ "ed25519-dalek 3.0.0",
  "hex",
  "hmac 0.13.0",
- "p256 0.14.0-rc.10",
- "p384 0.14.0-rc.10",
+ "p256 0.14.0",
+ "p384 0.14.0",
  "p521",
  "rand_core 0.10.1",
  "sec1 0.8.1",
@@ -11345,22 +10499,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.118",
-]
-
-[[package]]
-name = "t3code-scheduler"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-nats",
- "tokio",
- "tracing",
- "trogon-decider-runtime",
- "trogon-nats",
- "trogon-scheduler",
- "trogon-std",
- "trogon-telemetry",
- "uuid",
 ]
 
 [[package]]
@@ -11633,26 +10771,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tikv-jemalloc-sys"
-version = "0.6.1+5.3.0-1-ge13ca993e8ccb9ba9847cc330696e02839f328f7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd8aa5b2ab86a2cefa406d889139c162cbb230092f7d1d7cbc1716405d852a3b"
-dependencies = [
- "cc",
- "libc",
-]
-
-[[package]]
-name = "tikv-jemallocator"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0359b4327f954e0567e69fb191cf1436617748813819c94b8cd4a431422d053a"
-dependencies = [
- "libc",
- "tikv-jemalloc-sys",
-]
-
-[[package]]
 name = "time"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11798,7 +10916,6 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
  "tokio",
- "tokio-util",
 ]
 
 [[package]]
@@ -11827,7 +10944,6 @@ dependencies = [
  "futures-core",
  "futures-sink",
  "futures-util",
- "hashbrown 0.15.5",
  "libc",
  "pin-project-lite",
  "slab",
@@ -11846,28 +10962,6 @@ dependencies = [
  "libc",
  "tokio",
  "vsock",
-]
-
-[[package]]
-name = "tokio-websockets"
-version = "0.13.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d52efb639344a7c6adb8e62c6f3d2c19c001ff1b79a5041ba1c6ed42e19c6aa5"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "fastrand",
- "futures-core",
- "futures-sink",
- "http",
- "httparse",
- "rustls-native-certs",
- "rustls-pki-types",
- "sha1_smol",
- "simdutf8",
- "tokio",
- "tokio-rustls",
- "tokio-util",
 ]
 
 [[package]]
@@ -11940,7 +11034,6 @@ dependencies = [
  "hyper-util",
  "percent-encoding",
  "pin-project",
- "rustls-native-certs",
  "socket2",
  "sync_wrapper",
  "tokio",
@@ -11972,7 +11065,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eba464054e2226f182a34489b8b079bf4c6e3e7ab5fd7fc30e024f24aa92a484"
 dependencies = [
  "bytes",
- "prost 0.14.6",
+ "prost",
  "tonic",
 ]
 
@@ -11984,8 +11077,8 @@ checksum = "654e5643eff75d7f8c99197ce1440ed19a3474eada74c12bbac488b2cafdae27"
 dependencies = [
  "prettyplease 0.2.37",
  "proc-macro2",
- "prost-build 0.14.3",
- "prost-types 0.14.6",
+ "prost-build",
+ "prost-types",
  "quote",
  "syn 2.0.118",
  "tempfile",
@@ -12170,50 +11263,6 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "trogon-aauth-as"
-version = "0.0.1"
-dependencies = [
- "async-trait",
- "axum",
- "base64 0.23.1",
- "jsonwebtoken",
- "p256 0.13.2",
- "pkcs8 0.10.2",
- "rand_core 0.6.4",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tower",
- "trogon-aauth-verify",
- "trogon-identity-types",
- "uuid",
-]
-
-[[package]]
-name = "trogon-aauth-person"
-version = "0.0.1"
-dependencies = [
- "async-trait",
- "axum",
- "base64 0.23.1",
- "jsonwebtoken",
- "p256 0.13.2",
- "pkcs8 0.10.2",
- "rand_core 0.6.4",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "thiserror 2.0.21",
- "tokio",
- "tower",
- "trogon-aauth-verify",
- "trogon-identity-types",
- "uuid",
- "wiremock",
 ]
 
 [[package]]
@@ -12795,87 +11844,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "trogon-gateway"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-nats",
- "axum",
- "base64 0.22.1",
- "buffa",
- "bytes",
- "chrono",
- "clap",
- "confique",
- "ed25519-dalek 2.2.0",
- "form_urlencoded",
- "futures-core",
- "futures-util",
- "google-cloud-auth",
- "google-cloud-pubsub",
- "hex",
- "hmac 0.13.0",
- "jsonwebtoken",
- "opentelemetry",
- "p256 0.13.2",
- "prost 0.14.6",
- "rand_core 0.6.4",
- "reqwest 0.12.28",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "subtle",
- "tempfile",
- "testcontainers-modules",
- "thiserror 2.0.21",
- "tikv-jemallocator",
- "time",
- "tokio",
- "tokio-tungstenite",
- "tower",
- "tracing",
- "tracing-subscriber",
- "trogon-config-value",
- "trogon-credential-aggregate",
- "trogon-credential-domain",
- "trogon-decider",
- "trogon-decider-nats",
- "trogon-decider-runtime",
- "trogon-nats",
- "trogon-secret-store",
- "trogon-semconv",
- "trogon-service-config",
- "trogon-std",
- "trogon-telemetry",
- "trogon-webhooks",
- "trogonai-proto",
- "twilight-gateway",
- "twilight-model",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "trogon-host-budget"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "libc",
- "rustix 1.1.6",
- "sandbox-command-supervisor",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
- "trogon-std",
-]
-
-[[package]]
 name = "trogon-identity-probe-executor"
 version = "0.1.0"
 dependencies = [
@@ -12993,67 +11961,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "trogon-model-access"
-version = "0.0.1"
-dependencies = [
- "async-nats",
- "async-trait",
- "aws-lc-rs",
- "axum",
- "base64 0.23.1",
- "buffa",
- "buffa-types",
- "ed25519-dalek 2.2.0",
- "futures-util",
- "grpc-nats-micro",
- "hex",
- "http-body-util",
- "hyper",
- "hyper-util",
- "nkeys",
- "rand_core 0.6.4",
- "rcgen",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "tokio-util",
- "tower",
- "trogon-aauth-verify",
- "trogon-connector-control",
- "trogon-connector-relay",
- "trogon-credential-domain",
- "trogon-decider",
- "trogon-decider-nats",
- "trogon-decider-runtime",
- "trogon-identity-types",
- "trogon-key-management",
- "trogon-nats",
- "trogon-proto-preflight",
- "trogon-sealing",
- "trogon-secret-store",
- "trogon-secrets-client",
- "trogon-secrets-service",
- "trogon-session-plan",
- "trogon-session-store",
- "trogon-std",
- "trogonai-harness-contracts",
- "trogonai-harness-gateway",
- "trogonai-harness-host",
- "trogonai-harness-session",
- "trogonai-harness-types",
- "trogonai-harness-wasmtime-host",
- "trogonai-proto",
- "url",
- "uuid",
- "webpki-roots",
- "zeroize",
-]
-
-[[package]]
 name = "trogon-nats"
 version = "0.1.0"
 dependencies = [
@@ -13087,108 +11994,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "trogon-peer"
-version = "0.1.0"
-dependencies = [
- "buffa",
- "buffa-types",
- "chrono",
- "hex",
- "sha2 0.11.3",
- "thiserror 2.0.21",
- "trogon-decider",
- "trogon-decider-runtime",
- "trogonai-proto",
-]
-
-[[package]]
-name = "trogon-peer-context"
-version = "0.1.0"
-dependencies = [
- "buffa",
- "buffa-types",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "trogon-peer",
- "trogonai-proto",
-]
-
-[[package]]
-name = "trogon-peer-mcp"
-version = "0.1.0"
-dependencies = [
- "async-nats",
- "buffa",
- "buffa-types",
- "futures",
- "grpc-nats-micro",
- "rmcp",
- "rustix 1.1.6",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "trogon-decider-runtime",
- "trogon-nats",
- "trogon-peer",
- "trogon-peer-context",
- "trogon-peer-nats",
- "trogon-peer-service",
- "trogon-std",
- "trogonai-proto",
- "uuid",
-]
-
-[[package]]
-name = "trogon-peer-nats"
-version = "0.1.0"
-dependencies = [
- "async-nats",
- "buffa",
- "buffa-types",
- "futures",
- "grpc-nats-micro",
- "nkeys",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "trogon-decider-nats",
- "trogon-decider-runtime",
- "trogon-nats",
- "trogon-peer",
- "trogon-peer-nats",
- "trogon-peer-service",
- "trogon-std",
- "trogonai-proto",
- "uuid",
-]
-
-[[package]]
-name = "trogon-peer-service"
-version = "0.1.0"
-dependencies = [
- "buffa",
- "chrono",
- "sha2 0.11.3",
- "thiserror 2.0.21",
- "tokio",
- "trogon-decider-runtime",
- "trogon-peer",
- "trogon-peer-context",
- "trogon-peer-service",
- "trogonai-proto",
-]
-
-[[package]]
 name = "trogon-policy-cel"
 version = "0.1.0"
 dependencies = [
@@ -13219,84 +12024,6 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "trogon-provider-gateway"
-version = "0.0.1"
-dependencies = [
- "a2a-auth-callout",
- "async-nats",
- "async-trait",
- "aws-lc-rs",
- "axum",
- "base64 0.23.1",
- "buffa",
- "buffa-types",
- "bytes",
- "clap",
- "connectrpc",
- "futures-util",
- "grpc-nats-micro",
- "h2",
- "hex",
- "http-body",
- "hyper-util",
- "jsonwebtoken",
- "nkeys",
- "opentelemetry",
- "opentelemetry_sdk",
- "pin-project-lite",
- "rand_core 0.6.4",
- "rcgen",
- "reqwest 0.12.28",
- "rsa",
- "serde",
- "serde_json",
- "serde_urlencoded",
- "sha2 0.11.3",
- "spiffe",
- "tempfile",
- "testcontainers-modules",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tokio-rustls",
- "tokio-util",
- "toml",
- "tonic",
- "tower",
- "tracing",
- "tracing-opentelemetry",
- "tracing-subscriber",
- "trogon-audit",
- "trogon-connection-audit",
- "trogon-connector-control",
- "trogon-connector-relay",
- "trogon-credential-domain",
- "trogon-decider",
- "trogon-decider-nats",
- "trogon-decider-runtime",
- "trogon-identity-types",
- "trogon-key-management",
- "trogon-key-management-openbao",
- "trogon-model-access",
- "trogon-nats",
- "trogon-policy-eval",
- "trogon-secret-store",
- "trogon-secrets-client",
- "trogon-secrets-service",
- "trogon-semconv",
- "trogon-std",
- "trogon-telemetry",
- "trogon-workload-identity",
- "trogonai-harness-contracts",
- "trogonai-harness-gateway",
- "trogonai-harness-host",
- "trogonai-proto",
- "url",
- "uuid",
- "zeroize",
 ]
 
 [[package]]
@@ -13722,83 +12449,6 @@ dependencies = [
  "trogon-nats",
  "trogon-sandbox-contract",
  "trogon-sandbox-protocol",
-]
-
-[[package]]
-name = "trogon-sandbox-darwin-runtime"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "aws-lc-rs",
- "clap",
- "fs2",
- "futures",
- "hex",
- "libc",
- "rcgen",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "trogon-sandbox-actor-agent",
- "trogon-sandbox-contract",
- "trogon-std",
-]
-
-[[package]]
-name = "trogon-sandbox-darwin-vm-host"
-version = "0.1.0"
-dependencies = [
- "block2",
- "cc",
- "clap",
- "core-foundation-sys",
- "fs2",
- "libc",
- "objc2",
- "objc2-foundation",
- "objc2-virtualization",
- "serde",
- "serde_json",
- "smoltcp",
- "socket2",
- "tempfile",
-]
-
-[[package]]
-name = "trogon-sandbox-darwin-worker"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-nats",
- "base64 0.23.1",
- "bytes",
- "clap",
- "futures",
- "getrandom 0.4.4",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "trogon-nats",
- "trogon-sandbox-actor-agent",
- "trogon-sandbox-auth",
- "trogon-sandbox-client",
- "trogon-sandbox-conformance",
- "trogon-sandbox-contract",
- "trogon-sandbox-darwin-runtime",
- "trogon-sandbox-dev",
- "trogon-sandbox-observability",
- "trogon-sandbox-protocol",
- "trogon-sandbox-workspace-slots",
- "trogon-std",
 ]
 
 [[package]]
@@ -14760,8 +13410,8 @@ dependencies = [
  "hyper",
  "hyper-util",
  "oci-client",
- "prost 0.14.6",
- "prost-types 0.14.6",
+ "prost",
+ "prost-types",
  "rcgen",
  "rustls-pemfile",
  "serde",
@@ -14869,71 +13519,6 @@ dependencies = [
  "trogon-sandbox-contract",
  "trogon-std",
  "url",
-]
-
-[[package]]
-name = "trogon-sandbox-wasm-machine"
-version = "0.1.0"
-dependencies = [
- "clap",
- "flate2",
- "fs2",
- "futures-util",
- "getrandom 0.4.4",
- "hex",
- "pollster",
- "rustix 1.1.6",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "tracing",
- "trogon-sandbox-compute",
- "trogon-std",
- "url",
- "wasmtime 51.0.1",
- "wat",
- "windows 0.101.0",
- "zeroize",
-]
-
-[[package]]
-name = "trogon-sandbox-wasmcloud-guest-bulk"
-version = "0.1.0"
-dependencies = [
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
-name = "trogon-sandbox-wasmcloud-guest-env-probe"
-version = "0.1.0"
-dependencies = [
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
-name = "trogon-sandbox-wasmcloud-guest-hello"
-version = "0.1.0"
-dependencies = [
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
-name = "trogon-sandbox-wasmcloud-runner"
-version = "0.1.0"
-dependencies = [
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
-name = "trogon-sandbox-wasmcloud-stdio"
-version = "0.1.0"
-dependencies = [
- "wit-bindgen 0.64.0",
 ]
 
 [[package]]
@@ -15227,7 +13812,7 @@ dependencies = [
  "grpc-nats-micro",
  "jsonwebtoken",
  "nkeys",
- "prost 0.14.6",
+ "prost",
  "reqwest 0.12.28",
  "rsa",
  "serde",
@@ -15288,20 +13873,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "trogon-session-artifacts"
-version = "0.1.0"
-dependencies = [
- "buffa",
- "bytes",
- "proptest",
- "sha2 0.11.3",
- "thiserror 2.0.21",
- "tokio",
- "trogon-nats",
- "trogonai-proto",
-]
-
-[[package]]
 name = "trogon-session-plan"
 version = "0.1.0"
 dependencies = [
@@ -15326,21 +13897,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "trogon-session-policy"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "futures",
- "jsonschema",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "thiserror 2.0.21",
- "trogon-policy-eval",
- "trogon-sandbox-contract",
-]
-
-[[package]]
 name = "trogon-session-store"
 version = "0.1.0"
 dependencies = [
@@ -15351,7 +13907,7 @@ dependencies = [
  "futures",
  "hex",
  "nkeys",
- "prost 0.14.6",
+ "prost",
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
@@ -15461,7 +14017,7 @@ dependencies = [
  "futures",
  "jsonwebtoken",
  "p256 0.13.2",
- "prost 0.14.6",
+ "prost",
  "rand_core 0.6.4",
  "rcgen",
  "rsa",
@@ -15627,16 +14183,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "trogonai-harness-check-tool"
-version = "0.0.1"
-dependencies = [
- "serde_json",
- "sha2 0.11.3",
- "thiserror 2.0.21",
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
 name = "trogonai-harness-cli"
 version = "0.0.1"
 dependencies = [
@@ -15764,16 +14310,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "trogonai-harness-contract-checker"
-version = "0.0.1"
-dependencies = [
- "futures-util",
- "trogonai-harness-text",
- "trogonai-harness-types",
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
 name = "trogonai-harness-contracts"
 version = "0.0.1"
 dependencies = [
@@ -15829,30 +14365,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "trogonai-harness-core-component"
-version = "0.0.1"
-dependencies = [
- "trogonai-harness-guest-runtime",
-]
-
-[[package]]
-name = "trogonai-harness-definitions-builtin"
-version = "0.0.1"
-dependencies = [
- "trogonai-harness-agent-definition",
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
-name = "trogonai-harness-desktop-tool"
-version = "0.0.1"
-dependencies = [
- "serde_json",
- "trogonai-harness-tool-text",
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
 name = "trogonai-harness-egress"
 version = "0.0.1"
 dependencies = [
@@ -15889,29 +14401,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "trogonai-harness-freehand"
-version = "0.0.1"
-dependencies = [
- "async-trait",
- "futures-executor",
- "futures-util",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "trogonai-harness-acp",
- "trogonai-harness-agent",
- "trogonai-harness-cli",
- "trogonai-harness-config",
- "trogonai-harness-contracts",
- "trogonai-harness-gateway",
- "trogonai-harness-host",
- "trogonai-harness-host-native",
- "trogonai-harness-session",
- "trogonai-harness-style",
- "trogonai-harness-types",
-]
-
-[[package]]
 name = "trogonai-harness-gateway"
 version = "0.0.1"
 dependencies = [
@@ -15937,37 +14426,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "trogonai-harness-guest-runtime"
-version = "0.0.1"
-dependencies = [
- "async-trait",
- "bytes",
- "futures-channel",
- "futures-executor",
- "futures-util",
- "serde_json",
- "trogonai-harness-acp",
- "trogonai-harness-agent",
- "trogonai-harness-auth",
- "trogonai-harness-config",
- "trogonai-harness-contracts",
- "trogonai-harness-gateway",
- "trogonai-harness-host",
- "trogonai-harness-images",
- "trogonai-harness-mcp",
- "trogonai-harness-output",
- "trogonai-harness-permissions",
- "trogonai-harness-session",
- "trogonai-harness-subagent",
- "trogonai-harness-telemetry",
- "trogonai-harness-text",
- "trogonai-harness-tooling",
- "trogonai-harness-tools",
- "trogonai-harness-types",
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
 name = "trogonai-harness-guidance"
 version = "0.0.1"
 dependencies = [
@@ -15979,15 +14437,6 @@ dependencies = [
  "trogonai-harness-skills",
  "trogonai-harness-text",
  "trogonai-harness-types",
-]
-
-[[package]]
-name = "trogonai-harness-herdr-hook"
-version = "0.0.1"
-dependencies = [
- "serde",
- "serde_json",
- "wit-bindgen 0.64.0",
 ]
 
 [[package]]
@@ -16048,15 +14497,6 @@ dependencies = [
  "wat",
  "webpki-root-certs",
  "x509-parser",
-]
-
-[[package]]
-name = "trogonai-harness-http-tool"
-version = "0.0.1"
-dependencies = [
- "serde_json",
- "trogonai-harness-tool-text",
- "wit-bindgen 0.64.0",
 ]
 
 [[package]]
@@ -16159,19 +14599,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "trogonai-harness-lsp-component"
-version = "0.0.1"
-dependencies = [
- "async-trait",
- "futures-util",
- "serde_json",
- "trogonai-harness-host",
- "trogonai-harness-lsp",
- "trogonai-harness-types",
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
 name = "trogonai-harness-mcp"
 version = "0.0.1"
 dependencies = [
@@ -16187,24 +14614,6 @@ dependencies = [
  "trogonai-harness-jsonrpc",
  "trogonai-harness-text",
  "trogonai-harness-types",
-]
-
-[[package]]
-name = "trogonai-harness-mutation-tool"
-version = "0.0.1"
-dependencies = [
- "serde_json",
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
-name = "trogonai-harness-otlp-exporter"
-version = "0.0.1"
-dependencies = [
- "futures-util",
- "opentelemetry-proto",
- "prost 0.14.6",
- "wit-bindgen 0.64.0",
 ]
 
 [[package]]
@@ -16240,107 +14649,6 @@ dependencies = [
  "trogonai-harness-tooling",
  "trogonai-harness-types",
  "trogonai-harness-workspace",
-]
-
-[[package]]
-name = "trogonai-harness-pi"
-version = "0.0.1"
-dependencies = [
- "async-trait",
- "futures-executor",
- "futures-util",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "trogonai-harness-acp",
- "trogonai-harness-agent",
- "trogonai-harness-cli",
- "trogonai-harness-config",
- "trogonai-harness-contracts",
- "trogonai-harness-gateway",
- "trogonai-harness-host",
- "trogonai-harness-host-native",
- "trogonai-harness-session",
- "trogonai-harness-style",
- "trogonai-harness-types",
-]
-
-[[package]]
-name = "trogonai-harness-process-tool"
-version = "0.0.1"
-dependencies = [
- "serde_json",
- "trogonai-harness-tool-text",
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
-name = "trogonai-harness-pty-tool"
-version = "0.0.1"
-dependencies = [
- "serde_json",
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
-name = "trogonai-harness-rap-host"
-version = "0.0.1"
-dependencies = [
- "async-trait",
- "bytes",
- "futures-executor",
- "futures-util",
- "getrandom 0.4.4",
- "http",
- "http-body",
- "http-body-util",
- "httparse",
- "hyper",
- "hyper-util",
- "rcgen",
- "rustls",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "trogonai-harness-acp",
- "trogonai-harness-agent",
- "trogonai-harness-host",
- "trogonai-harness-host-native",
- "trogonai-harness-session",
- "trogonai-harness-types",
- "url",
-]
-
-[[package]]
-name = "trogonai-harness-reference-contract-approver"
-version = "0.0.1"
-dependencies = [
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
-name = "trogonai-harness-reference-hook"
-version = "0.0.1"
-dependencies = [
- "serde",
- "serde_json",
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
-name = "trogonai-harness-reference-mcp-server"
-version = "0.0.1"
-dependencies = [
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
-name = "trogonai-harness-reference-provider"
-version = "0.0.1"
-dependencies = [
- "wit-bindgen 0.64.0",
 ]
 
 [[package]]
@@ -16404,32 +14712,6 @@ dependencies = [
  "trogonai-harness-tooling",
  "trogonai-harness-tools",
  "trogonai-harness-types",
-]
-
-[[package]]
-name = "trogonai-harness-sdk-native"
-version = "0.0.1"
-dependencies = [
- "async-trait",
- "rustix 1.1.6",
- "trogonai-harness-host",
- "trogonai-harness-host-native",
- "trogonai-harness-sdk",
- "trogonai-harness-tool-roles",
- "trogonai-harness-tooling",
- "trogonai-harness-types",
-]
-
-[[package]]
-name = "trogonai-harness-search-tool"
-version = "0.0.1"
-dependencies = [
- "serde_json",
- "trogonai-harness-contracts",
- "trogonai-harness-tool-text",
- "trogonai-harness-types",
- "trogonai-harness-workspace",
- "wit-bindgen 0.64.0",
 ]
 
 [[package]]
@@ -16535,44 +14817,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "trogonai-harness-term"
-version = "0.0.1"
-dependencies = [
- "async-trait",
- "futures-channel",
- "futures-util",
- "serde_json",
- "trogonai-harness-acp",
- "trogonai-harness-agent",
- "trogonai-harness-auth",
- "trogonai-harness-background",
- "trogonai-harness-commands",
- "trogonai-harness-config",
- "trogonai-harness-contracts",
- "trogonai-harness-core",
- "trogonai-harness-gateway",
- "trogonai-harness-guest-runtime",
- "trogonai-harness-host",
- "trogonai-harness-images",
- "trogonai-harness-input",
- "trogonai-harness-interaction",
- "trogonai-harness-mcp",
- "trogonai-harness-output",
- "trogonai-harness-permissions",
- "trogonai-harness-render",
- "trogonai-harness-session",
- "trogonai-harness-skills",
- "trogonai-harness-terminal",
- "trogonai-harness-text",
- "trogonai-harness-tooling",
- "trogonai-harness-tools",
- "trogonai-harness-types",
- "trogonai-harness-usage",
- "trogonai-harness-workspace",
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
 name = "trogonai-harness-terminal"
 version = "0.0.1"
 dependencies = [
@@ -16655,14 +14899,6 @@ name = "trogonai-harness-tool-text"
 version = "0.0.1"
 dependencies = [
  "serde_json",
-]
-
-[[package]]
-name = "trogonai-harness-tool-trap-fixture"
-version = "0.0.1"
-dependencies = [
- "serde_json",
- "wit-bindgen 0.64.0",
 ]
 
 [[package]]
@@ -16869,15 +15105,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "trogonai-harness-wasi-p3-proof"
-version = "0.0.1"
-dependencies = [
- "async-trait",
- "trogonai-harness-host",
- "wit-bindgen 0.64.0",
-]
-
-[[package]]
 name = "trogonai-harness-wasmtime-host"
 version = "0.0.1"
 dependencies = [
@@ -16889,7 +15116,7 @@ dependencies = [
  "http",
  "http-body-util",
  "opentelemetry-proto",
- "prost 0.14.6",
+ "prost",
  "rustix 1.1.6",
  "serde_json",
  "sha2 0.11.3",
@@ -16945,21 +15172,6 @@ dependencies = [
  "trogonai-harness-host",
  "trogonai-harness-text",
  "trogonai-harness-types",
-]
-
-[[package]]
-name = "trogonai-harness-workspace-read-tool"
-version = "0.0.1"
-dependencies = [
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "trogonai-harness-contracts",
- "trogonai-harness-text",
- "trogonai-harness-tool-text",
- "trogonai-harness-types",
- "trogonai-harness-workspace",
- "wit-bindgen 0.64.0",
 ]
 
 [[package]]
@@ -17027,35 +15239,6 @@ dependencies = [
  "rustls-pki-types",
  "sha1 0.10.7",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "twilight-gateway"
-version = "0.18.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d8c9e5765f6cd5abb3cc936bd6bcf92f69414e2fe247764e150982664441cd50"
-dependencies = [
- "bitflags 2.13.0",
- "fastrand",
- "futures-core",
- "futures-sink",
- "serde",
- "serde_json",
- "tokio",
- "tokio-websockets",
- "tracing",
- "twilight-gateway-queue",
- "twilight-model",
-]
-
-[[package]]
-name = "twilight-gateway-queue"
-version = "0.18.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89d36c3d0dfd786f7fb636feb479d1d65144b2e217fc763e1acd8ac0e9e99778"
-dependencies = [
- "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -18553,18 +16736,6 @@ dependencies = [
 
 [[package]]
 name = "which"
-version = "4.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87ba24419a2078cd2b0f2ede2691b6c66d8e47836da3b6db8265ebad47afbfc7"
-dependencies = [
- "either",
- "home",
- "once_cell",
- "rustix 0.38.44",
-]
-
-[[package]]
-name = "which"
 version = "6.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4ee928febd44d98f2f459a4a79bd4d928591333a494a10a868418ac1b39cf1f"
@@ -19190,7 +17361,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d21697886cf446ab875ae73f86177a988995a70b3b64f630564bcfb5a332f8e1"
 dependencies = [
  "bitflags 2.13.0",
- "futures",
  "wit-bindgen-rust-macro",
 ]
 
@@ -19341,6 +17511,18 @@ dependencies = [
  "log",
  "thiserror 1.0.69",
  "wast 35.0.2",
+]
+
+[[package]]
+name = "wnaf"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "795ca18b3fdb5e62bf982199278341ddcf7ebf7d32e25e212ad05d496e95f6fa"
+dependencies = [
+ "ff 0.14.0",
+ "group 0.14.0",
+ "hybrid-array",
+ "primefield",
 ]
 
 [[package]]
