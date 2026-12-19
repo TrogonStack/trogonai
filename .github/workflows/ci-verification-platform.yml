@@ -69,10 +69,10 @@ jobs:
         env:
           VERIFY_REPOSITORY_LEAN: '1'
           VERIFY_TLC_STARTER: '1'
-        run: mise run --skip-tools check:verification-platform
+        run: mise run --skip-tools github:workflows:ci-verification-platform:controls
 
       - name: Build the Scheduler Wasm component
-        run: mise run --skip-tools artifacts:wasm-components
+        run: mise run --skip-tools github:workflows:ci-verification-platform:component
 
       - name: Test the native service with JetStream and the Scheduler component
         run: mise run --skip-tools github:workflows:ci-verification-platform:native
@@ -80,7 +80,7 @@ jobs:
       - name: Install dashboard test dependencies
         env:
           PNPM_WORKSPACE: tsworkspace
-        run: mise run --skip-tools github:workflows:ci-pnpm-lockfiles:install
+        run: mise run --skip-tools github:workflows:ci-verification-platform:dependencies
 
       - name: Verify a fresh Git clone through local reviews, the dashboard and a release receipt
         run: mise run --skip-tools github:workflows:ci-verification-platform:repository

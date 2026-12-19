@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+exec mise run --skip-tools github:workflows:ci-pnpm-lockfiles:install
