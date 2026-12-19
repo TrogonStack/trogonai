@@ -2,8 +2,8 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use a2a_auth_callout::AudienceAccount;
 use a2a_auth_callout::credentials::oidc::{BearerToken, JwksOidcVerifier, OidcClientId, OidcIssuerUrl};
+use a2a_auth_callout::{AudienceAccount, jwt::ExternalSubject};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Client, RequestBuilder, StatusCode, header};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -11,10 +11,11 @@ use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
 use trogon_secrets_client::TenantAccount;
 use url::Url;
 
-use super::constants::{MAX_DOCUMENT_BYTES, MAX_ISSUANCE_AGE};
+const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
+const MAX_ISSUANCE_AGE: Duration = Duration::from_secs(300);
 
 #[derive(Debug, thiserror::Error)]
-pub(super) enum OidcError {
+pub enum OidcError {
     #[error("invalid Console OIDC settings")]
     Configuration,
     #[error("Console OIDC discovery failed")]
@@ -50,6 +51,7 @@ pub(super) struct Oidc {
     authorization: Url,
     token: Url,
     jwks: Url,
+    owner: Option<ExternalSubject>,
 }
 
 fn transport() -> reqwest::ClientBuilder {
@@ -68,18 +70,16 @@ impl Oidc {
         client_id: &str,
         origin: &str,
         tenant: &TenantAccount,
+        owner: Option<ExternalSubject>,
+        ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
-        let http = transport().build().map_err(|_| OidcError::Configuration)?;
-        Self::discover_with(http, issuer, client_id, origin, tenant).await
-    }
-
-    async fn discover_with(
-        http: Client,
-        issuer: &str,
-        client_id: &str,
-        origin: &str,
-        tenant: &TenantAccount,
-    ) -> Result<Self, OidcError> {
+        let mut transport = transport();
+        if let Some(pem) = ca_pem {
+            let roots = reqwest::Certificate::from_pem_bundle(pem).map_err(|_| OidcError::Configuration)?;
+            let [root] = roots.try_into().map_err(|_| OidcError::Configuration)?;
+            transport = transport.tls_built_in_root_certs(false).add_root_certificate(root);
+        }
+        let http = transport.build().map_err(|_| OidcError::Configuration)?;
         let issuer = OidcIssuerUrl::parse(issuer).map_err(|_| OidcError::Configuration)?;
         let base = https_url(issuer.as_str()).ok_or(OidcError::Configuration)?;
         let mut callback = https_url(origin).ok_or(OidcError::Configuration)?;
@@ -107,6 +107,7 @@ impl Oidc {
         };
         Ok(Self {
             http,
+            owner,
             issuer,
             client,
             account,
@@ -124,12 +125,15 @@ impl Oidc {
             ("client_id", self.client.as_str()),
             ("redirect_uri", self.callback.as_str()),
             ("scope", "openid"),
-            ("prompt", "select_account"),
             ("state", state),
             ("nonce", nonce),
             ("code_challenge", challenge),
             ("code_challenge_method", "S256"),
         ]);
+        // The single-owner Console lets the issuer reuse its existing SSO session.
+        if self.owner.is_none() {
+            url.query_pairs_mut().append_pair("prompt", "select_account");
+        }
         url
     }
 
@@ -181,6 +185,7 @@ impl Oidc {
         let claims: LoginClaims = serde_json::from_slice(&bytes).map_err(|_| OidcError::Rejected)?;
         let expiry = claims.deadline(self.issuer.as_str(), self.client.as_str(), nonce, SystemTime::now())?;
         if claims.sub != verified.claims().sub.as_str()
+            || self.owner.as_ref().is_some_and(|owner| owner != &verified.claims().sub)
             || i64::try_from(claims.exp).ok() != Some(verified.expires_at().unix_seconds())
         {
             return Err(OidcError::Rejected);
@@ -282,4 +287,5 @@ impl LoginClaims {
 }
 
 #[cfg(test)]
+#[path = "oidc/unit.rs"]
 mod tests;

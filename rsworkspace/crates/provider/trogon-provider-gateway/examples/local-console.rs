@@ -1,5 +1,5 @@
 //! Single-user development host. The HTTPS Console is a separate process.
-//! Compose persists custody and browser bindings. Tests can also run isolated fixtures.
+//! Compose persists custody and verifies the operator through Console sign-in.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use async_nats::jetstream;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -27,8 +27,6 @@ fn random() -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-#[path = "local-console/approval.rs"]
-mod approval;
 #[path = "local-console/audit.rs"]
 mod audit;
 #[path = "local-console/auth.rs"]
@@ -67,6 +65,8 @@ mod request;
 mod server;
 #[path = "local-console/service.rs"]
 mod service;
+#[path = "local-console/sign_in.rs"]
+mod sign_in;
 #[path = "local-console/storage.rs"]
 mod storage;
 #[path = "local-console/terminal.rs"]

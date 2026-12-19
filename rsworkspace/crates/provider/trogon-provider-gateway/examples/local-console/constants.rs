@@ -5,14 +5,9 @@ use super::wire::Account;
 
 pub(super) const BAD: Code = Code::BAD_REQUEST;
 pub(super) const DOWN: Code = Code::SERVICE_UNAVAILABLE;
-pub(super) const SESSION: Duration = Duration::from_secs(8 * 3600);
-pub(super) const SOCKET: &str = "/run/spire/agent.sock";
-pub(super) const GATEWAY: &str = "spiffe://provider.test/gateway";
-pub(super) const CONTROL: &str = "spiffe://provider.test/connector-control";
-pub(super) const AGENTS: [&str; 3] = ["worker-a", "worker-b", "worker-c"];
-pub(super) const PREFIX: &str = "policy.connection_permissions";
 pub(super) const DENIED: Code = Code::FORBIDDEN;
-pub(super) const MAX_EVENTS: u64 = 4096;
+pub(super) const PREFIX: &str = "policy.egress";
+pub(super) const SESSION: Duration = Duration::from_secs(8 * 3600);
 pub(super) const NAMES: [&str; 2] = ["personal", "work"];
 pub(super) const ACCOUNTS: [Account; 2] = [
     Account {

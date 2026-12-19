@@ -1,27 +1,62 @@
 import { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 
-import { localConsole } from './lib/local-console';
+import { ConsoleSession } from './components/console-session';
+import { isDashboardPath } from './lib/dashboard-path';
 
 import './styles.css';
 
 const ProviderSettings = lazy(() => import('./features/provider-settings/provider-settings'));
 const Demo = lazy(() => import('./demo'));
-const GatewayDashboard = import.meta.env.DEV
-  ? lazy(() => import('./features/gateway-dashboard/gateway-dashboard'))
-  : null;
+const GatewayDashboard = lazy(() => import('./features/gateway-dashboard/gateway-dashboard'));
+const AccountLauncher = lazy(() => import('./features/gateway-dashboard/account-launcher'));
 
-const AccountLauncher = import.meta.env.DEV
-  ? lazy(() => import('./features/gateway-dashboard/account-launcher'))
-  : null;
+function marker(name: string) {
+  const entries = document.head.querySelectorAll<HTMLMetaElement>(`meta[name="${name}"]`);
+  return entries.length > 1 ? null : entries[0]?.content;
+}
 
 function App() {
   const { pathname } = window.location;
-  if (pathname === '/provider-settings' || pathname === '/provider-settings/') {
-    return AccountLauncher && localConsole ? <AccountLauncher /> : <ProviderSettings />;
+  const settings = pathname === '/provider-settings' || pathname === '/provider-settings/';
+  const backend = marker('trogonai-provider-backend');
+  const local = marker('trogonai-local-oauth');
+  const signIn = marker('trogonai-console-sign-in');
+  const workers = marker('trogonai-worker-access');
+  if (settings && backend === 'relay' && local === undefined && signIn === 'required' && workers === undefined) {
+    return (
+      <ConsoleSession hosted>
+        <ProviderSettings />
+      </ConsoleSession>
+    );
   }
-  if (GatewayDashboard && localConsole && pathname === '/') return <GatewayDashboard />;
-  return <Demo />;
+  if (
+    backend !== undefined ||
+    local !== 'openrouter' ||
+    signIn !== 'required' ||
+    (workers !== undefined && workers !== 'enabled') ||
+    (!settings && !isDashboardPath(pathname))
+  ) {
+    return (
+      <p className="p-6 text-sm" role="alert">
+        Console sign-in is not configured for this page.
+      </p>
+    );
+  }
+
+  return (
+    <ConsoleSession>
+      {settings ? (
+        <ProviderSettings local />
+      ) : pathname === '/gateway' || pathname === '/gateway/' ? (
+        <GatewayDashboard />
+      ) : pathname === '/setup' || pathname === '/setup/' ? (
+        <AccountLauncher />
+      ) : (
+        <Demo />
+      )}
+    </ConsoleSession>
+  );
 }
 
 const rootElement = document.getElementById('app')!;

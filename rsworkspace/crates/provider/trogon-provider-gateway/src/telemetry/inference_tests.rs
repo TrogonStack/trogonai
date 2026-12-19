@@ -107,6 +107,34 @@ fn reply(body: Body) -> Response {
 }
 
 #[tokio::test]
+async fn worker_observer_receives_usage_once_after_eof_and_never_on_cancellation() {
+    let capture = Capture::new();
+    let (sender, mut updates) = tokio::sync::mpsc::channel(1);
+    for cancel in [false, true] {
+        let source = stream::iter([DELTA, DONE].map(|bytes| Ok::<_, std::io::Error>(Bytes::from_static(bytes))));
+        let mut response = reply(Body::from_stream(source));
+        response.extensions_mut().insert(WorkerObserver(sender.clone()));
+        let record = capture.start(Ingress::Worker);
+        let trace = record.context.span().span_context().trace_id();
+        let mut body = record.observe(response).into_body().into_data_stream();
+        assert_eq!(body.next().await.unwrap().unwrap(), DELTA);
+        assert!(updates.try_recv().is_err());
+        if !cancel {
+            assert_eq!(body.next().await.unwrap().unwrap(), DONE);
+            assert!(updates.try_recv().is_err());
+            assert!(body.next().await.is_none());
+        }
+        drop(body);
+        let update = updates.try_recv().unwrap();
+        assert_eq!(update.trace, trace);
+        assert_eq!(update.outcome, if cancel { "cancelled" } else { "completed" });
+        assert_eq!(update.input_tokens, (!cancel).then_some(19));
+        assert_eq!(update.output_tokens, (!cancel).then_some(3));
+        assert!(updates.try_recv().is_err());
+    }
+}
+
+#[tokio::test]
 async fn observes_through_eof_without_reframing_or_leaking_content() {
     let capture = Capture::new();
     let stream = stream::iter([DELTA, DONE].map(|bytes| Ok::<_, std::io::Error>(Bytes::from_static(bytes))));

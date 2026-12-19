@@ -1,6 +1,7 @@
 //! One backend runtime per durable ChatGPT connection. The slot lock serializes
 //! activation, service calls, revocation and changes to the browser binding.
 use super::*;
+use serde_json::json;
 use std::time::UNIX_EPOCH;
 use uuid::Uuid;
 
@@ -56,75 +57,29 @@ impl Plan {
         host: &Host,
         storage: &Storage,
         index: usize,
-        binding: Binding,
+        access: &sign_in::Access<'_>,
         view: &mut Slot,
         pending: bool,
     ) -> Reply {
-        if let Some((link, saved)) = read(storage, index).await.map_err(|_| constants::DOWN)? {
-            if saved.until <= now().map_err(|_| constants::DOWN)? {
-                let request = approval::Request::issue(&mut view.approval, link.revision);
-                return Ok(Json(wire::State {
-                    state: "locked",
-                    request_id: Some(request),
-                    ..Default::default()
-                })
+        access.lifetime()?;
+        if let Some((_, saved)) = read(storage, index).await.map_err(|_| constants::DOWN)? {
+            saved.registration(host).await.map_err(|_| constants::DOWN)?;
+            if saved
+                .legacy_revision(host, storage)
+                .await
+                .map_err(|_| constants::DOWN)?
+                .is_some()
+            {
+                return Ok(Json(json!({
+                    "state": "active",
+                    "connectionId": saved.id,
+                    "requiresReconnection": true
+                }))
                 .into_response());
             }
-            if saved.browser == binding {
-                view.approval = None;
-                saved.registration(host).await.map_err(|_| constants::DOWN)?;
-                if saved
-                    .legacy_revision(host, storage)
-                    .await
-                    .map_err(|_| constants::DOWN)?
-                    .is_some()
-                {
-                    return Ok(Json(wire::State {
-                        state: "active",
-                        connection_id: Some(&saved.id),
-                        requires_reconnection: Some(true),
-                        ..Default::default()
-                    })
-                    .into_response());
-                }
-                return Ok(Json(wire::State {
-                    state: "active",
-                    connection_id: Some(&saved.id),
-                    ..Default::default()
-                })
-                .into_response());
-            }
+            return Ok(Json(json!({"state": "active", "connectionId": saved.id})).into_response());
         }
         view.status(host, index, true, pending).await
-    }
-
-    pub async fn approve_browser(
-        &mut self,
-        host: &Host,
-        index: usize,
-        revision: u64,
-        browser: Binding,
-        expires: Instant,
-    ) -> Result<(), ()> {
-        let storage = host.storage.as_ref().ok_or(())?;
-        let (mut link, mut saved) = read(storage, index).await?.ok_or(())?;
-        if link.revision != revision
-            || saved.until > now()?
-            || saved.browser == browser
-            || host.sessions.lock().await.contains_key(&saved.browser)
-        {
-            return Err(());
-        }
-        saved.registration(host).await?;
-        saved.browser = browser;
-        saved.session_until = now()? + expires.saturating_duration_since(Instant::now()).as_secs() as i64;
-        saved.until = saved.session_until;
-        remaining(saved.until)?;
-        link.replace(&saved).await?;
-        if let Some(c) = &mut self.runtime.active {
-            c.link = Some(link);
-        }
-        Ok(())
     }
 
     #[cfg(test)]
@@ -143,14 +98,20 @@ impl Plan {
         Ok(saved.browser)
     }
 
-    pub async fn browser_call(&mut self, host: &Host, index: usize, binding: Binding, op: &str, form: &Form) -> Reply {
+    pub async fn browser_call(
+        &mut self,
+        host: &Host,
+        index: usize,
+        access: &sign_in::Access<'_>,
+        op: &str,
+        form: &Form,
+    ) -> Reply {
         let storage = host.storage.as_ref().ok_or(constants::DOWN)?;
         let Some((link, saved)) = read(storage, index).await.map_err(|_| constants::DOWN)? else {
             return Ok(conflict("reconnect"));
         };
-        let authorized = saved.browser == binding
-            && saved.until > now().map_err(|_| constants::DOWN)?
-            && form.get("connectionId") == Some(saved.id.as_str());
+        access.lifetime()?;
+        let authorized = form.get("connectionId") == Some(saved.id.as_str());
         trogon_provider_gateway::llm::telemetry::Stage::Authorize
             .start()
             .complete(authorized);
@@ -164,6 +125,17 @@ impl Plan {
             .map_err(|_| constants::DOWN)?
             .is_some();
         match op {
+            "workers" | "worker-access" if legacy => return Ok(conflict("reconnect")),
+            "workers" => {
+                form.only(&["slot", "connectionId"])?;
+                let workers = permissions::workers(host, index, &saved.id, &saved.deployment).await?;
+                let activity = storage.audit.recent(&saved.id).await;
+                return Ok(Json(json!({ "workers": workers, "activity": activity })).into_response());
+            }
+            "worker-access" => {
+                Box::pin(permissions::change(host, index, &saved.id, &saved.deployment, form)).await?;
+                return Ok(Code::NO_CONTENT.into_response());
+            }
             "ledger" => {
                 form.only(&["slot", "connectionId", "cursor"])?;
                 if !self.ledger.as_ref().is_some_and(|(id, _)| id == &saved.id) {
@@ -203,6 +175,7 @@ impl Plan {
         }
         let deadline = saved.until;
         self.ensure(host, link, saved).await?;
+        access.lifetime()?;
         if deadline <= now().map_err(|_| constants::DOWN)? {
             return Ok(conflict("reconnect"));
         }
@@ -235,7 +208,10 @@ impl Plan {
             .check(permission)
             .await
         {
-            let _ = storage.audit.decision(Some(caller), request.name(), None).await;
+            let _ = storage
+                .audit
+                .decision(Some(caller), request.name(), audit::Decision::DenyTarget(id))
+                .await;
             return Err(code);
         }
         // A duplicate must not start a new executor, even after a cold restart.

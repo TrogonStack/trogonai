@@ -18,6 +18,15 @@ beforeEach(() => {
   writeFileSync(join(dist, 'index.html'), '<head></head><main>Settings</main>');
   writeFileSync(join(dist, 'assets', 'index-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'demo-test.js'), 'export {}');
+  writeFileSync(join(dist, 'assets', 'settings-test.js'), 'export {}');
+  mkdirSync(join(dist, '.vite'));
+  writeFileSync(
+    join(dist, '.vite', 'manifest.json'),
+    JSON.stringify({
+      'index.html': { file: 'assets/index-test.js' },
+      'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
+    }),
+  );
 });
 
 afterEach(() => {
@@ -54,6 +63,33 @@ async function consoleClient(relayPort: number) {
   };
 }
 
+it('requires a live relay session for settings code, forwarding only the Console cookie', async () => {
+  const session = '__Host-trogon_console=' + 's'.repeat(43);
+  let active = true;
+  const seen = vi.fn();
+  const call = await fixture((req, res) => {
+    seen(req.method, req.url, req.headers.origin, req.headers.cookie);
+    if (!active) return res.writeHead(401).end('private');
+    res.writeHead(204, { 'x-trogonai-session-seconds': '123' }).end();
+  });
+  const cookie = session + '; other=1';
+  const script = '/assets/settings-test.js';
+  expect((await call('GET', script)).status).toBe(401);
+  expect((await call('POST', '/auth/session', { cookie })).status).toBe(403);
+  expect((await call('POST', '/auth/session', { cookie, origin }, 'other=1')).status).toBe(400);
+  expect(seen).not.toHaveBeenCalled();
+  expect(await call('POST', '/auth/session', { origin, cookie })).toMatchObject({
+    status: 204,
+    headers: { 'x-trogonai-session-seconds': '123' },
+  });
+  expect((await call('GET', script, { cookie })).status).toBe(200);
+  expect((await call('GET', '/assets/demo-test.js', { cookie })).status).toBe(404);
+  active = false;
+  expect(await call('GET', script, { cookie })).toMatchObject({ status: 401, text: '' });
+  expect(seen).toHaveBeenCalledTimes(3);
+  for (const args of seen.mock.calls) expect(args).toEqual(['POST', '/auth/session', origin, session]);
+});
+
 it('serves only Provider Settings and production assets on the configured host', async () => {
   const relay = vi.fn();
   const call = await fixture(relay);
@@ -64,6 +100,7 @@ it('serves only Provider Settings and production assets on the configured host',
     expect(result.text).toContain('<main>Settings</main>');
     expect(matchesProviderPage(result.text, 'relay')).toBe(true);
     expect(matchesProviderPage(result.text, 'local')).toBe(false);
+    expect(result.text).not.toContain('trogonai-worker-access');
   }
   expect((await call('GET', '/assets/index-test.js')).headers['content-type']).toBe('text/javascript');
   expect((await call('GET', '/provider-settings', { host: 'other.example' })).status).toBe(403);
@@ -185,7 +222,7 @@ it('requires a canonical HTTPS loopback origin and a distinct relay port', () =>
 });
 
 it('requires a single explicit backend for the server, page and Chrome launcher', () => {
-  const localOAuth = vi.fn();
+  const localOAuth = { handle: vi.fn(), session: vi.fn() };
   expect(() => providerConsole({ dist, origin, relayPort: 8316, localOAuth })).toThrow();
   const relay = '<meta name="trogonai-provider-backend" content="relay">';
   const local = '<meta name="trogonai-local-oauth" content="openrouter">';
@@ -204,7 +241,7 @@ it('requires a single explicit backend for the server, page and Chrome launcher'
 it('never dispatches isolated OAuth endpoints from the managed Console', async () => {
   const relay = vi.fn((_req, res) => res.writeHead(200).end());
   const call = await fixture(relay);
-  for (const action of ['connect', 'cancel', 'status', 'models', 'test', 'disconnect']) {
+  for (const action of ['connect', 'cancel', 'status', 'models', 'test', 'disconnect', 'workers', 'worker-access']) {
     expect((await call('POST', '/auth/chatgpt/' + action, { origin })).status).toBe(404);
   }
   expect((await call('GET', '/auth/chatgpt/finish')).status).toBe(404);
@@ -242,7 +279,8 @@ it('reads accounts from the relay across Console instances and never shares brow
 
 it('only trusts the configured Docker gateway as an added local peer and still verifies host and origin', async () => {
   const gateway = '172.16.0.1';
-  const localOAuth: RequestListener = (_, res) => res.writeHead(204).end();
+  const handle: RequestListener = (_, res) => res.writeHead(204).end();
+  const localOAuth = { handle, session: vi.fn() };
   const submit = async (peer: string, bridge?: string, change?: OutgoingHttpHeaders) => {
     const handler = providerConsole({ dist, origin, localOAuth, gateway: bridge });
     const port = await listen((req, res) => {

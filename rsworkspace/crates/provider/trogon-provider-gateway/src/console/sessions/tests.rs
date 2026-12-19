@@ -136,6 +136,7 @@ fn only_unexpired_person_grants_establish_a_session() {
     let (_, pending) = exchange(&sessions);
     let expires = SystemTime::now() + Duration::from_secs(45);
     let cookie = sessions.establish(pending, person(), expires).unwrap();
+    assert!(sessions.remaining(&headers(&cookie)).unwrap() <= Duration::from_secs(45));
     let seconds: u64 = cookie
         .to_str()
         .unwrap()
@@ -153,6 +154,7 @@ fn only_unexpired_person_grants_establish_a_session() {
     let cookie = sessions
         .establish(pending, person(), SystemTime::now() + SESSION_TTL * 2)
         .unwrap();
+    assert!(sessions.remaining(&headers(&cookie)).unwrap() <= SESSION_TTL);
     assert!(
         cookie
             .to_str()
@@ -178,6 +180,7 @@ fn expiry_is_checked_at_consumption_exchange_completion_and_each_use() {
             .is_none()
     );
     assert!(sessions.authenticate(&browser).is_none());
+    assert!(sessions.remaining(&authenticated).is_none());
     assert!(sessions.authenticate(&authenticated).is_none());
 }
 

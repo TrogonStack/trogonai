@@ -1,6 +1,6 @@
 // @vitest-environment-options { "url": "https://localhost:8443/provider-settings" }
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import ProviderSettings from './provider-settings';
 
@@ -17,23 +17,15 @@ const available = {
   authorizationOrigin: 'https://openrouter.ai',
 };
 const active = { ...available, state: 'active', connectionId: 'local-connection', revision: '1' };
-const marker = document.createElement('meta');
 const button = (name: string) => screen.getByRole('button', { name });
 
-beforeEach(() => {
-  marker.name = 'trogonai-local-oauth';
-  marker.content = 'openrouter';
-  document.head.append(marker);
-});
-
 afterEach(() => {
-  marker.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/provider-settings');
 });
 
-function open(reply: Response) {
+function open(reply: Response, local = true) {
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(reply);
   vi.stubGlobal('fetch', (url: RequestInfo | URL, options?: RequestInit) =>
     url === '/auth/chatgpt/status'
@@ -46,7 +38,7 @@ function open(reply: Response) {
         )
       : request(url, options),
   );
-  render(<ProviderSettings />);
+  render(<ProviderSettings local={local} />);
   const expand = screen.queryByRole('button', { name: 'Check OpenRouter access' });
   if (expand) fireEvent.click(expand);
   return request;
@@ -160,9 +152,8 @@ it.each([
 });
 
 it('keeps local errors out of the hosted account contract', async () => {
-  marker.remove();
   window.history.replaceState(null, '', '/provider-settings?view=personal');
-  open(Response.json({ ...available, localError: 'denied' }));
+  open(Response.json({ ...available, localError: 'denied' }), false);
   expect(await screen.findByRole('alert')).toHaveTextContent(/Could not check/);
   expect(button('Back to project credentials')).toBeVisible();
 });

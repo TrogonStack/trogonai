@@ -24,7 +24,7 @@ use super::constants::{
     ACTIVATION_RPC, CREDENTIAL_RPC, ENROLLMENT_METHOD, ENROLLMENT_RPC, MAX_SESSION_REPLY_BYTES, REGISTRATION_RPC,
     REVOCATION_RPC, SESSION_METHOD, SESSION_RPC, SESSION_SUBJECT, SESSION_TIMEOUT, STATUS_RPC, VALIDATION_RPC,
 };
-use super::{Sessions, same_origin};
+use super::{ConsoleIdentity, same_origin};
 use crate::constants::{
     ACTIVATION_METHOD, CREDENTIAL_METHOD, MAX_CONTROL_RECORD_BYTES, NATS_TIMEOUT, REGISTRATION_METHOD,
     REVOCATION_METHOD, STATUS_METHOD, VALIDATION_METHOD,
@@ -65,11 +65,11 @@ fn valid_reference(id: &str) -> bool {
 struct BrowserRelay {
     relay: Relay,
     origin: HeaderValue,
-    sessions: Sessions,
+    sessions: ConsoleIdentity,
 }
 
 impl Relay {
-    pub(super) fn service(self, origin: HeaderValue, sessions: Sessions) -> Router {
+    pub(super) fn service(self, origin: HeaderValue, sessions: ConsoleIdentity) -> Router {
         let browser = Arc::new(BrowserRelay {
             relay: self,
             origin,

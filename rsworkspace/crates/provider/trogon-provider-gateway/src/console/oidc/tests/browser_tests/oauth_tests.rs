@@ -159,13 +159,11 @@ async fn manual_callback_requires_origin_and_both_cookies_before_the_same_handof
 async fn check_handoff(flow: CallbackMode) {
     let tenant = tenant();
     let issuer = Issuer::new().await;
-    let oidc = issuer.discover(issuer.metadata(), &tenant).await.unwrap();
+    let sessions = issuer.discover(issuer.metadata(), &tenant).await.unwrap();
     let (server, oauth, mut callbacks) = crate::console::oauth::tests::fixture(&tenant).await;
-    let sessions = Sessions::default();
     let app = router(
         Console {
             origin: public_origin(CONSOLE).unwrap(),
-            oidc,
             sessions: sessions.clone(),
             oauth: Some(oauth),
         },

@@ -1,8 +1,10 @@
 //! The browser holds only an opaque cookie. A consumed login stays revocable
 //! while the Console relay exchanges the authorization code outside the lock.
 
+#[path = "sessions/constants.rs"]
 mod constants;
 #[cfg(test)]
+#[path = "sessions/tests.rs"]
 mod tests;
 
 use std::collections::HashMap;
@@ -211,6 +213,14 @@ impl Sessions {
     }
 
     pub(super) fn authenticate(&self, headers: &HeaderMap) -> Option<SubjectPrincipal> {
+        self.active(headers).map(|(person, _)| person)
+    }
+
+    pub(super) fn remaining(&self, headers: &HeaderMap) -> Option<Duration> {
+        self.active(headers).map(|(_, remaining)| remaining)
+    }
+
+    fn active(&self, headers: &HeaderMap) -> Option<(SubjectPrincipal, Duration)> {
         let Browser::Known(id) = Browser::parse(headers)? else {
             return None;
         };
@@ -221,7 +231,12 @@ impl Sessions {
             return None;
         }
         match &entry.phase {
-            Phase::Active { person, .. } => Some(person.clone()),
+            Phase::Active { person, .. } => {
+                let monotonic = entry.deadline.checked_duration_since(Instant::now())?;
+                let wall = entry.expires.duration_since(SystemTime::now()).ok()?;
+                let ttl = monotonic.min(wall);
+                (!ttl.is_zero()).then(|| (person.clone(), ttl))
+            }
             _ => None,
         }
     }

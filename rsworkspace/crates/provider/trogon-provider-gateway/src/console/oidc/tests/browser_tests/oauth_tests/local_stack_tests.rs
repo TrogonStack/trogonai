@@ -54,6 +54,16 @@ impl ConnectionAuthorizer for ProjectOwner {
     }
 }
 
+fn transport() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(10))
+}
+
 struct Web {
     process: Child,
     origin: String,
@@ -294,8 +304,8 @@ impl Stack {
         let issuer = &self.issuer;
         let tenant = &self.tenant;
         let origin = format!("https://localhost:{https}");
-        let (oidc, _) = tokio::join!(
-            Oidc::discover_with(issuer.client.clone(), &issuer.issuer, CLIENT, &origin, tenant),
+        let (sessions, _) = tokio::join!(
+            ConsoleIdentity::discover_for_tenant(&issuer.issuer, CLIENT, &origin, tenant, Some(issuer.ca.as_bytes())),
             issuer.respond(
                 "GET /oidc/.well-known/openid-configuration",
                 "200 OK",
@@ -313,8 +323,7 @@ impl Stack {
         .await;
         Console {
             origin: public_origin(&origin).unwrap(),
-            oidc: oidc.unwrap(),
-            sessions: Sessions::default(),
+            sessions: sessions.unwrap(),
             oauth: Some(oauth),
         }
     }

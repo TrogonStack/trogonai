@@ -17,7 +17,7 @@ use trogonai_proto::model_access::provider_management::v1alpha1::{
 };
 
 use super::*;
-use crate::console::{Console, Relay, Sessions, public_origin, router};
+use crate::console::{Console, Relay, public_origin, router};
 use crate::credential_directory;
 
 #[derive(Clone, Copy)]
@@ -155,14 +155,14 @@ struct BrowserFixture {
     tenant: TenantAccount,
     client: async_nats::Client,
     subject: String,
-    sessions: Sessions,
+    sessions: ConsoleIdentity,
     app: Router,
 }
 
 async fn browser_fixture() -> BrowserFixture {
     let issuer = Issuer::new().await;
     let tenant = tenant();
-    let oidc = issuer.discover(issuer.metadata(), &tenant).await.unwrap();
+    let sessions = issuer.discover(issuer.metadata(), &tenant).await.unwrap();
     let operator = KeyPair::new_user();
     let relay = KeyPair::new_user();
     let subject = format!("{tenant}.model_access.v1.person.*.ProviderCredentialService.ListEligibleCredentials");
@@ -194,12 +194,10 @@ async fn browser_fixture() -> BrowserFixture {
     let client = trogon_provider_gateway::operator::connect_operator(&config(&operator))
         .await
         .unwrap();
-    let sessions = Sessions::default();
     let app = router(
         Console {
             origin: public_origin(CONSOLE).unwrap(),
             oauth: None,
-            oidc,
             sessions: sessions.clone(),
         },
         Relay {
@@ -216,6 +214,31 @@ async fn browser_fixture() -> BrowserFixture {
         sessions,
         app,
     }
+}
+
+#[tokio::test]
+async fn console_session_requires_same_origin_and_a_live_oidc_login() {
+    let BrowserFixture {
+        _server, issuer, app, ..
+    } = browser_fixture().await;
+    let path = "/auth/session";
+    send(&app, post(path, "other=1"), StatusCode::UNAUTHORIZED).await;
+    let pending = send(&app, post("/auth/login", "other=1"), StatusCode::SEE_OTHER).await;
+    send(&app, post(path, cookie(&pending)), StatusCode::UNAUTHORIZED).await;
+    let active = login(&app, &issuer, cookie(&pending), "person.example").await;
+    let mut foreign = post(path, &active);
+    foreign.headers_mut().append(header::ORIGIN, CONSOLE.parse().unwrap());
+    send(&app, foreign, StatusCode::FORBIDDEN).await;
+    let verified = send(&app, post(path, &active), StatusCode::NO_CONTENT).await;
+    let seconds = verified.headers()["x-trogonai-session-seconds"]
+        .to_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert!((1..=3600).contains(&seconds));
+    assert!(!verified.headers().contains_key(header::SET_COOKIE));
+    send(&app, post("/auth/logout", &active), StatusCode::NO_CONTENT).await;
+    send(&app, post(path, &active), StatusCode::UNAUTHORIZED).await;
 }
 
 #[tokio::test]
