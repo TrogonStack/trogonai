@@ -214,12 +214,133 @@ async fn a_registry_image_still_goes_first_when_every_listed_provider_boots_only
 }
 
 #[tokio::test]
-async fn an_enforced_registry_does_not_assume_a_registry_image_is_a_container() -> TestResult {
+async fn an_enforced_registry_never_refuses_a_registry_image_over_its_unstated_kind() -> TestResult {
     let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
     inject_live(&registry, ProviderKind::V8Wasm, None, &[ImageKind::WasmComponent]).await?;
 
     let provider = granted_provider(registry, vec![ProviderKind::V8Wasm], true).await?;
 
     assert_eq!(provider, ProviderKind::V8Wasm);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_enforced_registry_tries_a_wasm_only_provider_last_for_a_registry_image() -> TestResult {
+    let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+    let container_kinds = PlacementCapability::container_only().image_kinds;
+    inject_live(&registry, ProviderKind::V8Wasm, None, &[ImageKind::WasmComponent]).await?;
+    inject_live(&registry, ProviderKind::LocalDocker, None, &container_kinds).await?;
+
+    let provider = granted_provider(registry, vec![ProviderKind::V8Wasm, ProviderKind::LocalDocker], true).await?;
+
+    assert_eq!(provider, ProviderKind::LocalDocker);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_enforced_registry_falls_back_to_an_unlikely_provider_when_the_likely_one_has_no_worker() -> TestResult {
+    let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+    inject_live(&registry, ProviderKind::V8Wasm, None, &[ImageKind::WasmComponent]).await?;
+
+    let provider = granted_provider(registry, vec![ProviderKind::V8Wasm, ProviderKind::LocalDocker], true).await?;
+
+    assert_eq!(provider, ProviderKind::V8Wasm);
+    Ok(())
+}
+
+/// The provider granted `image` when a subprocess worker and a Docker worker are live, in that order of preference.
+async fn subprocess_or_docker(image: SandboxImage, enforce_worker_registry: bool) -> anyhow::Result<ProviderKind> {
+    let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+    let provider_kinds = PlacementCapability::provider_image_only().image_kinds;
+    let container_kinds = PlacementCapability::container_only().image_kinds;
+    inject_live(&registry, ProviderKind::Subprocess, None, &provider_kinds).await?;
+    inject_live(&registry, ProviderKind::LocalDocker, None, &container_kinds).await?;
+    let core = make_core_with_registry(mock_provider_response()?, registry, enforce_worker_registry)?;
+    let request = make_request(vec![ProviderKind::Subprocess, ProviderKind::LocalDocker])?;
+    let request = edit_request_spec(request, |parts| parts.image = image)?;
+    match core.handle_lease_request(request).await {
+        LeaseResponse::Granted(granted) => Ok(granted.provider),
+        other => anyhow::bail!("lease was not granted: {other:?}"),
+    }
+}
+
+fn registry_image(reference: &str) -> SandboxImage {
+    SandboxImage::Registry {
+        reference: OciImageRef::parse_unqualified(reference),
+        pull_secret: None,
+    }
+}
+
+#[tokio::test]
+async fn only_a_host_path_stays_on_a_first_subprocess_worker() -> TestResult {
+    for enforced in [false, true] {
+        for (image, provider) in [
+            ("alpine:3", ProviderKind::LocalDocker),
+            ("/usr/local/bin/agent", ProviderKind::Subprocess),
+        ] {
+            assert_eq!(
+                subprocess_or_docker(registry_image(image), enforced).await?,
+                provider,
+                "image {image:?}, enforced: {enforced}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_provider_whose_worker_advertises_the_image_as_its_template_keeps_its_place() -> TestResult {
+    let docker = ProviderKind::LocalDocker;
+    for enforced in [false, true] {
+        for (image, provider) in [("seed:latest", ProviderKind::Space), ("alpine:3", docker)] {
+            let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+            let mut profile = default_capability_profile();
+            profile.provider = ProviderKind::Space;
+            profile.placement = PlacementCapability {
+                template: Some("seed:latest".to_owned()),
+                ..PlacementCapability::provider_image_only()
+            };
+            registry
+                .inject(worker_heartbeat("space-w1", ProviderKind::Space, profile)?)
+                .await;
+            inject_live(
+                &registry,
+                docker,
+                None,
+                &PlacementCapability::container_only().image_kinds,
+            )
+            .await?;
+            let core = make_core_with_registry(mock_provider_response()?, registry, enforced)?;
+            let request = make_request(vec![ProviderKind::Space, docker])?;
+            let request = edit_request_spec(request, |parts| parts.image = registry_image(image))?;
+
+            match core.handle_lease_request(request).await {
+                LeaseResponse::Granted(granted) => {
+                    assert_eq!(granted.provider, provider, "image {image:?}, enforced: {enforced}")
+                }
+                other => return Err(format!("lease was not granted: {other:?}").into()),
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_hyperlight_module_skips_a_live_subprocess_worker_under_either_registry_mode() -> TestResult {
+    for enforced in [false, true] {
+        let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+        let provider_kinds = PlacementCapability::provider_image_only().image_kinds;
+        inject_live(&registry, ProviderKind::Subprocess, None, &provider_kinds).await?;
+        inject_live(&registry, ProviderKind::Hyperlight, None, &[ImageKind::WasmComponent]).await?;
+        let core = make_core_with_registry(mock_provider_response()?, registry, enforced)?;
+        let request = make_request(vec![ProviderKind::Subprocess, ProviderKind::Hyperlight])?;
+        let module = hyperlight_module()?;
+        let request = edit_request_spec(request, |parts| parts.image = module)?;
+
+        match core.handle_lease_request(request).await {
+            LeaseResponse::Granted(granted) => assert_eq!(granted.provider, ProviderKind::Hyperlight),
+            other => return Err(format!("lease was not granted: {other:?}").into()),
+        }
+    }
     Ok(())
 }

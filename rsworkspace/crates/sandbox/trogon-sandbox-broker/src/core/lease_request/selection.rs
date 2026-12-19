@@ -1,5 +1,3 @@
-use trogon_sandbox_contract::ImageKind;
-
 use super::*;
 
 pub(super) struct SelectedLease {
@@ -167,20 +165,18 @@ impl BrokerCore {
                     req.ttl_seconds,
                     req.spec.no_ttl(),
                 ));
-            // With no stated kind, a Hyperlight module is a Wasm component and a registry image is
-            // most likely an OCI image, so skip providers whose workers cannot boot that. The
-            // all-dropped guard keeps a Wasm registry reference that names no kind routable.
-            fit.image_kind = fit.image_kind.or(match dispatch_req.spec.image() {
-                SandboxImage::Registry { .. } => Some(ImageKind::Container),
-                SandboxImage::HyperlightModule { .. } => Some(ImageKind::WasmComponent),
-                SandboxImage::Snapshot { .. }
-                | SandboxImage::SnapshotTag { .. }
-                | SandboxImage::NativeSnapshot { .. } => None,
-            });
             crate::worker_registry::drop_known_unfit(
                 self.worker_registry.as_ref(),
                 &mut provider_pref,
                 &fit,
+                dispatch_req.spec.image(),
+            )
+            .await;
+        } else {
+            crate::worker_registry::try_unlikely_last(
+                self.worker_registry.as_ref(),
+                &mut provider_pref,
+                required,
                 dispatch_req.spec.image(),
             )
             .await;
