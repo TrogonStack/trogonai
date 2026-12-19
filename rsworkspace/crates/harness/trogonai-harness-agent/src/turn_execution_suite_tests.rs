@@ -1821,6 +1821,124 @@ fn a_provider_numbering_calls_per_response_completes_a_multi_step_turn() {
     }
 }
 
+/// An answer in which the provider ran its own search under the id it numbers every answer's
+/// first call with.
+fn searched(query: &str, found: &str, finish: Option<FinishReason>) -> ProviderCompletion {
+    ProviderCompletion {
+        finish_reason: finish,
+        tool_calls: vec![trogonai_harness_types::ToolCall::provider_executed(
+            trogonai_harness_types::ToolCallId::new("call_0").expect("a call id"),
+            trogonai_harness_types::ToolName::new("web_search").expect("a tool name"),
+            serde_json::json!({ "query": query }).to_string(),
+            found.to_owned(),
+        )],
+        ..ProviderCompletion::default()
+    }
+}
+
+/// The searches a finished turn recorded: each call's id and what it found.
+fn recorded_searches(rig: &Rig) -> Vec<(String, String)> {
+    let finished = rig.closing.finished.lock().expect("nothing else holds this");
+    finished[0]
+        .turn
+        .execution()
+        .expect("the turn ran tools")
+        .tool_steps
+        .iter()
+        .flat_map(|step| step.tool_calls.iter().zip(&step.tool_results))
+        .map(|(call, result)| {
+            assert_eq!(call.id, result.call);
+            assert_eq!(call.wire_id().as_str(), "call_0");
+            (call.id.to_string(), result.output.clone())
+        })
+        .collect()
+}
+
+fn pair(id: &str, found: &str) -> (String, String) {
+    (id.to_owned(), found.to_owned())
+}
+
+#[test]
+fn a_provider_run_call_sharing_an_earlier_steps_id_is_recorded_as_a_new_call() {
+    let rig = Rig::new();
+    let calls = Some(FinishReason::ToolCalls);
+    let provider = Answering::with(vec![
+        searched("a", "first", calls),
+        searched("b", "second", calls),
+        searched("b", "third", calls),
+        answering(Some("done"), FinishReason::Stop),
+    ]);
+
+    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+        .expect("the turn answered");
+
+    assert_eq!(
+        recorded_searches(&rig),
+        [
+            pair("call_0", "first"),
+            pair("call_0-r2", "second"),
+            pair("call_0-r3", "third")
+        ]
+    );
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 4);
+    for (answered, request) in requests.iter().enumerate() {
+        let calls: Vec<&str> = request
+            .messages
+            .iter()
+            .flat_map(Message::tool_calls)
+            .map(|call| call.id.as_str())
+            .collect();
+        assert_eq!(calls, vec!["call_0"; answered], "the provider is shown its own ids");
+    }
+}
+
+#[test]
+fn a_provider_run_call_repeated_by_a_retried_answer_is_recorded_once() {
+    let rig = Rig::new();
+    let calls = Some(FinishReason::ToolCalls);
+    let provider = Answering::with(vec![
+        searched("a", "first", calls),
+        searched("b", "second", None),
+        searched("b", "second, asked again", calls),
+        answering(Some("done"), FinishReason::Stop),
+    ]);
+
+    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+        .expect("the turn answered");
+
+    assert_eq!(provider.requests().len(), 4);
+    assert_eq!(
+        recorded_searches(&rig),
+        [pair("call_0", "first"), pair("call_0-r2", "second")]
+    );
+}
+
+#[test]
+fn a_provider_run_call_repeated_after_a_restart_is_recorded_once() {
+    let rig = Rig::new();
+    let mut job = a_named_job();
+    resuming_with_a_saved_partial_reply(&mut job);
+    let interrupted = searched("a", "first", None).tool_calls;
+    let messages = [
+        Message::assistant(None, interrupted.clone()),
+        Message::tool_result(
+            interrupted[0].id.clone(),
+            interrupted[0].name.clone(),
+            "first",
+            trogonai_harness_types::ToolStatus::Success,
+        ),
+    ];
+    job.recovery.as_mut().expect("a saved turn").checkpoint.execution =
+        crate::runtime_execution_memory::build_execution_memory(&rig.clock, &messages).expect("a causal history");
+    let provider = Answering::with(vec![searched("a", "first", Some(FinishReason::ToolCalls))]);
+
+    rig.run(&a_config(), &job, &Serving(provider))
+        .expect("the turn answered");
+
+    assert_eq!(recorded_searches(&rig), [pair("call_0", "first")]);
+}
+
 #[test]
 fn a_stop_handler_that_asks_for_one_more_step_gets_one() {
     let mut runtime = trogonai_harness_tooling::HookRuntime::new(Arc::new(Tracer::disabled()));

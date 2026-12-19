@@ -781,7 +781,7 @@ pub async fn run_attempt_loop(
             .steering
             .as_deref_mut()
             .and_then(|steering| steering.open_model_call(turn.turn_id.get()));
-        let call_ids = TurnCallIds::of(seams.suffix.messages());
+        let call_ids = TurnCallIds::of(seams.suffix.messages()).retrying(seams.suffix.attempted_provider_calls());
         let outcome = {
             let mut observer = AssistantStreamObserver::watching(&mut *seams.stream, mode, seams.summary, &call_ids);
             let mut announcing = ToolAnnouncements {
