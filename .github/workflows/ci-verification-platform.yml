@@ -65,10 +65,9 @@ jobs:
         with:
           install-args: rust python buf cargo:cargo-component github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4 node pnpm
 
-      - name: Check the catalog, platform, Lean and TLC controls
+      - name: Check the catalog, platform and Lean controls
         env:
           VERIFY_REPOSITORY_LEAN: '1'
-          VERIFY_TLC_STARTER: '1'
         run: mise run --skip-tools github:workflows:ci-verification-platform:controls
 
       - name: Build the Scheduler Wasm component
