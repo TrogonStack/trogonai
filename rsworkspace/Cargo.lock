@@ -15416,6 +15416,8 @@ dependencies = [
  "bytes",
  "futures-util",
  "hex",
+ "prost 0.14.6",
+ "prost-build 0.14.3",
  "serde",
  "serde_json",
  "sha2 0.11.3",

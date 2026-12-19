@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+package trogonai.verification.v1;
+
+message Work {
+  string operation = 1;
+  string destination = 2;
+  string payload = 3;
+}

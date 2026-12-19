@@ -1,0 +1,300 @@
+syntax = "proto3";
+
+package trogonai.verification.v1;
+
+message ProofCommand {
+  uint64 revision = 1;
+  oneof action {
+    ProposeClaim propose_claim = 2;
+    AdmitClaim admit_claim = 3;
+    ProofReason decline_claim = 4;
+    ProofReason stop_claim = 5;
+    ReviseClaim revise_claim = 6;
+    RequestPolicyDecision request_policy_decision = 7;
+    RecordPolicyDecision record_policy_decision = 8;
+    ProposeDecomposition propose_decomposition = 9;
+    AdoptDecomposition adopt_decomposition = 10;
+    DeclineDecomposition decline_decomposition = 11;
+    AuthorizeWork authorize_work = 12;
+    RequireReview require_review = 13;
+    ResolveReview resolve_review = 14;
+    AcceptClaim accept_claim = 15;
+    RefuteClaim refute_claim = 16;
+    WaiveClaim waive_claim = 17;
+    PublishGuarantee publish_guarantee = 18;
+    WithdrawGuarantee withdraw_guarantee = 19;
+    OfferTask offer_task = 20;
+    TakeTask take_task = 21;
+    RenewLease renew_lease = 22;
+    ReleaseTask release_task = 23;
+    ExpireLease expire_lease = 24;
+    SubmitWork submit_work = 25;
+    AuthorizeCheck authorize_check = 26;
+    ProofReason return_task = 27;
+    ConcludeTask conclude_task = 28;
+    ProofReason retire_task = 29;
+    RequestCheck request_check = 30;
+    ReportInterruption report_interruption = 31;
+    RecordSupport record_support = 32;
+    RecordRefutation record_refutation = 33;
+    ProofReason reject_submission = 34;
+    RecordInconclusive record_inconclusive = 35;
+  }
+}
+
+message ProofEvent {
+  uint64 revision = 1;
+  oneof fact {
+    ProposeClaim claim_proposed = 2;
+    AdmitClaim claim_admitted = 3;
+    ProofReason claim_declined = 4;
+    ProofReason claim_stopped = 5;
+    ReviseClaim claim_revised = 6;
+    RequestPolicyDecision policy_question_raised = 7;
+    RecordPolicyDecision policy_question_answered = 8;
+    ProposeDecomposition decomposition_proposed = 9;
+    AdoptDecomposition decomposition_adopted = 10;
+    DeclineDecomposition decomposition_declined = 11;
+    ProofWork work_authorized = 12;
+    RequireReview claim_review_required = 13;
+    ResolveReview claim_review_resolved = 14;
+    AcceptClaim claim_accepted = 15;
+    RefuteClaim claim_refuted = 16;
+    WaiveClaim claim_waived = 17;
+    PublishGuarantee guarantee_published = 18;
+    WithdrawGuarantee guarantee_withdrawn = 19;
+    ProofWork task_offered = 20;
+    ProofLease task_leased = 21;
+    RenewLease task_lease_renewed = 22;
+    ReleaseTask task_released = 23;
+    ExpireLease task_lease_expired = 24;
+    SubmitWork work_submitted = 25;
+    ProofCheckGrant check_authorized = 26;
+    ProofReason task_returned = 27;
+    ProofConclusion task_concluded = 28;
+    ProofReason task_retired = 29;
+    ProofCheckGrant check_requested = 30;
+    ReportInterruption check_interrupted = 31;
+    RecordSupport claim_support_verified = 32;
+    RecordRefutation counterexample_verified = 33;
+    ProofReason submission_rejected = 34;
+    RecordInconclusive check_inconclusive = 35;
+  }
+}
+
+message ProofReason {
+  string reason = 1;
+}
+
+message ProofRequirement {
+  string obligation = 1;
+  string task = 2;
+  string package = 3;
+  string method = 4;
+  repeated string inventory = 5;
+  repeated string controls = 6;
+  repeated string slots = 7;
+  uint64 allocation = 8;
+  bool ambiguous = 9;
+}
+
+message ProposeClaim {
+  string manifest = 1;
+  string objective = 2;
+  string domain = 3;
+  repeated ProofRequirement requirements = 4;
+}
+
+message AdmitClaim {
+  string manifest = 1;
+  string policy = 2;
+  uint64 allowance = 3;
+  uint32 attempts = 4;
+  uint32 rounds = 5;
+  uint64 deadline = 6;
+  string rationale = 7;
+}
+
+message ReviseClaim {
+  ProposeClaim successor = 1;
+  string reason = 2;
+}
+
+message RequestPolicyDecision {
+  string question = 1;
+  repeated string obligations = 2;
+  string examples = 3;
+}
+
+message RecordPolicyDecision {
+  string question = 1;
+  string interpretation = 2;
+  bool requires_revision = 3;
+  string rationale = 4;
+}
+
+message ProofDependency {
+  string claim = 1;
+  uint64 revision = 2;
+  string manifest = 3;
+  string decision = 4;
+  string binding = 5;
+}
+
+message ProposeDecomposition {
+  string route = 1;
+  repeated ProofDependency children = 2;
+  string argument = 3;
+}
+
+message AdoptDecomposition {
+  string route = 1;
+  string implication = 2;
+  string argument = 3;
+}
+
+message DeclineDecomposition {
+  string route = 1;
+  string reason = 2;
+}
+
+message AuthorizeWork {
+  string obligation = 1;
+}
+
+message ProofWork {
+  string claim = 1;
+  ProofRequirement requirement = 2;
+  AdmitClaim admission = 3;
+}
+
+message RequireReview {
+  string issue = 1;
+  repeated string references = 2;
+  string reason = 3;
+}
+
+message ResolveReview {
+  repeated string issues = 1;
+  string resolution = 2;
+  bool requires_revision = 3;
+}
+
+message AcceptClaim {
+  string decision = 1;
+  string route = 2;
+  repeated string receipts = 3;
+}
+
+message RefuteClaim {
+  string decision = 1;
+  string witness = 2;
+  string clause = 3;
+}
+
+message WaiveClaim {
+  repeated string unmet = 1;
+  string exception = 2;
+  string rationale = 3;
+}
+
+message PublishGuarantee {
+  string decision = 1;
+  string publication = 2;
+  string approval = 3;
+}
+
+message WithdrawGuarantee {
+  string publication = 1;
+  string reason = 2;
+}
+
+message OfferTask {
+  string claim = 1;
+}
+
+message TakeTask {
+  uint64 duration = 1;
+}
+
+message ProofLease {
+  uint64 generation = 1;
+  string holder = 2;
+  uint64 expires_at = 3;
+}
+
+message RenewLease {
+  uint64 generation = 1;
+  uint64 expires_at = 2;
+}
+
+message ReleaseTask {
+  uint64 generation = 1;
+  string reason = 2;
+  string note = 3;
+}
+
+message ExpireLease {
+  uint64 generation = 1;
+  uint64 expires_at = 2;
+}
+
+message SubmitWork {
+  uint64 generation = 1;
+  string package = 2;
+  string artifact = 3;
+}
+
+message AuthorizeCheck {
+  string slot = 1;
+  string check = 2;
+  uint32 round = 3;
+  string verifier = 4;
+  uint64 deadline = 5;
+}
+
+message ProofCheckGrant {
+  string task = 1;
+  uint64 generation = 2;
+  string artifact = 3;
+  AuthorizeCheck authorization = 4;
+}
+
+message ConcludeTask {}
+
+message ProofConclusion {
+  repeated string checks = 1;
+  bool refuted = 2;
+}
+
+message RequestCheck {
+  string task = 1;
+}
+
+message ReportInterruption {
+  string diagnostic = 1;
+  bool timed_out = 2;
+}
+
+message RecordSupport {
+  string receipt = 1;
+  string artifact = 2;
+  string manifest = 3;
+  string method = 4;
+  repeated string inventory = 5;
+  repeated string controls = 6;
+}
+
+message RecordRefutation {
+  string receipt = 1;
+  string artifact = 2;
+  string manifest = 3;
+  string witness = 4;
+  string clause = 5;
+}
+
+message RecordInconclusive {
+  string observation = 1;
+  repeated string missing = 2;
+  string reason = 3;
+}
