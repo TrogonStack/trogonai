@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-confirm-receipt https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-recheck-request https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:bytecodealliance/wasm-tools github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -247,7 +247,22 @@ The CLI runs the checks on first submission. It stores the evidence, public inpu
 SESSION="$(git rev-parse --absolute-git-dir)/trogon-verification/$(git rev-parse HEAD)"
 ```
 
-For the checks profile, inspect `$SESSION/submission/report.json` and the corresponding files in `$SESSION/submission/evidence/`. Compare the digests with an independent `check --json` from another clone of the same revision. Share only the material needed for a review. Keep the operator's session private.
+For the checks profile, inspect `$SESSION/submission/report.json` and the corresponding files in `$SESSION/submission/evidence/`. Share only the material needed for a review. Keep the operator's session private.
+
+### Reproduce a support request in a second clone
+
+At the `support` stage, the operator saves the exact request outside the checkout with `"$TROGON" verify review > "$REQUEST"`. Send the file to the verifier. Confirm the full request digest and commit shown by `verify status` through a trusted channel.
+
+As the verifier, use the same tool revision and a separate clean clone of the reviewed project. Inspect the code before executing it. Keep your signing agent off the proof host. Set `COMMIT` and `DIGEST` to the confirmed values and `REQUEST` to the file you received.
+
+```sh
+git switch --detach "$COMMIT"
+"$TROGON" verify recheck "$REQUEST" --digest "$DIGEST"
+```
+
+Each request covers the entire report. The command reruns every configured check and compares the report digest, claim, method, inventory, controls and evidence pin to the request. It leaves the operator's journal and the verifier's existing local reports alone. A different commit, changed control or tool mismatch stops the review. If a project includes Hydro, recheck it locally.
+
+The `reproduced` result establishes agreement on the evidence. Confirm the operator, policy, journal incarnation and current head separately. If you approve the decision, sign the exact request on your signing host using the procedure below.
 
 ## Approve one decision
 
