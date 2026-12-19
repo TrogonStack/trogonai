@@ -252,9 +252,10 @@ pub trait FileSystem: Send + Sync {
     ///
     /// A path that already names a directory is success, which is what makes
     /// this safe to call before every write to a directory that usually exists.
-    /// A component that names something other than a directory is
-    /// [`FsError::WrongKind`], naming the component rather than the path that
-    /// was asked for.
+    /// A path that names something other than a directory, a dangling link
+    /// included, is [`FsError::AlreadyExists`], and one that goes through a
+    /// file is [`FsError::WrongKind`]. Directories created before the refusal
+    /// stay.
     async fn create_dir_all(&self, path: &Path) -> Result<(), FsError>;
 
     /// Carries `from`'s permission bits onto `to`.
