@@ -2,8 +2,8 @@ use std::sync::LazyLock;
 
 use trogon_sandbox_contract::{
     ArtifactType, CapabilitySupport, DormancyCapability, EgressEnforcementLevel, IngressCapability,
-    IsolationCapability, IsolationTier, LifecycleCapability, PerformanceProfile, ProviderCapabilityProfile,
-    ProviderKind, SnapshotCapability, VolumeCapability,
+    IsolationCapability, IsolationTier, LifecycleCapability, PerformanceProfile, PlacementCapability,
+    ProviderCapabilityProfile, ProviderKind, SnapshotCapability, VolumeCapability,
 };
 
 /// Honest capability profile for a Firecracker worker that boots every guest without a
@@ -102,7 +102,7 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
             max_concurrent_sandboxes: None,
         },
         resources: Default::default(),
-        placement: Default::default(),
+        placement: PlacementCapability::container_only(),
         ingress: IngressCapability {
             max_exposed_ports: Some(0),
         },
