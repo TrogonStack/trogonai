@@ -52,6 +52,10 @@ pub(crate) const REMOVAL_WAIT_CEILING: Duration = Duration::from_secs(300);
 /// removal events after the subscription ends or fails.
 pub(crate) const ENGINE_EVENTS_RETRY: Duration = Duration::from_secs(1);
 
+/// The longest break in following the engine's events that still counts as
+/// following them: the next wait takes over within one [`ENGINE_EVENTS_RETRY`].
+pub(crate) const ENGINE_EVENTS_HANDOVER: Duration = ENGINE_EVENTS_RETRY.saturating_mul(2);
+
 /// How much of the broker's reply window a targeted cleanup may spend on
 /// removal waits. The rest covers the reply itself and the ledger write after
 /// the teardown.
