@@ -9,12 +9,11 @@ use futures_executor::block_on;
 use futures_util::task::noop_waker_ref;
 use futures_util::{FutureExt, StreamExt};
 use trogonai::provider::{
-    EventStream, FinishReason, Message, ProviderCompletion, ProviderError, ProviderRequest,
-    StreamEvent, StreamProvider,
+    EventStream, FinishReason, Message, ProviderCompletion, ProviderError, ProviderRequest, StreamEvent, StreamProvider,
 };
 use trogonai::{
-    CommandDisposition, Error, EventEnvelope, ModelId, Prompt, ProviderFailure, RequestId, Run,
-    SessionEvent, StopReason, System, TextOrigin, TurnOutcome, TurnPresentationOutcome,
+    CommandDisposition, Error, EventEnvelope, ModelId, Prompt, ProviderFailure, RequestId, Run, SessionEvent,
+    StopReason, System, TextOrigin, TurnOutcome, TurnPresentationOutcome,
 };
 use trogonai_harness_sdk_external_consumer_acceptance::typed_prompt;
 use trogonai_native::LocalHost;
@@ -56,12 +55,7 @@ impl Drop for Workspace {
 
 fn configured(workspace: &Workspace, provider: Arc<dyn StreamProvider>) -> System {
     System::builder()
-        .host(
-            LocalHost::read_only(&workspace.0)
-                .unwrap()
-                .profile()
-                .unwrap(),
-        )
+        .host(LocalHost::read_only(&workspace.0).unwrap().profile().unwrap())
         .model(ModelId::new("gpt-4").unwrap())
         .provider(provider)
         .build()
@@ -226,12 +220,7 @@ fn dropping_an_unpolled_run_releases_ownership_without_starting_it_later() {
             session.receipt(&abandoned).unwrap().disposition,
             CommandDisposition::Unknown
         );
-        let (_, outcome) = complete(
-            session
-                .start(identified("after-unpolled", "after drop"))
-                .await
-                .unwrap(),
-        );
+        let (_, outcome) = complete(session.start(identified("after-unpolled", "after drop")).await.unwrap());
         assert_eq!(outcome.text, "after-drop-only");
         assert_eq!(outcome.stop_reason, StopReason::EndTurn);
         assert_eq!(outcome.outcome, TurnPresentationOutcome::Completed);
@@ -296,9 +285,7 @@ impl StreamProvider for GatedProvider {
             match stage {
                 0 => {
                     stage = 1;
-                    Poll::Ready(Some(Ok(StreamEvent::Content(
-                        "partial-before-drop".to_owned(),
-                    ))))
+                    Poll::Ready(Some(Ok(StreamEvent::Content("partial-before-drop".to_owned()))))
                 }
                 1 if !gate.released.load(Ordering::SeqCst) => {
                     *gate.waker.lock().unwrap() = Some(context.waker().clone());
@@ -307,13 +294,11 @@ impl StreamProvider for GatedProvider {
                 1 => {
                     stage = 2;
                     gate.continuations.fetch_add(1, Ordering::SeqCst);
-                    Poll::Ready(Some(Ok(StreamEvent::Finished(Box::new(
-                        ProviderCompletion {
-                            content: Some("partial-before-drop-after-release".to_owned()),
-                            finish_reason: Some(FinishReason::Stop),
-                            ..ProviderCompletion::default()
-                        },
-                    )))))
+                    Poll::Ready(Some(Ok(StreamEvent::Finished(Box::new(ProviderCompletion {
+                        content: Some("partial-before-drop-after-release".to_owned()),
+                        finish_reason: Some(FinishReason::Stop),
+                        ..ProviderCompletion::default()
+                    })))))
                 }
                 _ => Poll::Ready(None),
             }
@@ -363,12 +348,7 @@ fn dropping_a_partially_polled_run_cannot_continue_its_provider_after_release() 
         );
         let old_polls = provider.gate.polls.load(Ordering::SeqCst);
         provider.gate.release();
-        let (_, outcome) = complete(
-            session
-                .start(identified("after-partial", "after drop"))
-                .await
-                .unwrap(),
-        );
+        let (_, outcome) = complete(session.start(identified("after-partial", "after drop")).await.unwrap());
         assert_eq!(outcome.text, "after-drop-only");
         assert_eq!(outcome.outcome, TurnPresentationOutcome::Completed);
         assert_eq!(outcome.stop_reason, StopReason::EndTurn);
@@ -419,10 +399,7 @@ fn two_turns_keep_their_own_text_stop_reason_identity_and_cursor() {
         for (index, event) in second_events.iter().enumerate() {
             assert_eq!(event.session_id, *session.id());
             assert_eq!(event.turn_id, second_events[0].turn_id);
-            assert_eq!(
-                event.seq.get(),
-                first.after_sequence.get() + index as u64 + 1
-            );
+            assert_eq!(event.seq.get(), first.after_sequence.get() + index as u64 + 1);
         }
         assert_eq!(session.receipt(&first_id).unwrap(), first.receipt);
         assert_eq!(session.receipt(&second_id).unwrap(), second.receipt);
@@ -441,9 +418,7 @@ impl StreamProvider for RefusingProvider {
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
         assert_eq!(last_user(&request), "deterministic refusal");
         self.calls.fetch_add(1, Ordering::SeqCst);
-        Err(ProviderError::BadRequest(
-            "controlled request refusal".to_owned(),
-        ))
+        Err(ProviderError::BadRequest("controlled request refusal".to_owned()))
     }
 
     async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
@@ -469,10 +444,7 @@ fn a_provider_refusal_is_a_failed_model_turn_without_fabricated_assistant_text()
             "{outcome:?}"
         );
         let id = RequestId::new("provider-refusal").unwrap();
-        assert_eq!(
-            session.receipt(&id).unwrap().disposition,
-            CommandDisposition::Rejected
-        );
+        assert_eq!(session.receipt(&id).unwrap().disposition, CommandDisposition::Rejected);
         let retry = session
             .start(identified("provider-refusal", "deterministic refusal"))
             .await;
@@ -545,18 +517,14 @@ impl StreamProvider for OverflowProvider {
             polls.fetch_add(1, Ordering::SeqCst);
             if emitted.load(Ordering::SeqCst) < OVERFLOW_CHUNKS {
                 emitted.fetch_add(1, Ordering::SeqCst);
-                return Poll::Ready(Some(Ok(StreamEvent::Content(
-                    "x".repeat(OVERFLOW_CHUNK_BYTES),
-                ))));
+                return Poll::Ready(Some(Ok(StreamEvent::Content("x".repeat(OVERFLOW_CHUNK_BYTES)))));
             }
             if !finished {
                 finished = true;
-                return Poll::Ready(Some(Ok(StreamEvent::Finished(Box::new(
-                    ProviderCompletion {
-                        finish_reason: Some(FinishReason::Stop),
-                        ..ProviderCompletion::default()
-                    },
-                )))));
+                return Poll::Ready(Some(Ok(StreamEvent::Finished(Box::new(ProviderCompletion {
+                    finish_reason: Some(FinishReason::Stop),
+                    ..ProviderCompletion::default()
+                })))));
             }
             Poll::Ready(None)
         })))
@@ -645,9 +613,7 @@ fn finishing_a_cached_replay_cannot_release_another_runs_execution_ownership() {
             session.receipt(&third_id).unwrap().disposition,
             CommandDisposition::Unknown
         );
-        let third = session
-            .start(Prompt::identified(third_id.clone(), "after drop"))
-            .await;
+        let third = session.start(Prompt::identified(third_id.clone(), "after drop")).await;
         let third_receipt = session.receipt(&third_id).unwrap();
         let error = match third {
             Err(error) => error,
@@ -676,10 +642,7 @@ fn finishing_a_cached_replay_cannot_release_another_runs_execution_ownership() {
         for (index, event) in second_events.iter().enumerate() {
             assert_eq!(event.session_id, *session.id());
             assert_eq!(event.turn_id, second_events[0].turn_id);
-            assert_eq!(
-                event.seq.get(),
-                first.after_sequence.get() + index as u64 + 1
-            );
+            assert_eq!(event.seq.get(), first.after_sequence.get() + index as u64 + 1);
         }
         assert_eq!(session.receipt(&second_id).unwrap(), outcome.receipt);
         assert_eq!(session.receipt(&first_id).unwrap(), first.receipt);
