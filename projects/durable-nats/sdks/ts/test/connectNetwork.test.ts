@@ -53,7 +53,7 @@ describe("ConnectNetwork", () => {
       });
       const response = await makeNetwork().send(env("object.commit", data));
       const [url, init] = vi.mocked(fetch).mock.calls[0]!;
-      expect(url).toBe(`${BASE_URL}/durable_nats.v1.ObjectService/Commit`);
+      expect(url).toBe(`${BASE_URL}/durable_nats.v1.ObjectService/CommitObject`);
       expect(JSON.parse(init!.body as string)).toEqual({ origin: ORIGIN, ...data });
       expect(response.data).toEqual({
         committed: true, duplicate: false, version: 1,
@@ -66,7 +66,7 @@ describe("ConnectNetwork", () => {
       mockFetchOk({ granted: false, position: 2 });
       const response = await makeNetwork().send(env("object.turn", data));
       const [url, init] = vi.mocked(fetch).mock.calls[0]!;
-      expect(url).toBe(`${BASE_URL}/durable_nats.v1.ObjectService/Turn`);
+      expect(url).toBe(`${BASE_URL}/durable_nats.v1.ObjectService/TurnObject`);
       expect(JSON.parse(init!.body as string)).toEqual({ origin: ORIGIN, ...data });
       expect(response.data).toEqual({ granted: false, position: 2 });
     });
@@ -89,7 +89,7 @@ describe("ConnectNetwork", () => {
       const data = { name: "account", key: "bob", commandId: "deposit-1" };
       const response = await makeNetwork().send(env("object.get", data));
       const [url, init] = vi.mocked(fetch).mock.calls[0]!;
-      expect(url).toBe(`${BASE_URL}/durable_nats.v1.ObjectService/Get`);
+      expect(url).toBe(`${BASE_URL}/durable_nats.v1.ObjectService/GetObject`);
       expect(JSON.parse(init!.body as string)).toEqual({ origin: ORIGIN, ...data });
       expect(response.data).toEqual({ version: 0 });
     });
