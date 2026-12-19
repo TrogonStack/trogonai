@@ -2097,6 +2097,8 @@ pub(crate) struct BrokeredEcho {
     pub(crate) idempotency_keys: std::sync::Mutex<Vec<Option<String>>>,
     /// Whether a call reaches the server and is never answered.
     pub(crate) never_answers: std::sync::atomic::AtomicBool,
+    /// Arguments whose call reaches the server and is never answered.
+    pub(crate) never_answers_for: std::sync::Mutex<Option<&'static str>>,
 }
 
 #[async_trait(?Send)]
@@ -2173,7 +2175,7 @@ impl crate::mcp_broker::AcpMcpBroker for BrokeredEcho {
     async fn call_cancellable(
         &self,
         _name: &str,
-        _arguments_json: &str,
+        arguments_json: &str,
         meta: trogonai_harness_mcp::runtime::CallMeta<'_>,
         _cancel: &trogonai_harness_host::CancelToken,
         _progress: &mut dyn for<'a> FnMut(&'a str),
@@ -2191,7 +2193,8 @@ impl crate::mcp_broker::AcpMcpBroker for BrokeredEcho {
         if let Some(requests) = requests {
             requests.engine_request(BROKERED_ENGINE_HANDLE);
         }
-        if self.never_answers.load(Ordering::SeqCst) {
+        let held = *self.never_answers_for.lock().expect("not poisoned") == Some(arguments_json);
+        if held || self.never_answers.load(Ordering::SeqCst) {
             return std::future::pending().await;
         }
         Ok(Some(trogonai_harness_mcp::call_result::CallResult {
