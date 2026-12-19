@@ -1,8 +1,6 @@
 use super::deferred_removal::{self, Removal};
 use super::disposal_deadline;
 use super::*;
-use trogon_sandbox_providers::BoundedDocker;
-use trogon_sandbox_providers::is_missing_container;
 
 impl DockerWorkerProvider {
     pub async fn sweep_warm_pool(&self) {
@@ -449,21 +447,7 @@ impl DockerWorkerProvider {
         self.removals
             .wait_until_absent(
                 container_id,
-                || async {
-                    match self.docker.bounded_inspect_container(container_id, None).await {
-                        Err(error) if is_missing_container(&error, container_id) => Ok(true),
-                        Ok(container) => {
-                            anyhow::ensure!(
-                                container.id.as_deref() == Some(container_id),
-                                "container cleanup inspection returned another identity"
-                            );
-                            Ok(false)
-                        }
-                        Err(error) => {
-                            Err(anyhow::Error::new(error).context("container absence could not be confirmed"))
-                        }
-                    }
-                },
+                || deferred_removal::absent(&self.docker, container_id),
                 || self.engine_removals(),
             )
             .await

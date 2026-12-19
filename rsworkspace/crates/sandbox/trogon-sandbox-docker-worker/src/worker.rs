@@ -806,7 +806,8 @@ async fn release_lease(
         token.cancel();
     }
     if let Err(e) = provider.cancel(lease_id).await {
-        warn!(lease_id = %lease_id, error = %e, "cancel failed");
+        let error = anyhow::Error::new(e);
+        warn!(lease_id = %lease_id, error = %format!("{error:#}"), "cancel failed");
     } else {
         info!(lease_id = %lease_id, "lease released");
     }
