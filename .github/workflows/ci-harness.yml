@@ -16,6 +16,13 @@ on:
     branches: [main]
     paths: &harness-paths
       - 'rsworkspace/crates/harness/**'
+      # The workspace crates outside crates/harness that the harness crates build
+      # against: `cargo tree -p trogonai-harness-cli -e all` lists them.
+      - 'rsworkspace/crates/platform/trogon-nats/**'
+      - 'rsworkspace/crates/platform/trogon-semconv/**'
+      - 'rsworkspace/crates/platform/trogon-std/**'
+      # Sets the stack size the agent tests need.
+      - 'rsworkspace/.cargo/config.toml'
       - 'rsworkspace/fuzz/trogonai-harness-fuzz/**'
       - 'rsworkspace/standalone/trogonai-harness-script-sandbox/**'
       - 'rsworkspace/wit/**'
@@ -47,6 +54,7 @@ on:
       - '.config/mise/tasks/tla/harness-traces'
       - '.config/mise/tasks/github/workflows/ci-harness/**'
       - '.config/mise/lib/harness-host-independent.sh'
+      - '.config/mise/lib/test-umask.sh'
       - '.github/actions/setup-rust/**'
       - '.github/workflows/ci-harness.yml'
   pull_request:
