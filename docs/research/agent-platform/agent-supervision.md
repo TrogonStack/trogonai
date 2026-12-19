@@ -97,7 +97,10 @@ records the exact lease epoch, ACP session and tool-call identity on the task,
 then waits for one authorized reviewer answer. Inbox attention points to the
 request, while the task action remains the source of truth for the response.
 The [sandboxed worker][sandbox-policy] uses the same policy. The separate
-[channel client][channel] cancels the request.
+[channel client][channel] cancels the request. An authorized Board reviewer
+can answer or cancel that same pending request through the task action, while
+the worker continues to validate its identity before returning the result to
+ACP.
 
 Unblocking the task cannot answer the tool call. Board [keeps the session
 reference when a claim expires][task-session] so that a later claimant can
@@ -111,8 +114,9 @@ worker [initializes ACP v1][version]. Harness can also report
 [`requires_action` in ACP v2][action] while waiting for an answer. Its
 [local Rust SDK][reply] checks the session, request, tool call and arguments
 against the [pending question][identity]. These paths already support
-interactive clients. A Board reviewer still has no route back to that
-worker's live request.
+interactive clients. The Board task action provides the route from an
+authorized reviewer back to the worker's live request, carrying the lease
+epoch, ACP session and tool-call identity through the response.
 
 Timing matters. On the NATS path, [the host][host] gives
 [permission callbacks][callback] the [operation timeout][operation], which
