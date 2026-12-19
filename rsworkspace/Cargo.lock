@@ -15861,6 +15861,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "trogon-std",
  "trogonai-harness-host-native",
  "trogonai-harness-tools",
  "ureq",
