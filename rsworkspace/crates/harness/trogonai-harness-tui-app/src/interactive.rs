@@ -12619,7 +12619,7 @@ fn run_native_interactive(
             output,
             window,
             title,
-            &Tracer::disabled(),
+            runtime.tracer.as_ref(),
             InteractiveProviders {
                 secrets: profile.secrets.as_ref(),
                 clipboard: &clipboard,
