@@ -1,0 +1,324 @@
+"""Operate a commit-bound verification project from a trusted checkout."""
+
+import argparse
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import dashboard
+import repository_service as service
+from repository_project import (
+    Project,
+    digest,
+    encode,
+    initialize,
+    locate,
+    lock,
+    private,
+    read,
+    require,
+    save,
+)
+from repository_scheduler import check_scheduler_inputs
+
+
+def parse():
+    parser = argparse.ArgumentParser(prog="trogon", description=__doc__, allow_abbrev=False)
+    parser.add_argument("cwd", help=argparse.SUPPRESS, type=Path)
+    verify = parser.add_subparsers(required=True).add_parser("verify", help="Verify a Git checkout")
+    verify.add_argument("--repo", type=Path, help="Working tree (defaults to the caller's directory)")
+    actions = verify.add_subparsers(dest="action", required=True)
+
+    def command(name, help_text):
+        child = actions.add_parser(name, help=help_text, description=help_text, allow_abbrev=False)
+        if name != "review":
+            child.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+        return child
+
+    init = command("init", "Create the versioned project configuration")
+    init.add_argument("--project", help="Project slug (defaults to the directory name)")
+    init.add_argument("--profile", choices=("checks", "scheduler"), default="checks")
+    init.add_argument("--example", action="store_true", help="Include a small Lean proof and failing control")
+    init.add_argument(
+        "--github",
+        action="store_true",
+        help="Add a read-only GitHub Actions check pinned to this tool revision",
+    )
+    command("check", "Run the committed checks without starting a journal or requesting approvals")
+    submit = command("submit", "Run checks and start or resume the live dashboard for this commit")
+    submit.add_argument("--trust", type=Path, help="External directory with approved public files")
+    submit.add_argument("--reviewer", help="Independent reviewer name (default reviewer)")
+    submit.add_argument("--port", type=int, help="Loopback dashboard port (default 9152)")
+    command("status", "Read the current journal position and pending decision")
+    command("review", "Write the exact pending decision to stdout")
+    approve = command("approve", "Approve one inspected request by its full SHA-256")
+    approve.add_argument("digest")
+    approve.add_argument(
+        "--signature", type=Path, help="Detached signature (otherwise use the role's SSH agent)"
+    )
+    command("build", "Compile and sign the requested Scheduler component as the builder")
+    release = command(
+        "release", "Revalidate and export published guarantees or the local Scheduler qualification"
+    )
+    release.add_argument("--merged", type=Path, help="Qualify a separate merged Scheduler checkout")
+    release.add_argument("--output", type=Path, help="Also write the receipt to a new file")
+    command("stop", "Stop this checkout's managed service and retain its journal")
+    if "_serve" in sys.argv or "_operator" in sys.argv:
+        for action in ("_serve", "_operator"):
+            internal = command(action, "Internal service process")
+            internal.add_argument("--port", type=int, required=True)
+    args = parser.parse_args()
+    for field in ("repo", "trust", "signature", "merged", "output"):
+        if value := getattr(args, field, None):
+            setattr(args, field, (args.cwd / value).absolute())
+    return args
+
+
+def trust_inputs(repo, source):
+    if not source:
+        require(repo.profile == "checks", "Supply --trust with the Atlas export and approved public files")
+        return {}
+    require(
+        source.is_dir() and not source.resolve().is_relative_to(repo.root),
+        "Use an independently managed trust directory outside the checkout",
+    )
+    files = {}
+    keys = set()
+    roles = ["reviewer", "verifier"]
+    if repo.profile == "scheduler":
+        roles.append("builder")
+        for name in ("atlas.json", "issuer.pem", "issuer.sha256"):
+            files[name] = read(source / name, 4 << 20)
+        require(
+            files["issuer.pem"].startswith(b"-----BEGIN PUBLIC KEY-----")
+            and re.fullmatch(rb"[0-9a-f]{64}\s*", files["issuer.sha256"]),
+            "Invalid Atlas public files",
+        )
+        require(isinstance(json.loads(files["atlas.json"]), dict), "Expected a signed Atlas export")
+    for role in roles:
+        name = f"{role}.pub"
+        key = read(source / name, 8192)
+        require(
+            re.fullmatch(rb"ssh-ed25519 [A-Za-z0-9+/=]+(?: [^\r\n]*)?\r?\n?", key),
+            f"Expected one public Ed25519 key in {name}",
+        )
+        parsed = subprocess.run(
+            ["ssh-keygen", "-l", "-f", "-"], input=key, capture_output=True, check=False, timeout=10
+        )
+        require(
+            parsed.returncode == 0 and b"(ED25519)" in parsed.stdout, f"Invalid Ed25519 public key in {name}"
+        )
+        keys.add(parsed.stdout.split()[1])
+        files[name] = key
+    require(len(keys) == len(roles), "Each role requires a distinct public key")
+    return files
+
+
+def prepare(repo, args):
+    repo.clean()
+    require(dashboard.CLI.is_file(), "Build trogon-verification with the scheduler-target feature first")
+    if repo.profile == "scheduler":
+        check_scheduler_inputs()
+    reviewer = args.reviewer or "reviewer"
+    require(
+        re.fullmatch("[a-z0-9_][a-z0-9_-]{0,95}", reviewer)
+        and not reviewer.startswith(("rehearsal-", "workflow-"))
+        and reviewer != "operator",
+        "Use an independent reviewer name",
+    )
+    session = repo.session
+    if session.exists():
+        private(session)
+        current = json.loads(read(session / "settings.json"))
+        require(
+            not args.reviewer or current["reviewer"] == args.reviewer,
+            "This revision already has a different reviewer",
+        )
+        if args.trust:
+            files = trust_inputs(repo, args.trust)
+            require(
+                current["trusted"] and current["files"] == {name: digest(data) for name, data in files.items()},
+                "Trust is pinned on first submission. Use a new commit to change policy",
+            )
+        return
+    files = trust_inputs(repo, args.trust)
+    settings = {
+        "reviewer": reviewer,
+        "trusted": bool(files),
+        "files": {name: digest(data) for name, data in files.items()},
+    }
+    with tempfile.TemporaryDirectory(dir=repo.state) as folder:
+        pending = Path(folder)
+        for name, data in files.items():
+            save(pending / name, data)
+        save(pending / "settings.json", encode(settings))
+        if repo.profile == "checks":
+            repo.collect(private(pending / "submission"))
+        repo.clean()
+        pending.rename(session)
+
+
+def inspect_inputs(repo):
+    settings = json.loads(read(repo.session / "settings.json"))
+    for name, expected in settings["files"].items():
+        require(
+            Path(name).name == name and digest(read(repo.session / name, 4 << 20)) == expected,
+            "Registered public inputs changed",
+        )
+    if repo.profile == "checks":
+        repo.report()
+    return settings
+
+
+def approval(session, args, instance):
+    current = instance.status()
+    require(current.get("review"), "No review request is pending")
+    document = current["review"].encode()
+    require(digest(document) == args.digest, "Stale or different request. Inspect trogon verify review again")
+    if args.signature:
+        signature = read(args.signature, 4096)
+    else:
+        require(os.environ.get("SSH_AUTH_SOCK"), "Use the enrolled role's SSH agent or supply --signature")
+        public = "verifier.pub" if current["role"] == "verifier" else "reviewer.pub"
+        result = subprocess.run(
+            ["ssh-keygen", "-Y", "sign", "-n", "trogon-verification-review-v1", "-f", session / public],
+            input=document,
+            capture_output=True,
+            check=False,
+            timeout=90,
+        )
+        require(result.returncode == 0, "The signing agent could not sign for the pending role")
+        signature = result.stdout
+    return instance.approve(document, signature)
+
+
+def dispatch(args):
+    root, state = locate(args.repo or args.cwd)
+    if args.action == "init":
+        default = re.sub("[^a-z0-9]+", "-", root.name.lower())[:44].strip("-")
+        return initialize(root, args.project or default, args.profile, args.example, args.github)
+    private(state)
+    if args.action in ("_serve", "_operator"):
+        signal.signal(signal.SIGTERM, dashboard.stop)
+        repo = Project.load(root, state)
+        settings = inspect_inputs(repo)
+        if args.action == "_operator":
+            service.Scheduler(repo.root, repo.session, repo.project, settings["reviewer"], args.port).serve()
+        return service.supervise(repo, args.port)
+    with lock(state / "command.lock"):
+        if args.action == "stop":
+            service.stop(state)
+            return {"stage": "stopped"}
+        repo = Project.load(root, state)
+        if args.action == "check":
+            require(repo.profile == "checks", "For the Scheduler use verification:prepare-dashboard --signed")
+            with tempfile.TemporaryDirectory(dir=state) as folder:
+                return {"stage": "checked", **repo.collect(Path(folder))}
+        if args.action == "submit":
+            require(args.port is None or 1024 <= args.port <= 65535, "Use an unprivileged port")
+            service.check_service(repo, args.port)
+            prepare(repo, args)
+        require(repo.session.is_dir(), "Run trogon verify submit for this revision first")
+        settings = inspect_inputs(repo)
+        current = service.start_service(repo, args.port) if args.action == "submit" else service.active(state)
+        if not current:
+            raise ValueError(service.stopped_message(repo))
+        require(all(current[k] == v for k, v in settings.items()), "Service identity changed")
+        instance = service.client(repo, current)
+        if args.action in ("release", "approve", "build"):
+            repo.clean()
+        if args.action == "review":
+            request = instance.status().get("review")
+            require(request, "No review request is pending")
+            sys.stdout.buffer.write(request.encode())
+            return None
+        if args.action == "approve":
+            result = approval(repo.session, args, instance)
+        elif args.action == "build":
+            require(repo.profile == "scheduler", "Build applies to the signed Scheduler profile")
+            result = instance.build()
+        elif args.action == "release":
+            result = instance.release(args.merged)
+            payload = encode(result) + b"\n"
+            save(repo.session / "release.json", payload)
+            if args.output:
+                with args.output.open("xb") as output:
+                    output.write(payload)
+            result["release_file"] = str(repo.session / "release.json")
+        elif args.action == "submit":
+            result = instance.submit()
+        else:
+            result = instance.status()
+        request = result.pop("review", None)
+        if request:
+            result["request_digest"] = digest(request.encode())
+        return {
+            "project": repo.project,
+            "commit": repo.commit,
+            "dashboard": f"http://127.0.0.1:{current['port']}/",
+            "trusted": settings["trusted"],
+            **result,
+        }
+
+
+def show(result, machine):
+    if machine:
+        print(json.dumps(result, sort_keys=True))
+        return
+    for name in (
+        "project",
+        "commit",
+        "stage",
+        "position",
+        "claim",
+        "role",
+        "request_digest",
+        "scope",
+        "artifact",
+        "merged",
+        "release_file",
+        "dashboard",
+    ):
+        if result.get(name) is not None:
+            print(name.replace("_", " ").capitalize(), result[name])
+    for path in result.get("files", []):
+        print("Created", path)
+    if isinstance(result.get("checks"), list):
+        for item in result["checks"]:
+            print("Passed", item["id"], item["method"], item["digest"])
+    if result.get("request_digest"):
+        print("Inspect with trogon verify review before approving the full request digest")
+    elif result.get("stage") == "build":
+        print("The enrolled builder can now run trogon verify build")
+    elif result.get("stage") == "complete" and not result.get("release_file"):
+        print("Run trogon verify release to recheck and export the receipt")
+    elif result.get("stage") in ("processing", "implementation"):
+        print("Check progress with trogon verify status")
+    if result.get("stage") == "submitted" and not result.get("trusted"):
+        print("Proposal only. Set --trust on the first submission of a new commit to enable approvals")
+    if result.get("next"):
+        print(result["next"])
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        options = parse()
+        output = dispatch(options)
+        if output is not None:
+            show(output, options.json)
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (json.JSONDecodeError, UnicodeError, KeyError, TypeError, AttributeError):
+        sys.exit("Invalid verification settings, request or journal response")
+    except ValueError as error:
+        sys.exit(f"Verification stopped. {error}")
+    except (OSError, subprocess.SubprocessError) as error:
+        sys.exit(f"Verification stopped. Check local tools and files ({type(error).__name__})")

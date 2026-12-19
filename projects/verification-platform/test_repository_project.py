@@ -1,0 +1,194 @@
+"""Fast checks for Git inputs, private state and admission constraints."""
+
+import json
+import os
+import socket
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import repository_cli as cli
+import repository_project as project
+import repository_service as service
+
+
+class ProjectTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.root = self.home / "checkout"
+        self.root.mkdir()
+        self.git("init", "--quiet")
+        self.state = project.private(project.locate(self.root)[1])
+        self.config = self.root / project.CONFIG
+
+    def git(self, *args):
+        return subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture",
+                "-c",
+                "core.hooksPath=/dev/null",
+                *args,
+            ],
+            cwd=self.root,
+            capture_output=True,
+            check=True,
+        ).stdout
+
+    def load(self):
+        return project.Project.load(self.root, self.state)
+
+    def commit(self):
+        self.git("add", ".")
+        self.git("commit", "--quiet", "--no-gpg-sign", "-s", "-m", "test: verify repository inputs")
+
+    def example(self):
+        project.initialize(self.root, "sample", "checks", True)
+        self.commit()
+        return self.load()
+
+    def test_finds_root_and_pins_tool_checkout_in_opt_in_action(self):
+        project.initialize(self.root, "sample", "checks", True, github=True)
+        self.assertEqual(project.locate(self.root / "verification"), (self.root, self.state))
+        action = (self.root / ".github/workflows/trogon-verify.yml").read_bytes()
+        self.assertIn(project.git(project.TOOL, "rev-parse", "HEAD").strip(), action)
+        self.assertIn(b"contents: read", action)
+        self.assertNotIn(b"pull_request_target", action)
+        self.assertNotIn(b"submit", action)
+        with self.assertRaisesRegex(ValueError, "already"):
+            project.initialize(self.root, "sample", "checks", True)
+
+    def test_init_wont_overwrite_or_follow_links(self):
+        (self.root / "verification").symlink_to(self.home)
+        with self.assertRaisesRegex(ValueError, "replace"):
+            project.initialize(self.root, "sample", "checks", True)
+        self.assertFalse(self.config.exists())
+        self.assertFalse((self.home / "Removal.lean").exists())
+        for slug in ("rehearsal", "rehearsal-abc", "signed-test", "foo.bar", "bad/name", "A", "a" * 45):
+            with self.subTest(slug=slug), self.assertRaises(ValueError):
+                project.validate_project(slug)
+
+    def test_snapshot_uses_committed_blobs_and_skips_links_and_untracked_inputs(self):
+        (self.root / "link").symlink_to(self.home)
+        repo = self.example()
+        repo.clean()
+        (self.root / "verification/Removal.lean").write_text("dirty")
+        (self.root / "untracked").write_text("untracked")
+        with self.assertRaisesRegex(ValueError, "Commit"):
+            repo.clean()
+        output = self.home / "snapshot"
+        output.mkdir()
+        repo.snapshot(output)
+        self.assertFalse((output / "link").is_symlink())
+        self.assertFalse((output / "untracked").exists())
+        self.assertEqual(
+            (output / "verification/Removal.lean").read_bytes(),
+            self.git("show", "HEAD:verification/Removal.lean"),
+        )
+
+    def test_reject_dirty_manifest_duplicate_keys_and_foreign_scheduler(self):
+        self.example()
+        self.config.write_text('{"version":1,"version":2}')
+        with self.assertRaisesRegex(ValueError, "Commit"):
+            self.load()
+        self.commit()
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            self.load()
+        self.config.write_text('{"version":1,"project":"sample","profile":"scheduler"}')
+        self.commit()
+        with self.assertRaisesRegex(ValueError, "trusted TrogonAI"):
+            self.load()
+
+    def test_output_metadata_must_match_commit_and_evidence(self):
+        repo = self.example()
+        folder = project.private(project.private(repo.session) / "submission")
+        spec = repo.checks[0]
+        packet = project.encode({"schema": 1, "check": spec})
+        key = project.digest(packet)
+        (project.private(folder / "evidence") / key).write_bytes(packet)
+        row = {
+            "id": spec["id"],
+            "method": "lean",
+            "objective": spec["objective"],
+            "digest": key,
+            "inventory": spec["theorems"],
+            "controls": [spec["control"]],
+        }
+        report = {"schema": 1, "config": repo.config, "commit": repo.commit, "tree": repo.tree, "checks": [row]}
+        report_file = folder / "report.json"
+        report_file.write_bytes(project.encode(report))
+        self.assertEqual(repo.report(), report)
+        for field, replacement in (
+            ("method", "tlc"),
+            ("objective", "unrelated"),
+            ("controls", []),
+            ("inventory", ["other"]),
+        ):
+            with self.subTest(field=field):
+                modified = dict(report, checks=[{**row, field: replacement}])
+                report_file.write_bytes(project.encode(modified))
+                with self.assertRaises(ValueError):
+                    repo.report()
+
+    def test_busy_port_never_pins_first_submission(self):
+        repo = self.example()
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            args = SimpleNamespace(action="submit", port=listener.getsockname()[1], repo=self.root)
+            with self.assertRaisesRegex(ValueError, "in use"):
+                cli.dispatch(args)
+        self.assertFalse(repo.session.exists())
+
+    def test_no_signers_or_nats_settings_reach_producers(self):
+        with patch.dict(os.environ, {"NATS_URL": "unused", "SSH_AUTH_SOCK": "unused"}):
+            env = service.environment()
+        self.assertNotIn("NATS_URL", env)
+        self.assertNotIn("SSH_AUTH_SOCK", env)
+
+    def test_malformed_enrollment_cannot_pin_trust(self):
+        repo = self.example()
+        with self.assertRaisesRegex(ValueError, "outside"):
+            cli.trust_inputs(repo, repo.root)
+        (self.home / "reviewer.pub").write_bytes(b"ssh-ed25519 invalid")
+        with self.assertRaisesRegex(ValueError, "Invalid Ed25519"):
+            cli.trust_inputs(repo, self.home)
+
+    def test_interrupted_implementation_does_not_advise_replaying_an_unknown_launch(self):
+        repo = SimpleNamespace(profile="scheduler", session=self.home)
+        self.assertIn("resume", service.stopped_message(repo))
+        products = self.home / "products"
+        products.mkdir()
+        (products / "launch.json").touch()
+        self.assertIn("no candidate", service.stopped_message(repo))
+        (products / "candidate.rs").touch()
+        (self.home / "candidate").mkdir()
+        self.assertIn("no source proof", service.stopped_message(repo))
+        (self.home / "source.receipt").touch()
+        self.assertIn("resume", service.stopped_message(repo))
+
+    def test_active_revision_and_reviewer_are_pinned(self):
+        repo = self.example()
+        project.private(repo.session)
+        (repo.session / "settings.json").write_text(json.dumps({"reviewer": "alice"}))
+        args = SimpleNamespace(reviewer="bob", trust=None)
+        with (
+            patch.object(cli.dashboard, "CLI", self.config),
+            self.assertRaisesRegex(ValueError, "different reviewer"),
+        ):
+            cli.prepare(repo, args)
+        with (
+            patch.object(service, "active", return_value={"commit": "other"}),
+            self.assertRaisesRegex(ValueError, "stop"),
+        ):
+            service.check_service(repo, 9152)
+
+
+if __name__ == "__main__":
+    unittest.main()

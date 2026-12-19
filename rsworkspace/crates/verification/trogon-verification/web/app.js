@@ -54,8 +54,9 @@ const pages = {
 const modes = { observe: "Read only", rehearsal: "Local rehearsal", operator: "Signed release" };
 const scopeLabel = () =>
   view.project === "signed-test" ? "Local test · disposable identities" : modes[view.mode];
-const page = () =>
-  Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : "overview";
+const visiblePage = (id) =>
+  Object.hasOwn(pages, id) && !(repositoryRun() && ["releases", "runtime"].includes(id));
+const page = () => (visiblePage(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
 const empty = (message) => `<div class="empty">${escape(message)}</div>`;
 const panel = (label, body, extra = "") =>
   `<section class="panel"><div class="section-heading"><h2>${escape(label)}</h2>${extra}</div>${body}</section>`;
@@ -109,9 +110,13 @@ const counts = () => ({
   journal: events.length,
 });
 
+const repositoryRun = () =>
+  events.some((event) => event.id === "repo-register" && event.event === "ProjectRegistered");
+
 function navigation() {
   const totals = counts();
   $("nav").innerHTML = Object.entries(pages)
+    .filter(([id]) => visiblePage(id))
     .map(
       ([id, name]) =>
         (id === "claims"
@@ -122,7 +127,7 @@ function navigation() {
         `<a href="#${id}" ${id === page() ? 'aria-current="page"' : ""}>${icon(id)}${name}${totals[id] ? `<code>${totals[id]}</code>` : ""}</a>`,
     )
     .join("");
-  $("scope").textContent = view.project;
+  $("scope").textContent = repositoryRun() ? view.project.slice(0, -41) : view.project;
   $("crumb").innerHTML = `${escape(view.project)} <span>/</span> <b>${pages[page()]}</b>`;
 }
 
@@ -179,7 +184,8 @@ function metrics() {
 }
 
 const routeStatus = () =>
-  view.runtime_status ?? (view.target_unavailable ? "unknown" : view.route_expired ? "expired" : view.target?.phase);
+  view.runtime_status ??
+  (view.target_unavailable ? "unknown" : view.route_expired ? "expired" : view.target?.phase);
 
 function matchesRoute(report) {
   const c = report?.comparison,
@@ -261,7 +267,10 @@ function pipeline() {
       held ? "Held" : human(routeStatus()),
       !!target || view.runtime_status === "ready",
       false,
-      held || view.route_expired || target?.phase === "contained" || tone(view.runtime_status) === "bad",
+      held ||
+        view.route_expired ||
+        target?.phase === "contained" ||
+        tone(view.runtime_status) === "bad",
     ],
     runtime("wasmCloud", 53, provider(/wasm/i)),
     runtime("Kubernetes", 167, provider(/kube|kind/i)),
@@ -408,7 +417,37 @@ function nextDecision() {
   );
 }
 
+function repositoryView() {
+  const commit = view.project.slice(-40);
+  const name = view.project.slice(0, -41);
+  const claims = Object.values(view.proof.claims);
+  const published = claims.length > 0 && claims.every((claim) => claim.reusable);
+  const held = view.withdrawn.length || events.some((event) => event.refusal);
+  const message = held
+    ? "Review the journal before using these results."
+    : published
+      ? "All claims have published guarantees. Export the receipt with trogon verify release."
+      : "Use trogon verify status in this checkout to see the next decision. Passing a local check alone cannot publish a guarantee.";
+  const details = fields([
+    ["Repository project", name],
+    ["Git commit", commit],
+    ["Journal position", view.position],
+    ["Policy", view.policy],
+  ]);
+  return (
+    metrics() +
+    `<div class="columns">
+    <div class="stack">
+      ${panel("Repository checks", rows(proofRows("claims")), link("evidence", "Inspect evidence"))}
+      ${panel("Recent decisions", activity(events.slice(0, 7)), link("journal", "View journal"))}
+    </div>
+    ${panel("Git revision", `<div class="body"><p>${message}</p>${details}</div>`, badge(held ? "blocked" : published ? "published" : "submitted"))}
+    </div>`
+  );
+}
+
 function overview() {
+  if (repositoryRun()) return repositoryView();
   return (
     metrics() +
     pipeline() +
@@ -663,7 +702,7 @@ function requirement(id) {
   );
 }
 function rowDetail(id) {
-  const section = page();
+  const section = page() === "overview" && repositoryRun() ? "claims" : page();
   if (section === "evidence") {
     const r = evidence.producers.find((row) => row.producer === id);
     detail(
@@ -842,6 +881,12 @@ async function refresh(force = false) {
     $("connection").innerHTML = '<i class="dot"></i>Connected';
     $("connection").title = "Last read " + date(sampled_at);
     if (changed || (force && page() === "evidence")) {
+      if (view && (view.project !== next.project || view.incarnation !== next.incarnation)) {
+        $("detail").close();
+        $("query").value = "";
+        $("kind").value = "";
+        evidence = undefined;
+      }
       view = next;
       events = view.receipts.map(journal).reverse();
       draw();

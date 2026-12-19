@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Run the Trogon repository CLI"
+set -euo pipefail
+cd "${MISE_ORIGINAL_CWD:-$MISE_PROJECT_ROOT}"
+exec "$MISE_PROJECT_ROOT/projects/verification-platform/bin/trogon" "$@"

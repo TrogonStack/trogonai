@@ -74,32 +74,36 @@ impl Project {
     pub fn replay(project: &str, records: &[Stored]) -> Result<Self> {
         let mut state = Self::default();
         for row in records {
-            let d = Decision::decode(row.bytes.as_slice())?;
-            ensure!(
-                d.project == project && d.schema == 1 && d.encode_to_vec() == row.bytes,
-                "wrong project, schema or encoding"
-            );
-            ensure!(
-                row.sequence > state.head
-                    && d.previous_sequence == state.head
-                    && d.previous_digest == state.digest
-                    && d.position == state.position + 1,
-                "incomplete or inconsistent project prefix"
-            );
-            ensure!(
-                valid_token(&d.id) && d.intent.len() == 32 && !state.requests.contains_key(&d.id),
-                "invalid or duplicate command"
-            );
-            let (kind, key) = subject(&d);
-            ensure!(kind == row.kind && key == row.key, "subject mismatch");
-            let receipt = state.apply(&d, row.sequence)?;
-            state.requests.insert(d.id, (d.intent, state.receipts.len()));
-            state.receipts.push(receipt);
-            state.head = row.sequence;
-            state.position = d.position;
-            state.digest = Sha256::digest(&row.bytes).to_vec();
+            state.replay_one(project, row, Decision::decode(row.bytes.as_slice())?)?;
         }
         Ok(state)
+    }
+
+    pub(crate) fn replay_one(&mut self, project: &str, row: &Stored, d: Decision) -> Result<()> {
+        ensure!(
+            d.project == project && d.schema == 1 && d.encode_to_vec() == row.bytes,
+            "wrong project, schema or encoding"
+        );
+        ensure!(
+            row.sequence > self.head
+                && d.previous_sequence == self.head
+                && d.previous_digest == self.digest
+                && d.position == self.position + 1,
+            "incomplete or inconsistent project prefix"
+        );
+        ensure!(
+            valid_token(&d.id) && d.intent.len() == 32 && !self.requests.contains_key(&d.id),
+            "invalid or duplicate command"
+        );
+        let (kind, key) = subject(&d);
+        ensure!(kind == row.kind && key == row.key, "subject mismatch");
+        let receipt = self.apply(&d, row.sequence)?;
+        self.requests.insert(d.id, (d.intent, self.receipts.len()));
+        self.receipts.push(receipt);
+        self.head = row.sequence;
+        self.position = d.position;
+        self.digest = Sha256::digest(&row.bytes).to_vec();
+        Ok(())
     }
 
     pub fn restrictions(&self) -> BTreeSet<String> {

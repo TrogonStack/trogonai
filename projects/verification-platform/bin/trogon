@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Load tooling from the trusted installation, even when the caller is in another checkout.
+original="$PWD"
+cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
+exec mise exec -- python3 -IB projects/verification-platform/repository_cli.py "$original" "$@"

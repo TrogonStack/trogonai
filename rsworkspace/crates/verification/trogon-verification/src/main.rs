@@ -86,6 +86,9 @@ enum Operation {
     /// Serve only the approved Scheduler component on a local pod interface.
     ServeRoute(trogon_verification::workflow::route::Serve),
     #[cfg(feature = "scheduler-target")]
+    /// Record Git checkout evidence and return the next independent review request.
+    Repository(trogon_verification::workflow::repository::Options),
+    #[cfg(feature = "scheduler-target")]
     /// Advance the Scheduler release to the next review.
     Workflow(trogon_verification::workflow::Options),
     #[cfg(feature = "scheduler-target")]
@@ -262,6 +265,10 @@ async fn main() -> Result<()> {
         Operation::PrepareRoute(args) => trogon_verification::workflow::route::prepare(&store, project, args).await,
         #[cfg(feature = "scheduler-target")]
         Operation::ServeRoute(args) => trogon_verification::workflow::route::serve(store, project, args).await,
+        #[cfg(feature = "scheduler-target")]
+        Operation::Repository(args) => {
+            print(trogon_verification::workflow::repository::run(&store, project, &args).await?)
+        }
         #[cfg(feature = "scheduler-target")]
         Operation::Workflow(args) => print(trogon_verification::workflow::run(&store, project, &args).await?),
         #[cfg(feature = "scheduler-target")]
