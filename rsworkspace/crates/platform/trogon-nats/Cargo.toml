@@ -69,3 +69,4 @@ testcontainers-modules = { workspace = true, optional = true, features = ["watch
 [target.'cfg(unix)'.dev-dependencies]
 signal-hook = { workspace = true, features = ["iterator"] }
 testcontainers-modules = { workspace = true, features = ["watchdog"] }
+# temporary: exercises the Bazel manifest build (#3119), removed before merge
