@@ -15440,10 +15440,12 @@ dependencies = [
  "testcontainers-modules",
  "thiserror 2.0.21",
  "tokio",
+ "trogon-decider-runtime",
  "trogon-decider-test",
  "trogon-nats",
  "trogon-sandbox-client",
  "trogon-sandbox-contract",
+ "trogon-scheduler",
  "trogon-std",
  "uuid",
 ]

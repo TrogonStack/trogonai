@@ -60,7 +60,7 @@ The [suite launcher](../../../../.config/mise/tasks/verification/decider-store) 
 
 The existing store fixture races generic batches. It does **not** execute the scheduler story above. The original trace has one committed batch, one conflict and a suffix containing the winning events. The deliberately altered copy must fail conformance with exit code 20. This expected rejection checks the verifier. It is not a finding against JetStream.
 
-The [scheduler proof and Hydro walkthrough](../tutorial/verification-task.md) supplies distinct domain evidence. Hydro's current scheduler harness serializes each decision and fold. It cannot reproduce a stale append between them. A dedicated scheduler and adapter integration test must control that interleaving.
+The [scheduler proof and Hydro walkthrough](../tutorial/verification-task.md) supplies distinct domain evidence. Hydro's current scheduler harness serializes each decision and fold. It cannot reproduce a stale append between them. The [Scheduler integration test](../../../../rsworkspace/crates/verification/trogon-verification/tests/scheduler_resume.rs) holds the resume append until removal commits. It checks the attempted guard and conflict position on real JetStream, then opens a fresh connection to compare full replay against the paused snapshot and suffix. Dropping the suffix from the comparison must produce a mismatch. A fresh resume must return `ScheduleDeleted` without changing history. [Run the test](../how-to/evidence.md#race-a-resume-against-removal) on the exact revision under review.
 
 The launcher currently uses a temporary directory and removes it on exit. A future importer needs an explicit export of the original trace, control, inventories, configuration, checker identities and outcomes before cleanup. Console success alone cannot supply a reproducible receipt. Keep producer checks authoritative and preserve all their required runs.
 
@@ -73,7 +73,7 @@ Suppose revision R1 has an accepted decision. R2 changes the NATS suffix reader.
 | Abstract store law | Reusable | Identical theorem and assumptions under an eligible policy |
 | Scheduler proof and finite Hydro cases | Reuse candidates | Confirm unchanged input closures and mandatory rerun rules first |
 | Adapter conformance | Offered | The changed reader needs current evidence |
-| Scheduler race | Offered if the integration harness is approved | The generic fixture cannot show which guard the scheduler used. Otherwise show the missing harness as a blocker |
+| Scheduler race | Run on the changed reader | The generic fixture cannot show which guard the Scheduler used |
 | Composition | Waiting | Needs the caller binding and completed adapter evidence |
 | Previously dispatched effect | Expert decision | Excluded from the narrower lifecycle claim |
 
@@ -104,8 +104,8 @@ Affected path     Full read → snapshot recovery → scheduler decision
 Proved            Conditional store laws under the abstract specification
 Model-checked     Guarded protocol within recorded bounds
 Observed          Adapter race on the recorded local JetStream configuration
-Missing           Scheduler-specific stale resume and replay evidence
-Available work    Reproduce the contested append with the approved harness
+Missing           Scheduler race evidence for this revision of the reader
+Available work    Run scheduler_resume on the changed revision
 Excluded          Cluster failover, power loss, already dispatched effects
 Publication       Blocked pending the binding, composition and review
 ```

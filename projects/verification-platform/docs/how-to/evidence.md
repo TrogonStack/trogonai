@@ -24,6 +24,18 @@ The recheck runs the repository's pinned `everystate` against both retained trac
 
 To export directly from the owner suite, set `TROGONAI_DECIDER_STORE_EXPORT` to a new directory under a private, existing parent. The suite refuses an existing destination. An interrupted export without a complete `manifest.json` is unusable. Running the suite without this variable leaves its regular cleanup unchanged.
 
+## Race a resume against removal
+
+Start Docker. From the repository root, run the native integration test with the pinned Rust toolchain.
+
+```sh
+(cd rsworkspace && mise exec -- cargo test --locked -p trogon-verification --test scheduler_resume)
+```
+
+The [test](../../../../rsworkspace/crates/verification/trogon-verification/tests/scheduler_resume.rs) first accepts a valid resume. It then pauses the schedule and holds a second resume after the decision. Removal must win the append. The held write must conflict at the original position. A new reader must recover the deletion and return the same history after refusing another resume.
+
+The comparison also checks that omitting the removal event breaks recovery even when the final position looks current. Record the tested Git commit with the result. The test covers a local JetStream instance. Cluster failure and effects already dispatched to workers remain outside this check.
+
 ## Check a Scheduler journal
 
 ```sh

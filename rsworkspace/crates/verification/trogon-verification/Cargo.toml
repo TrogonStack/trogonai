@@ -37,7 +37,9 @@ uuid = { workspace = true, features = ["v4"] }
 [dev-dependencies]
 reqwest.workspace = true
 tempfile.workspace = true
+trogon-decider-runtime.workspace = true
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-scheduler.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 testcontainers-modules = { workspace = true, features = ["watchdog"] }
