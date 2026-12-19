@@ -33,7 +33,7 @@ use super::http_admission::HttpAdmissionRequest;
 use super::journaled_http::{AdmittedHttpBinding, ProviderResponseObservation};
 use super::linear_response_policy::{LinearResponsePolicy, LinearResponsePolicyError};
 
-/// Effective finite bounds for one relay operation.
+/// Effective bounds for one relay operation.
 ///
 /// Platform defaults may be lowered by the release profile. Values above the
 /// platform default never raise it, and values above the absolute ceiling are
@@ -48,6 +48,7 @@ pub struct TransportLimits {
     pub max_request_target: usize,
     pub connect_timeout: Duration,
     pub total_deadline: Duration,
+    pub model_stream_deadline: Duration,
     pub max_in_flight_per_grant: usize,
 }
 
@@ -69,7 +70,18 @@ impl TransportLimits {
             max_request_target: DEFAULT_MAX_REQUEST_TARGET,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             total_deadline: DEFAULT_TOTAL_DEADLINE,
+            model_stream_deadline: MAX_MODEL_STREAM_DEADLINE,
             max_in_flight_per_grant: DEFAULT_MAX_IN_FLIGHT_PER_GRANT,
+        }
+    }
+
+    // Preserve shorter operator limits, including existing configurations that
+    // only set total_deadline. An explicit release deadline narrows both budgets.
+    pub(super) fn stream_deadline(self) -> Duration {
+        if self.total_deadline < DEFAULT_TOTAL_DEADLINE {
+            self.model_stream_deadline.min(self.total_deadline)
+        } else {
+            self.model_stream_deadline
         }
     }
 
@@ -95,6 +107,7 @@ impl TransportLimits {
             max_request_target: lower_usize(self.max_request_target, profile.max_request_target_bytes, false)?,
             connect_timeout: lower_duration(self.connect_timeout, profile.connect_timeout.as_option())?,
             total_deadline: lower_duration(self.total_deadline, profile.total_deadline.as_option())?,
+            model_stream_deadline: lower_duration(self.stream_deadline(), profile.total_deadline.as_option())?,
             max_in_flight_per_grant: lower_usize(self.max_in_flight_per_grant, profile.max_in_flight_per_grant, false)?,
         })
     }
@@ -108,6 +121,8 @@ impl TransportLimits {
             || self.max_request_target > ABSOLUTE_MAX_REQUEST_TARGET
             || self.connect_timeout > ABSOLUTE_CONNECT_TIMEOUT
             || self.total_deadline > ABSOLUTE_TOTAL_DEADLINE
+            || self.model_stream_deadline > MAX_MODEL_STREAM_DEADLINE
+            || self.model_stream_deadline.is_zero()
             || self.max_in_flight_per_grant > ABSOLUTE_MAX_IN_FLIGHT_PER_GRANT
         {
             return Err(TransportError::InvalidLimits);
@@ -363,6 +378,14 @@ impl std::fmt::Debug for PreparedProviderRequest {
 }
 
 impl PreparedProviderRequest {
+    pub(super) fn deadline(&self, limits: TransportLimits) -> Duration {
+        if self.stream_sender.is_some() {
+            limits.stream_deadline()
+        } else {
+            limits.total_deadline
+        }
+    }
+
     #[cfg(test)]
     #[must_use]
     pub fn method(&self) -> &str {
@@ -1669,6 +1692,7 @@ pub use constants::DEFAULT_MAX_RESPONSE_CONTENT;
 pub use constants::DEFAULT_TOTAL_DEADLINE;
 use constants::MAX_DNS_LABEL_BYTES;
 use constants::MAX_DNS_NAME_BYTES;
+pub(super) use constants::MAX_MODEL_STREAM_DEADLINE;
 pub use constants::MAX_NATIVE_RESPONSES_ERROR_BYTES;
 pub(crate) use constants::RELAY_PATH_PREFIX;
 pub use native_responses::is_native_responses_content_type;
