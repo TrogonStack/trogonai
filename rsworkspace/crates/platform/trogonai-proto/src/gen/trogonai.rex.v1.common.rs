@@ -2471,8 +2471,6 @@ pub mod layout_node {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::layout_node::Node;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::layout_node::Node as NodeView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -5295,8 +5293,6 @@ pub mod layout_state {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::layout_state::Node;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::layout_state::Node as NodeView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

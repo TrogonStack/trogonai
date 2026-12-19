@@ -1140,7 +1140,7 @@
           "FILE:@@//rsworkspace/crates/peers/trogon-peer-context/Cargo.toml 356ea27de298d3c39bf82e4faa2461de47107807f0c50df5f23fe08d633b3b12",
           "FILE:@@//rsworkspace/crates/peers/trogon-peer-nats/Cargo.toml 6cac10679dd7870f6b7333250b13919e5242d9de1b778dcb9eae550d8ed9a248",
           "FILE:@@//rsworkspace/crates/peers/trogon-peer-service/Cargo.toml 40f89daaef36e058309ea51f2a18e2e8e967707acc5fb88cda58df47e11040d1",
-          "FILE:@@//rsworkspace/crates/platform/rex-nats/Cargo.toml bb38dc984e2b8857e525796d16471c470041ffb0490a6d28058ce9331d6ea307",
+          "FILE:@@//rsworkspace/crates/platform/rex-nats/Cargo.toml cc8689bf39ba46c78497e46f7e59ab9c315878787ed12b8cb957cae5a3f4168d",
           "FILE:@@//rsworkspace/crates/platform/sandbox-command-supervisor/Cargo.toml d6cbd7efec79a01ff48baf1a6b812811f533de5f7f7a880dcccb3a077a59f1c0",
           "FILE:@@//rsworkspace/crates/platform/trogon-claude-agent-sdk/Cargo.toml 24ca9a6df0b235fc82f0cc75afa1f2c03aa66941fabe5a6ba917f74c8c9a447b",
           "FILE:@@//rsworkspace/crates/platform/trogon-config-value/Cargo.toml 9bde2dc8ab8786ab511791deed08f56c24f83a4069797eb765d43408f61d2289",
