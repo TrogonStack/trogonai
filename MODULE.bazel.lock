@@ -333,7 +333,7 @@
         "usagesDigest": "Xyp9wm3ZhueudUryLAAYOx7/uSoE3fyi56QX5dNAaXc=",
         "recordedInputs": [
           "REPO_MAPPING:mise-bazel+,toml.bzl toml.bzl+",
-          "FILE:@@//.config/mise/config.toml 17c8c6ce0a4ae82dcc9b00fcf94608037f94722dd58375c3a8e1a036853d5ced"
+          "FILE:@@//.config/mise/config.toml 6c019ec27fa25cf2380a706e80e8890c4a83d4953a61750f77b103b319155148"
         ],
         "generatedRepoSpecs": {
           "mise_bazel": {
@@ -555,7 +555,7 @@
             "repoRuleId": "@@mise-bazel+//mise:repositories.bzl%mise_node",
             "attributes": {
               "tool": "node",
-              "version": "26.3.0"
+              "version": "26.15.1"
             }
           },
           "mise_npm_skills": {

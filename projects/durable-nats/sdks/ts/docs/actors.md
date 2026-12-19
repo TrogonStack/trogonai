@@ -32,7 +32,7 @@ for each message n:
 That is the whole idea. The rest of this page is why each line works.
 
 Runnable source: [docs/samples/agent-actor.ts](samples/agent-actor.ts)
-(`node --experimental-transform-types docs/samples/agent-actor.ts`, no NATS server needed).
+(`node docs/samples/agent-actor.ts`, no NATS server needed).
 
 ## The mailbox is a promise
 
