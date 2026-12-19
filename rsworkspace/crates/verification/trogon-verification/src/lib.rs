@@ -19,4 +19,11 @@ pub struct Context<'a> {
     pub withdrawn: &'a BTreeSet<String>,
     pub command_id: &'a str,
 }
+mod authority;
+pub mod delivery;
 pub mod lifecycle;
+mod project;
+mod service;
+pub use authority::{Principal, owner};
+pub use project::Project;
+pub use service::{Repository, Service, now};
