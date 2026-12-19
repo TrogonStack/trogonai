@@ -1,0 +1,127 @@
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { describe, expect, it, vi } from "vitest";
+import {
+  ActorClient, ActorConflictError, ActorWorker, Client, NatsNetwork, OBJECT_INVOKE_CAPABILITY,
+  ObjectTurnLostError, type ActorContext,
+} from "../src/index.js";
+import { withLiveEngine } from "./helpers/liveHarness.ts";
+
+describe.skipIf(process.env["DURABLE_NATS_E2E"] !== "1")("durable actor recovery", () => {
+  it("reconciles an external write made after checkpoint three across worker loss", async context => {
+    await withLiveEngine(context, async ({ natsUrl, httpUrl }) => {
+      const group = randomUUID();
+      const caller = await Client.connect({ natsUrl, httpUrl, group });
+      try {
+        expect((await caller.engineInfo({ retry: false })).capabilities).toContain(OBJECT_INVOKE_CAPABILITY);
+        const actor = caller.actor("orders", "a");
+        await actor.submit("charge", { amount: 3 }, { invocationId: "first" });
+        await actor.submit("charge", { amount: 4 }, { invocationId: "second" });
+      } finally {
+        await caller.close();
+      }
+      const ledger = await mkdtemp(join(tmpdir(), "actor-effects-"));
+      const network = await NatsNetwork.connect({ url: natsUrl }, group);
+      const replacement = await Client.connect({ natsUrl, httpUrl, group });
+      const stop = new AbortController();
+      try {
+        const actor = new ActorClient(network, "orders", "a");
+        await expect(actor.submit("charge", { amount: 9 }, { invocationId: "first" })).rejects.toThrow(ActorConflictError);
+        await expect(replacement.actor("orders", "a").submit("charge", { amount: 9 }, { invocationId: "first" }))
+          .rejects.toThrow(ActorConflictError);
+        const attempts: number[][] = [];
+        // Each file is an independently stored provider receipt, indexed by logical operation.
+        async function charge(ctx: ActorContext<number>, { amount }: { amount: number }) {
+          const from = Number(ctx.progress ?? 0) + 1;
+          attempts.push([ctx.attempt, from]);
+          for (let step = from; step <= 4; step++) {
+            const id = join(ledger, ctx.invocationId + "-" + step);
+            const prior = await readFile(id, "utf8").catch(error => {
+              if (error.code !== "ENOENT") throw error;
+              return undefined;
+            });
+            if (prior === undefined) await writeFile(id, String(ctx.attempt), { flag: "wx" });
+            if (step === 4 && ctx.attempt === 1 && ctx.invocationId === "first") {
+              await delay(30_000, undefined, { signal: ctx.signal });
+            }
+            if (step === 1) ctx.state += amount;
+            await ctx.checkpoint(step);
+          }
+          return ctx.state;
+        }
+        const first = new ActorWorker(network, "orders", 0, { leaseMs: 1000 }).register("charge", charge);
+        const worker = replacement.actorWorker("orders", 0).register("charge", charge);
+        const stopped = first.runOnce(stop.signal).catch(error => error);
+        await vi.waitFor(async () => expect(await readdir(ledger)).toHaveLength(4), { timeout: 10_000 });
+        await delay(1250);
+        expect(await worker.runOnce()).toBeUndefined();
+        expect(await actor.get("first")).toMatchObject({ checkpointIndex: 3, progress: 3, status: "running" });
+        stop.abort();
+        expect(await stopped).toMatchObject({ name: "AbortError" });
+        await vi.waitFor(async () => expect((await actor.get("first")).status).toBe("queued"), { timeout: 5000 });
+        expect(await worker.runOnce()).toMatchObject({ result: 3, attempt: 2, checkpointIndex: 4 });
+        expect(await first.runOnce()).toMatchObject({ result: 7, invocationId: "second" });
+        expect(attempts).toEqual([[1, 1], [2, 4], [1, 1]]);
+        expect(await readFile(join(ledger, "first-4"), "utf8")).toBe("1");
+        expect(await readdir(ledger)).toHaveLength(8);
+        expect(await actor.submit("charge", { amount: 3 }, { invocationId: "first" })).toMatchObject({ result: 3 });
+        await actor.submit("cancel", null, { invocationId: "cancelled" });
+        worker.register("cancel", async ctx => {
+          await actor.cancel(ctx.invocationId);
+          return null;
+        });
+        await expect(worker.runOnce()).rejects.toThrow(ObjectTurnLostError);
+      } finally {
+        stop.abort();
+        await replacement.close();
+        await network.close();
+        await rm(ledger, { recursive: true, force: true });
+      }
+    });
+  }, 120_000);
+
+  it("delivers a checkpoint message once across NATS and Connect", async context => {
+    await withLiveEngine(context, async ({ natsUrl, httpUrl }) => {
+      const group = randomUUID();
+      const network = await NatsNetwork.connect({ url: natsUrl }, group);
+      const source = new ActorClient(network, "sender", "one");
+      const replacement = await Client.connect({ natsUrl, httpUrl, group });
+      try {
+        await source.submit("produce", null, { invocationId: "source-1" });
+        const producer = new ActorWorker(network, "sender", 0).register("produce", async ctx => {
+          await ctx.checkpoint("sent", {
+            messages: [{
+              messageId: "message-1", targetName: "receiver", targetKey: "alice",
+              payload: { amount: 7 },
+            }],
+          });
+          return null;
+        });
+        await expect(producer.runOnce()).resolves.toMatchObject({ status: "succeeded" });
+
+        const worker = replacement.actorWorker("receiver", 0).register("message", async (ctx, payload: any) => {
+          expect(payload).toEqual({ amount: 7 });
+          ctx.state += payload.amount;
+          return ctx.state;
+        });
+        await expect(worker.runOnce()).resolves.toMatchObject({
+          invocationId: "message-1", result: 7,
+        });
+        await expect(worker.runOnce()).resolves.toBeUndefined();
+
+        const duplicate = await source.send("source-1", {
+          messageId: "message-1", targetName: "receiver", targetKey: "alice",
+          payload: { amount: 7 },
+        });
+        expect(duplicate.invocationId).toBe("source-1");
+        await expect(worker.runOnce()).resolves.toBeUndefined();
+      } finally {
+        await replacement.close();
+        await network.close();
+      }
+    });
+  }, 120_000);
+});

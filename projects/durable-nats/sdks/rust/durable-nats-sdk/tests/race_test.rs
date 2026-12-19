@@ -9,7 +9,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use durable_nats_sdk::client::Client;
 use durable_nats_sdk::codec;
-use durable_nats_sdk::context::{Context, DependencyMap, Race};
+use durable_nats_sdk::context::{CallKind, Context, DependencyMap, Race};
 use durable_nats_sdk::durable::ChildIdSequencer;
 use durable_nats_sdk::engine::{ENGINE_INFO_CAPABILITY, ENGINE_INFO_SCOPE};
 use durable_nats_sdk::error::{ClientError, Result};
@@ -521,7 +521,22 @@ async fn timed_wait_approval_before_the_deadline_wins_and_cleans_the_timer() {
 
     let choice: serde_json::Value = decode(&h.get("wait-before/0").await.value);
     assert_eq!(choice["winner"], 0);
-    assert_replay_completes(h.transport(), &registry, "wait-before").await;
+    let report = replay(h.transport(), &registry, "wait-before")
+        .await
+        .expect("replay");
+    assert!(matches!(report.outcome, ReplayOutcome::Completed { .. }));
+    assert_eq!(
+        report
+            .calls
+            .iter()
+            .map(|call| (call.kind, call.child_id.as_str(), call.seq))
+            .collect::<Vec<_>>(),
+        [
+            (CallKind::Step, "wait-before/0", 0),
+            (CallKind::External, "approval", 1),
+            (CallKind::Sleep, "wait-before/1", 1),
+        ]
+    );
 }
 
 #[tokio::test]

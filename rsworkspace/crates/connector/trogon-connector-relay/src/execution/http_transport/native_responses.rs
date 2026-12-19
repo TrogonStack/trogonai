@@ -1,8 +1,6 @@
 //! A finite fallback must pass the complete credential check before any bytes leave the relay.
 use super::{CheckedReply, ProviderReply, ProviderResponse, TransportError, contains_secret};
 
-pub const MAX_NATIVE_RESPONSES_ERROR_BYTES: usize = 16 * 1024;
-
 /// Canonical finite media types emitted by the native Responses relay.
 #[must_use]
 pub fn is_native_responses_content_type(value: &str) -> bool {

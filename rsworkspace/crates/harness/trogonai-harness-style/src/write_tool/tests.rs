@@ -96,6 +96,26 @@ fn arguments_are_checked_before_the_call() {
 }
 
 #[test]
+fn pi_file_schema_keeps_write_validation_and_approval_independent_of_extra_keys() {
+    let shared = WriteTool::new();
+    let pi = WriteTool::presented(WritePresentation::Pi);
+    let schema = &pi.spec().input_schema;
+    assert_eq!(schema["type"], "object");
+    assert_eq!(schema["required"], json!(["path", "content"]));
+    assert_eq!(schema["properties"]["path"]["type"], "string");
+    assert_eq!(schema["properties"]["content"]["type"], "string");
+    assert!(schema.get("additionalProperties").is_none());
+    assert_eq!(shared.spec().input_schema["additionalProperties"], false);
+    assert_eq!(shared.spec().permission_target, pi.spec().permission_target);
+    assert_eq!(shared.spec().risk, pi.spec().risk);
+    assert!(pi.requires_approval());
+    assert!(pi.validate(&json!({"path": "a", "content": 3})).is_err());
+    let outside = json!({"path": "../outside", "content": "x"});
+    let result = block_on(pi.call(outside, &context(MemoryFileSystem::new())));
+    assert!(matches!(result, Err(ToolError::InvalidArguments(_))));
+}
+
+#[test]
 fn the_tool_is_named_write_and_takes_a_path_and_content() {
     let tool = WriteTool::new();
 

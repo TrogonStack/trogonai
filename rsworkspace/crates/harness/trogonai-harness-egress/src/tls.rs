@@ -7,6 +7,13 @@ use rustls::pki_types::PrivatePkcs8KeyDer;
 
 use crate::EgressError;
 
+/// The TLS provider of both proxy legs: its key exchange groups are listed in
+/// order, hybrid post-quantum first, so neither Cargo features nor a
+/// process-wide default installed elsewhere in the binary can change them.
+pub(crate) fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(trogon_std::post_quantum_preferred_provider())
+}
+
 pub(crate) struct CertificateAuthority {
     issuer: Issuer<'static, KeyPair>,
     pem: String,
@@ -39,13 +46,12 @@ impl CertificateAuthority {
         params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         let certificate = params.signed_by(&key, &self.issuer).map_err(|_| EgressError::Tls)?;
         let key = PrivatePkcs8KeyDer::from(key.serialize_der());
-        let mut config =
-            rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-                .with_safe_default_protocol_versions()
-                .map_err(|_| EgressError::Tls)?
-                .with_no_client_auth()
-                .with_single_cert(vec![certificate.der().clone()], key.into())
-                .map_err(|_| EgressError::Tls)?;
+        let mut config = rustls::ServerConfig::builder_with_provider(crypto_provider())
+            .with_safe_default_protocol_versions()
+            .map_err(|_| EgressError::Tls)?
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate.der().clone()], key.into())
+            .map_err(|_| EgressError::Tls)?;
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
         Ok(Arc::new(config))
     }

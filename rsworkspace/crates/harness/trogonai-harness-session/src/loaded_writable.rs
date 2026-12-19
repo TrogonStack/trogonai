@@ -9,6 +9,7 @@ use trogonai_harness_host::private_state::{DurableError, PrivateStore};
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::trace_log;
 use trogonai_harness_types::ModelRecoveryCause;
+use trogonai_harness_types::config::ConversationLanguage;
 use trogonai_harness_types::history::{
     AssistantHistoryTurn, CompactedSummaryHistoryTurn, ContextHistoryCut, HistoryTurn,
 };
@@ -21,9 +22,10 @@ use crate::conversation_recovery::OpenTurnFate;
 use crate::conversation_replay::ConversationReplayScan;
 use crate::conversation_storage::{
     ConversationStorageError, create_conversation_storage, load_conversation_state_at_boundary, metadata_from_state,
-    write_conversation_control_state, write_conversation_metadata, write_conversation_recovery_state,
+    replace_session_metadata, write_conversation_control_state, write_conversation_metadata,
+    write_conversation_recovery_state,
 };
-use crate::conversation_writer::{ConversationWriter, ConversationWriterError, ConversationWriterFailure};
+use crate::conversation_writer::{ConversationWriter, ConversationWriterError};
 use crate::display_metadata::DisplayMetadata;
 use crate::durable_state::DurableSessionState;
 use crate::event_log::{HistoryTurnCommitted, PreferencesChanged, RecoveryCheckpointSet, WorkspaceRebound};
@@ -34,7 +36,7 @@ use crate::log_markers::{EVENTS_FILE, MANIFEST_FILE, OpenMode};
 use crate::migration::SourceLength;
 use crate::replay::CommitPosition;
 use crate::resume_view::{Capture, View, WriteViewError};
-use crate::session_metadata::SessionMetadataError;
+use crate::session_metadata::{SessionMetadataError, TitleOrigin};
 use crate::writable::{ChildCapabilityUnavailableError, ExternalPrompt, MigrationSource};
 
 /// What this run knows about the prompt it is answering.
@@ -476,15 +478,12 @@ impl LoadedWritableSession {
                     unreachable!("commit_context_compaction only ever builds an assistant turn")
                 }
             };
-            crate::conversation_storage::ensure_conversation_format_requirement(
-                self.log.store(),
-                crate::format_requirement::FormatRequirement::turn(&turn),
-            )
-            .await?;
+            let language = self.state.conversation_language.clone();
+            self.publish_turn_metadata(&turn, false, &language, timestamp_ms, tracer)
+                .await?;
             self.conversation_writer
                 .append_context_compaction(timestamp_ms, summary, Some(spilled_prefix), retained_from)
                 .await?;
-            self.write_first_conversation_title(&turn, tracer).await;
         } else {
             self.conversation_writer
                 .append_context_compaction(timestamp_ms, summary, None, retained_from)
@@ -493,7 +492,7 @@ impl LoadedWritableSession {
         if let Some(failure) = self.conversation_writer.failure() {
             return Err(failure.as_error().into());
         }
-        self.finish_conversation_commit(timestamp_ms, tracer).await
+        Ok(self.finish_conversation_commit(timestamp_ms))
     }
 
     /// Renames the conversation in metadata.
@@ -513,24 +512,14 @@ impl LoadedWritableSession {
         origin: crate::session_metadata::TitleOrigin,
     ) -> Result<bool, LoadedWritableError> {
         self.require_writable()?;
-        let store = self.log.store();
-        let bytes = read_metadata_bytes(store).await?;
+        let bytes = read_metadata_bytes(self.log.store()).await?;
         let existing = crate::session_metadata::decode_session_metadata(&bytes)?;
         let mut metadata = metadata_from_state(&self.state, Some(title.to_owned()));
         metadata.schema_version = metadata.schema_version.max(existing.schema_version);
         metadata.read_projection = existing.read_projection;
         metadata.tool_memory = metadata.tool_memory.or(existing.tool_memory);
         metadata.title_origin = Some(origin);
-        metadata.updated_at_ms = self.state.updated_at.as_millis();
-        let encoded = crate::session_metadata::encode_session_metadata(&metadata)?;
-        let encoded = crate::conversation_storage::tag_component_control(store, &encoded).await?;
-        store
-            .replace(
-                &managed_leaf(MANIFEST_FILE)
-                    .map_err(|_| LoadedWritableError::Metadata(SessionMetadataError::Invalid))?,
-                encoded.as_bytes(),
-            )
-            .await?;
+        replace_session_metadata(self.log.store(), &metadata).await?;
         Ok(true)
     }
 
@@ -578,11 +567,6 @@ impl LoadedWritableSession {
         timestamp_ms: i64,
         tracer: &Tracer,
     ) -> Result<CommitPosition, LoadedWritableError> {
-        crate::conversation_storage::ensure_conversation_format_requirement(
-            self.log.store(),
-            crate::format_requirement::FormatRequirement::turn(&payload.turn),
-        )
-        .await?;
         let compatibility_totals = (self.state.reply_usage.is_empty()
             && (payload.total_input_tokens != 0
                 || payload.total_output_tokens != 0
@@ -592,61 +576,102 @@ impl LoadedWritableSession {
                 input_tokens: payload.total_input_tokens,
                 output_tokens: payload.total_output_tokens,
             });
-        if compatibility_totals.is_some() {
-            crate::conversation_storage::ensure_compatibility_totals_requirement(self.log.store()).await?;
-        }
+        self.publish_turn_metadata(
+            &payload.turn,
+            compatibility_totals.is_some(),
+            &payload.conversation_language,
+            timestamp_ms,
+            tracer,
+        )
+        .await?;
         self.conversation_writer
             .append_history_turn_with_usage_totals(timestamp_ms, &payload.turn, compatibility_totals)
             .await?;
-        self.write_first_conversation_title(&payload.turn, tracer).await;
         if let Some(failure) = self.conversation_writer.failure() {
             return Err(failure.as_error().into());
         }
         if let Some(work_id) = payload.work_id {
             self.state.last_subagent_work_id = Some(work_id);
         }
-        let language_changed = self.state.conversation_language.as_str() != payload.conversation_language.as_str();
         self.state.conversation_language = payload.conversation_language;
         if self.state.reply_usage.is_empty() {
             self.state.total_input_tokens = payload.total_input_tokens;
             self.state.total_output_tokens = payload.total_output_tokens;
         }
-        let position = self.finish_conversation_commit(timestamp_ms, tracer).await?;
-        if language_changed && let Err(error) = write_conversation_metadata(self.log.store(), &self.state).await {
-            self.conversation_writer.set_commit_failed();
+        Ok(self.finish_conversation_commit(timestamp_ms))
+    }
+
+    /// The one manifest replace a history turn or a compaction's spilled prefix
+    /// makes, ahead of its events.
+    ///
+    /// The reader requirement must be durable before the events that need it.
+    /// The first title and a changed language ride on the same replace, so a
+    /// crash before the events land leaves them describing the turn being
+    /// committed. A title alone never fails the commit. The display sidecar is
+    /// written when this call titled the session.
+    async fn publish_turn_metadata(
+        &mut self,
+        turn: &HistoryTurn,
+        compatibility_totals: bool,
+        language: &ConversationLanguage,
+        timestamp_ms: i64,
+        tracer: &Tracer,
+    ) -> Result<(), LoadedWritableError> {
+        let store = self.log.store();
+        let existing = crate::conversation_storage::read_conversation_metadata(store)
+            .await?
+            .ok_or(ConversationStorageError::InvalidMetadata)?;
+        let derived = self.first_title(turn, existing.title.as_deref(), existing.title_origin);
+        let mut metadata = existing.clone();
+        if self.state.conversation_language.as_str() != language.as_str() {
+            metadata.conversation_language = language.clone();
+            metadata.updated_at_ms = timestamp_ms;
+        }
+        let requirement = crate::format_requirement::FormatRequirement::turn(turn);
+        if requirement != crate::format_requirement::FormatRequirement::Base {
+            metadata.require_schema(requirement.metadata_schema());
+        }
+        if compatibility_totals {
+            metadata.require_schema(crate::session_metadata::COMPATIBILITY_TOTALS_METADATA_SCHEMA_VERSION);
+        }
+        let needed_by_events = metadata != existing;
+        if let Some(derived) = &derived {
+            metadata.title = Some(derived.title().to_owned());
+            metadata.title_origin = Some(TitleOrigin::Derived);
+        }
+        if metadata != existing
+            && let Err(error) = replace_session_metadata(self.log.store(), &metadata).await
+        {
+            if needed_by_events {
+                return Err(error.into());
+            }
             trace_log!(
                 tracer,
                 TRACE_SCOPE,
-                "history committed but language metadata failed session={} err={error}",
+                "derived session title not persisted session={} err={error}",
                 self.active_id.as_str()
             );
-            return Err(ConversationWriterFailure::SessionPersistenceUncertain.as_error().into());
+            return Ok(());
         }
-        if let Some(failure) = self.conversation_writer.failure() {
-            return Err(failure.as_error().into());
+        if let Some(derived) = &derived {
+            self.write_title_sidecar(derived, tracer).await;
         }
-        Ok(position)
+        Ok(())
     }
 
-    async fn write_first_conversation_title(&mut self, turn: &HistoryTurn, tracer: &Tracer) {
-        let persisted = match self.conversation_title_metadata().await {
-            Ok(title) => title,
-            Err(error) => {
-                trace_log!(
-                    tracer,
-                    TRACE_SCOPE,
-                    "derived session title check failed session={} err={error}",
-                    self.active_id.as_str()
-                );
-                return;
-            }
-        };
+    /// The display metadata `turn` gives a session that has no title yet.
+    fn first_title(
+        &self,
+        turn: &HistoryTurn,
+        title: Option<&str>,
+        origin: Option<TitleOrigin>,
+    ) -> Option<DisplayMetadata> {
+        if origin.is_some() || title.is_some_and(|title| !title.trim().is_empty()) {
+            return None;
+        }
         let mut derived = DisplayMetadata::derive_from_history(std::slice::from_ref(turn));
         if !derived.has_usable_title() {
-            return;
-        }
-        if persisted.1.is_some() || persisted.0.as_deref().is_some_and(|title| !title.trim().is_empty()) {
-            return;
+            return None;
         }
         if let DisplayMetadata::Present {
             origin_workspace_root, ..
@@ -654,50 +679,29 @@ impl LoadedWritableSession {
         {
             *origin_workspace_root = Some(self.state.origin_workspace_root.as_str().to_owned());
         }
-        match self
-            .write_conversation_title(derived.title(), crate::session_metadata::TitleOrigin::Derived)
-            .await
-        {
-            Ok(true) => {
-                if let Err(error) = derived.write_sidecar(self.log.store()).await {
-                    trace_log!(
-                        tracer,
-                        TRACE_SCOPE,
-                        "derived session title sidecar not persisted session={} err={error}",
-                        self.active_id.as_str()
-                    );
-                }
-            }
-            Ok(false) => {}
-            Err(error) => {
-                trace_log!(
-                    tracer,
-                    TRACE_SCOPE,
-                    "derived session title not persisted session={} err={error}",
-                    self.active_id.as_str()
-                );
-            }
+        Some(derived)
+    }
+
+    async fn write_title_sidecar(&self, derived: &DisplayMetadata, tracer: &Tracer) {
+        if let Err(error) = derived.write_sidecar(self.log.store()).await {
+            trace_log!(
+                tracer,
+                TRACE_SCOPE,
+                "derived session title sidecar not persisted session={} err={error}",
+                self.active_id.as_str()
+            );
         }
     }
 
-    async fn finish_conversation_commit(
-        &mut self,
-        timestamp_ms: i64,
-        tracer: &Tracer,
-    ) -> Result<CommitPosition, LoadedWritableError> {
-        if self.state.recovery_checkpoint.is_some() {
-            if let Err(error) =
-                write_conversation_recovery_state(self.log.store(), None, self.conversation_writer.last_seq()).await
-            {
-                trace_log!(
-                    tracer,
-                    TRACE_SCOPE,
-                    "event=committed_turn_recovery_cleanup_failed session={} err={error}",
-                    self.active_id.as_str()
-                );
-            }
-            self.state.recovery_checkpoint = None;
-        }
+    /// Moves the in-memory position past events already committed.
+    ///
+    /// A recovery checkpoint on disk stays where it is. It is bound to a
+    /// sequence the log has now passed, so no reader selects it, and clearing it
+    /// would cost another sync. Replacing the whole log publishes a newer
+    /// canonical checkpoint, which retires it. Anything else that lowers the
+    /// sequence below a commit must clear or rebind it.
+    fn finish_conversation_commit(&mut self, timestamp_ms: i64) -> CommitPosition {
+        self.state.recovery_checkpoint = None;
         self.state.updated_at = UnixMillis::new(timestamp_ms);
         self.position = CommitPosition {
             log_generation: self.position.log_generation,
@@ -707,7 +711,7 @@ impl LoadedWritableSession {
                 .unwrap_or(NonZeroU64::MIN),
         };
         self.freshly_started = false;
-        Ok(self.position)
+        self.position
     }
 
     async fn append_conversation_metadata_event(

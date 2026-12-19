@@ -25,6 +25,7 @@ import nats.errors
 
 from durable_nats_sdk.errors import (
     RETRY_POLICY_MISMATCH_CODE,
+    task_error_data_from_message,
     EngineIncompatibleError,
     EngineUnavailableError,
     PayloadTooLargeError,
@@ -511,7 +512,9 @@ def is_version_mismatch(error: BaseException) -> bool:
             error.data.get("reason") == "version_mismatch"
             or error.data.get("code") == "version_mismatch"
         )
-    return "version_mismatch" in str(error.data)
+    return error.data == "version_mismatch" or (
+        task_error_data_from_message(error.kind, error.status, error.data) is not None
+    )
 
 
 def retry_policy_mismatch_ids(

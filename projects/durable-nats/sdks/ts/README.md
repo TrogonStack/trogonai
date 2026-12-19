@@ -41,6 +41,14 @@ See [docs/getting-started.md](docs/getting-started.md) for the full setup.
 
 ## Feature checklist
 
+- [Durable actors](../../docs/durable-actors.md) retain calls and results
+  when the caller exits. A registered worker can [recover a checkpoint](docs/samples/durable-actor.ts)
+  with the same invocation ID and FIFO position.
+- [Durable objects](../../docs/durable-objects.md) store application-owned
+  state per key across workflow runs. Bind a typed definition with
+  `client.object(account, "alice")`, then use `call` for optimistic updates,
+  [`callExclusive`](docs/samples/exclusive-turn.ts) for per-key FIFO turns and
+  `view` for reads.
 - **Generator coroutines + replay**: write workflows as `function*` generators;
   the engine replays settled children on resume without re-executing side effects
   ([docs/workflows.md](docs/workflows.md)).
@@ -84,10 +92,10 @@ See [docs/getting-started.md](docs/getting-started.md) for the full setup.
   ([docs/worker.md](docs/worker.md#engine-capability-admission)).
 - **Schedules**: `client.schedules.create({ id, cron, promiseTimeout })`
   fires durable promises on a cron expression
-  ([docs/client.md#schedulesnamespace](docs/client.md#schedulesnamespace)).
+  ([docs/client.md#schedulenamespace](docs/client.md#schedulenamespace)).
 - **Encryption hook**: `JsonBase64Codec` accepts an optional `Encryptor` plugin
   for transparent encrypt/decrypt of promise payloads
-  ([docs/api.md#codec](docs/api.md#codec)).
+  ([docs/api.md#codec-types](docs/api.md#codec-types)).
 - **Protected payloads**: `payloadProtection` encrypts params, results,
   failures, and signal payloads with AES-256-GCM, keyed argument
   fingerprints, read-only key rotation, typed protection errors, and redacted
@@ -123,6 +131,7 @@ See [docs/getting-started.md](docs/getting-started.md) for the full setup.
 |---|---|
 | [docs/getting-started.md](docs/getting-started.md) | Install, server setup, first example |
 | [docs/client.md](docs/client.md) | `Client`, `Handle`, promises, schedules |
+| [Durable objects](../../docs/durable-objects.md) | Keyed state, typed handlers, views and command receipts |
 | [docs/signals.md](docs/signals.md) | Signal inbox: send, receive, bind, receipts, close, workflow context |
 | [docs/cancellation.md](docs/cancellation.md) | Cancel a run, read winner/stage/effect, reconcile effects, handler cleanup |
 | [docs/compensation.md](docs/compensation.md) | Declare compensation, run recorded undo actions, resolve interventions |

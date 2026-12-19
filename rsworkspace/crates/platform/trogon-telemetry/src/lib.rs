@@ -49,11 +49,11 @@ pub fn init_embedded(service: ServiceName, env: &impl ReadEnv, metric_interval: 
 }
 
 pub fn logger(scope: &'static str) -> Option<opentelemetry_sdk::logs::SdkLogger> {
-    use opentelemetry::logs::LoggerProvider;
     log::LOGGER_PROVIDER.get().map(|provider| provider.logger(scope))
 }
 
 use file_logging_outcome::FileLoggingOutcome;
+use opentelemetry::logs::LoggerProvider;
 use opentelemetry::trace::TracerProvider;
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
 use opentelemetry_sdk::propagation::TraceContextPropagator;

@@ -19,6 +19,8 @@ workspace_crate(
     compile_data = [
         "//rsworkspace:wit",
         "src/storage.rs",
+        # A unit test includes the shared list of the file-tool components.
+        "//rsworkspace/crates/harness/trogonai-harness-cli:tool_components/constants.rs",
     ],
     # The tests that run a guest component read it, and the WIT tree it was
     # built from, relative to the runfiles root. Bazel builds the components

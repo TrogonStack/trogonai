@@ -818,7 +818,8 @@ async fn http_runs_as_a_journaled_child_and_replay_does_not_call_the_client_agai
         body: Body::default(),
     };
     assert_eq!(client.seen.lock().unwrap()[0], request);
-    let digest = ArgsDigest::of(&[codec::encode(&request).unwrap()]).unwrap();
+    let sorted = serde_json::json!({"body":"", "method":"GET", "url":"http://example.test/hello"});
+    let digest = ArgsDigest::of(&[codec::encode(&sorted).unwrap()]).unwrap();
     assert_eq!(ArgsDigest::stored(&child), Some(digest));
     let outcome: HttpOutcome = codec::decode(&child.value).unwrap().unwrap();
     assert!(matches!(outcome, HttpOutcome::Response(r) if r.status.get() == 200));
@@ -828,6 +829,73 @@ async fn http_runs_as_a_journaled_child_and_replay_does_not_call_the_client_agai
         .await
         .unwrap();
     assert_eq!(first, second);
+    assert_eq!(client.calls(), 1);
+}
+
+#[tokio::test]
+async fn protected_legacy_http_replay_accepts_only_the_recorded_url_without_resending() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use durable_nats_sdk::{KeyAlias, KeyEntry, OriginProtection, PayloadCodec, PayloadProtection};
+    use std::collections::BTreeMap;
+
+    let alias = KeyAlias::parse("fixture").unwrap();
+    let entry = KeyEntry::new([13; 32], [21; 32], false).unwrap();
+    let ring = OriginProtection::new(alias.clone(), BTreeMap::from([(alias, entry)])).unwrap();
+    let protection = PayloadProtection::single("test", ring);
+    let transport = Arc::new(Transport::with_codec(
+        Arc::new(LocalNetwork::new()),
+        "test",
+        PayloadCodec::for_origin("test", Some(&protection)).unwrap(),
+    ));
+    let h = Harness {
+        promises: PromiseClient::new(transport.clone()),
+        transport,
+    };
+    let client = ScriptedClient::answering(200, "hello");
+    let worker = h
+        .worker(&http_guest("http://example.test/a", false))
+        .http_client(client.clone());
+    h.promises
+        .create_logical(
+            CreateOptions::new("legacy", i64::MAX).tag("workflow:fn", "wf"),
+            &serde_json::json!([0]),
+        )
+        .await
+        .unwrap();
+
+    // Let the protected SDK record the historical wire order and its keyed fingerprint.
+    let legacy = Value {
+        headers: None,
+        data: Some(STANDARD.encode(br#"{"method":"GET","url":"http://example.test/a","body":""}"#)),
+    };
+    h.context_with(&worker, "legacy")
+        .await
+        .step(HTTP_FUNCTION, vec![legacy])
+        .await
+        .unwrap();
+    assert_eq!(client.calls(), 1);
+
+    let replay = worker
+        .execute(h.context_with(&worker, "legacy").await, args(0))
+        .await
+        .unwrap();
+    assert_eq!(replay.output, 200 * 1_000_000 + 5 * 1_000 + i64::from(b'h'));
+
+    let changed = h
+        .worker(&http_guest("http://example.test/b", false))
+        .http_client(client.clone());
+    let error = changed
+        .execute(h.context_with(&changed, "legacy").await, args(0))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        ClientError::Nondeterminism {
+            child_id,
+            expected: ChildIdentity::Arguments(_),
+            found: ChildIdentity::Arguments(_),
+        } if child_id == "legacy/0"
+    ));
     assert_eq!(client.calls(), 1);
 }
 
@@ -930,7 +998,12 @@ async fn an_http_child_left_open_by_a_dead_attempt_is_interrupted_not_sent_again
         url: HttpUrl::new(url),
         body: Body::default(),
     };
-    let encoded = codec::encode(&request).unwrap();
+    // Simulate an old preserve_order worker even in a sorted-map build.
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let encoded = Value {
+        headers: None,
+        data: Some(STANDARD.encode(serde_json::to_vec(&request).unwrap())),
+    };
     DurableEngine::new(h.transport.clone())
         .create_child_promise(
             "run-20/0",

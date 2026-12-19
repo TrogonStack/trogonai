@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { copyFile, mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -87,10 +88,26 @@ function browserPipe(child) {
   let failure,
     id = 0,
     buffer = '';
+  const fail = (error) => {
+    failure ??= error;
+    for (const request of pending.values()) request.reject(failure);
+    pending.clear();
+  };
+  const closed = () => fail(new Error('Browser closed before the console receipt'));
+  output.setEncoding('utf8');
   output.on('data', (chunk) => {
+    if (failure) return;
     buffer += chunk;
     for (let end; (end = buffer.indexOf('\0')) >= 0;) {
-      const reply = JSON.parse(buffer.slice(0, end));
+      let reply;
+      try {
+        reply = JSON.parse(buffer.slice(0, end));
+        if (reply === null || typeof reply !== 'object' || Array.isArray(reply))
+          throw new Error('Expected a debugging response object');
+      } catch (cause) {
+        fail(new Error('Invalid Chromium debugging response', { cause }));
+        return;
+      }
       buffer = buffer.slice(end + 1);
       const request = pending.get(reply.id);
       if (!request) continue;
@@ -99,17 +116,12 @@ function browserPipe(child) {
       else request.resolve(reply.result);
     }
   });
-  const failed = () => {
-    failure ??= new Error('Browser closed before the console receipt');
-    for (const p of pending.values()) p.reject(failure);
-    pending.clear();
-  };
-  child.once('browser-exit', failed);
-  child.once('exit', failed);
-  child.once('error', failed);
-  output.once('end', failed);
-  output.once('error', failed);
-  input.once('error', failed);
+  child.once('browser-exit', closed);
+  child.once('exit', closed);
+  child.once('error', fail);
+  output.once('end', closed);
+  output.once('error', fail);
+  input.once('error', fail);
   return (method, params, sessionId) => {
     if (failure) return Promise.reject(failure);
     const reply = Promise.withResolvers();
@@ -134,11 +146,41 @@ async function until(read, label, timeout = 120_000) {
   throw new Error('Timed out waiting for ' + label);
 }
 
+test('malformed debugging frames reject pending and future console requests', async () => {
+  const child = new EventEmitter();
+  const input = new PassThrough();
+  const output = new PassThrough();
+  child.stdio = [null, null, null, input, output];
+  const call = browserPipe(child);
+  const request = call('Browser.getVersion');
+  const result = request.catch((error) => error);
+  try {
+    assert.doesNotThrow(() => output.write('not-json\0'));
+    await assert.rejects(request, /Invalid Chromium debugging response/);
+    await assert.rejects(call('Browser.getVersion'), /Invalid Chromium debugging response/);
+  } finally {
+    child.emit('exit');
+    input.destroy();
+    output.destroy();
+    await result;
+  }
+});
+
 const chrome = process.env.SANDBOX_CHROME,
   image = process.env.SANDBOX_WASM_FIXTURES;
 async function withConsole(t, exercise) {
   const dir = await mkdtemp(join(tmpdir(), 'local-guest-ui-'));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }));
+  let owned;
+  t.after(async () => {
+    try {
+      await owned?.stop();
+    } catch (error) {
+      t.diagnostic('Browser cleanup failed: ' + error.message);
+      throw error;
+    } finally {
+      await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+    }
+  });
   const staticPaths = new Set(['/console/', '/favicon.ico', '/trogon-sandbox-arm64-core.wasm']);
   for (const directory of ['src', 'console']) {
     for (const file of await readdir(new URL('../' + directory + '/', import.meta.url))) {
@@ -182,7 +224,7 @@ async function withConsole(t, exercise) {
     server.closeAllConnections();
     server.close();
   });
-  const owned = new OwnedBrowserProcess(
+  owned = new OwnedBrowserProcess(
     chrome,
     [
       '--headless=new',
@@ -194,65 +236,61 @@ async function withConsole(t, exercise) {
     ],
     { persistentGroupLeader: true, debuggingPipe: true },
   );
-  try {
-    const call = browserPipe(owned.child);
-    await call('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
-    const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
-    const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
-    const page = (method, params = {}) => call(method, params, sessionId);
-    const value = async (expression) => {
-      const reply = await page('Runtime.evaluate', {
-        expression,
-        returnByValue: true,
-        userGesture: true,
-        awaitPromise: true,
-      });
-      if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.text);
-      return reply.result.value;
-    };
-    async function choose(selector, path) {
-      const { root } = await page('DOM.getDocument');
-      const { nodeId } = await page('DOM.querySelector', { nodeId: root.nodeId, selector });
-      await page('DOM.setFileInputFiles', { nodeId, files: [path] });
-      const selected = JSON.stringify(basename(path));
-      await until(
-        () =>
-          value(`(() => {
+  const call = browserPipe(owned.child);
+  await call('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
+  const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
+  const page = (method, params = {}) => call(method, params, sessionId);
+  const value = async (expression) => {
+    const reply = await page('Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+      userGesture: true,
+      awaitPromise: true,
+    });
+    if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.text);
+    return reply.result.value;
+  };
+  async function choose(selector, path) {
+    const { root } = await page('DOM.getDocument');
+    const { nodeId } = await page('DOM.querySelector', { nodeId: root.nodeId, selector });
+    await page('DOM.setFileInputFiles', { nodeId, files: [path] });
+    const selected = JSON.stringify(basename(path));
+    await until(
+      () =>
+        value(`(() => {
         const picker = document.querySelector(${JSON.stringify(selector)});
         const file = picker.files[0];
         return picker.webkitdirectory ? file?.webkitRelativePath.split('/')[0] === ${selected} : file?.name === ${selected};
       })()`),
-        'file picker selection',
-        10000,
-      );
-    }
-    async function start(source) {
-      await value(
-        'source.value=' + JSON.stringify(source) + ';source.dispatchEvent(new Event("change"));setup.requestSubmit()',
-      );
-      await until(async () => {
-        const feedback = await value('document.querySelector("#feedback").textContent');
-        if (feedback) throw new Error(feedback);
-        return value('document.querySelector("#status").textContent==="Running"');
-      }, 'machine startup');
-    }
-    async function command(line, receipt) {
-      const offset = await value('transcript.textContent.length');
-      await value('input.value=' + JSON.stringify(line) + ';command.requestSubmit()');
-      await until(
-        () => value('transcript.textContent.slice(' + offset + ').includes(' + JSON.stringify(receipt) + ')'),
-        'guest command receipt',
-      );
-    }
-    await page('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/console/' });
-    await until(
-      () => value('document.readyState==="complete" && !!document.querySelector("#directory")'),
-      'image picker',
+      'file picker selection',
+      10000,
     );
-    await exercise({ dir, value, choose, start, command, unexpectedRequests: () => unexpectedRequests });
-  } finally {
-    await owned.stop();
   }
+  async function start(source) {
+    await value(
+      'source.value=' + JSON.stringify(source) + ';source.dispatchEvent(new Event("change"));setup.requestSubmit()',
+    );
+    await until(async () => {
+      const feedback = await value('document.querySelector("#feedback").textContent');
+      if (feedback) throw new Error(feedback);
+      return value('document.querySelector("#status").textContent==="Running"');
+    }, 'machine startup');
+  }
+  async function command(line, receipt) {
+    const offset = await value('transcript.textContent.length');
+    await value('input.value=' + JSON.stringify(line) + ';command.requestSubmit()');
+    await until(
+      () => value('transcript.textContent.slice(' + offset + ').includes(' + JSON.stringify(receipt) + ')'),
+      'guest command receipt',
+    );
+  }
+  await page('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/console/' });
+  await until(
+    () => value('document.readyState==="complete" && !!document.querySelector("#directory")'),
+    'image picker',
+  );
+  await exercise({ dir, value, choose, start, command, unexpectedRequests: () => unexpectedRequests });
 }
 
 test(

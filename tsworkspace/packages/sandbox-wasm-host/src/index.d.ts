@@ -24,6 +24,7 @@ export type BootSource =
       initrdGzip: boolean;
       arguments: string;
       memoryMiB: number;
+      entropy?: 'linux' | 'darwin-xnu';
     }
   | { kind: 'bootSnapshot'; state: MachineAsset }
   | { kind: 'checkpoint'; state: Blob };

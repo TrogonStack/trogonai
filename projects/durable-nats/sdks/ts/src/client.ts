@@ -95,8 +95,16 @@ import {
 import { parseRunInspection, type RunInspection } from "./inspection.js";
 import { discoverEngine, type EngineDiscoveryOptions } from "./engineDiscovery.js";
 import { ScheduleNamespace } from "./schedules.js";
+import { ActorClient, ActorWorker, type ActorWorkerOptions } from "./actors.js";
 import { WaitNamespace } from "./waits.js";
 import { SignalNamespace } from "./signals.js";
+import {
+  ObjectHandle,
+  type ObjectDefinition,
+  type ExclusiveObjectHandlers,
+  type ObjectHandlers,
+  type ObjectViews,
+} from "./objects.js";
 import {
   ERROR_HEADER,
   PayloadProtection,
@@ -934,6 +942,24 @@ export class Client {
     );
     const pid = randomHex(8);
     return new Client(network, codec, group, pid, trace, group, protection);
+  }
+
+  actor(name: string, key: string): ActorClient {
+    return new ActorClient(this.network, name, key, this.codec, `nats://${workerSubject(this.group)}`);
+  }
+
+  actorWorker<S>(name: string, initialState: S, options?: ActorWorkerOptions): ActorWorker<S> {
+    return new ActorWorker(this.network, name, initialState, {
+      ...options,
+      workflowTarget: options?.workflowTarget ?? `nats://${workerSubject(this.group)}`,
+    }, this.codec);
+  }
+
+  object<S, H extends ObjectHandlers<S>, V extends ObjectViews<S>, E extends ExclusiveObjectHandlers<S>>(
+    definition: ObjectDefinition<S, H, V, E>,
+    key: string,
+  ): ObjectHandle<S, H, V, E> {
+    return new ObjectHandle(this.network, definition, key, this.codec);
   }
 
   /**

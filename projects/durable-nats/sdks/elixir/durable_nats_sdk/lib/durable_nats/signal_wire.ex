@@ -1,12 +1,22 @@
 defmodule DurableNats.SignalWire do
   @moduledoc false
 
+  import Bitwise
+
   alias DurableNats.Wire
 
   @capability "signal.inbox.v1"
   @codes ~w(conflict workflow_finished generation_closed expired inbox_full)
   @code_status %{
     "expired" => 410,
+    "inbox_full" => 429,
+    "conflict" => 409,
+    "workflow_finished" => 409,
+    "generation_closed" => 409
+  }
+
+  @error_connect_http_status %{
+    "expired" => 400,
     "inbox_full" => 429,
     "conflict" => 409,
     "workflow_finished" => 409,
@@ -32,6 +42,8 @@ defmodule DurableNats.SignalWire do
     "data_loss" => 500,
     "unauthenticated" => 401
   }
+
+  @error_detail_type "durable_nats.v1.SignalErrorDetail"
 
   @doc false
   @spec capability() :: String.t()
@@ -70,6 +82,235 @@ defmodule DurableNats.SignalWire do
   end
 
   def engine_code_from_message(_kind, _message), do: nil
+
+  @doc false
+  @spec error_data_from_details(term(), term()) :: map() | nil
+  def error_data_from_details(details, fallback_message) when is_list(details) do
+    Enum.find_value(details, fn entry ->
+      with true <- is_map(entry),
+           type when type in [@error_detail_type, "type.googleapis.com/" <> @error_detail_type] <-
+             entry["type"] do
+        debug = entry["debug"]
+
+        cond do
+          is_map(debug) and is_binary(debug["code"]) and debug["code"] in @codes ->
+            debug
+
+          is_binary(entry["value"]) ->
+            decode_error_detail(entry["value"], fallback_message)
+
+          true ->
+            nil
+        end
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  def error_data_from_details(_details, _fallback_message), do: nil
+
+  @doc false
+  @spec error_data_for_http(term(), term(), integer()) :: map() | nil
+  def error_data_for_http(details, fallback_message, http_status) do
+    case error_data_from_details(details, fallback_message) do
+      %{"code" => code} = data ->
+        if connect_http_status_for_engine_code(code) == http_status, do: data, else: nil
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc false
+  @spec validate_error_details(term(), integer()) :: :ok | {:error, atom()}
+  def validate_error_details(body, http_status) do
+    details = if is_map(body), do: body["details"], else: nil
+    message = if is_map(body), do: body["message"], else: nil
+
+    case error_data_from_details(details, message) do
+      nil ->
+        :ok
+
+      %{"code" => code} ->
+        if connect_http_status_for_engine_code(code) == http_status do
+          :ok
+        else
+          {:error, :signal_detail_status_mismatch}
+        end
+
+      _ ->
+        :ok
+    end
+  end
+
+  @doc false
+  @spec connect_http_status_for_engine_code(String.t()) :: integer() | nil
+  def connect_http_status_for_engine_code(code),
+    do: Map.get(@error_connect_http_status, code)
+
+  defp decode_error_detail(value, fallback_message) do
+    with :error <- Base.decode64(value),
+         :error <- Base.decode64(value, padding: false) do
+      nil
+    else
+      {:ok, data} -> decode_error_detail_fields(data, fallback_message)
+    end
+  end
+
+  defp decode_error_detail_fields(data, fallback_message) do
+    fields = proto_fields(data)
+    code = proto_value(fields, 1, 2)
+
+    if code in @codes do
+      detail = %{"code" => code}
+      detail = put_proto_string(detail, fields, 2, "message")
+      detail = put_receipt(detail, proto_value(fields, 3, 2))
+      detail = put_proto_bool(detail, fields, 4, "retryable")
+      detail = put_proto_integer(detail, fields, 5, "activeGeneration")
+      detail = put_proto_string(detail, fields, 6, "taskId")
+
+      if detail["message"] == nil and is_binary(fallback_message) do
+        Map.put(detail, "message", fallback_message)
+      else
+        detail
+      end
+    end
+  end
+
+  defp put_receipt(detail, nil), do: detail
+
+  defp put_receipt(detail, data) do
+    case decode_receipt(data) do
+      nil -> detail
+      receipt -> Map.put(detail, "receipt", receipt)
+    end
+  end
+
+  defp decode_receipt(data) do
+    fields = proto_fields(data)
+    inbox = proto_value(fields, 1, 2)
+    signal = proto_value(fields, 2, 2)
+    message_id = proto_value(fields, 3, 2)
+    state = proto_value(fields, 5, 2)
+    payload_hash = proto_value(fields, 6, 2)
+
+    if Enum.all?([inbox, signal, message_id, state, payload_hash], &is_binary/1) do
+      %{
+        "inbox" => inbox,
+        "signal" => signal,
+        "messageId" => message_id,
+        "sequence" => proto_integer(fields, 4, 0),
+        "state" => state,
+        "payloadHash" => payload_hash,
+        "acceptedAt" => proto_integer(fields, 8, 0),
+        "deliveryCount" => proto_integer(fields, 10, 0),
+        "generation" => proto_integer(fields, 11, 0)
+      }
+      |> put_optional_integer(fields, 7, "timeoutAt")
+      |> put_optional_integer(fields, 9, "deliveredAt")
+    end
+  end
+
+  defp put_optional_integer(receipt, fields, field, key) do
+    case proto_value(fields, field, 0) do
+      nil -> receipt
+      value -> Map.put(receipt, key, value)
+    end
+  end
+
+  defp put_proto_string(detail, fields, field, key) do
+    case proto_value(fields, field, 2) do
+      nil -> detail
+      value -> Map.put(detail, key, value)
+    end
+  end
+
+  defp put_proto_bool(detail, fields, field, key) do
+    case proto_value(fields, field, 0) do
+      nil -> detail
+      value -> Map.put(detail, key, value != 0)
+    end
+  end
+
+  defp put_proto_integer(detail, fields, field, key) do
+    case proto_value(fields, field, 0) do
+      nil -> detail
+      value -> Map.put(detail, key, value)
+    end
+  end
+
+  defp proto_integer(fields, field, default) do
+    case proto_value(fields, field, 0) do
+      nil -> default
+      value -> value
+    end
+  end
+
+  defp proto_value(fields, field, wire) do
+    Enum.find_value(fields, fn
+      {^field, ^wire, value} -> {:ok, value}
+      _ -> nil
+    end)
+    |> case do
+      {:ok, value} -> value
+      nil -> nil
+    end
+  end
+
+  defp proto_fields(data) do
+    parse_proto_fields(data, [])
+  rescue
+    _ -> []
+  end
+
+  defp parse_proto_fields(<<>>, fields), do: Enum.reverse(fields)
+
+  defp parse_proto_fields(data, fields) do
+    {tag, rest} = take_varint(data)
+    field = bsr(tag, 3)
+    wire = band(tag, 0x07)
+
+    case wire do
+      0 ->
+        {value, rest} = take_varint(rest)
+        parse_proto_fields(rest, [{field, 0, value} | fields])
+
+      1 ->
+        <<value::64-little, rest::binary>> = rest
+        parse_proto_fields(rest, [{field, 1, value} | fields])
+
+      2 ->
+        {length, rest} = take_varint(rest)
+        <<value::binary-size(^length), rest::binary>> = rest
+        parse_proto_fields(rest, [{field, 2, value} | fields])
+
+      5 ->
+        <<value::32-little, rest::binary>> = rest
+        parse_proto_fields(rest, [{field, 5, value} | fields])
+
+      _ ->
+        raise "unsupported protobuf wire type"
+    end
+  end
+
+  defp take_varint(data), do: take_varint(data, 0, 0)
+
+  defp take_varint(<<byte, rest::binary>>, value, shift) when shift < 70 do
+    if shift == 63 and byte > 1 do
+      raise "invalid protobuf varint"
+    end
+
+    value = value + bsl(band(byte, 0x7F), shift)
+
+    if band(byte, 0x80) == 0 do
+      {value, rest}
+    else
+      take_varint(rest, value, shift + 7)
+    end
+  end
+
+  defp take_varint(_data, _value, _shift), do: raise("invalid protobuf varint")
 
   @doc false
   @spec validate_connect_error(term(), integer()) :: :ok | {:error, atom()}

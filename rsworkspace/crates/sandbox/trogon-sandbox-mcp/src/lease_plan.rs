@@ -3,7 +3,9 @@
 
 use serde::Serialize;
 use serde_json::{Map, Value};
-use trogon_sandbox_contract::{LeaseRequest, OciImageRef, ProviderKind, SandboxImage, TenantId, WorkspaceSource};
+use trogon_sandbox_contract::{
+    ImageKind, LeaseRequest, OciImageRef, ProviderKind, SandboxImage, TenantId, WorkspaceSource,
+};
 use trogon_sandbox_protocol::subjects;
 
 use crate::constants::{DEFAULT_LEASE_CPU_SECONDS, DEFAULT_LEASE_MEMORY_MIB, DEFAULT_LEASE_TTL_SECONDS};
@@ -40,6 +42,7 @@ pub(crate) fn named_providers(input: &LeaseInput) -> Result<Option<Vec<ProviderK
 /// sets it, after the checks, from `named_providers` or from the providers the broker has live.
 pub(crate) fn build(input: LeaseInput, tenant: &TenantId) -> Result<LeaseRequest, ToolError> {
     let spec = spec(&input)?;
+    let image_shorthand = input.image.is_some();
     let mut request = Map::new();
     request.insert("tenant".into(), encode(tenant)?);
     request.insert("provider_pref".into(), Value::Array(Vec::new()));
@@ -69,7 +72,17 @@ pub(crate) fn build(input: LeaseInput, tenant: &TenantId) -> Result<LeaseRequest
             .into_iter()
             .filter_map(|(key, value)| Some((key.to_string(), value?))),
     );
-    serde_json::from_value(Value::Object(request)).map_err(|e| ToolError::invalid("lease request", e))
+    let mut request: LeaseRequest =
+        serde_json::from_value(Value::Object(request)).map_err(|e| ToolError::invalid("lease request", e))?;
+    if image_shorthand {
+        // The shorthand takes an OCI image reference, so a broker can pass over workers that boot only Wasm components.
+        request
+            .required_capabilities
+            .get_or_insert_default()
+            .image_kind
+            .get_or_insert(ImageKind::Container);
+    }
+    Ok(request)
 }
 
 /// The `SandboxSpec` object: the caller's `spec` over the defaults, with the top-level shorthands folded in.

@@ -56,7 +56,7 @@ pub(crate) fn process_readiness_reports_ready_not_ready_and_failed<'a>(l: &'a He
         ensure(matches!(waiting, WaitReadyResponse::NotReady), "not_ready", &waiting)?;
         let _ = l.kill(&id).await;
 
-        let failing = vec!["false".to_string()];
+        let failing = l.target.command_profile.false_cmd();
         let id = outcomes::started(l.start_process(&failing, output_contains("never")).await?)?;
         let failed = l.wait_ready(&id, 10).await?;
         let ok = matches!(failed, WaitReadyResponse::Failed { exit_code } if exit_code != 0);

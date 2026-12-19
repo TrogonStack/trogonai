@@ -13,7 +13,7 @@ async-trait = "0.1"
 base64 = "0.22"
 reqwest = "0.12"
 serde = { version = "1", features = ["derive"] }
-durable-nats-sdk = { path = "../../sdks/rust/durable-nats-sdk" }
+durable-nats-sdk = { path = "../../sdks/rust/durable-nats-sdk", features = ["payload-protection"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
 thiserror = "1"
@@ -22,6 +22,7 @@ wasmtime-environ = { version = "47.0.3", default-features = false }
 wasmtime = { version = "47.0.3", default-features = false, features = ["runtime", "cranelift", "wat", "async", "component-model"] }
 
 [dev-dependencies]
+async-nats = "0.42"
 tempfile = "3"
 testcontainers = "0.27"
 tokio = { version = "1", features = ["full"] }

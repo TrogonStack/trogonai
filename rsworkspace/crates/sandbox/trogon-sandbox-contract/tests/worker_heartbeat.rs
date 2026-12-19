@@ -114,6 +114,7 @@ fn profile() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
             supports_native_passthrough: CapabilitySupport::Unsupported,
             env_digest: Some(EnvDigest::new(ENV_DIGEST)?),
             template: None,
+            image_kinds: Vec::new(),
         },
         ingress: IngressCapability {
             max_exposed_ports: Some(4),

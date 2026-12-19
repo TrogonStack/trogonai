@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Test and lint the session policy boundary"
+#MISE dir="rsworkspace"
+set -euo pipefail
+
+cargo test --locked -p trogon-session-policy
+cargo clippy --locked -p trogon-session-policy --all-targets -- -D warnings
+cargo fmt -p trogon-session-policy --check
