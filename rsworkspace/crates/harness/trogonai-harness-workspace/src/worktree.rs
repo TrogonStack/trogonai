@@ -1297,9 +1297,10 @@ fn find_worktree(stdout: &[u8], branch: &WorktreeBranch, tail: &Path) -> Option<
 /// its tail a line of its own, read as a field or as a record of its own.
 /// Git writes each record's fields in one order: `worktree`, then `bare`, or
 /// `HEAD` and then `branch` or `detached`; then `locked` and `prunable`, each
-/// at most once. A record holding anything else, or these out of order or
-/// twice, is refused whole instead of read: a spilled tail that happens to
-/// look like a field would otherwise be taken for one.
+/// at most once. A worktree whose own `HEAD` git cannot read has an all-zero
+/// `HEAD` and neither `branch` nor `detached`. A record holding anything else,
+/// or these out of order or twice, is refused whole instead of read: a spilled
+/// tail that happens to look like a field would otherwise be taken for one.
 fn worktree_lines_as_records(stdout: &[u8]) -> Option<Vec<u8>> {
     let body = stdout.strip_suffix(b"\n")?;
     let mut records = Vec::with_capacity(stdout.len());
@@ -1335,14 +1336,18 @@ fn is_one_worktree_record(lines: &[&[u8]]) -> bool {
         return false;
     }
     if lines.next_if(|line| *line == b"bare").is_none() {
-        let has_head = lines
+        let Some(head) = lines
             .next()
             .and_then(|line| line.strip_prefix(b"HEAD "))
-            .is_some_and(|head| !head.is_empty());
-        let has_checkout = lines.next().is_some_and(|line| {
-            line == b"detached" || line.strip_prefix(b"branch ").is_some_and(|name| !name.is_empty())
-        });
-        if !has_head || !has_checkout {
+            .filter(|head| !head.is_empty())
+        else {
+            return false;
+        };
+        let has_checkout = lines
+            .next_if(|line| *line == b"detached" || line.strip_prefix(b"branch ").is_some_and(|name| !name.is_empty()))
+            .is_some();
+        let unreadable_head = head.iter().all(|digit| *digit == b'0');
+        if !has_checkout && !unreadable_head {
             return false;
         }
     }

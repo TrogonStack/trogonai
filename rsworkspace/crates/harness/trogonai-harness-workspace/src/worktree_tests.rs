@@ -643,16 +643,37 @@ fn an_old_git_listing_is_read_as_the_records_a_nul_listing_holds() {
 }
 
 #[test]
+fn an_old_git_listing_is_read_past_a_worktree_whose_head_git_cannot_read() {
+    // Git 2.34.1's answer once another worktree's `HEAD` file is corrupt.
+    let lines = b"worktree /work/broken\nHEAD 0000000000000000000000000000000000000000\n\n\
+        worktree /home/agent/worktrees/repo-x/c1\nHEAD 0123\nbranch refs/heads/trogonai/agent-c1\n\n";
+
+    let records = worktree_lines_as_records(lines).expect("readable");
+
+    let branch = WorktreeBranch::for_child(&child("c1"));
+    let listed = find_worktree(&records, &branch, Path::new("repo-x/c1")).expect("listed");
+    assert_eq!(listed.path, Path::new("/home/agent/worktrees/repo-x/c1"));
+}
+
+#[test]
 fn an_old_git_listing_split_by_a_newline_in_a_path_is_refused_not_misread() {
     // Git 2.34.1's answer for a worktree made at "<dir>/wt\nbranch refs/heads/child".
     let spoofed = b"worktree /work/repo\nHEAD 0123\nbranch refs/heads/main\n\n\
         worktree /work/wt\nbranch refs/heads/trogonai/agent-c1\nHEAD 0123\nbranch refs/heads/child\n\n";
     let tail_alone = b"worktree /work/a\n\nworktree b\nHEAD 0123\nbranch refs/heads/other\n\n";
     let unknown_field = b"worktree /work/a\nHEAD 0123\nbranch refs/heads/other\nextra\n\n";
+    let no_checkout = b"worktree /work/a\nHEAD 0123\n\n";
     let unterminated = b"worktree /work/a\nHEAD 0123\nbranch refs/heads/other\n";
     let doubled_blank = b"worktree /work/a\nHEAD 0123\nbranch refs/heads/other\n\n\n";
 
-    for listing in [&spoofed[..], tail_alone, unknown_field, unterminated, doubled_blank] {
+    for listing in [
+        &spoofed[..],
+        tail_alone,
+        unknown_field,
+        no_checkout,
+        unterminated,
+        doubled_blank,
+    ] {
         assert_eq!(
             worktree_lines_as_records(listing),
             None,
