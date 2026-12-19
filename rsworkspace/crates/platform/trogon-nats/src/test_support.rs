@@ -24,6 +24,7 @@ pub use lifeline::{LABEL as LIFELINE_LABEL, process_lifeline, process_lifeline_l
 pub use subscription_barrier::{ConfirmSubscribedError, confirm_subscribed};
 pub use tls_cluster::TlsJetStreamCluster;
 
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -35,7 +36,11 @@ use tempfile::TempDir;
 use testcontainers_modules::nats::{Nats, NatsServerCmd};
 use testcontainers_modules::testcontainers::{
     ContainerAsync, ContainerRequest, Image, ImageExt, TestcontainersError,
-    core::{IntoContainerPort, error::WaitContainerError},
+    bollard::{
+        errors::Error as DockerError,
+        models::{ContainerInspectResponse, PortBinding},
+    },
+    core::{IntoContainerPort, client::docker_client_instance, error::WaitContainerError},
     runners::AsyncRunner,
 };
 use tokio::io::AsyncReadExt;
@@ -211,9 +216,6 @@ pub(crate) async fn first_start_gate<T, E>(start: impl std::future::Future<Outpu
     started
 }
 
-/// Docker reports the published port from its inspect data, which a loaded daemon can still be filling in
-/// when `start` returns, so a lookup right after start can fail with `PortNotExposed`. Retry within the
-/// readiness budget and report the last error.
 /// The `host:port` the host reaches `container_port` of the container on.
 async fn published_address<I: Image>(container: &ContainerAsync<I>, container_port: u16) -> String {
     let host = container.get_host().await.expect("get NATS testcontainer host");
@@ -221,21 +223,67 @@ async fn published_address<I: Image>(container: &ContainerAsync<I>, container_po
     format!("{host}:{port}")
 }
 
+/// Docker reports the published port from its inspect data, which a loaded daemon can still be filling in
+/// when `start` returns, so a lookup right after start can find none. Retry within the readiness budget.
+///
+/// Reads the bindings itself because `ContainerAsync::get_host_port_ipv4` skips the ones [`host_port`] accepts
+/// with an empty `HostIp`.
 async fn published_port<I: Image>(container: &ContainerAsync<I>, container_port: u16) -> u16 {
+    let docker = docker_client_instance().await.expect("connect to the container engine");
     let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
     loop {
-        match container.get_host_port_ipv4(container_port).await {
-            Ok(port) => return port,
-            Err(error) if tokio::time::Instant::now() >= deadline => {
-                panic!(
-                    "NATS testcontainer startup timed out: no published port for container port {container_port} \
-                     within {}s ({error}); the container engine is overloaded, not a product failure",
-                    READY_TIMEOUT.as_secs()
-                )
-            }
-            Err(_) => tokio::time::sleep(READY_POLL).await,
+        let bindings = docker
+            .inspect_container(container.id(), None)
+            .await
+            .map(|inspected| reported_bindings(inspected, container_port));
+        if let Some(port) = bindings.as_deref().ok().and_then(host_port) {
+            return port;
         }
+        if tokio::time::Instant::now() >= deadline {
+            panic!("{}", no_port_failure(container_port, &bindings));
+        }
+        tokio::time::sleep(READY_POLL).await;
     }
+}
+
+fn reported_bindings(inspected: ContainerInspectResponse, container_port: u16) -> Vec<PortBinding> {
+    inspected
+        .network_settings
+        .and_then(|network| network.ports)
+        .and_then(|mut ports| ports.remove(&container_port.tcp().to_string()))
+        .flatten()
+        .unwrap_or_default()
+}
+
+/// The host port a client reaches over IPv4. An empty or missing `HostIp` means every interface: Podman 4.9 reports
+/// a port published without an address that way, where Docker says `0.0.0.0`.
+fn host_port(bindings: &[PortBinding]) -> Option<u16> {
+    bindings
+        .iter()
+        .filter(|binding| {
+            binding
+                .host_ip
+                .as_deref()
+                .filter(|host_ip| !host_ip.is_empty())
+                .is_none_or(|host_ip| host_ip.parse::<Ipv4Addr>().is_ok())
+        })
+        .find_map(|binding| binding.host_port.as_deref()?.parse().ok())
+}
+
+/// What a port lookup that outlasted its budget says. Only an engine that reported no binding may be slow; one that
+/// reported an unusable binding, or failed the lookup, is named for that.
+fn no_port_failure(container_port: u16, bindings: &Result<Vec<PortBinding>, DockerError>) -> String {
+    let cause = match bindings {
+        Ok(bindings) if bindings.is_empty() => {
+            "the engine reported no binding; the container engine is overloaded, not a product failure".to_owned()
+        }
+        Ok(bindings) => format!("the engine reported only bindings the fixture cannot use: {bindings:?}"),
+        Err(error) => format!("inspecting the container failed: {error}"),
+    };
+    format!(
+        "NATS testcontainer startup timed out: no published port for container port {container_port} within {}s; {cause}",
+        READY_TIMEOUT.as_secs()
+    )
 }
 
 /// Docker can publish the port before its forwarder reaches the server, so a

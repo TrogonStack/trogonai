@@ -22,8 +22,10 @@
 //! not remove on its own included.
 //!
 //! Observed: rootless Podman leaves the lifeline as an exited container after a SIGKILL (still there 15 s later)
-//! although it was started to be removed on exit; Docker removes it. The lifeline carries [`LISTENER_LABEL`], so
-//! the reclaim removes such exited lifelines too.
+//! although it was started to be removed on exit; Docker removes it. Podman 4.9 refuses the removal while a tied
+//! container still shares the PID namespace and then reports the lifeline as `stopped` for good, a state bollard cannot
+//! decode. The lifeline carries [`LISTENER_LABEL`], so the reclaim has the engine prune such lifelines
+//! ([`prune_lifelines`]).
 //!
 //! The testcontainers 0.27 watchdog panics on a tied container, which Docker already removes, and so never ends
 //! the process on SIGTERM, SIGINT or SIGQUIT. The lifeline ends it `WATCHDOG_GRACE` after the signal instead.
@@ -43,8 +45,11 @@ use futures::StreamExt;
 use testcontainers_modules::testcontainers::bollard::{
     Docker,
     errors::Error as DockerError,
-    models::{ContainerStateStatusEnum, ContainerSummary, ContainerSummaryStateEnum},
-    query_parameters::{KillContainerOptions, ListContainersOptionsBuilder, RemoveContainerOptionsBuilder},
+    models::{ContainerStateStatusEnum, ContainerSummary},
+    query_parameters::{
+        KillContainerOptions, ListContainersOptionsBuilder, PruneContainersOptionsBuilder,
+        RemoveContainerOptionsBuilder,
+    },
 };
 use testcontainers_modules::testcontainers::{
     ContainerAsync, ContainerRequest, GenericImage, Image, ImageExt,
@@ -72,6 +77,10 @@ const RECLAIM_INTERVAL: Duration = Duration::from_secs(30);
 /// What one reclaim may take; anything left over goes at the next.
 const RECLAIM_LIMIT: Duration = Duration::from_secs(20);
 const RECLAIM_REMOVALS_AT_ONCE: usize = 8;
+/// How long the engine may go on giving an answer that passes; see [`settled`].
+const SETTLE_LIMIT: Duration = Duration::from_secs(5);
+/// Keeps the reclaim from a lifeline another process has created and not started yet.
+pub(super) const RECLAIMED_LIFELINE_AGE: &str = "10m";
 pub(super) const PORT: u16 = 9999;
 /// Seconds the lifeline waits for its process to connect; well past the readiness budget below.
 const ACCEPT_TIMEOUT_SECS: &str = "60";
@@ -251,7 +260,7 @@ fn claim_reclaim() -> Option<std::fs::File> {
     Some(marker)
 }
 
-/// Removes every container labelled with a lifeline that no longer runs, and every lifeline that exited. A lifeline
+/// Removes every container labelled with a lifeline that no longer runs, and the lifelines that ended. A lifeline
 /// runs as long as its test process, and nothing is labelled with it before it runs, so this never touches a live
 /// process's containers, whatever version of this code started them.
 pub(super) async fn reclaim() -> Result<(), Box<dyn std::error::Error>> {
@@ -272,14 +281,19 @@ pub(super) async fn reclaim() -> Result<(), Box<dyn std::error::Error>> {
         .filter(|container| label(container, LABEL).is_some_and(|owner| ended.contains(owner)));
     remove_all(&docker, owned).await;
     // After the containers tied to them: Podman refuses to remove a container whose PID namespace another one shares.
-    let listeners = labelled_with(&docker, LISTENER_LABEL).await?;
-    let exited = listeners.iter().filter(|listener| {
-        matches!(
-            listener.state,
-            Some(ContainerSummaryStateEnum::EXITED | ContainerSummaryStateEnum::DEAD)
-        )
-    });
-    remove_all(&docker, exited).await;
+    prune_lifelines(&docker, LISTENER_LABEL, Some(RECLAIMED_LIFELINE_AGE)).await?;
+    Ok(())
+}
+
+/// Has the engine remove the containers with `label` that do not run and are older than `age`. Not a listing and
+/// removals from here: one lifeline in a state bollard cannot decode fails the whole listing.
+pub(super) async fn prune_lifelines(docker: &Docker, label: &str, age: Option<&str>) -> Result<(), DockerError> {
+    let mut filters = HashMap::from([("label".to_owned(), vec![label.to_owned()])]);
+    if let Some(age) = age {
+        filters.insert("until".to_owned(), vec![age.to_owned()]);
+    }
+    let options = PruneContainersOptionsBuilder::default().filters(&filters).build();
+    settled(|| docker.prune_containers(Some(options.clone()))).await?;
     Ok(())
 }
 
@@ -307,7 +321,7 @@ async fn labelled_with(docker: &Docker, key: &str) -> Result<Vec<ContainerSummar
             .all(true)
             .filters(&filters)
             .build();
-        match docker.list_containers(Some(options)).await {
+        match settled(|| docker.list_containers(Some(options.clone()))).await {
             Ok(listed) => containers.extend(listed),
             Err(DockerError::DockerResponseServerError { .. }) if state == "dead" => {}
             Err(error) => return Err(error),
@@ -328,8 +342,35 @@ async fn lifeline_ended(docker: &Docker, id: &str) -> Result<bool, DockerError> 
                 ContainerStateStatusEnum::EXITED | ContainerStateStatusEnum::DEAD | ContainerStateStatusEnum::REMOVING
             )
         )),
-        Err(error) if missing(&error) => Ok(true),
+        Err(error) if missing(&error) || stopped(&error) => Ok(true),
         Err(error) => Err(error),
+    }
+}
+
+/// Podman 4.9 reports a container that stops as `stopping`, then `stopped` until its cleanup has run. Docker has no
+/// such states, so bollard rejects the whole reply.
+pub(super) fn stopped(error: &DockerError) -> bool {
+    matches!(error, DockerError::JsonDataError { message, .. }
+        if message.contains("variant `stopping`") || message.contains("variant `stopped`"))
+}
+
+/// Asks again while a container in the reply is still stopping ([`stopped`]), or while Docker answers 409 because
+/// another prune runs.
+pub(super) async fn settled<T, F>(ask: impl Fn() -> F) -> Result<T, DockerError>
+where
+    F: Future<Output = Result<T, DockerError>>,
+{
+    let passes = |error: &DockerError| {
+        stopped(error) || matches!(error, DockerError::DockerResponseServerError { status_code: 409, .. })
+    };
+    let deadline = tokio::time::Instant::now() + SETTLE_LIMIT;
+    loop {
+        match ask().await {
+            Err(error) if passes(&error) && tokio::time::Instant::now() < deadline => {
+                tokio::time::sleep(RETRY_PAUSE).await;
+            }
+            reply => return reply,
+        }
     }
 }
 
