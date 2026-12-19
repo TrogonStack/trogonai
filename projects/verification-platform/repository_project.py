@@ -122,7 +122,13 @@ def initialize(root, project, profile, example, github=False):
         files[root / ".github/workflows/trogon-verify.yml"] = template.replace(
             b"__TROGON_REVISION__", revision
         )
-    if example:
+    if example == "tlc":
+        import repository_starter
+
+        sample, model = repository_starter.tlc()
+        inputs["checks"].append(sample)
+        files.update({root / path: data for path, data in model.items()})
+    elif example:
         sample = {
             "id": "removal",
             "method": "lean",
