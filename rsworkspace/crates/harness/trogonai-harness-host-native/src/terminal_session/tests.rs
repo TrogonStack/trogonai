@@ -1668,6 +1668,9 @@ fn run_descendant_close_scenario_with_omission(
             child: Some(child),
         }
     });
+    // The leader leads the terminal's session, so its exit hangs up the process
+    // group its descendant shares. The shell descendants ignore hangups as well
+    // as termination, leaving close() a live process that only a kill ends.
     let script = if leader_exit == LeaderExit::DetachedNonleaderThread {
         "\"$3\" --exact terminal_session::tests::nonleader_terminal_parent --nocapture & trap 'exit 0' TERM; wait"
     } else if leader_exit == LeaderExit::DetachedMany {
@@ -1679,11 +1682,11 @@ fn run_descendant_close_scenario_with_omission(
     } else if detached {
         "\"$3\" --exact terminal_session::tests::detached_terminal_descendant --nocapture & trap 'exit 0' TERM; wait"
     } else if naturally {
-        "sh -c 'trap \"\" TERM; printf x >>\"$2\" || exit 1; printf %s \"$$\" >\"$1\"; \
+        "sh -c 'trap \"\" HUP TERM; printf x >>\"$2\" || exit 1; printf %s \"$$\" >\"$1\"; \
          for n in $(seq 1 200); do printf x >>\"$2\"; printf .; sleep 0.02; done' \
          child \"$1\" \"$2\" & while [ ! -s \"$1\" ]; do sleep 0.01; done; exit 0"
     } else {
-        "sh -c 'trap \"\" TERM; printf x >>\"$2\" || exit 1; printf %s \"$$\" >\"$1\"; \
+        "sh -c 'trap \"\" HUP TERM; printf x >>\"$2\" || exit 1; printf %s \"$$\" >\"$1\"; \
          if [ -n \"$3\" ]; then IFS= read -r line <\"$3\"; fi; \
          for n in $(seq 1 200); do printf x >>\"$2\"; printf .; sleep 0.02; done' \
          child \"$1\" \"$2\" \"$4\" & trap 'exit 0' TERM; wait"
