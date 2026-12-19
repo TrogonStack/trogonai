@@ -1281,7 +1281,7 @@ fn a_copy_that_files_the_same_image_bytes_under_another_name_is_a_recovery() {
         crate::layout::session_dir(sessions_dir, &name).join("images/another.bin"),
     );
 
-    let is_one = block_on(crate::doctor_recovered_copies::is_recovery_of(
+    let is_one = block_on(crate::recover_copy::is_recovery_of(
         &recovered,
         &name,
         &copy,
@@ -1290,4 +1290,103 @@ fn a_copy_that_files_the_same_image_bytes_under_another_name_is_a_recovery() {
     ));
 
     assert!(is_one);
+}
+
+/// A stopped recovery's copy of a session that attached an image, its image filed as recorded.
+fn stopped_copy_with_an_image(
+    store: &SessionStore,
+    sessions: &MemoryPrivateDir,
+    harness: &Harness,
+) -> (Arc<MemoryPrivateDir>, SnapshotLeaf) {
+    started_conversation(store, harness, "c1");
+    let image = image_of(PIXELS);
+    let leaf = SnapshotLeaf::of(&image).expect("a name for the image");
+    let dir = sessions.dir("c1").expect("the session directory");
+    block_on(async {
+        let private = PrivateStore::new(dir.clone());
+        let file = crate::log::open_managed_file(private.handle().as_ref(), EVENTS_FILE, OpenMode::Writable)
+            .await
+            .expect("the log opens for writing");
+        crate::conversation_writer::ConversationWriter::open_with_replay_scan(file, None, &private)
+            .await
+            .expect("the log is a whole one")
+            .append_history_turn(1, &looked_at(image))
+            .await
+            .expect("the turn is written");
+    });
+    tear_log(&dir);
+    recover_with(store, harness, "c1", true, &Repointed);
+    let images = sessions
+        .dir(crate::layout::recovered_session_id(&session_id("c1"), 0).as_str())
+        .expect("the copy")
+        .put_dir("images", FileMode::PRIVATE_DIR);
+    images.put_file(leaf.as_str(), PIXELS.to_vec(), FileMode::PRIVATE_FILE);
+    (images, leaf)
+}
+
+/// The name a second, whole recovery of `c1` gives its session.
+fn recovered_again(store: &SessionStore, harness: &Harness) -> SessionId {
+    let support = crate::recover_copy::RecoverySupport {
+        snapshots: &Repointed,
+        replay: &NoReplay,
+    };
+    block_on(store.recover_session_copy(
+        &session_id("c1"),
+        &Options::default(),
+        &support,
+        &harness.wait(),
+        &harness.host(),
+    ))
+    .expect("a second recovery")
+    .recovered_session_id
+}
+
+#[test]
+fn a_stopped_recoverys_copy_whose_image_holds_the_recorded_bytes_is_taken_up() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    stopped_copy_with_an_image(&store, &sessions, &harness);
+
+    assert_eq!(
+        recovered_again(&store, &harness),
+        crate::layout::recovered_session_id(&session_id("c1"), 0)
+    );
+}
+
+#[test]
+fn a_stopped_recoverys_copy_whose_image_bytes_changed_is_not_taken_up() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    let (images, leaf) = stopped_copy_with_an_image(&store, &sessions, &harness);
+    let altered = b"\x89PNG\r\n\x1a\nother pixels".to_vec();
+    images.put_file(leaf.as_str(), altered.clone(), FileMode::PRIVATE_FILE);
+
+    assert_eq!(
+        recovered_again(&store, &harness),
+        crate::layout::recovered_session_id(&session_id("c1"), 1)
+    );
+    assert_eq!(
+        images.read(leaf.as_str()),
+        Some(altered),
+        "the old copy is left as it was"
+    );
+}
+
+#[test]
+fn a_stopped_recoverys_copy_whose_image_was_removed_is_not_taken_up() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    stopped_copy_with_an_image(&store, &sessions, &harness);
+    sessions
+        .dir(crate::layout::recovered_session_id(&session_id("c1"), 0).as_str())
+        .expect("the copy")
+        .put_dir("images", FileMode::PRIVATE_DIR);
+
+    assert_eq!(
+        recovered_again(&store, &harness),
+        crate::layout::recovered_session_id(&session_id("c1"), 1)
+    );
 }

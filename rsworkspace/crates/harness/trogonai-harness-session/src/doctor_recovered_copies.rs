@@ -15,13 +15,9 @@
 //! recovery holds its locks because it goes on to write; what it reads is bounded by the manifest
 //! and checked against the log, so a read that races a writer fails and says nothing.
 
-use std::path::Path;
-
 use trogonai_harness_host::private_state::PrivateStore;
 use trogonai_harness_host::{FileKind, PrivateDirHandle};
-use trogonai_harness_images::{CaptureBudget, SnapshotDirectory};
 use trogonai_harness_types::SessionId;
-use trogonai_harness_types::history::HistoryTurn;
 
 use crate::constants::RECOVERED_SESSION_ID_ATTEMPTS;
 use crate::conversation_recovery::ConversationRecoveryBoundary;
@@ -30,11 +26,9 @@ use crate::doctor::Inspection;
 use crate::durable_state::DurableSessionState;
 use crate::latest_pointer::{read_latest_pointer, read_pending_latest_session_id};
 use crate::layout::recovered_session_id;
-use crate::log::{durable_states_equal, load_authority, open_session_dir, replay_manifest_boundary, session_leaf};
-use crate::log_markers::OpenMode;
-use crate::own_names::fixed_leaf;
-use crate::recover_copy::image_snapshot_storage_dir;
-use crate::store::{IMAGE_DIR, SessionStore, resolve_snapshot_locators};
+use crate::log::{load_authority, replay_manifest_boundary, session_leaf};
+use crate::recover_copy::is_recovery_of;
+use crate::store::{SessionStore, resolve_snapshot_locators};
 use crate::store_types::ResumeOptions;
 
 /// Where a recovery of a source reads the state it copies.
@@ -136,80 +130,4 @@ async fn pointer_names(sessions: &PrivateStore, copy: &DurableSessionState) -> O
         ready.is_some_and(|pointer| pointer.session_id == copy.id)
             || pending.is_some_and(|session_id| session_id == copy.id),
     )
-}
-
-/// Whether `copy` reads back as what a recovery of the source writes under `name`.
-///
-/// The same comparison a recovery makes before it takes a copy up, except for the two things it
-/// has not yet done by the time `doctor` looks: the time the copy was written is the copy's own,
-/// and an image's file is judged by the bytes the copy holds rather than by its path, because a
-/// recovery moves it into the copy's directory.
-pub(crate) async fn is_recovery_of(
-    recovered: &DurableSessionState,
-    name: &SessionId,
-    copy: &DurableSessionState,
-    sessions: &PrivateStore,
-    sessions_dir: &Path,
-) -> bool {
-    let mut expected = recovered.clone();
-    expected.id = name.clone();
-    expected.updated_at = copy.updated_at;
-    let mut compared = copy.clone();
-    forget_image_paths(&mut expected);
-    forget_image_paths(&mut compared);
-    durable_states_equal(&compared, &expected).unwrap_or(false) && images_hold(sessions, sessions_dir, copy).await
-}
-
-/// Keeps only that an image has a file, not where it is.
-fn forget_image_paths(state: &mut DurableSessionState) {
-    for turn in state.history.turns_mut() {
-        let Some(user) = turn.user_mut() else {
-            continue;
-        };
-        for image in &mut user.images {
-            if let Some(path) = image.snapshot_path.as_mut() {
-                IMAGE_DIR.clone_into(path);
-            }
-        }
-    }
-}
-
-/// Whether every image `copy` records has, in the copy's own directory, the bytes it records.
-async fn images_hold(sessions: &PrivateStore, sessions_dir: &Path, copy: &DurableSessionState) -> bool {
-    let images: Vec<_> = copy
-        .history
-        .turns()
-        .iter()
-        .filter_map(HistoryTurn::user)
-        .flat_map(|user| &user.images)
-        .filter(|image| image.snapshot_path.is_some())
-        .collect();
-    if images.is_empty() {
-        return true;
-    }
-    let Some(directory) = image_directory(sessions, sessions_dir, &copy.id).await else {
-        return false;
-    };
-    for image in images {
-        if directory
-            .load_verified(image, &CaptureBudget::unbounded())
-            .await
-            .is_err()
-        {
-            return false;
-        }
-    }
-    true
-}
-
-/// The images directory of one session, opened without creating anything.
-async fn image_directory(sessions: &PrivateStore, sessions_dir: &Path, id: &SessionId) -> Option<SnapshotDirectory> {
-    let session = open_session_dir(sessions.handle().as_ref(), id, OpenMode::ReadOnly)
-        .await
-        .ok()?;
-    let images = session.open_child_dir(&fixed_leaf(IMAGE_DIR)).await.ok()??;
-    Some(SnapshotDirectory::new(
-        images,
-        image_snapshot_storage_dir(sessions_dir, id),
-    ))
 }
