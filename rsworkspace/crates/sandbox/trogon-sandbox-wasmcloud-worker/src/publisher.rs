@@ -1,9 +1,11 @@
+use std::time::Duration;
+
 use oci_client::client::{ClientConfig, ClientProtocol, Config, ImageLayer};
 use oci_client::manifest::OciImageManifest;
 use oci_client::secrets::RegistryAuth;
 use oci_client::{Client, Reference};
 use serde::Serialize;
-use trogon_sandbox_oci::is_loopback_registry;
+use trogon_sandbox_oci::{REGISTRY_IDLE_TIMEOUT, is_loopback_registry};
 
 use crate::constants;
 use crate::constants::{HANDLER_INTERFACE, WASM_CONFIG_MEDIA_TYPE, WASM_LAYER_MEDIA_TYPE};
@@ -41,7 +43,11 @@ struct ComponentInfo {
 impl Publisher {
     /// `registry` is `host` or `host:port`.
     pub fn new(registry: impl Into<String>) -> Self {
-        let registry = registry.into();
+        Self::with_idle_timeout(registry.into(), REGISTRY_IDLE_TIMEOUT)
+    }
+
+    /// A publisher that abandons a request once the registry is silent for `idle`.
+    fn with_idle_timeout(registry: String, idle: Duration) -> Self {
         let protocol = if is_loopback_registry(&registry) {
             ClientProtocol::HttpsExcept(vec![registry.clone()])
         } else {
@@ -49,6 +55,7 @@ impl Publisher {
         };
         let client = Client::new(ClientConfig {
             protocol,
+            read_timeout: Some(idle),
             ..Default::default()
         });
         Self { registry, client }

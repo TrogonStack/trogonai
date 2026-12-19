@@ -16,6 +16,7 @@ use bytes::Bytes;
 use futures::StreamExt;
 use trogon_std::env::{ReadEnv, SystemEnv};
 
+use crate::BoundedDocker;
 use crate::docker::constants::{
     CPU_LIMIT_PROBE_IMAGE, DEFAULT_DOCKER_SOCKET, REQUEST_TIMEOUT_SECS, TEST_LIFELINE_LABEL,
 };
@@ -169,7 +170,7 @@ impl BollardEngine {
         };
         match self
             .client
-            .create_container(None::<bollard::query_parameters::CreateContainerOptions>, body)
+            .bounded_create_container(None::<bollard::query_parameters::CreateContainerOptions>, body)
             .await
         {
             Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(true),
@@ -196,7 +197,7 @@ impl BollardEngine {
         }
         let create = self
             .client
-            .create_container(Some(options), config)
+            .bounded_create_container(Some(options), config)
             .await
             .map_err(DockerError::api("create_container"))?;
         Ok(create.id)
@@ -299,7 +300,7 @@ impl BollardEngine {
 
     /// Whether the daemon reports experimental mode enabled (needed for checkpoints).
     pub async fn experimental_enabled(&self) -> Result<bool, DockerError> {
-        let info = self.client.info().await.map_err(DockerError::api("info"))?;
+        let info = self.client.bounded_info().await.map_err(DockerError::api("info"))?;
         Ok(info.experimental_build.unwrap_or(false))
     }
 }
@@ -317,7 +318,7 @@ impl DockerEngine for BollardEngine {
         let container_id = self.create_container_stopped(spec).await?;
         if let Err(source) = self
             .client
-            .start_container(&container_id, None::<StartContainerOptions>)
+            .bounded_start_container(&container_id, None::<StartContainerOptions>)
             .await
         {
             if let Err(cleanup) = self.remove(&container_id).await {
@@ -331,7 +332,7 @@ impl DockerEngine for BollardEngine {
         } else {
             let detail = self
                 .client
-                .inspect_container(&container_id, None::<InspectContainerOptions>)
+                .bounded_inspect_container(&container_id, None::<InspectContainerOptions>)
                 .await
                 .map_err(DockerError::api("inspect_container"))?;
             detail
@@ -348,7 +349,7 @@ impl DockerEngine for BollardEngine {
     }
 
     async fn ensure_image(&self, image: &str) -> Result<(), DockerError> {
-        match self.client.inspect_image(image).await {
+        match self.client.bounded_inspect_image(image).await {
             Ok(_) => Ok(()),
             Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {
                 // The Engine API, unlike `docker run`, never pulls on its own. The daemon pulls through
@@ -376,7 +377,7 @@ impl DockerEngine for BollardEngine {
     async fn inspect(&self, container_id: &str) -> Result<InspectStatus, DockerError> {
         let detail = self
             .client
-            .inspect_container(container_id, None::<InspectContainerOptions>)
+            .bounded_inspect_container(container_id, None::<InspectContainerOptions>)
             .await
             .map_err(DockerError::api("inspect_container"))?;
 
@@ -398,7 +399,7 @@ impl DockerEngine for BollardEngine {
     async fn kill(&self, container_id: &str) -> Result<(), DockerError> {
         match self
             .client
-            .kill_container(container_id, None::<KillContainerOptions>)
+            .bounded_kill_container(container_id, None::<KillContainerOptions>)
             .await
         {
             Ok(()) => Ok(()),
@@ -418,7 +419,7 @@ impl DockerEngine for BollardEngine {
             .build();
         let listed = self
             .client
-            .list_containers(Some(options))
+            .bounded_list_containers(Some(options))
             .await
             .map_err(DockerError::api("list_containers"))?;
         Ok(listed
@@ -436,7 +437,7 @@ impl DockerEngine for BollardEngine {
 
     async fn remove(&self, container_id: &str) -> Result<(), DockerError> {
         let options = RemoveContainerOptionsBuilder::default().force(true).build();
-        match self.client.remove_container(container_id, Some(options)).await {
+        match self.client.bounded_remove_container(container_id, Some(options)).await {
             Ok(()) => Ok(()),
             Err(error) if is_missing_container(&error, container_id) => Ok(()),
             Err(error) => Err(DockerError::api("remove_container")(error)),
@@ -451,7 +452,7 @@ impl DockerEngine for BollardEngine {
             .build();
         let response = self
             .client
-            .commit_container(options, ContainerConfig::default())
+            .bounded_commit_container(options, ContainerConfig::default())
             .await
             .map_err(DockerError::api("commit_container"))?;
         Ok(response.id)
@@ -491,7 +492,9 @@ impl DockerEngine for BollardEngine {
                 // Two imports of the same name race inside the daemon: one deletes the existing
                 // image, the other recreates it first, and the first then fails with AlreadyExists.
                 // The tag is content-addressed, so whichever import won holds the same image.
-                Err(error) if lost_import_race(&error) && self.client.inspect_image(&reference).await.is_ok() => {
+                Err(error)
+                    if lost_import_race(&error) && self.client.bounded_inspect_image(&reference).await.is_ok() =>
+                {
                     return Ok(reference);
                 }
                 Err(error) => return Err(DockerError::api("create_image import stream")(error)),
@@ -520,7 +523,7 @@ impl DockerEngine for BollardEngine {
         };
 
         self.client
-            .create_checkpoint(container_id, options)
+            .bounded_create_checkpoint(container_id, options)
             .await
             .map_err(DockerError::api(
                 "create_checkpoint (requires experimental daemon + CRIU)",
@@ -528,7 +531,7 @@ impl DockerEngine for BollardEngine {
 
         let listed = self
             .client
-            .list_checkpoints(
+            .bounded_list_checkpoints(
                 container_id,
                 Some(ListCheckpointsOptions {
                     checkpoint_dir: Some(spec.checkpoint_dir.clone()),

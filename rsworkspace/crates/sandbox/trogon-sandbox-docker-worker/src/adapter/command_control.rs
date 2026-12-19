@@ -1,3 +1,5 @@
+use trogon_sandbox_providers::BoundedDocker;
+
 use super::*;
 
 impl DockerWorkerProvider {
@@ -457,7 +459,7 @@ impl DockerWorkerProvider {
         exec_id: &str,
         signal: UnixSignal,
     ) -> SignalOutcome {
-        let inspect = match docker.inspect_exec(exec_id).await {
+        let inspect = match docker.bounded_inspect_exec(exec_id).await {
             Ok(inspect) => inspect,
             Err(e) => {
                 warn!(exec_id, error = %e, "inspect_exec failed while signaling exec");
@@ -487,7 +489,7 @@ impl DockerWorkerProvider {
         .await
         {
             Ok(output) if output.exit_code == 0 => SignalOutcome::Signaled,
-            Ok(output) => match docker.inspect_exec(exec_id).await {
+            Ok(output) => match docker.bounded_inspect_exec(exec_id).await {
                 Ok(inspect) if inspect.running == Some(false) => {
                     SignalOutcome::Gone(inspect.exit_code.unwrap_or(-1) as i32)
                 }

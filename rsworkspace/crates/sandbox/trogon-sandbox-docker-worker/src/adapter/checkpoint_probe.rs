@@ -1,6 +1,7 @@
 use super::*;
 use tokio::task::JoinHandle;
 use trogon_sandbox_contract::SnapshotExportError;
+use trogon_sandbox_providers::BoundedDocker;
 use trogon_sandbox_providers::{DockerEngine, DockerError};
 
 /// Podman's forced removal waits out the 10 s stop timeout for a PID 1 that ignores SIGTERM, as the
@@ -50,7 +51,7 @@ impl DockerWorkerProvider {
     /// Exercise the configured runtime and hardening before offering live forks.
     pub async fn probe_live_checkpoint(&self) -> anyhow::Result<()> {
         self.live_checkpoint.store(false, Ordering::Release);
-        if self.docker.info().await?.experimental_build != Some(true) {
+        if self.docker.bounded_info().await?.experimental_build != Some(true) {
             return Ok(());
         }
 

@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::time::Duration;
 
 use futures::{Stream, StreamExt};
@@ -16,7 +17,16 @@ pub async fn next_within_idle<S>(
 where
     S: Stream + Unpin,
 {
-    tokio::time::timeout(idle, stream.next())
+    within_idle(stream.next(), operation, idle).await
+}
+
+/// What `future` resolves to, failing once `idle` passes without it.
+pub(crate) async fn within_idle<F: Future>(
+    future: F,
+    operation: &'static str,
+    idle: Duration,
+) -> Result<F::Output, DockerError> {
+    tokio::time::timeout(idle, future)
         .await
         .map_err(|_| DockerError::StreamStalled { operation, idle })
 }

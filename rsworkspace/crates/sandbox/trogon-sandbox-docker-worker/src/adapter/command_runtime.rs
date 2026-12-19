@@ -18,6 +18,7 @@ use bollard::query_parameters::{
 use bytes::Bytes;
 use sha2::{Digest as _, Sha256};
 use tokio::sync::OnceCell;
+use trogon_sandbox_providers::BoundedDocker;
 use trogon_sandbox_providers::{is_missing_container, next_within_idle};
 
 #[cfg(test)]
@@ -121,7 +122,7 @@ fn labels(owner: &str, digest: &str, nonce: &str) -> HashMap<String, String> {
 async fn absent(docker: &Docker, container: &str) -> anyhow::Result<()> {
     ensure!(
         matches!(
-            docker.inspect_container(container, None).await,
+            docker.bounded_inspect_container(container, None).await,
             Err(error) if is_missing_container(&error, container)
         ),
         "command runtime seed writer absence is unconfirmed"
@@ -178,10 +179,10 @@ impl CommandRuntime {
     }
 
     async fn remove_seed_writer(&self, docker: &Docker) -> anyhow::Result<()> {
-        let inspected = match docker.inspect_container(&self.seed_name, None).await {
+        let inspected = match docker.bounded_inspect_container(&self.seed_name, None).await {
             // Podman names a container removed mid-request by its ID, so a lookup by name has to ask again.
             Err(DockerResponseServerError { status_code: 500, .. }) => {
-                docker.inspect_container(&self.seed_name, None).await
+                docker.bounded_inspect_container(&self.seed_name, None).await
             }
             inspected => inspected,
         };
@@ -206,7 +207,7 @@ impl CommandRuntime {
             "seed writer identity changed"
         );
         docker
-            .remove_container(
+            .bounded_remove_container(
                 &writer,
                 Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
             )
@@ -215,7 +216,7 @@ impl CommandRuntime {
     }
 
     async fn validate_volume(&self, docker: &Docker, name: &str) -> anyhow::Result<()> {
-        let volume = docker.inspect_volume(name).await?;
+        let volume = docker.bounded_inspect_volume(name).await?;
         ensure!(
             volume.name == name
                 && volume.driver == "local"
@@ -271,7 +272,7 @@ impl CommandRuntime {
     }
 
     async fn seed(&self, docker: &Docker, image: &str) -> anyhow::Result<String> {
-        let information = docker.info().await?;
+        let information = docker.bounded_info().await?;
         let actual = match information.architecture.as_deref() {
             Some("x86_64" | "amd64") => Architecture::X86_64,
             Some("aarch64" | "arm64") => Architecture::Aarch64,
@@ -284,13 +285,13 @@ impl CommandRuntime {
         let name = self.volume_name.clone();
         ensure!(
             matches!(
-                docker.inspect_volume(&name).await,
+                docker.bounded_inspect_volume(&name).await,
                 Err(DockerResponseServerError { status_code: 404, .. })
             ),
             "command runtime volume already exists or cannot be inspected"
         );
         let created = docker
-            .create_volume(VolumeCreateRequest {
+            .bounded_create_volume(VolumeCreateRequest {
                 name: Some(name.clone()),
                 driver: Some("local".into()),
                 labels: Some(labels(&self.owner, &self.digest, &self.nonce)),
@@ -302,7 +303,7 @@ impl CommandRuntime {
         let result = async {
             self.validate_volume(docker, &name).await?;
             let writer = docker
-                .create_container(
+                .bounded_create_container(
                     Some(CreateContainerOptionsBuilder::new().name(&self.seed_name).build()),
                     ContainerCreateBody {
                         image: Some(image.into()),
@@ -334,7 +335,7 @@ impl CommandRuntime {
                 writer.id.len() == 64 && writer.id.bytes().all(|byte| byte.is_ascii_hexdigit()),
                 "seed writer identity is not canonical"
             );
-            let inspected = docker.inspect_container(&writer.id, None).await?;
+            let inspected = docker.bounded_inspect_container(&writer.id, None).await?;
             ensure!(
                 inspected.state.as_ref().and_then(|state| state.running) == Some(false)
                     && inspected
@@ -358,7 +359,7 @@ impl CommandRuntime {
             archive.append_data(&mut header, RUNTIME_FILE_NAME, Cursor::new(self.artifact.as_ref()))?;
             let archive = archive.into_inner()?;
             docker
-                .upload_to_container(
+                .bounded_upload_to_container(
                     &writer.id,
                     Some(
                         UploadToContainerOptionsBuilder::new()
@@ -366,7 +367,7 @@ impl CommandRuntime {
                             .no_overwrite_dir_non_dir("true")
                             .build(),
                     ),
-                    bollard::body_full(Bytes::from(archive)),
+                    Bytes::from(archive),
                 )
                 .await?;
             self.verify_bytes(docker, &writer.id, &format!("{root}/{RUNTIME_FILE_NAME}"))
@@ -378,7 +379,7 @@ impl CommandRuntime {
         if result.is_err() || cleanup.is_err() {
             self.validate_volume(docker, &name).await?;
             docker
-                .remove_volume(&name, Some(RemoveVolumeOptionsBuilder::new().force(false).build()))
+                .bounded_remove_volume(&name, Some(RemoveVolumeOptionsBuilder::new().force(false).build()))
                 .await?;
             cleanup?;
             result?;
@@ -418,7 +419,7 @@ impl CommandRuntime {
         expected: &RuntimeMount,
     ) -> anyhow::Result<()> {
         self.validate_volume(docker, &expected.volume).await?;
-        let inspected = docker.inspect_container(container, None).await?;
+        let inspected = docker.bounded_inspect_container(container, None).await?;
         ensure!(
             inspected.id.as_deref() == Some(container)
                 && inspected.mounts.as_ref().is_some_and(|mounts| mounts
@@ -437,7 +438,7 @@ impl CommandRuntime {
 
     pub(crate) async fn existing_mount(&self, docker: &Docker, container: &str) -> anyhow::Result<RuntimeMount> {
         let volume = self.volume.get().context("command runtime has not been seeded")?;
-        let inspected = docker.inspect_container(container, None).await?;
+        let inspected = docker.bounded_inspect_container(container, None).await?;
         let root = inspected
             .mounts
             .as_ref()
@@ -465,7 +466,7 @@ impl CommandRuntime {
     pub async fn shutdown(&self, docker: &Docker) -> anyhow::Result<()> {
         let docker = docker.clone().with_timeout(Duration::from_secs(15));
         self.remove_seed_writer(&docker).await?;
-        match docker.inspect_volume(&self.volume_name).await {
+        match docker.bounded_inspect_volume(&self.volume_name).await {
             Err(DockerResponseServerError { status_code: 404, .. }) => return Ok(()),
             Err(error) => return Err(error.into()),
             Ok(_) => {}
@@ -474,11 +475,11 @@ impl CommandRuntime {
         {
             self.validate_volume(&docker, volume).await?;
             docker
-                .remove_volume(volume, Some(RemoveVolumeOptionsBuilder::new().force(false).build()))
+                .bounded_remove_volume(volume, Some(RemoveVolumeOptionsBuilder::new().force(false).build()))
                 .await?;
             ensure!(
                 matches!(
-                    docker.inspect_volume(volume).await,
+                    docker.bounded_inspect_volume(volume).await,
                     Err(DockerResponseServerError { status_code: 404, .. })
                 ),
                 "runtime volume absence remains unconfirmed"
@@ -497,7 +498,7 @@ impl CommandRuntime {
             ],
         )]);
         let volumes = docker
-            .list_volumes(Some(ListVolumesOptionsBuilder::new().filters(&filters).build()))
+            .bounded_list_volumes(Some(ListVolumesOptionsBuilder::new().filters(&filters).build()))
             .await?;
         let mut removed = 0;
         for volume in volumes.volumes.unwrap_or_default() {
@@ -518,7 +519,7 @@ impl CommandRuntime {
                 "runtime artifact sweep found ambiguous ownership"
             );
             docker
-                .remove_volume(
+                .bounded_remove_volume(
                     &volume.name,
                     Some(RemoveVolumeOptionsBuilder::new().force(false).build()),
                 )

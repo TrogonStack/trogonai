@@ -13,6 +13,7 @@ use hyper_util::rt::TokioExecutor;
 use hyperlocal::UnixConnector;
 
 use super::BollardEngine;
+use crate::BoundedDocker;
 use crate::docker::constants::REQUEST_TIMEOUT_SECS;
 use crate::{CheckpointRestoreSpec, ContainerRunSpec, DockerEngine, DockerError};
 
@@ -38,7 +39,7 @@ impl BollardEngine {
             .await
             .map_err(DockerError::api("negotiate_version"))?;
         let root = client
-            .info()
+            .bounded_info()
             .await
             .map_err(DockerError::api("info"))?
             .docker_root_dir
@@ -101,7 +102,7 @@ impl BollardEngine {
     async fn enable_checkpoint_loopback(&self, id: &str) -> Result<(), DockerError> {
         let inspect = self
             .client
-            .inspect_container(id, None)
+            .bounded_inspect_container(id, None)
             .await
             .map_err(DockerError::api("inspect restored container"))?;
         if inspect.config.and_then(|c| c.network_disabled) != Some(true) {
@@ -139,7 +140,7 @@ impl BollardEngine {
         }
         let current = self
             .client
-            .inspect_container(id, None)
+            .bounded_inspect_container(id, None)
             .await
             .map_err(DockerError::api("recheck restored task PID"))?;
         if current.state.and_then(|s| s.pid) != Some(pid) {
@@ -188,7 +189,7 @@ impl BollardEngine {
         }
         let id = self
             .client
-            .create_container(Some(options), config)
+            .bounded_create_container(Some(options), config)
             .await
             .map_err(DockerError::api("create checkpoint target"))?
             .id;

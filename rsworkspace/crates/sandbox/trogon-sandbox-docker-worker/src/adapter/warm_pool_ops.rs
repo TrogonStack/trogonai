@@ -1,6 +1,7 @@
 use super::deferred_removal::{self, Removal};
 use super::disposal_deadline;
 use super::*;
+use trogon_sandbox_providers::BoundedDocker;
 use trogon_sandbox_providers::is_missing_container;
 
 impl DockerWorkerProvider {
@@ -449,7 +450,7 @@ impl DockerWorkerProvider {
             .wait_until_absent(
                 container_id,
                 || async {
-                    match self.docker.inspect_container(container_id, None).await {
+                    match self.docker.bounded_inspect_container(container_id, None).await {
                         Err(error) if is_missing_container(&error, container_id) => Ok(true),
                         Ok(container) => {
                             anyhow::ensure!(

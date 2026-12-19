@@ -3,6 +3,7 @@
 mod artifact_ref;
 mod artifact_sink;
 mod artifact_sink_error;
+mod bounded_docker;
 mod clone_cache;
 mod clone_credentials;
 mod commit_sha;
@@ -100,6 +101,7 @@ mod volume_cache_error;
 pub use artifact_ref::ArtifactRef;
 pub use artifact_sink::ArtifactSink;
 pub use artifact_sink_error::ArtifactSinkError;
+pub use bounded_docker::BoundedDocker;
 pub use clone_cache::{clone_credentials, try_clone_with_volume_cache};
 pub use clone_credentials::CloneCredentials;
 pub use commit_sha::CommitSha;
