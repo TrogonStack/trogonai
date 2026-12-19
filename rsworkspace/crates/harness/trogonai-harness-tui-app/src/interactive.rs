@@ -2645,7 +2645,7 @@ impl<'runtime, 'host> NativeCommandHandlers<'runtime, 'host> {
         self.publish_notice(SemanticNotice::new(
             "undo",
             trogonai_harness_types::NoticeTone::Neutral,
-            "Nothing to undo.",
+            "Undoing file changes isn't supported yet.",
         ))
     }
 
