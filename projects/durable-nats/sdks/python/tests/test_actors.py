@@ -444,6 +444,56 @@ async def test_p1_suspend_resume_steering_child_call_and_outbox_intent() -> None
         )
 
 
+async def test_local_actor_actions_match_server_status_and_wait_fences() -> None:
+    network = LocalNetwork()
+    actor = ActorClient(network, "counter")
+
+    await actor.submit("a", "wait", 1, invocation_id="one")
+    with pytest.raises(ServerError) as not_suspended:
+        await _send(network, "resume", key="a", invocationId="one", value={"data": "eA"})
+    assert not_suspended.value.data["code"] == "not_suspended"
+
+    suspended = await _send(network, "suspend", key="a", invocationId="one", waitId="approval")
+    assert suspended["status"] == "suspended"
+    with pytest.raises(ServerError) as wrong_wait:
+        await _send(
+            network,
+            "resume",
+            key="a",
+            invocationId="one",
+            waitId="other",
+            value={"data": "eA"},
+        )
+    assert wrong_wait.value.data["code"] == "not_suspended"
+    resumed = await _send(
+        network,
+        "resume",
+        key="a",
+        invocationId="one",
+        waitId="approval",
+        value={"data": "eA"},
+    )
+    assert resumed["status"] == "queued" and "waitId" not in resumed
+
+    claimed = await _send(network, "claim", method="wait", leaseMs=1000)
+    owner = {"key": "a", "invocationId": "one", "turnToken": claimed["turnToken"]}
+    with pytest.raises(ServerError) as running_suspend:
+        await _send(
+            network,
+            "suspend",
+            key=owner["key"],
+            invocationId=owner["invocationId"],
+            waitId="running",
+        )
+    assert running_suspend.value.data["code"] == "turn_lost"
+
+    await actor.cancel("a", "one")
+    sent = await actor.send(
+        "a", "one", message_id="terminal-send", target_name="counter", target_key="b", payload={"ok": True}
+    )
+    assert sent.status == "cancelled"
+
+
 async def test_actor_to_workflow_start_uses_stable_root_id() -> None:
     network = LocalNetwork()
     actor = ActorClient(network, "counter", workflow_target="nats://workers.actor-workers")

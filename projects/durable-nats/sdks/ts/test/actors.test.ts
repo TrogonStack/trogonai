@@ -251,6 +251,37 @@ describe("durable actor inbox", () => {
     await client.close();
   });
 
+  it("keeps local actor lifecycle semantics aligned with the server", async () => {
+    const network = new LocalNetwork();
+    const actor = new ActorClient(network, "counter", "a");
+    await actor.submit("add", null, { invocationId: "wait" });
+
+    await expect(network.send({
+      kind: "object.invoke", head: { corrId: "", version: "" },
+      data: { name: "counter", key: "a", invocationId: "wait", action: "resume", value: { data: "bnVsbA" } },
+    })).rejects.toMatchObject({ status: 409, message: "not_suspended" });
+
+    await expect(actor.suspend("wait", "approval")).resolves.toMatchObject({
+      status: "suspended", waitId: "approval",
+    });
+    await expect(network.send({
+      kind: "object.invoke", head: { corrId: "", version: "" },
+      data: {
+        name: "counter", key: "a", invocationId: "wait", action: "resume", waitId: "wrong",
+        value: { data: "bnVsbA" },
+      },
+    })).rejects.toMatchObject({ status: 409, message: "not_suspended" });
+    await expect(network.send({
+      kind: "object.invoke", head: { corrId: "", version: "" },
+      data: {
+        name: "counter", key: "a", invocationId: "wait", action: "resume", waitId: "approval",
+        value: { data: "bnVsbA" },
+      },
+    })).resolves.toMatchObject({ data: { status: "queued" } });
+    await expect(actor.cancel("wait")).resolves.toMatchObject({ status: "cancelled" });
+    await network.close();
+  });
+
   it("starts an actor-to-workflow call with a stable root ID", async () => {
     const client = Client.local({ group: "actor-workers" });
     const actor = client.actor("counter", "a");

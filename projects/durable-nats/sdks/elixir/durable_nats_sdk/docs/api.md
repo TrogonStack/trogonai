@@ -20,8 +20,8 @@ or `{:error, reason}`. The statuses are `:queued`, `:running`, `:suspended`,
 | `ActorClient.get(actor, id)` | Return the current record or `{:error, :invocation_not_found}`. |
 | `ActorClient.cancel(actor, id)` | Cancel active or queued work. Retain terminal records. |
 | `ActorClient.suspend(actor, id, wait_id)` and `ActorClient.resume(actor, id, value, opts)` | Release a running lease at a durable wait and make the same FIFO head eligible again. |
-| `ActorClient.steer(actor, id, instruction, opts)` | Retain an instruction for the next actor attempt. |
-| `ActorClient.call_actor(actor, target_name, target_key, method, input, opts)` | Submit a child actor call with a stable invocation ID. |
+| `ActorClient.steer(actor, id, instruction)` | Retain an instruction for the next actor attempt. |
+| `ActorClient.call_actor(actor, target_name, target_key, method, input, invocation_id: ...)` | Submit a child actor call with a required stable invocation ID. |
 | `ActorClient.start_workflow(actor, workflow_id, function, opts)` | Start a workflow with a stable workflow ID through the existing client workflow API. |
 | `ActorWorker.new(client, opts)` | Supply `:name`, `:initial_state` and `:handlers` keyed by method. Optional settings are `:transport`, `:lease_ms` (1,000 to 300,000, default 30,000) and `:poll_ms` (default 50). |
 | `ActorWorker.run_once(worker)` | Return the updated record, `{:ok, :idle}` when no compatible head is ready, or an error. |

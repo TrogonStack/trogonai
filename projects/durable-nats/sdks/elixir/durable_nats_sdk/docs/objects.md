@@ -215,7 +215,7 @@ checkout = fn
     :ok = ActorWorker.checkpoint(ctx, ctx.state, %{order: order, phase: :approval})
     {:suspend, "approval/" <> order}
 
-  %{progress: %{phase: :approval}, state: state}, approval ->
+  %{progress: %{phase: :approval}, state: state, resume_value: approval}, _order ->
     {Map.put(state, :approved, approval), :ok}
 end
 
@@ -229,7 +229,9 @@ attempt. The worker exposes decoded instructions as `context.steering`. Use
 `ActorWorker.call_actor/6` with an explicit `invocation_id` for a child call.
 `ActorWorker.start_workflow/4` starts a workflow with a stable workflow ID by
 delegating to `Client.start_workflow/4`. The child can be recovered by
-`ActorWorker.await_actor/4` after a caller replacement. `ActorWorker.send_intent/5`
+`ActorWorker.await_actor/4` after a caller replacement. Pass
+`target_name` to `ActorWorker.await_actor/5` when the child uses a different
+actor name. `ActorWorker.send_intent/5`
 records an outgoing message intent with a stable message ID. A handler can also
 return `{next_state, result, messages}` or pass `messages: [...]` to
 `ActorWorker.checkpoint/4` to commit outgoing intents atomically with state.

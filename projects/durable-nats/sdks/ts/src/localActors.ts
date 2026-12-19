@@ -61,7 +61,7 @@ const actionFields: Record<ActorRequest["action"], string[]> = {
   checkpoint: ["turnToken", "checkpointIndex", "state", "progress", "messages"],
   complete: ["turnToken", "checkpointIndex", "state", "result", "messages"],
   suspend: ["turnToken", "waitId"],
-  resume: ["value"],
+  resume: ["waitId", "value"],
   steer: ["turnToken", "instruction"],
   send: ["turnToken", "messageId", "targetName", "targetKey", "payload"],
 };
@@ -133,7 +133,6 @@ export function localActor(
     record.attempt++;
     const reply = structuredClone({ ...record, turnToken, ...(state && { state }) });
     delete record.steering;
-    delete record.resumeValue;
     return reply;
   }
 
@@ -168,36 +167,45 @@ export function localActor(
   const { record } = entry;
   if (request.action === "get") return structuredClone(record);
   if (request.action === "cancel") {
-    if (record.status === "queued" || record.status === "running") record.status = "cancelled";
+    if (record.status === "queued" || record.status === "running" || record.status === "suspended") {
+      record.status = "cancelled";
+      delete record.resumeValue;
+      delete record.waitId;
+    }
   } else if (request.action === "resume") {
-    if (record.status !== "suspended") fail(409, "turn_lost");
+    if (record.status !== "suspended" ||
+      (request.waitId !== undefined && request.waitId !== record.waitId)) fail(409, "not_suspended");
     record.status = "queued";
+    delete record.waitId;
     if (request.value !== undefined) record.resumeValue = structuredClone(request.value);
+    else delete record.resumeValue;
     if (!inbox.pending.includes(entry)) inbox.pending.push(entry);
   } else if (request.action === "steer") {
     if (record.status === "succeeded" || record.status === "failed" || record.status === "cancelled") fail(409, "invocation_finished");
     if (request.turnToken !== undefined && (!entry.lease || entry.lease.token !== request.turnToken)) fail(409, "turn_lost");
     record.steering = structuredClone(request.instruction);
-  } else if (request.action === "suspend" || request.action === "send") {
+  } else if (request.action === "suspend") {
+    const owned = request.turnToken === undefined
+      ? record.status === "queued"
+      : record.status === "running" && entry.lease?.token === request.turnToken;
+    if (!owned) fail(409, "turn_lost");
+    record.status = "suspended";
+    record.waitId = request.waitId;
+    delete entry.lease;
+  } else if (request.action === "send") {
     if (request.turnToken !== undefined && (!entry.lease || entry.lease.token !== request.turnToken)) fail(409, "turn_lost");
-    if (request.action === "suspend") {
-      record.status = "suspended";
-      record.waitId = request.waitId;
-      delete entry.lease;
-    } else {
-      const intent: ActorMessageIntent = {
-        messageId: request.messageId,
-        sourceName: name,
-        sourceKey: key,
-        targetName: request.targetName,
-        targetKey: request.targetKey,
-        payload: structuredClone(request.payload),
-      };
-      const old = messages.get(request.messageId);
-      if (old && (old.targetName !== intent.targetName || old.targetKey !== intent.targetKey ||
-        !isDeepStrictEqual(old.payload, intent.payload))) fail(409, "message_conflict");
-      if (!old) messages.set(request.messageId, intent);
-    }
+    const intent: ActorMessageIntent = {
+      messageId: request.messageId,
+      sourceName: name,
+      sourceKey: key,
+      targetName: request.targetName,
+      targetKey: request.targetKey,
+      payload: structuredClone(request.payload),
+    };
+    const old = messages.get(request.messageId);
+    if (old && (old.targetName !== intent.targetName || old.targetKey !== intent.targetKey ||
+      !isDeepStrictEqual(old.payload, intent.payload))) fail(409, "message_conflict");
+    if (!old) messages.set(request.messageId, intent);
   } else if ("turnToken" in request) {
     if (!entry.lease || entry.lease.token !== request.turnToken) fail(409, "turn_lost");
     if (request.action === "renew") {

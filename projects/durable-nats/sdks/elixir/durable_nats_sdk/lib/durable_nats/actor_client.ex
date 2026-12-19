@@ -85,11 +85,9 @@ defmodule DurableNats.ActorClient do
   end
 
   @doc "Persist a steering instruction for the invocation's next checkpoint or attempt."
-  @spec steer(t(), String.t(), term(), keyword()) :: reply()
-  def steer(%__MODULE__{} = actor, id, instruction, opts \\ []) do
-    opts = Keyword.validate!(opts, signal_id: nil)
-    fields = if is_nil(opts[:signal_id]), do: %{}, else: %{"signalId" => opts[:signal_id]}
-    invoke(actor, "steer", id, Map.put(fields, "instruction", Wire.encode(instruction)))
+  @spec steer(t(), String.t(), term()) :: reply()
+  def steer(%__MODULE__{} = actor, id, instruction) do
+    invoke(actor, "steer", id, %{"instruction" => Wire.encode(instruction)})
   end
 
   @doc "Persist an outgoing actor message intent."
@@ -118,23 +116,28 @@ defmodule DurableNats.ActorClient do
   @doc "Submit a child actor call with a stable child invocation ID."
   @spec call_actor(t(), String.t(), String.t(), String.t(), term(), keyword()) :: reply()
   def call_actor(%__MODULE__{} = actor, target_name, target_key, method, input, opts \\ []) do
-    opts = Keyword.validate!(opts, invocation_id: nil, max_attempts: 3)
-
-    child =
-      opts[:invocation_id] ||
-        actor.key <>
-          "/" <> method <> "/" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+    opts = Keyword.validate!(opts, [:invocation_id, max_attempts: 3])
+    identifier!(opts[:invocation_id], :invocation_id)
 
     target = bind(actor.client, target_name, target_key, transport: actor.transport)
-    submit(target, method, input, invocation_id: child, max_attempts: opts[:max_attempts])
+
+    submit(target, method, input,
+      invocation_id: opts[:invocation_id],
+      max_attempts: opts[:max_attempts]
+    )
   end
 
   @doc "Poll a child actor call until it reaches a terminal status."
   @spec await_call(t(), String.t(), String.t(), keyword()) :: reply()
   def await_call(%__MODULE__{} = actor, target_key, child_id, opts \\ []) do
+    await_call(actor, actor.name, target_key, child_id, opts)
+  end
+
+  @spec await_call(t(), String.t(), String.t(), String.t(), keyword()) :: reply()
+  def await_call(%__MODULE__{} = actor, target_name, target_key, child_id, opts) do
     opts = Keyword.validate!(opts, poll_ms: 50, timeout_ms: 30_000)
     deadline = System.monotonic_time(:millisecond) + opts[:timeout_ms]
-    target = bind(actor.client, actor.name, target_key, transport: actor.transport)
+    target = bind(actor.client, target_name, target_key, transport: actor.transport)
     do_await_call(target, child_id, opts[:poll_ms], deadline)
   end
 

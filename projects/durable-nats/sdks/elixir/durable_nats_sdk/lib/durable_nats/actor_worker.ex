@@ -33,6 +33,7 @@ defmodule DurableNats.ActorWorker do
           progress: term(),
           checkpoint_index: non_neg_integer(),
           steering: [term()],
+          resume_value: term(),
           actor_client: ActorClient.t()
         }
 
@@ -141,6 +142,12 @@ defmodule DurableNats.ActorWorker do
   @spec await_actor(context(), String.t(), String.t(), keyword()) :: ActorClient.reply()
   def await_actor(%{actor_client: actor}, target_key, child_id, opts \\ []) do
     ActorClient.await_call(actor, target_key, child_id, opts)
+  end
+
+  @spec await_actor(context(), String.t(), String.t(), String.t(), keyword()) ::
+          ActorClient.reply()
+  def await_actor(%{actor_client: actor}, target_name, target_key, child_id, opts) do
+    ActorClient.await_call(actor, target_name, target_key, child_id, opts)
   end
 
   @doc "Start a durable workflow with a stable workflow ID from the actor turn."
@@ -291,7 +298,15 @@ defmodule DurableNats.ActorWorker do
         if now() < started + worker.lease_ms and caller_alive?(state) do
           context =
             record
-            |> Map.take([:key, :invocation_id, :attempt, :checkpoint_index, :progress, :steering])
+            |> Map.take([
+              :key,
+              :invocation_id,
+              :attempt,
+              :checkpoint_index,
+              :progress,
+              :steering,
+              :resume_value
+            ])
             |> Map.merge(%{
               coordinator: self(),
               state: value,

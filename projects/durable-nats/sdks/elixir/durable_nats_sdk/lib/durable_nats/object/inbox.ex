@@ -22,7 +22,7 @@ defmodule DurableNats.Object.Inbox do
   @optional_fields %{
     "suspend" => ~w(turnToken),
     "resume" => ~w(waitId value),
-    "steer" => ~w(turnToken signalId),
+    "steer" => ~w(turnToken),
     "send" => ~w(turnToken),
     "checkpoint" => ~w(messages),
     "complete" => ~w(messages)
@@ -346,9 +346,6 @@ defmodule DurableNats.Object.Inbox do
     cond do
       not owned ->
         error(state, 409, "turn_lost")
-
-      record["status"] not in ["queued", "running", "suspended"] ->
-        error(state, 409, "invocation_finished")
 
       true ->
         intent = Map.take(request, ["messageId", "targetName", "targetKey", "payload"])

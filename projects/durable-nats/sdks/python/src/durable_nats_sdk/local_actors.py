@@ -18,14 +18,23 @@ _ACTION_FIELDS = {
     "get": set(),
     "cancel": set(),
     "suspend": {"waitId"},
-    "resume": {"value"},
+    "resume": set(),
     "steer": {"instruction"},
     "send": {"messageId", "targetName", "targetKey", "payload"},
     "claim": {"method", "leaseMs"},
     "renew": {"turnToken", "leaseMs"},
-    "checkpoint": {"turnToken", "checkpointIndex", "state", "progress", "messages"},
-    "complete": {"turnToken", "checkpointIndex", "state", "result", "messages"},
+    "checkpoint": {"turnToken", "checkpointIndex", "state", "progress"},
+    "complete": {"turnToken", "checkpointIndex", "state", "result"},
     "fail": {"turnToken", "retryable"},
+}
+
+_OPTIONAL_ACTION_FIELDS = {
+    "resume": {"waitId", "value"},
+    "suspend": {"turnToken"},
+    "steer": {"turnToken"},
+    "send": {"turnToken"},
+    "checkpoint": {"messages"},
+    "complete": {"messages"},
 }
 
 
@@ -43,21 +52,14 @@ def _valid(data: _Record) -> bool:
     if not isinstance(action, str) or action not in _ACTION_FIELDS:
         return False
     fields = {"name", "action"} | _ACTION_FIELDS[action]
-    if action == "resume" and "value" not in data:
-        fields.discard("value")
-    if action in ("checkpoint", "complete") and "messages" not in data:
-        fields.discard("messages")
-    if action in ("checkpoint", "complete") and "messages" not in data:
-        fields.discard("messages")
-    if action in ("suspend", "send", "steer") and "turnToken" in data:
-        fields.add("turnToken")
+    optional = _OPTIONAL_ACTION_FIELDS.get(action, set())
     if action != "claim":
         fields.update(("key", "invocationId"))
     if action == "submit":
         data.setdefault("maxAttempts", 3)
-    if data.keys() != fields:
+    if not fields <= data.keys() or data.keys() - fields - optional:
         return False
-    for field in fields & {
+    for field in (fields | optional) & data.keys() & {
         "name", "key", "invocationId", "turnToken", "method",
         "waitId", "messageId", "targetName", "targetKey",
     }:
@@ -74,7 +76,7 @@ def _valid(data: _Record) -> bool:
             return False
     if "retryable" in fields and type(data["retryable"]) is not bool:
         return False
-    for field in fields & {
+    for field in (fields | optional) & data.keys() & {
         "input", "state", "progress", "result", "value", "instruction", "payload",
     }:
         try:
@@ -86,7 +88,7 @@ def _valid(data: _Record) -> bool:
         data[field] = payload.model_dump_wire()
         if field == "input" and not payload.headers:
             data[field].pop("headers", None)
-    if "messages" in fields:
+    if "messages" in data:
         messages = data["messages"]
         if not isinstance(messages, list):
             return False
@@ -227,16 +229,21 @@ class LocalActors:
             return 200, _public(record)
         if record is None:
             return 404, "invocation not found"
-        if action == "cancel" and record["status"] in ("queued", "running"):
+        if action == "cancel" and record["status"] in ("queued", "running", "suspended"):
             self._finish(record, "cancelled")
         if action in ("get", "cancel"):
             return 200, _public(record)
         if action == "resume":
-            if record["status"] != "suspended":
-                return _conflict("turn_lost")
+            if record["status"] != "suspended" or (
+                "waitId" in data and data["waitId"] != record.get("waitId")
+            ):
+                return _conflict("not_suspended")
             record["status"] = "queued"
+            record.pop("waitId", None)
             if "value" in data:
                 record["resumeValue"] = data["value"]
+            else:
+                record.pop("resumeValue", None)
             self.pending.setdefault(address, {}).setdefault(invocation_id, None)
             return 200, _public(record)
         if action == "steer":
@@ -249,7 +256,12 @@ class LocalActors:
             return 200, _public(record)
         if action in ("suspend", "send"):
             token = data.get("turnToken")
-            if token is not None and record.get("_token") != token:
+            owns = token is not None and record.get("_token") == token
+            if action == "suspend":
+                allowed = owns if token is not None else record["status"] == "queued"
+            else:
+                allowed = token is None or owns
+            if not allowed:
                 return _conflict("turn_lost")
             if action == "suspend":
                 record["status"] = "suspended"

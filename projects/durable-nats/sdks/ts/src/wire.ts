@@ -623,7 +623,7 @@ export type ActorRequest =
     | { action: "submit"; method: string; input: Value; maxAttempts?: number }
     | { action: "get" | "cancel" }
     | { action: "suspend"; turnToken?: string; waitId: string }
-    | { action: "resume"; value?: Value }
+    | { action: "resume"; waitId?: string; value?: Value }
     | { action: "steer"; turnToken?: string; instruction: Value }
     | { action: "send"; turnToken?: string; messageId: string; targetName: string; targetKey: string; payload: Value }
     | { action: "renew"; turnToken: string; leaseMs: number }

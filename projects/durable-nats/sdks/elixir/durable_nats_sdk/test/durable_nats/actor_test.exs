@@ -459,6 +459,7 @@ defmodule DurableNats.ActorTest do
       "checkpointIndex" => 1,
       "input" => Wire.encode(1),
       "progress" => Wire.encode(%{"phase" => "approval"}),
+      "resumeValue" => Wire.encode(%{"approved" => true}),
       "waitId" => "approval/1",
       "steering" => [Wire.encode("use-card-on-file")],
       "outbox" => [Wire.encode(%{"messageId" => "m1"})]
@@ -467,6 +468,7 @@ defmodule DurableNats.ActorTest do
     assert {:ok, invocation} = DurableNats.ActorInvocation.decode(wire, %{"action" => "get"})
     assert invocation.status == :suspended
     assert invocation.wait_id == "approval/1"
+    assert invocation.resume_value == %{"approved" => true}
     assert invocation.steering == ["use-card-on-file"]
     assert invocation.outbox == [%{"messageId" => "m1"}]
   end
@@ -485,6 +487,7 @@ defmodule DurableNats.ActorTest do
         {:suspend, "approval"}
       else
         assert ctx.steering == [%{"approved" => true}]
+        assert ctx.resume_value == true
         {ctx.state, ctx.state}
       end
     end
@@ -521,7 +524,18 @@ defmodule DurableNats.ActorTest do
     assert {:error, {409, "object.invoke", %{"code" => "message_conflict"}}} =
              ActorClient.send_intent(actor, "send", "m1", "counter", "alice", %{"ok" => true})
 
-    assert {:ok, 7} = Object.view(object, "read")
+    assert {:ok, %{status: :succeeded}} = ActorWorker.run_once(worker(client))
+
+    assert {:ok, %{status: :succeeded}} =
+             ActorClient.send_intent(actor, "send", "m2", "counter", "bob", %{"ok" => true})
+
+    assert {:ok, 8} = Object.view(object, "read")
+  end
+
+  test "child actor calls require a stable invocation ID", %{actor: actor} do
+    assert_raise ArgumentError, ~r/actor invocation_id/, fn ->
+      ActorClient.call_actor(actor, "counter", "bob", "add", 1)
+    end
   end
 
   test "checkpoint and completion can atomically retain outgoing intents", %{

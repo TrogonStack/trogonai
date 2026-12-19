@@ -19,7 +19,15 @@ defmodule DurableNats.ActorInvocation do
     :checkpoint_index,
     :input
   ]
-  defstruct @enforce_keys ++ [:progress, :result, :wait_id, :steering, :outbox]
+  defstruct @enforce_keys ++
+              [
+                :progress,
+                :result,
+                :wait_id,
+                :steering,
+                :resume_value,
+                :outbox
+              ]
 
   @type t :: %__MODULE__{
           name: String.t(),
@@ -36,6 +44,7 @@ defmodule DurableNats.ActorInvocation do
           result: term(),
           wait_id: String.t() | nil,
           steering: [term()],
+          resume_value: term(),
           outbox: [map()]
         }
 
@@ -65,7 +74,8 @@ defmodule DurableNats.ActorInvocation do
          true <- Map.has_key?(data, "result") == (status == :succeeded),
          {:ok, input} <- Wire.decode(data["input"]),
          {:ok, progress} <- optional(data, "progress"),
-         {:ok, result} <- optional(data, "result") do
+         {:ok, result} <- optional(data, "result"),
+         {:ok, resume_value} <- optional(data, "resumeValue") do
       {:ok,
        %__MODULE__{
          name: data["name"],
@@ -82,6 +92,7 @@ defmodule DurableNats.ActorInvocation do
          result: result,
          wait_id: data["waitId"],
          steering: decode_list(data, "steering"),
+         resume_value: resume_value,
          outbox: decode_list(data, "outbox")
        }}
     else
@@ -139,7 +150,7 @@ defmodule DurableNats.ActorInvocation do
           status in [:queued, :running, :suspended]
 
         "send" ->
-          status in [:queued, :running, :suspended]
+          status in [:queued, :running, :suspended, :succeeded, :failed, :cancelled]
 
         "renew" ->
           status == :running
