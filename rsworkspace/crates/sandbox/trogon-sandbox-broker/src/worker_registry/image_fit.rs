@@ -36,6 +36,11 @@ fn likely_boots(placement: &PlacementCapability, image: &SandboxImage) -> bool {
     holds_image(placement, image) || likely_kind(image).is_none_or(|kind| placement.boots_image_kind(kind))
 }
 
+/// Whether the worker's configured template allows `image`. A worker that advertises one boots nothing else.
+pub(super) fn template_allows(placement: &PlacementCapability, image: &SandboxImage) -> bool {
+    placement.template.is_none() || holds_image(placement, image)
+}
+
 /// Whether `image` is exactly the template or the pinned boot image the worker advertises.
 fn holds_image(placement: &PlacementCapability, image: &SandboxImage) -> bool {
     let SandboxImage::Registry { reference, .. } = image else {

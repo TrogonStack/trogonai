@@ -112,7 +112,7 @@ Provider-wide profile fallback is limited to genuinely unassigned legacy records
 
 - `regions` lists where the worker can create a sandbox. A lease that names a region (`CapabilityRequirements.region`) is only eligible on workers listing it, and one that names none ignores the field.
 - `supports_native_passthrough` says the worker validates and applies a `native` payload. A lease carrying `native` sets `needs_native_passthrough`, so it never reaches a worker that would silently drop the options.
-- `template` is the one configured template the worker accepts, in the provider's own naming. The Agent37, Celesto, Instabox, Proxmox and Space workers advertise it.
+- `template` is the one configured template the worker accepts, in the provider's own naming. The Agent37, Celesto, Instabox, Proxmox and Space workers advertise it. The broker sends a lease only to a worker of the chosen provider whose template is the requested image, and picks the worker itself for all five providers, so none of them takes leases from a shared queue.
 - `guest` is the guest operating system, architecture and execution mode, with the same names an OCI image index uses (`linux`, `arm64`, `amd64`). A lease that sets `spec.platform.guest` is only placed on a worker advertising a matching guest, whether or not the registry is enforced. The broker never works out a platform from an image reference: only the manifest states it, and one reference can cover several. Only the Darwin worker advertises a guest today.
 - `image_kinds` lists the kinds of registry image the worker boots:
   - `container`, an OCI image the worker pulls: the ACA, Daytona, Docker, Docker Sandboxes, E2B, Firecracker, Fly, Kubernetes, KubeVirt, Modal, Substrate and Vercel workers.
