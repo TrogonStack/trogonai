@@ -46,7 +46,7 @@ use trogonai_harness_mcp::server_runtime::legacy_elicitation::LegacyElicitationH
 use trogonai_harness_mcp::stdio_dispatcher::{DispatcherSeams, Routes};
 use trogonai_harness_mcp::tool_subscription::{FeatureInvalidation, SubscriptionState, Transport};
 
-const ECHO: &str = "mcp_wire_echo_0";
+pub(crate) const ECHO: &str = "mcp_wire_echo_0";
 
 #[derive(Default)]
 struct ScriptedModel {
@@ -2092,9 +2092,11 @@ fn exported_acp_prompt_reports_a_cancelled_approval_wait() {
 /// idempotency key of every call so a test can see what the host would send
 /// as `_meta`.
 #[derive(Default)]
-struct BrokeredEcho {
+pub(crate) struct BrokeredEcho {
     traceparents: std::sync::Mutex<Vec<Option<String>>>,
-    idempotency_keys: std::sync::Mutex<Vec<Option<String>>>,
+    pub(crate) idempotency_keys: std::sync::Mutex<Vec<Option<String>>>,
+    /// Whether a call reaches the server and is never answered.
+    pub(crate) never_answers: std::sync::atomic::AtomicBool,
 }
 
 #[async_trait(?Send)]
@@ -2188,6 +2190,9 @@ impl crate::mcp_broker::AcpMcpBroker for BrokeredEcho {
             .push(meta.idempotency_key.map(str::to_owned));
         if let Some(requests) = requests {
             requests.engine_request(BROKERED_ENGINE_HANDLE);
+        }
+        if self.never_answers.load(Ordering::SeqCst) {
+            return std::future::pending().await;
         }
         Ok(Some(trogonai_harness_mcp::call_result::CallResult {
             durable_text: None,

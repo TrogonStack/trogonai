@@ -373,11 +373,12 @@ fn checkpoint_before_the_call(turn: TurnId) -> RecoveryCheckpoint {
 /// must come from the checkpoint and not from the work.
 #[test]
 fn a_child_mcp_call_rerun_from_its_checkpoint_reaches_the_server_under_the_same_key() {
-    let first = run_child_mcp_turn(ChildMcpScenario::Select, "work-1", None).expect("a sent call");
+    let first = run_child_mcp_turn(ChildMcpScenario::Select, "work-1", "execute", None).expect("a sent call");
 
     let resumed = run_child_mcp_turn(
         ChildMcpScenario::Select,
         "work-2",
+        "execute",
         Some(checkpoint_before_the_call(first.turn)),
     )
     .expect("a sent call");
@@ -387,6 +388,7 @@ fn a_child_mcp_call_rerun_from_its_checkpoint_reaches_the_server_under_the_same_
     let other = run_child_mcp_turn(
         ChildMcpScenario::Select,
         "work-2",
+        "execute",
         Some(checkpoint_before_the_call(other_turn)),
     )
     .expect("a sent call");
@@ -397,6 +399,40 @@ fn a_child_mcp_call_rerun_from_its_checkpoint_reaches_the_server_under_the_same_
     );
 }
 
+/// The restart answers the interrupted call as possibly executed, so the child can only retry it
+/// under a new id, and the server must still take the retry for the same action.
+#[test]
+fn a_child_mcp_call_repeated_under_a_new_id_keeps_the_interrupted_calls_key() {
+    let first = run_child_mcp_turn(ChildMcpScenario::Select, "work-1", "execute", None).expect("a sent call");
+
+    let tool = ToolName::new("mcp_docs_tool_256").expect("a tool name");
+    let interrupted = ToolCallId::new("execute").expect("a call id");
+    let mut checkpoint = checkpoint_before_the_call(first.turn);
+    checkpoint.execution.tool_steps = vec![trogonai_harness_types::execution::ToolExecutionStep::new(
+        vec![ToolCall::local(interrupted.clone(), tool.clone(), "{}".to_owned())],
+        vec![trogonai_harness_types::PersistedToolResult::new(
+            interrupted,
+            tool,
+            trogonai_harness_types::PersistedToolStatus::Failure,
+            trogonai_harness_session::INTERRUPTED_TOOL_OUTPUT,
+        )],
+    )];
+    let repeated = run_child_mcp_turn(
+        ChildMcpScenario::Select,
+        "work-2",
+        "execute-again",
+        Some(checkpoint.clone()),
+    )
+    .expect("a sent call");
+    assert_eq!(repeated, first);
+
+    checkpoint.execution.tool_steps[0].tool_results[0].output = "the server's answer".to_owned();
+    let another =
+        run_child_mcp_turn(ChildMcpScenario::Select, "work-2", "execute-again", Some(checkpoint)).expect("a sent call");
+    assert_eq!(another.turn, first.turn);
+    assert_ne!(another.key, first.key, "a call after an answered one is another call");
+}
+
 /// The MCP call a child turn sent, as its server could tell it from others.
 #[derive(Debug, PartialEq, Eq)]
 struct SentMcpCall {
@@ -405,11 +441,11 @@ struct SentMcpCall {
 }
 
 fn run_large_catalog_child(mutation: ChildMcpScenario) {
-    run_child_mcp_turn(mutation, "r-work", None);
+    run_child_mcp_turn(mutation, "r-work", "execute", None);
 }
 
 /// Runs one child turn for the queued work `work`, resuming `checkpoint` when there is one, and
-/// returns the MCP call it sent, if `mutation` let it send one.
+/// returns the MCP call it sent under `call_id`, if `mutation` let it send one.
 #[expect(
     clippy::arc_with_non_send_sync,
     reason = "Registry requires Arc for single-threaded MCP tools"
@@ -417,6 +453,7 @@ fn run_large_catalog_child(mutation: ChildMcpScenario) {
 fn run_child_mcp_turn(
     mutation: ChildMcpScenario,
     work: &str,
+    call_id: &str,
     checkpoint: Option<RecoveryCheckpoint>,
 ) -> Option<SentMcpCall> {
     struct ChangingAuthority<'a> {
@@ -523,7 +560,7 @@ fn run_child_mcp_turn(
     } else {
         select_turn
     };
-    let call_turn = tool_turn("mcp_docs_tool_256", serde_json::json!({}), "execute");
+    let call_turn = tool_turn("mcp_docs_tool_256", serde_json::json!({}), call_id);
     let mut script = ScriptedTransport::new();
     if mutation != ChildMcpScenario::Unselected {
         script = script.answering(ScriptedReply::new(200).body(select_turn.as_bytes()));

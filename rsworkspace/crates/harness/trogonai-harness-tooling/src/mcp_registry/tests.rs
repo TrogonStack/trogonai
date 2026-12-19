@@ -440,3 +440,50 @@ fn a_journaled_recovery_keeps_its_key_across_a_restart() {
         "a nonce is what tells an unjournaled run apart"
     );
 }
+
+#[test]
+fn a_repeat_carries_the_first_calls_key_and_tells_the_model() {
+    let remembering = Arc::new(Remembering::default());
+    let shared: Arc<dyn DynamicToolCaller> = remembering.clone();
+    let first = ToolCallId::new("first").expect("static call id");
+    let first_context = context().for_call(first.clone());
+    let second_context = context().for_call(ToolCallId::new("second").expect("static call id"));
+    let call = |context: &ToolContext, repeats| {
+        let operation = super::CallOperation {
+            call: first.clone(),
+            repeats,
+        };
+        let tool = tool_for(&shared).for_operation(Some(operation));
+        block_on(tool.call(serde_json::json!({}), context))
+            .expect("the call succeeds")
+            .content
+    };
+
+    assert_eq!(call(&first_context, false), "ok");
+    assert_eq!(call(&second_context, true), format!("{}ok", super::REPEATED_CALL_NOTE));
+    block_on(tool_for(&shared).call(serde_json::json!({}), &first_context)).expect("the call succeeds");
+
+    let keys = keys_of(&remembering);
+    assert_eq!(keys[0], keys[1], "the repeat is the first call's action");
+    assert_eq!(keys[0], keys[2], "a call that is its own operation is keyed by its id");
+}
+
+/// The session shows a long answer from its complete text, so the note has to be there as well.
+#[test]
+fn a_long_answer_to_a_repeat_carries_the_note_in_its_complete_text() {
+    let answer = CallResult {
+        model_output: "shortened".to_owned(),
+        durable_text: trogonai_harness_types::DurableToolText::new("complete".to_owned()).ok(),
+        ..CallResult::default()
+    };
+    let shared: Arc<dyn DynamicToolCaller> = Arc::new(Answering(Ok(Some(answer))));
+    let tool = tool_for(&shared).for_operation(Some(super::CallOperation {
+        call: ToolCallId::new("first").expect("static call id"),
+        repeats: true,
+    }));
+
+    let outcome = block_on(tool.call(serde_json::json!({}), &context())).expect("the call succeeds");
+
+    let complete = outcome.durable_text.expect("the complete text is kept");
+    assert_eq!(complete.as_str(), format!("{}complete", super::REPEATED_CALL_NOTE));
+}

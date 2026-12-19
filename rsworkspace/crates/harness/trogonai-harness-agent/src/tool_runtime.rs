@@ -18,9 +18,10 @@ use trogonai_harness_tooling::mcp_registry::{DynamicMcpTool, Resolution, resolve
 use trogonai_harness_tooling::mutation_commit::ApplyEnvironment;
 use trogonai_harness_tooling::registry::Registry;
 use trogonai_harness_tooling::{ToolCallOutcome, TracedToolCall};
-use trogonai_harness_types::{ToolCall, ToolLifecycleId, ToolStatus};
+use trogonai_harness_types::{Message, ToolCall, ToolLifecycleId, ToolStatus};
 
 use crate::file_mutation_execution;
+use crate::interrupted_repeat::operation_of;
 use crate::parallel_execution::ToolRunError;
 use crate::runtime_deps::{ToolCallValidation, ToolInquiryFailedError};
 use crate::tool_contracts::{SelectedDynamicTool, ToolExecutionRequest, ToolExecutionResult, ToolExecutionStatus};
@@ -417,6 +418,7 @@ async fn execute_resolved_call(
     machine: &ToolMachine<'_>,
     advertised_dynamic_tool_names: &[String],
     call: &ToolCall,
+    current_turn_messages: &[Message],
     classification_complete: bool,
     command_authority: Option<&trogonai_harness_tooling::command_admission::CommandExecutionAuthority>,
     invocation: Option<AdmittedToolInvocation>,
@@ -470,7 +472,11 @@ async fn execute_resolved_call(
             }
         },
         DispatchPrelude::RegisteredDynamic(tool) => {
-            let tool = machine.scope_mcp_call(*tool, turn);
+            // Turns numbered by this process cannot rebuild an earlier run's key, so there is
+            // nothing for a repeat to reuse.
+            let operation = matches!(machine.turn_source, trogonai_harness_types::TurnSource::Durable)
+                .then(|| operation_of(current_turn_messages, call));
+            let tool = machine.scope_mcp_call(*tool, turn).for_operation(operation);
             match dispatch_dynamic(machine.dispatcher, call, machine.context, tool, access, invocation).await {
                 Some(outcome) => execution_result_from_dispatch(outcome),
                 None => ToolExecutionResult::failure(unsupported_tool_message(call.name.as_str())),
@@ -699,6 +705,7 @@ async fn run_request(
             machine,
             advertised,
             &request.call,
+            request.current_turn_messages,
             request.classification_complete,
             command_authority,
             invocation,
