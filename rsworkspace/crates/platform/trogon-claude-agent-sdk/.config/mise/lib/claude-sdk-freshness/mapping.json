@@ -5191,6 +5191,10 @@
         },
         {
           "path": "src/bridge_gitcmd_tests.rs",
+          "name": "guesses_gated_reftable_repositories_like_the_upstream_bridge"
+        },
+        {
+          "path": "src/bridge_gitcmd_tests.rs",
           "name": "scrubs_the_environment_the_way_the_upstream_runner_does"
         },
         {

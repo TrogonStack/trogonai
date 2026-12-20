@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -35,7 +37,7 @@ fn a_version_one_client_that_declares_host_tools_under_meta_runs_them_under_the_
     ]);
     let profile = Profile::new("acp-host-tools", Some(provider.url()), false);
     let workspace = profile.workspace();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    let mut child = Command::new(agent_binary::path())
         .args(["acp", "--model", "pty/model"])
         .env_clear()
         .env("HOME", profile.home())

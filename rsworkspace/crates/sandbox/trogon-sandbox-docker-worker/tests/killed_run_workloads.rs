@@ -3,6 +3,8 @@
 //! Nothing in a killed tree can remove the containers its worker made, so they have to be tied to the test process
 //! lifeline instead: the worker puts them in the PID namespace of the lifeline container, and the kernel ends them
 //! with it.
+
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 mod image_support;
@@ -14,9 +16,12 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
+use bollard::errors::Error;
+use bollard::models::ContainerInspectResponse;
 use targeted_process_support::{Native, Nats, bounded, first_heartbeat, fresh_id};
 use trogon_sandbox_contract::{LeaseId, ProviderDispatchReply, ProviderKind, WorkerHeartbeat};
 use trogon_sandbox_protocol::{OP_LEASE_DISPATCH, subjects};
+use trogon_sandbox_providers::{in_unknown_state, is_missing_container};
 
 const CHILD: &str = "KILLED_RUN_WORKLOADS_CHILD";
 const WORKLOAD_PREFIX: &str = "killed-run-workload=";
@@ -24,6 +29,33 @@ const LIFELINE_PREFIX: &str = "killed-run-lifeline=";
 /// How long a workload may keep running after its run was killed: the kernel ends it with the lifeline at once, and
 /// the engine only has to notice.
 const WORKLOAD_GONE_LIMIT: Duration = Duration::from_secs(10);
+
+/// Whether an inspect of `container` leaves open that it still runs. Podman has two states bollard rejects:
+/// `stopping`, where only a later inspect can tell, and `stopped`, where the process has ended and only the cleanup
+/// is left, which takes a loaded engine longer than [`WORKLOAD_GONE_LIMIT`].
+fn may_run(inspected: Result<ContainerInspectResponse, Error>, container: &str) -> anyhow::Result<bool> {
+    match inspected {
+        Ok(inspected) => Ok(inspected.state.and_then(|state| state.running).unwrap_or(false)),
+        Err(error) if is_missing_container(&error, container) => Ok(false),
+        Err(Error::JsonDataError { message, .. }) if message.starts_with("unknown variant `stopped`") => Ok(false),
+        Err(error) if in_unknown_state(&error) => Ok(true),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[test]
+fn a_workload_may_run_while_podman_stops_it_but_not_once_stopped() -> anyhow::Result<()> {
+    for (state, expected) in [("stopping", true), ("stopped", false)] {
+        let reply = format!(r#"{{"State":{{"Status":"{state}","Running":false}}}}"#);
+        let rejected = serde_json::from_str::<ContainerInspectResponse>(&reply).map_err(|error| Error::JsonDataError {
+            message: error.to_string(),
+            column: error.column(),
+        });
+        ensure!(rejected.is_err(), "bollard now knows the state {state}");
+        ensure!(may_run(rejected, "4f0c")? == expected, "{state}");
+    }
+    Ok(())
+}
 
 fn is_child() -> bool {
     trogon_std::env::ReadEnv::var_os(&trogon_std::env::SystemEnv, CHILD).is_some()
@@ -142,12 +174,7 @@ async fn a_run_killed_with_sigkill_leaves_no_workload_running() -> anyhow::Resul
 
     let gone = bounded("the workload stopping after SIGKILL", WORKLOAD_GONE_LIMIT, async {
         loop {
-            let running = match docker.inspect_container(&workload, None).await {
-                Ok(inspected) => inspected.state.and_then(|state| state.running).unwrap_or(false),
-                Err(error) if trogon_sandbox_providers::is_missing_container(&error, &workload) => false,
-                Err(error) => return Err(anyhow::Error::from(error)),
-            };
-            if !running {
+            if !may_run(docker.inspect_container(&workload, None).await, &workload)? {
                 return Ok::<_, anyhow::Error>(());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -160,7 +187,7 @@ async fn a_run_killed_with_sigkill_leaves_no_workload_running() -> anyhow::Resul
     for _ in 0..30 {
         lifeline_state = match docker.inspect_container(&lifeline, None).await {
             Ok(inspected) => format!("{:?}", inspected.state.and_then(|state| state.status)),
-            Err(error) if trogon_sandbox_providers::is_missing_container(&error, &lifeline) => "removed".to_owned(),
+            Err(error) if is_missing_container(&error, &lifeline) => "removed".to_owned(),
             Err(error) => format!("inspect failed: {error}"),
         };
         if lifeline_state == "removed" {
@@ -171,7 +198,7 @@ async fn a_run_killed_with_sigkill_leaves_no_workload_running() -> anyhow::Resul
     eprintln!("lifeline container 15 s after the kill: {lifeline_state}");
     // Only the two containers this run made, whatever the assertion says.
     for id in [&workload, &lifeline] {
-        let _ = targeted_process_support::kill_then_remove(&docker, id).await;
+        let _ = trogon_nats::test_support::kill_then_remove(&docker, id).await;
     }
     gone
 }

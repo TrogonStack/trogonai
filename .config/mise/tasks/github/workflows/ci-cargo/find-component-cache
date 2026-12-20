@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+#MISE description="Find the component cache entry a main run uploaded for this checkout's harness components"
+"""Name this checkout's component cache key and the main run that already built it.
+
+A main push uploads each `TROGONAI_COMPONENT_CACHE` entry it builds as the
+artifact `harness-components-KEY`. Artifacts, not GitHub's cache: that is full,
+and drops an entry well before the next run that could use it (#3726).
+
+Writes `key` and `run-id` to $GITHUB_OUTPUT. `run-id` is empty when no main run
+of this repository has the entry, so an artifact a pull request or a fork
+uploaded under the same name is never used. A failed lookup only costs a build,
+so it warns and reports no entry.
+"""
+
+import http.client
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import urllib.parse
+import urllib.request
+
+ROOT = Path(os.environ.get('MISE_PROJECT_ROOT') or Path(__file__).resolve().parents[6])
+
+
+def find_run(name):
+    url = '{}/repos/{}/actions/artifacts?{}'.format(
+        os.environ.get('GITHUB_API_URL', 'https://api.github.com'),
+        os.environ['GITHUB_REPOSITORY'],
+        urllib.parse.urlencode({'name': name, 'per_page': 100}),
+    )
+    request = urllib.request.Request(url, headers={
+        'Accept': 'application/vnd.github+json',
+        'Authorization': f'Bearer {os.environ["GH_TOKEN"]}',
+    })
+    with urllib.request.urlopen(request, timeout=30) as response:
+        artifacts = json.load(response)['artifacts']
+    for artifact in artifacts:
+        run = artifact['workflow_run']
+        if (not artifact['expired'] and run['head_branch'] == 'main'
+                and run['head_repository_id'] == run['repository_id']):
+            return str(run['id'])
+    return ''
+
+
+def main():
+    key = run_id = ''
+    try:
+        key = subprocess.run(
+            [sys.executable, str(ROOT / '.config/mise/lib/component-cache.py'), 'key'],
+            check=True, stdout=subprocess.PIPE, text=True,
+        ).stdout.strip()
+        run_id = find_run(f'harness-components-{key}')
+    except (OSError, http.client.HTTPException, subprocess.CalledProcessError,
+            ValueError, KeyError, TypeError) as error:
+        print(f'::warning title=Component cache::Could not look up the harness components: {error}')
+    print(f'component cache: {key or "no key"}: ' + (f'built by run {run_id}' if run_id else 'no main run has it'))
+    with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+        output.write(f'key={key}\nrun-id={run_id}\n')
+
+
+if __name__ == '__main__':
+    main()

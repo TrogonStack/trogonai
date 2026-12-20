@@ -1,7 +1,8 @@
 use trogonai_harness_tooling::subagent_label::SteeringDelivery;
 
 use super::*;
-use crate::subagent_adapter::CHILD_TURN_ID;
+
+const TURN: TurnId = TurnId::new(7);
 
 fn parts() -> (Rc<RefCell<WorkerRuntime>>, Arc<Tracer>, ChildSteering) {
     let worker = Rc::new(RefCell::new(WorkerRuntime::new()));
@@ -22,7 +23,7 @@ fn steering_is_refused_until_the_child_turn_is_processing() {
 
     assert!(!steering.admit_active_steering("too early", receipt.clone()));
 
-    assert!(worker.borrow_mut().begin_direct_processing(CHILD_TURN_ID));
+    assert!(worker.borrow_mut().begin_direct_processing(TURN));
     assert!(steering.admit_active_steering("in time", receipt));
 }
 
@@ -30,13 +31,13 @@ fn steering_is_refused_until_the_child_turn_is_processing() {
 fn queued_steering_joins_the_turn_at_its_next_model_boundary() {
     let (worker, tracer, steering) = parts();
     let receipt = SteeringReceipt::new();
-    assert!(worker.borrow_mut().begin_direct_processing(CHILD_TURN_ID));
+    assert!(worker.borrow_mut().begin_direct_processing(TURN));
     assert!(steering.admit_active_steering("check retries", receipt.clone()));
     assert_eq!(receipt.load(), SteeringDelivery::Queued);
 
     let mut boundary = ChildSteeringBoundary::new(worker, tracer);
     assert_eq!(
-        boundary.take_steering_boundary(CHILD_TURN_ID.get(), SteeringBoundaryKind::Model),
+        boundary.take_steering_boundary(TURN.get(), SteeringBoundaryKind::Model),
         SteeringBoundaryResult::ContinueTurn(vec!["check retries".to_owned()])
     );
     assert_eq!(receipt.load(), SteeringDelivery::Applied);
@@ -46,7 +47,7 @@ fn queued_steering_joins_the_turn_at_its_next_model_boundary() {
 fn steering_the_turn_never_reached_is_not_applied_when_the_worker_goes_away() {
     let (worker, tracer, steering) = parts();
     let receipt = SteeringReceipt::new();
-    assert!(worker.borrow_mut().begin_direct_processing(CHILD_TURN_ID));
+    assert!(worker.borrow_mut().begin_direct_processing(TURN));
     assert!(steering.admit_active_steering("too late", receipt.clone()));
 
     worker.borrow_mut().finish_processing(&tracer);

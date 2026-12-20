@@ -12,8 +12,8 @@ use crate::conversation_storage::ConversationStorageError;
 use crate::durable_state::DurableSessionState;
 use crate::loaded_writable::LoadedWritableSession;
 use crate::log::{
-    Boundary, CommitLifecycle, CommitLifecycleError, CommitPreparation, InterruptedError, LockKind, MarkerError,
-    Options, SessionLockError, commit_lock_name, delete_and_sync, entry_exists, managed_leaf, sync_dir,
+    Boundary, InterruptedError, LockKind, MarkerError, Options, SessionLockError, commit_lock_name, delete_and_sync,
+    entry_exists, managed_leaf, sync_dir,
 };
 use crate::log_markers::ProjectionStatus;
 use crate::log_markers::{
@@ -57,9 +57,6 @@ pub enum MigrationError {
     /// The directory's commit lock could not be taken.
     #[error(transparent)]
     Lock(#[from] SessionLockError),
-    /// Something riding along with the first commit refused to be readied.
-    #[error(transparent)]
-    Lifecycle(#[from] CommitLifecycleError),
     /// Something watching the run stopped it.
     #[error(transparent)]
     Interrupted(#[from] InterruptedError),
@@ -107,7 +104,6 @@ pub async fn migrate_legacy(
     request: MigrationRequest<'_>,
     options: &Options,
     host: &SessionHost<'_>,
-    lifecycle: Option<Box<dyn CommitLifecycle>>,
 ) -> Result<WritableSession, MigrationError> {
     let store = writable.store().clone();
     assert_migratable(&store, writable.session_id(), options, host).await?;
@@ -125,21 +121,6 @@ pub async fn migrate_legacy(
         .for_workspace(request.preference_source.workspace(&legacy, &request.workspace_root))
         .await;
     let state = legacy_to_durable_state(legacy, &request.workspace_root, preferences);
-
-    let mut lifecycle = lifecycle;
-    if let Some(installed) = lifecycle.as_mut() {
-        installed
-            .prepare_with_cancel(
-                &CommitPreparation {
-                    session_id: state.id.clone(),
-                    previous_workspace_root: state.workspace_root.clone(),
-                    next_workspace_root: state.workspace_root.clone(),
-                    commit_lock_deadline: options.commit_lock_deadline,
-                },
-                host.cancel,
-            )
-            .await?;
-    }
 
     let canonical = build_migration_canonical(&state, schema, snapshot.text.as_bytes(), host.entropy)
         .map_err(|_| MigrationError::Failed)?;
@@ -162,11 +143,9 @@ pub async fn migrate_legacy(
             seq: position.through_seq,
             digest: ContentHash::of(canonical.checkpoint.as_bytes()),
         }),
-        commit_lifecycle: lifecycle,
         child_capability: None,
         freshly_started: false,
         state_replacement_pending: false,
-        listing_behind: false,
         projection_status: ProjectionStatus::Current,
         namespace_confirmation_required: false,
         degraded_tail: None,

@@ -169,8 +169,8 @@ fn list_call(index: usize) -> ToolRoleCall {
 /// Runs one read group of [`CALLS`] listings on one current-thread runtime,
 /// as the tool-roles thread does, and returns the most that were waiting on
 /// the filesystem at once.
-fn most_listings_at_once(wait: Wait) -> Option<usize> {
-    let artifact = support::required_component("trogonai-list-files-tool.wasm")?;
+fn most_listings_at_once(wait: Wait) -> usize {
+    let artifact = support::required_component("trogonai-list-files-tool.wasm");
     let engine = crate::engine().unwrap();
     let component = load_tool_component(&engine, &artifact).unwrap();
     let pre = ToolRolePre::new(&engine, &component).unwrap();
@@ -196,17 +196,19 @@ fn most_listings_at_once(wait: Wait) -> Option<usize> {
         let outcome = run.unwrap().outcome.unwrap();
         assert!(outcome.content.contains("note.txt"), "{}", outcome.content);
     }
-    Some(in_flight.most.load(Ordering::SeqCst))
+    in_flight.most.load(Ordering::SeqCst)
 }
 
 /// A listing that waits on the filesystem must let the group's other calls
 /// run meanwhile. Every listing waiting at once is the proof; a wall-clock
 /// bound would add nothing but a flake under a loaded runner.
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-list-files-tool.wasm"
+)]
 #[test]
 fn a_read_group_of_listings_overlaps_on_one_thread() {
-    let Some(most) = most_listings_at_once(Wait::Yields) else {
-        return;
-    };
+    let most = most_listings_at_once(Wait::Yields);
     assert_eq!(
         most, CALLS,
         "every listing in the group must be waiting on the filesystem at once"
@@ -215,11 +217,13 @@ fn a_read_group_of_listings_overlaps_on_one_thread() {
 
 /// The native tree blocks inside its async fns. Its syscalls must not run on
 /// the thread the group shares, or the first one holds up every other call.
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-list-files-tool.wasm"
+)]
 #[test]
 fn a_read_group_of_blocking_listings_overlaps_on_one_thread() {
-    let Some(most) = most_listings_at_once(Wait::Blocks) else {
-        return;
-    };
+    let most = most_listings_at_once(Wait::Blocks);
     assert_eq!(
         most, CALLS,
         "a listing that blocks its thread must not keep the group's other listings from starting"

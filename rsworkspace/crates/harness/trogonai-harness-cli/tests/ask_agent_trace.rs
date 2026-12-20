@@ -6,6 +6,8 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -39,7 +41,7 @@ fn a_headless_ask_traces_its_agent_loop_into_the_configured_log() {
     std::fs::write(profile.workspace().join("status.txt"), "status: waiting\n").unwrap();
     let log = profile.home().join("agent-trace.internal.trogonai.md");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    let output = Command::new(agent_binary::path())
         .args(["ask", "--", "Wait until status.txt says ready."])
         .env_clear()
         .env("HOME", profile.home())

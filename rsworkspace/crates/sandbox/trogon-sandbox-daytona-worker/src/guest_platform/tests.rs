@@ -12,7 +12,7 @@ fn linux_with_a_new_enough_node_is_accepted() -> Result<(), Box<dyn std::error::
     );
     assert_eq!(
         GuestPlatform::parse(&probe("linux", "x64", 24, 0))?.architecture,
-        GuestArchitecture::X64
+        GuestArchitecture::Amd64
     );
     Ok(())
 }

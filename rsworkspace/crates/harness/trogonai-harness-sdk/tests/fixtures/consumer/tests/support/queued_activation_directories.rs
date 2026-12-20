@@ -5,9 +5,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use trogonai_harness_host::{
-    Child, ChildEntry, Directory, DirectoryChildrenBatch, DirectoryEntryLimit, DirectoryTree,
-    EntryState, FilePermissions, FinalSymlinkPolicy, FsError, HandlePathUnavailableError, Metadata,
-    OpenedRegularFile, StagedFile,
+    Child, ChildEntry, Directory, DirectoryChildrenBatch, DirectoryEntryLimit, DirectoryTree, EntryState,
+    FilePermissions, FinalSymlinkPolicy, FsError, HandlePathUnavailableError, Metadata, OpenedRegularFile, StagedFile,
 };
 use trogonai_harness_host_native::NativeDirectoryTree;
 use trogonai_harness_types::FileIdentity;
@@ -159,10 +158,7 @@ impl Directory for ReadOnlyDirectory {
         self.inner.children().await
     }
 
-    async fn children_bounded(
-        &self,
-        limit: DirectoryEntryLimit,
-    ) -> Result<DirectoryChildrenBatch, FsError> {
+    async fn children_bounded(&self, limit: DirectoryEntryLimit) -> Result<DirectoryChildrenBatch, FsError> {
         self.workspace()?;
         self.inner.children_bounded(limit).await
     }
@@ -191,9 +187,7 @@ impl Directory for ReadOnlyDirectory {
         let components = relative
             .components()
             .map(|component| match component {
-                Component::Normal(name) => name
-                    .to_str()
-                    .ok_or_else(|| FsError::PermissionDenied(path.clone())),
+                Component::Normal(name) => name.to_str().ok_or_else(|| FsError::PermissionDenied(path.clone())),
                 _ => Err(FsError::PermissionDenied(path.clone())),
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -207,9 +201,7 @@ impl Directory for ReadOnlyDirectory {
                 Child::SymLink => return Err(FsError::PermissionDenied(path)),
             };
         }
-        let opened = directory
-            .open_read_only_regular(Path::new(name), final_symlink)
-            .await?;
+        let opened = directory.open_read_only_regular(Path::new(name), final_symlink).await?;
         let evidence = opened
             .path_evidence()
             .await

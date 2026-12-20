@@ -43,6 +43,11 @@ the durable timer for the next planned occurrence.
 - For an active recurring schedule, the scheduler **MUST** calculate the
   successor from the previous intended time. Processing delays and retries
   **MUST NOT** shift the cadence.
+- An `Every` schedule **MAY** carry a `starts_at` anchor. Its occurrences are
+  `starts_at + k * every` for `k >= 0`, and the first planned occurrence is the
+  earliest slot not before the schedule's creation. Without an anchor, the
+  cadence starts at creation. The scheduler **MUST NOT** invent slots from
+  before creation.
 
 ### Recovery example
 

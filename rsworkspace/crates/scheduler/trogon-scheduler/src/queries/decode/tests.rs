@@ -28,6 +28,7 @@ fn view() -> projections_v1::ScheduleProjection {
                         nanos: 500_000_000,
                         ..Default::default()
                     }),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),
@@ -84,6 +85,7 @@ fn decodes_every_field_of_the_view() {
         schedule.schedule,
         ScheduleEventSchedule::Every {
             every: std::time::Duration::from_millis(1500),
+            starts_at: None,
         }
     );
     assert_eq!(schedule.message.content.content_type(), "text/plain");
@@ -304,4 +306,22 @@ fn catchup_window_distinguishes_omission_zero_and_fractional_seconds() {
     }
     view.schedule.get_or_insert_default().catchup_window = MessageField::some(Duration::from_secs_nanos(-1, 0));
     assert!(schedule_from_view(&view).is_err());
+}
+
+#[test]
+fn decodes_every_starts_at_when_present() {
+    let mut projection = view();
+    let Some(projections_v1::schedule::Kind::Every(every)) =
+        projection.schedule.as_option_mut().and_then(|s| s.kind.as_mut())
+    else {
+        panic!("expected every")
+    };
+    every.starts_at = MessageField::some(ts(1_700_000_000));
+
+    let schedule = schedule_from_view(&projection).unwrap();
+
+    let ScheduleEventSchedule::Every { starts_at, .. } = schedule.schedule else {
+        panic!("expected every")
+    };
+    assert_eq!(starts_at.unwrap().timestamp(), 1_700_000_000);
 }

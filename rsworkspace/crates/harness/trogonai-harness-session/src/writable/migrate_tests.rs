@@ -113,7 +113,6 @@ fn migrate(
             ..Options::default()
         },
         &harness.host(),
-        None,
     ))
 }
 
