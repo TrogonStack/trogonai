@@ -276,7 +276,13 @@ impl NativeBrokerFixture {
         self.broker.jetstream.clone()
     }
 
-    pub(crate) async fn start(tenant: &str, connection: &str, grant: Grant, provider: ChatGpt) -> Self {
+    pub(crate) async fn start(
+        servers: &mut Vec<TlsTestServer>,
+        tenant: &str,
+        connection: &str,
+        grant: Grant,
+        provider: ChatGpt,
+    ) -> Self {
         trogon_std::tls::install_default_crypto_provider();
         let (bao, storage, openbao) = local_openbao().await;
         let registration = grant.registration.clone();
@@ -288,6 +294,7 @@ impl NativeBrokerFixture {
             create: true,
         };
         let broker = Box::pin(BrokerFixture::start(
+            servers,
             tenant,
             connection,
             plan_token(grant),
@@ -307,10 +314,16 @@ impl NativeBrokerFixture {
         }
     }
 
-    pub(crate) async fn start_openrouter(tenant: &str, connection: &str, key: SecretString) -> Self {
+    pub(crate) async fn start_openrouter(
+        servers: &mut Vec<TlsTestServer>,
+        tenant: &str,
+        connection: &str,
+        key: SecretString,
+    ) -> Self {
         trogon_std::tls::install_default_crypto_provider();
         let (bao, storage, openbao) = local_openbao().await;
         let broker = Box::pin(BrokerFixture::start(
+            servers,
             tenant,
             connection,
             router_token(key),
@@ -337,11 +350,7 @@ impl NativeBrokerFixture {
         grant_suffix: &str,
     ) -> Result<Self, ()> {
         trogon_std::tls::install_default_crypto_provider();
-        let endpoint = inputs.address.strip_prefix("http://127.0.0.1:").ok_or(())?;
-        if endpoint
-            .parse::<u16>()
-            .ok()
-            .is_none_or(|port| port == 0 || port.to_string() != endpoint)
+        if !loopback(&inputs.address)
             || connection.is_empty()
             || grant_suffix.is_empty()
             || grant_suffix.len() > 64
@@ -357,7 +366,6 @@ impl NativeBrokerFixture {
             broker: inputs.broker,
             executor: inputs.executor,
             restore: inputs.restore,
-            servers: None,
         };
         let secret = SecretRef {
             id: durable_secret_ref(connection),
@@ -480,16 +488,16 @@ impl NativeBrokerFixture {
         self.broker.stop().await;
     }
 
-    pub(crate) async fn stop(self) {
+    pub(crate) async fn stop(mut self) {
         if self.close().await.is_err() {
             eprintln!("Unable to finish cleanup of disconnected demo credential");
         }
     }
 
-    pub(crate) async fn close(mut self) -> Result<(), ()> {
+    pub(crate) async fn close(&mut self) -> Result<(), ()> {
         self.broker.stop().await;
         self.broker.withdraw().await;
-        if let Some((mut bao, storage)) = self.isolated {
+        if let Some((mut bao, storage)) = self.isolated.take() {
             bao.kill().await.expect("stop temporary OpenBao");
             storage.close().expect("remove temporary OpenBao storage");
             return Ok(());
@@ -497,6 +505,14 @@ impl NativeBrokerFixture {
         let (store, locator) = self.broker.cleanup.as_ref().ok_or(())?;
         revoke(&self.broker.history, &self.broker.secret_ref, store, locator).await
     }
+}
+
+#[allow(dead_code)] // Only the Compose demo reopens stores.
+fn loopback(address: &str) -> bool {
+    address.strip_prefix("http://127.0.0.1:").is_some_and(|port| {
+        port.parse::<u16>()
+            .is_ok_and(|number| number != 0 && number.to_string() == port)
+    })
 }
 
 // Owner-authorized removal must work even for a connection that can no
@@ -508,7 +524,7 @@ pub(crate) async fn remove_credential(
     connection: &str,
     registration: Option<&Registration>,
 ) -> Result<(), ()> {
-    if inputs.address != "http://127.0.0.1:8200" {
+    if !loopback(&inputs.address) {
         return Err(());
     }
     let js = async_nats::jetstream::new(inputs.broker);
@@ -713,7 +729,7 @@ struct Initialization {
     root_token: SecretString,
 }
 
-async fn local_openbao() -> (Child, TempDir, OpenBaoFixture) {
+pub(crate) async fn local_openbao() -> (Child, TempDir, OpenBaoFixture) {
     // OpenBaoSecretStore uses the environment's HTTP proxy settings.
     for name in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
         assert!(SystemEnv.var_os(name).is_none(), "unset HTTP proxies for local custody");

@@ -89,6 +89,11 @@ function lazyNats(natsUrl: string, origin: string): NatsLifecycle {
 
 const KNOWN_KINDS = new Set([
   "engine.info",
+  "object.get",
+  "object.commit",
+  "object.invoke",
+  "object.turn",
+  "object.turn.commit",
   "promise.get",
   "promise.create",
   "promise.settle",
@@ -150,6 +155,14 @@ function toOptionalCounter(v: unknown): number | undefined {
   if (v === undefined || v === null) return undefined;
   const n = toNumber(v);
   return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+}
+
+// Protobuf JSON serializes uint64 as strings. Preserve invalid values for
+// reply validation instead of treating a malformed version as a missing key.
+function objectVersion(value: unknown): unknown {
+  return typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value)
+    ? Number(value)
+    : value;
 }
 
 function normalizePromise(p: unknown): DurablePromise | undefined {
@@ -540,6 +553,32 @@ export function buildHttpBody(origin: string, kind: string, data: unknown): unkn
   const d = data as Record<string, unknown>;
 
   switch (kind) {
+    case "object.get":
+      return { origin, name: d["name"], key: d["key"], commandId: d["commandId"] };
+
+    case "object.invoke":
+      return { ...d, origin };
+
+    case "object.turn":
+      return {
+        origin, name: d["name"], key: d["key"], action: d["action"],
+        leaseMs: d["leaseMs"], turnToken: d["turnToken"], waiterId: d["waiterId"],
+      };
+
+    case "object.turn.commit":
+    case "object.commit":
+      return {
+        ...(kind === "object.turn.commit" && { turnToken: d["turnToken"] }),
+        origin,
+        name: d["name"],
+        key: d["key"],
+        expectedVersion: d["expectedVersion"],
+        state: d["state"],
+        commandId: d["commandId"],
+        fingerprint: d["fingerprint"],
+        result: d["result"],
+      };
+
     case "promise.get":
       return { origin, id: d["id"] };
 
@@ -843,6 +882,7 @@ export function kindToEndpoint(kind: string): string {
   if (compensationMethod !== undefined) {
     return `CompensationService/${compensationMethod}`;
   }
+  if (kind === "object.turn.commit") return "ObjectService/CommitObjectTurn";
   const parts = kind.split(".");
   const service = parts[0]!;
   const method = parts
@@ -856,6 +896,7 @@ export function kindToEndpoint(kind: string): string {
     .join("");
   const serviceMap: Record<string, string> = {
     engine: "EngineService",
+    object: "ObjectService",
     promise: "PromiseService",
     task: "TaskService",
     schedule: "ScheduleService",
@@ -864,6 +905,19 @@ export function kindToEndpoint(kind: string): string {
     cancel: "CancelService",
     compensation: "CompensationService",
   };
+  if (service === "object") {
+    const objectMethod =
+      kind === "object.invoke"
+        ? "InvokeObject"
+        : kind === "object.get"
+          ? "GetObject"
+          : kind === "object.commit"
+            ? "CommitObject"
+            : kind === "object.turn"
+              ? "TurnObject"
+              : method;
+    return `${serviceMap.object}/${objectMethod}`;
+  }
   return `${serviceMap[service] ?? service}/${method}`;
 }
 
@@ -874,6 +928,22 @@ export function buildResponseData(
   body: Record<string, unknown>,
 ): unknown {
   switch (kind) {
+    case "object.invoke":
+    case "object.turn":
+      return body;
+    case "object.get":
+    case "object.turn.commit":
+    case "object.commit": {
+      const receipt = body["receipt"];
+      return {
+        ...body,
+        version: objectVersion(body["version"]),
+        ...(isRecord(receipt)
+          ? { receipt: { ...receipt, version: objectVersion(receipt["version"]) } }
+          : {}),
+      };
+    }
+
     case "promise.get":
     case "promise.create":
     case "promise.settle":

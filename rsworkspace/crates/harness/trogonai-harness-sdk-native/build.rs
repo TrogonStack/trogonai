@@ -7,7 +7,9 @@
 //! still compiles, and a session it opens is refused with that reason rather
 //! than given file access by any other route.
 
+use std::fs;
 use std::io::{self, Write};
+use std::path::PathBuf;
 
 #[path = "src/constants.rs"]
 mod constants;
@@ -30,7 +32,7 @@ fn main() -> io::Result<()> {
     )?;
     let directory = std::env::var_os(EMBED_VARIABLE)
         .filter(|path| !path.is_empty())
-        .map(std::path::PathBuf::from)
+        .map(PathBuf::from)
         .unwrap_or_else(|| {
             // Read at run time: a build script compiled in one checkout can be
             // reused by another sharing its target directory, and `env!`
@@ -46,10 +48,17 @@ fn main() -> io::Result<()> {
         all_there &= path.is_file();
     }
     if all_there {
+        // The compiler reads copies: Bazel gives it this script's output, and the
+        // components themselves only to this script.
+        let copies = PathBuf::from(std::env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("cargo sets OUT_DIR"))?);
+        for name in FILE_TOOL_COMPONENTS {
+            // Not `fs::copy`, which would carry over a read-only mode and fail the next run.
+            fs::write(copies.join(name), fs::read(directory.join(name))?)?;
+        }
         writeln!(
             directives,
             "cargo:rustc-env=TROGONAI_SDK_EMBEDDED_FILE_TOOLS={}",
-            directory.display()
+            copies.display()
         )?;
         writeln!(directives, "cargo:rustc-cfg=trogonai_sdk_embedded_file_tools")?;
     }

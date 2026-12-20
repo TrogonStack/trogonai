@@ -578,10 +578,33 @@ pub mod schedule {
             ::buffa_types::google::protobuf::Duration,
             ::buffa::Inline<::buffa_types::google::protobuf::Duration>,
         >,
+        /// Instant that fixes the phase of the cadence. When present, the intended
+        /// occurrences are starts_at + k * every for integer k \>= 0. The first
+        /// planned occurrence is the earliest of them that is not before the moment
+        /// the schedule is created; slots before that moment are never invented.
+        /// A start far in the past only defines the phase, and a start in the
+        /// future delays the first occurrence until starts_at. Must be within the
+        /// protobuf Timestamp range (years 0001 to 9999). When absent, the cadence
+        /// is anchored at the moment the schedule is created, so the first
+        /// occurrence is one interval later.
+        ///
+        /// Field 2: `starts_at`
+        #[serde(
+            rename = "startsAt",
+            alias = "starts_at",
+            skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+        )]
+        pub starts_at: ::buffa::MessageField<
+            ::buffa_types::google::protobuf::Timestamp,
+            ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
+        >,
     }
     impl ::core::fmt::Debug for Every {
         fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-            f.debug_struct("Every").field("every", &self.every).finish()
+            f.debug_struct("Every")
+                .field("every", &self.every)
+                .field("starts_at", &self.starts_at)
+                .finish()
         }
     }
     impl Every {
@@ -619,6 +642,14 @@ pub mod schedule {
                     += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                         + inner_size as u64;
             }
+            if self.starts_at.is_set() {
+                let __slot = __cache.reserve();
+                let inner_size = self.starts_at.compute_size(__cache);
+                __cache.set(__slot, inner_size);
+                size
+                    += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                        + inner_size as u64;
+            }
             ::buffa::saturate_size(size)
         }
         fn write_to(
@@ -635,6 +666,14 @@ pub mod schedule {
                     buf,
                 );
                 self.every.write_to(__cache, buf);
+            }
+            if self.starts_at.is_set() {
+                ::buffa::types::put_len_delimited_header(
+                    2u32,
+                    u64::from(__cache.consume_next()),
+                    buf,
+                );
+                self.starts_at.write_to(__cache, buf);
             }
         }
         fn merge_field(
@@ -659,6 +698,17 @@ pub mod schedule {
                         ctx,
                     )?;
                 }
+                2u32 => {
+                    ::buffa::encoding::check_wire_type(
+                        tag,
+                        ::buffa::encoding::WireType::LengthDelimited,
+                    )?;
+                    ::buffa::Message::merge_length_delimited(
+                        self.starts_at.get_or_insert_default(),
+                        buf,
+                        ctx,
+                    )?;
+                }
                 _ => {
                     ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
                 }
@@ -667,6 +717,7 @@ pub mod schedule {
         }
         fn clear(&mut self) {
             self.every = ::buffa::MessageField::none();
+            self.starts_at = ::buffa::MessageField::none();
         }
     }
     impl ::buffa::json_helpers::ProtoElemJson for Every {

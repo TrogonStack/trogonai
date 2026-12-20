@@ -41,6 +41,96 @@ describe("ConnectNetwork", () => {
   });
 
   describe("endpoint mapping", () => {
+    it("submits an actor invocation through InvokeObject", async () => {
+      const invocation = {
+        name: "counter", key: "a", method: "add",
+        invocationId: "first", input: { data: "Mw" },
+      };
+      const data = { ...invocation, action: "submit" };
+      mockFetchOk({
+        ...invocation, status: "queued", sequence: 1,
+        attempt: 0, maxAttempts: 3, checkpointIndex: 0,
+      });
+      await makeNetwork().send(env("object.invoke", data));
+      const [url, init] = vi.mocked(fetch).mock.calls[0]!;
+      expect(url).toBe(`${BASE_URL}/durable_nats.v1.ObjectService/InvokeObject`);
+      expect(JSON.parse(init!.body as string)).toEqual({ origin: ORIGIN, ...data });
+    });
+
+    it("sends the lease token to CommitObjectTurn for a fenced write", async () => {
+      const data = {
+        name: "account", key: "bob", expectedVersion: 1,
+        state: { data: "NDI" }, turnToken: "7",
+      };
+      mockFetchOk({ version: "2", committed: true, duplicate: false });
+      await makeNetwork().send(env("object.turn.commit", data));
+      const [url, init] = vi.mocked(fetch).mock.calls[0]!;
+      expect(url).toBe(`${BASE_URL}/durable_nats.v1.ObjectService/CommitObjectTurn`);
+      expect(JSON.parse(init!.body as string)).toEqual({ origin: ORIGIN, ...data });
+    });
+
+    it("keeps an explicit zero version when creating an object over Connect", async () => {
+      const fingerprint = "a".repeat(64);
+      const data = {
+        name: "account", key: "alice", expectedVersion: 0, state: { data: "NDI" },
+        commandId: "deposit-1", fingerprint, result: { data: "NDI" },
+      };
+      mockFetchOk({
+        version: "1", committed: true, duplicate: false,
+        receipt: { version: "1", fingerprint, result: data.result },
+      });
+      const response = await makeNetwork().send(env("object.commit", data));
+      const [url, init] = vi.mocked(fetch).mock.calls[0]!;
+      expect(url).toBe(`${BASE_URL}/durable_nats.v1.ObjectService/CommitObject`);
+      expect(JSON.parse(init!.body as string)).toEqual({ origin: ORIGIN, ...data });
+      expect(response.data).toEqual({
+        committed: true, duplicate: false, version: 1,
+        receipt: { version: 1, fingerprint, result: data.result },
+      });
+    });
+
+    it("preserves object turn registration and the numeric queue position", async () => {
+      const data = { name: "account", key: "bob", action: "enqueue", leaseMs: 1000, waiterId: "abc" };
+      mockFetchOk({ granted: false, position: 2 });
+      const response = await makeNetwork().send(env("object.turn", data));
+      const [url, init] = vi.mocked(fetch).mock.calls[0]!;
+      expect(url).toBe(`${BASE_URL}/durable_nats.v1.ObjectService/TurnObject`);
+      expect(JSON.parse(init!.body as string)).toEqual({ origin: ORIGIN, ...data });
+      expect(response.data).toEqual({ granted: false, position: 2 });
+    });
+
+    it.each([
+      { granted: false, position: 0 },
+      { granted: false, position: 1.5 },
+      { granted: false, position: "1" },
+      { granted: false, position: 2 ** 32 },
+      { granted: true, turnToken: "1", position: 1 },
+    ])("rejects invalid turn position replies %j", async reply => {
+      mockFetchOk(reply);
+      const data = { name: "account", key: "bob", action: "poll", leaseMs: 1000, waiterId: "abc" };
+      await expect(makeNetwork().send(env("object.turn", data)))
+        .rejects.toMatchObject({ name: "UnrecognizedReplyError" });
+    });
+
+    it("reads an uninitialized key without inventing a state value", async () => {
+      mockFetchOk({ version: "0" });
+      const data = { name: "account", key: "bob", commandId: "deposit-1" };
+      const response = await makeNetwork().send(env("object.get", data));
+      const [url, init] = vi.mocked(fetch).mock.calls[0]!;
+      expect(url).toBe(`${BASE_URL}/durable_nats.v1.ObjectService/GetObject`);
+      expect(JSON.parse(init!.body as string)).toEqual({ origin: ORIGIN, ...data });
+      expect(response.data).toEqual({ version: 0 });
+    });
+
+    it.each([undefined, "", "-1", "1.5", "9007199254740992"])(
+      "rejects an invalid object version %s before initializing any state",
+      async (version) => {
+        mockFetchOk({ version });
+        await expect(makeNetwork().send(env("object.get", { name: "account", key: "bob" })))
+          .rejects.toMatchObject({ name: "UnrecognizedReplyError" });
+      },
+    );
+
     it("maps promise.get to PromiseService/Get with origin in body", async () => {
       mockFetchOk({ promise: { id: "p1", state: "pending", param: {}, value: {}, tags: {}, timeoutAt: 0, createdAt: 0 } });
       const net = makeNetwork();

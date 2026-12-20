@@ -27,6 +27,7 @@ use trogonai_harness_render::transcript_blocks::RawEntryClass;
 use trogonai_harness_session::DurableSessionPreferences;
 use trogonai_harness_session::ResumeTarget;
 use trogonai_harness_session::writable::SessionHost;
+use trogonai_harness_skills::SkillHost;
 use trogonai_harness_skills::roots::ROOT_POLICY;
 use trogonai_harness_types::SessionId;
 use trogonai_harness_types::{ModelId, SemanticNotice};
@@ -48,11 +49,16 @@ use trogonai_harness_render::transcript_runtime::TranscriptRuntime;
 /// alongside the rest of startup instead of being joined right after it.
 pub(super) struct PendingCredential {
     task: BackgroundTask<StartupCredentialOutcome>,
+    /// A resumed session's interrupted response continues, or asks for sign-in, once the read settles.
+    pub(super) recovery_waits: bool,
 }
 
 impl PendingCredential {
     pub(super) const fn new(task: BackgroundTask<StartupCredentialOutcome>) -> Self {
-        Self { task }
+        Self {
+            task,
+            recovery_waits: false,
+        }
     }
 
     /// Installs the resolution and writes its notices once it finishes.
@@ -65,7 +71,7 @@ impl PendingCredential {
                 app.install_resolved_credential(outcome)?;
                 Ok(None)
             }
-            Err(task) => Ok(Some(Self { task })),
+            Err(task) => Ok(Some(Self { task, ..self })),
         }
     }
 
@@ -186,12 +192,13 @@ impl CapabilityProviders for NativeBootstrapProviders {
     fn load_skills(&mut self, workspace_root: &std::path::Path) -> BackgroundTask<LoadedSkills> {
         let environment = Arc::clone(&self.environment);
         let files = Arc::clone(&self.files);
+        let host = self.host.clone();
         let workspace_root = workspace_root.to_path_buf();
         let authorities = self.startup.skill_symlink_authorities.clone();
         BackgroundTask::spawn(move || {
             futures_executor::block_on(load_skills(
                 environment.as_ref(),
-                files.as_ref(),
+                SkillHost::new(files.as_ref(), host.directories()),
                 &workspace_root,
                 &ROOT_POLICY,
                 &authorities,

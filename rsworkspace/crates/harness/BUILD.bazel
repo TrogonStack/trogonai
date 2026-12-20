@@ -58,29 +58,32 @@ harness_components(
     wit_root = "rsworkspace",
 )
 
-# The tool components the release agent and TUI embed, as one directory holding
-# exactly the files the CLI's TOOL_COMPONENTS and CHECK_TOOL_COMPONENT name.
+# The tool components the release agent and TUI embed: exactly the files the
+# CLI's TOOL_COMPONENTS and CHECK_TOOL_COMPONENT name.
 # Bazel cannot read that Rust list, so these labels are the one copy of it
-# here: the CLI build script, which names this directory as its component
-# directory and requires every file, fails the build when a label is missing.
+# here: the CLI build script, which names `release_tool_components` as its
+# component directory, fails the build when a label is missing or when a label
+# other than the check tool's adds a file the list does not name.
+_RELEASE_TOOL_COMPONENTS = [
+    "//rsworkspace/crates/harness/trogonai-harness-workspace-read-tool:trogonai-workspace-read-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-workspace-read-tool:trogonai-list-files-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-search-tool:trogonai-grep-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-search-tool:trogonai-glob-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-write-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-edit-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-create-folder-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-delete-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-rename-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-copy-tool_component",
+    "//rsworkspace/crates/harness/trogonai-harness-check-tool:trogonai-check-tool_component",
+]
+
 harness_component_directory(
     name = "release_tool_components",
-    components = [
-        "//rsworkspace/crates/harness/trogonai-harness-workspace-read-tool:trogonai-workspace-read-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-workspace-read-tool:trogonai-list-files-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-search-tool:trogonai-grep-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-search-tool:trogonai-glob-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-write-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-edit-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-create-folder-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-delete-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-rename-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-copy-tool_component",
-        "//rsworkspace/crates/harness/trogonai-harness-check-tool:trogonai-check-tool_component",
-    ],
+    components = _RELEASE_TOOL_COMPONENTS,
     visibility = [
         "//rsworkspace/crates/harness/trogonai-harness-cli:__pkg__",
-        "//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-sdk-native:__pkg__",
     ],
 )
 
@@ -91,4 +94,15 @@ harness_precompiled_components(
     name = "release_precompiled_tool_components",
     components = ":release_tool_components",
     visibility = ["//rsworkspace/crates/harness/trogonai-harness-cli:__pkg__"],
+)
+
+# What the release terminal tests read: the tool components, and the Herdr hook
+# that one of them loads from disk. The hook stays out of the directory above
+# because a release does not embed it as a tool.
+harness_component_directory(
+    name = "release_terminal_test_components",
+    components = _RELEASE_TOOL_COMPONENTS + [
+        "//rsworkspace/crates/harness/trogonai-harness-herdr-hook:trogonai-herdr-hook_component",
+    ],
+    visibility = ["//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__"],
 )

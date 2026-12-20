@@ -102,11 +102,20 @@ pub mod web_fetch_artifacts;
 pub mod writable;
 pub mod writable_last;
 
+#[cfg(test)]
+extern crate self as trogonai_harness_session;
+
+/// Writes the old event-log sessions the reading tests open.
+#[cfg(test)]
+#[path = "../tests/support/event_log_session.rs"]
+mod event_log_session;
+
 pub use catalog::{
     ActivityAge, LoadState, ResumeFailure, UNKNOWN_WORKSPACE, filtered_count, summary_at, workspace_path,
 };
 pub use context_history::{
-    ContextHistoryError, context_history_range, prepare_compacted_history, raw_history_turn_count,
+    ContextHistoryError, context_history_range, keep_recent_history_cut, prepare_compacted_history,
+    raw_history_turn_count,
 };
 pub use conversation_history::{
     ConversationHistoryError, ConversationHistoryReader, load_conversation_archive, load_conversation_history_range,
@@ -164,8 +173,7 @@ pub use history_messages::{
 };
 pub use history_report::{history_turn_report_json, write_history_turn_text};
 pub use latest_publish::{
-    HeldCommitWait, InstallLifecycleError, LatestPointerLifecycle, latest_cache_lifecycle, publish_latest_pointer,
-    publish_recovered_latest_pointer, repair_latest_pointer,
+    HeldCommitWait, publish_latest_pointer, publish_recovered_latest_pointer, repair_latest_pointer,
 };
 pub use layout::{
     SESSION_JSON_FILE, SESSION_SUMMARY_FILE, WorkspaceRoot, generate_session_id, generate_terminal_session_id,
@@ -182,9 +190,8 @@ pub use loaded_writable::{
     open_conversation_writable_session,
 };
 pub use migration::{
-    CanonicalError, MigrationCanonical, MigrationPreferenceSource, SchemaV3Import, SourceLength,
-    build_migration_canonical, encode_migration_manifest, legacy_to_durable_state, load_schema_v3_read_only,
-    migrated_source_bytes, migrated_source_schema_version, replay_migration_events, validate_migration_target,
+    MigrationPreferenceSource, SchemaV3Import, SourceLength, legacy_to_durable_state, load_schema_v3_read_only,
+    migrated_source_bytes, migrated_source_schema_version,
 };
 pub use native_embed::{
     NativeEmbedSessionMetadata, NativeEmbedSessionStore, NativeEmbedSessionStoreError, NativeEmbedStoredSession,

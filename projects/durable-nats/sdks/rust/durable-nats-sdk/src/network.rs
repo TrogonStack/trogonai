@@ -731,6 +731,25 @@ impl Transport {
             {
                 return Err(error);
             }
+            if matches!(
+                kind,
+                "object.commit" | "object.turn.commit" | "object.invoke"
+            ) && status == 409
+            {
+                match resp.data["code"]
+                    .as_str()
+                    .or_else(|| resp.data["message"].as_str())
+                    .or_else(|| resp.data.as_str())
+                {
+                    Some("invocation_conflict") => {
+                        return Err(ClientError::ActorInvocationConflict)
+                    }
+                    Some("command_conflict") => return Err(ClientError::ObjectCommandConflict),
+                    Some("turn_busy") => return Err(ClientError::ObjectTurnBusy),
+                    Some("turn_lost") => return Err(ClientError::ObjectTurnLost),
+                    _ => {}
+                }
+            }
             if status == 409 && is_retry_policy_mismatch(&resp.data) {
                 let request: serde_json::Value =
                     serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);

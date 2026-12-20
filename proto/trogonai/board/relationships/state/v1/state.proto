@@ -16,12 +16,12 @@ message IssueGraphSnapshot {
 // ParentEntry preserves one child-to-parent edge.
 message ParentEntry {
   string child = 1 [features.field_presence = LEGACY_REQUIRED];
-  string parent = 2 [features.field_presence = LEGACY_REQUIRED];
+  string parent_issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
 // ChildrenEntry preserves direct-child insertion order.
 message ChildrenEntry {
-  string parent = 1 [features.field_presence = LEGACY_REQUIRED];
+  string parent_issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
   repeated string children = 2;
 }
 

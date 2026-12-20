@@ -73,7 +73,7 @@ pub use boundary::{
     PackageSupport, RegistrationError, declared_capabilities, hook_failure_action, supported_version,
     validate_registration, validate_role_registration,
 };
-use epoch_hold::EpochHold;
+use epoch_hold::{EPOCH_CLOCK, EpochClock, EpochHold};
 pub use invocation::{
     ByteBudget, Invocation, InvocationError, InvocationInfo, InvocationInput, InvocationRegistry, WorkspaceScopeId,
 };
@@ -84,7 +84,7 @@ use trogonai_harness_host_native::component_engine_config as engine_config;
 
 mod constants;
 pub use constants::{EPOCH_TICK, FORBIDDEN_IMPORTS, INTERRUPTED, MAX_CAPTURE_BYTES};
-use constants::{POOL_SLOTS, STACKS_PER_POOL_SLOT};
+use constants::{MAX_INSTANCE_POOLS, POOL_SLOTS, STACKS_PER_POOL_SLOT};
 
 /// Generated bindings for the tool package's shared value types.
 ///
@@ -377,32 +377,12 @@ pub fn engine_with_cache(cache: &Path) -> anyhow::Result<Engine> {
     pooled_engine(config)
 }
 
-/// Builds `config`'s engine on the instance pool, or on the on-demand
-/// allocator where the pool's address space cannot be reserved, such as under
-/// a small `ulimit -v` or a 39-bit address space.
+/// Builds `config`'s engine on an instance pool, or on the on-demand
+/// allocator where this process already holds [`MAX_INSTANCE_POOLS`] pools or
+/// the pool's address space cannot be reserved, such as under a small
+/// `ulimit -v` or a 39-bit address space.
 fn pooled_engine(config: Config) -> anyhow::Result<Engine> {
-    let mut pooled = config.clone();
-    pooled.allocation_strategy(InstanceAllocationStrategy::Pooling(pooling_config()));
-    match Engine::new(&pooled) {
-        Ok(engine) => {
-            register_pool(&engine);
-            Ok(engine)
-        }
-        Err(error) => {
-            tracing::warn!(%error, "tool-role instance pool unavailable; using the on-demand allocator");
-            Ok(Engine::new(&config)?)
-        }
-    }
-}
-
-/// Admission for the pools this crate built, whose size it knows; an engine a
-/// caller built, pooled or not, is not here and allocates without waiting.
-static ADMISSIONS: Mutex<Vec<(EngineWeak, Arc<Semaphore>)>> = Mutex::new(Vec::new());
-
-fn register_pool(engine: &Engine) {
-    let mut admissions = ADMISSIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    admissions.retain(|(weak, _)| weak.upgrade().is_some());
-    admissions.push((engine.weak(), Arc::new(Semaphore::new(POOL_SLOTS as usize))));
+    INSTANCE_POOLS.engine(config, pooling_config())
 }
 
 /// The semaphore that admits instances into `engine`'s pool, shared by every
@@ -410,12 +390,61 @@ fn register_pool(engine: &Engine) {
 /// a slot rather than failing. Only an engine from [`engine`] or
 /// [`engine_with_cache`] that got its pool has one.
 fn pool_admission(engine: &Engine) -> Option<Arc<Semaphore>> {
-    ADMISSIONS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .iter()
-        .find(|(weak, _)| weak.upgrade().is_some_and(|known| Engine::same(&known, engine)))
-        .map(|(_, admission)| Arc::clone(admission))
+    INSTANCE_POOLS.admission(engine)
+}
+
+static INSTANCE_POOLS: InstancePools = InstancePools::new(MAX_INSTANCE_POOLS);
+
+/// The live pools this crate built and the admission to each, whose size it
+/// knows; an engine a caller built, pooled or not, is not here and allocates
+/// without waiting.
+struct InstancePools {
+    max: usize,
+    live: Mutex<Vec<(EngineWeak, Arc<Semaphore>)>>,
+}
+
+impl InstancePools {
+    const fn new(max: usize) -> Self {
+        Self {
+            max,
+            live: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn engine(&self, config: Config, pooling: PoolingAllocationConfig) -> anyhow::Result<Engine> {
+        // Held while the pool is built, so engines built at once cannot pass
+        // the limit together.
+        let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
+        live.retain(|(weak, _)| weak.upgrade().is_some());
+        if live.len() >= self.max {
+            tracing::warn!(
+                pools = live.len(),
+                "this process holds its limit of tool-role instance pools; using the on-demand allocator"
+            );
+            return Ok(Engine::new(&config)?);
+        }
+        let mut pooled = config.clone();
+        pooled.allocation_strategy(InstanceAllocationStrategy::Pooling(pooling));
+        match Engine::new(&pooled) {
+            Ok(engine) => {
+                live.push((engine.weak(), Arc::new(Semaphore::new(POOL_SLOTS as usize))));
+                Ok(engine)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "tool-role instance pool unavailable; using the on-demand allocator");
+                Ok(Engine::new(&config)?)
+            }
+        }
+    }
+
+    fn admission(&self, engine: &Engine) -> Option<Arc<Semaphore>> {
+        self.live
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(weak, _)| weak.upgrade().is_some_and(|known| Engine::same(&known, engine)))
+            .map(|(_, admission)| Arc::clone(admission))
+    }
 }
 
 /// Sizes the instance pool every tool-role call allocates from.
@@ -433,7 +462,8 @@ fn pool_admission(engine: &Engine) -> Option<Arc<Semaphore>> {
 /// each slot pools [`STACKS_PER_POOL_SLOT`], and a call that runs more guest
 /// tasks at once than that can fail while every slot is busy. Each slot
 /// reserves address space, not memory: about 4 GiB per memory, so about
-/// 1 TiB per engine.
+/// 1 TiB per engine. It also costs kernel mappings, which
+/// [`MAX_INSTANCE_POOLS`] bounds.
 fn pooling_config() -> PoolingAllocationConfig {
     let budget = ResourceBudget::default();
     let count = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
@@ -503,7 +533,7 @@ pub enum RoleLoadError {
     #[error("role registration refused: {0:?}")]
     Registration(RegistrationError),
     /// The admitted component could not be loaded or imports forbidden host APIs.
-    #[error("role component refused: {0}")]
+    #[error("role component refused: {0:#}")]
     Component(#[source] anyhow::Error),
 }
 

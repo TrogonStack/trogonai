@@ -1,8 +1,11 @@
+import {terminalPanel} from "/board/inspect-terminal.js";
 import {renderMarkdown} from "/markdown.js";
 import {reactionCatalog} from "/board/inspect-emojis.js";
 import {adoptToken, mountSession, sessionFetch} from "/session.js";
 
 const byId = id => document.getElementById(id);
+const terminal = terminalPanel(async (threadId, signal) =>
+  request("/threads/" + encodeURIComponent(threadId), "GET", undefined, signal));
 const credentials = byId("credentials");
 const workspace = byId("workspace");
 const search = byId("search");
@@ -19,7 +22,9 @@ const newChannelEvents = ["message.posted", "task.created", "channel.created"];
 const taskEvents = [
   "task.created", "task.attached", "task.ready", "task.claimed", "task.renewed", "task.released", "task.completed",
   "task.failed", "task.blocked", "task.unblocked", "task.canceled", "task.reopened", "task.assigned",
-  "task.needs_changed", "task.expired",
+  "task.needs_changed", "task.expired", "task.session_recorded",
+  "task.permission_requested", "task.permission_answered", "task.permission_cleared",
+  "task.live_run_recorded", "task.live_run_cleared",
 ];
 const workspaceFilter = {kinds: [...new Set([...activityFilter.kinds, ...newChannelEvents, "labels.changed", ...taskEvents])], includeBookkeeping: true};
 const destination = new URLSearchParams(location.search);
@@ -28,6 +33,13 @@ const pendingSchedules = new WeakMap();
 const taskLeaseRecords = new Map();
 const taskEditDrafts = new Map();
 const taskStatusDrafts = new Map();
+const permissionWriteOwners = new Map();
+const permissionScopes = new Map([
+  ["allow_once", "Allow once"], ["allow_always", "Allow always"],
+  ["reject_once", "Reject once"], ["reject_always", "Reject always"],
+]);
+const permissionVerified = byId("task-permission-verified");
+let verificationRequest;
 const reactionChoices = new Map(reactionCatalog);
 const renderedReactions = new WeakMap();
 const notifiedMessages = new Set();
@@ -71,6 +83,7 @@ async function operate(action) {
     operation = undefined;
     byId("connect").removeAttribute("aria-busy");
     workspace.removeAttribute("aria-busy");
+    if (currentThread?.task) renderTaskPermission();
   }
 }
 
@@ -459,7 +472,32 @@ function notifyMentions(events) {
   const viewer = session.viewerActor;
   if (!viewer || notifications?.permission !== "granted") return;
 
-  for (const {kind, message, threadId, channel} of events) {
+  for (const event of events) {
+    const {kind, message, threadId, channel} = event;
+    const permission = event.permission || event.task?.permission || message?.permission;
+    const permissionKey = permission?.requestId
+      ? JSON.stringify(["permission", threadId, permission.epoch, permission.requestId])
+      : null;
+    if (kind === "task.permission_requested" && threadId && permissionKey && !notifiedMessages.has(permissionKey)) {
+      try {
+        const notification = new notifications("Agent permission requested", {
+          body: "A supervised task is waiting for a reviewer decision.",
+          tag: `board:${encodeURIComponent(session.board)}:permission:${encodeURIComponent(threadId)}`,
+        });
+        notifiedMessages.add(permissionKey);
+        if (notifiedMessages.size > 256) notifiedMessages.delete(notifiedMessages.values().next().value);
+        const receivingSession = session;
+        notification.onclick = async () => {
+          notification.close();
+          window.focus();
+          while (operation) await operation.catch(() => {});
+          if (session === receivingSession) await operate(() => openThread(threadId));
+        };
+      } catch {
+        // Browser notification support does not affect live Board updates.
+      }
+      continue;
+    }
     if (kind !== "message.posted" || !threadId || !channel || !message?.id || !message.content ||
         message.author === viewer || !message.mentions?.includes(viewer) || notifiedMessages.has(message.id)) continue;
     try {
@@ -614,10 +652,31 @@ async function refreshTasks(signal) {
 
 function renderTaskDetails(task) {
   byId("task-details").hidden = !task;
-  const metadata = byId("task-metadata");
-  metadata.replaceChildren();
   renderTaskEditors();
   renderTaskLease();
+  renderTaskPermission();
+  renderTaskMetadata(task);
+}
+
+function hasLiveLease(task) {
+  return task?.state === "claimed" && Number(task.lease?.expiresAtMs) > Date.now();
+}
+
+function runReference(value) {
+  let url;
+  try { url = new URL(value); } catch { return value; }
+  if (url.protocol !== "https:" || url.username || url.password) return value;
+  const link = node("a", url.href);
+  link.href = url.href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+
+function renderTaskMetadata(task) {
+  terminal.update(session?.board, hasLiveLease(task) ? currentThread : undefined);
+  const metadata = byId("task-metadata");
+  metadata.replaceChildren();
   if (!task) return;
 
   const fields = [
@@ -626,11 +685,119 @@ function renderTaskDetails(task) {
     ["Dependencies", task.needs?.join(", ")],
     ["Lease holder", task.lease?.holder],
     ["Lease expires", task.lease?.expiresAtMs && new Date(Number(task.lease.expiresAtMs)).toLocaleString()],
+    ["Recorded agent session", task.session],
     ["Reason", task.reason],
   ];
-  for (const [name, value] of fields) {
-    if (value) metadata.append(node("dt", name), node("dd", value));
+  if (task.permission?.responseCancelled) {
+    fields.push(["Permission", "Canceled for " + task.permission.toolCall]);
+  } else if (task.permission?.responseOptionId) {
+    const {options, responseOptionId, toolCall} = task.permission;
+    const answer = options?.find(option => option.optionId === responseOptionId);
+    const decision = answer ? permissionChoice(answer) : node("span", responseOptionId);
+    decision.append(" for " + toolCall);
+    fields.push(["Permission", decision]);
   }
+  if (task.liveRun && hasLiveLease(task)) {
+    fields.push(
+      ["Checkout", task.liveRun.checkout],
+      ["Machine", task.liveRun.machine],
+      ["Agent", task.liveRun.agent],
+      ["Liveness", pendingPermission(task) ? "Waiting for permission" : task.liveRun.liveness],
+      ["Terminal", runReference(task.liveRun.terminal)],
+      ["Diff", runReference(task.liveRun.diff)],
+      ["Result", runReference(task.liveRun.result)],
+    );
+  } else if (task.session) {
+    fields.push(["Liveness", "Recorded session only"]);
+  }
+  for (const [name, value] of fields) {
+    if (!value) continue;
+    const detail = node("dd");
+    detail.append(value);
+    metadata.append(node("dt", name), detail);
+  }
+}
+
+function pendingPermission(task) {
+  const permission = task?.permission;
+  if (!permission?.requestId || !(Number(permission.expiresAtMs) > Date.now()) ||
+      permission.responseOptionId || permission.responseCancelled ||
+      !hasLiveLease(task) || permission.epoch !== task.lease.epoch || permission.session !== task.session) return null;
+  return permission;
+}
+
+function permissionChoice(option) {
+  const scope = permissionScopes.get(option.kind) || "Unknown scope";
+  const choice = node("span");
+  choice.append(node("strong", scope));
+  const label = option.label || option.optionId;
+  if (label !== scope) choice.append(" · ", node("bdi", label));
+  return choice;
+}
+
+function canChoosePermission(option) {
+  return option.kind === "reject_once" || option.kind === "reject_always" || permissionVerified.checked;
+}
+
+permissionVerified.addEventListener("change", renderTaskPermission);
+
+function renderTaskPermission() {
+  const section = byId("task-permission-controls");
+  const options = byId("task-permission-options");
+  const permission = pendingPermission(currentThread?.task);
+  const access = currentThread?.taskAccess || {};
+  const request = permission && JSON.stringify([session.board, currentThread.threadId, permission.epoch,
+    permission.session, permission.toolCall, permission.requestId]);
+  if (!access.canAnswerPermission || request !== verificationRequest) permissionVerified.checked = false;
+  verificationRequest = request;
+  permissionVerified.disabled = !access.canAnswerPermission;
+  options.replaceChildren();
+  section.hidden = !permission;
+  if (!permission) return;
+  byId("task-permission-summary").textContent =
+    `Session ${permission.session} is waiting on tool call ${permission.toolCall} until ${new Date(Number(permission.expiresAtMs)).toLocaleTimeString()}.`;
+  byId("task-permission-operation").textContent = permission.operation?.trim()
+    ? "Partial summary from the agent:\n" + permission.operation
+    : "Operation details unavailable.";
+  for (const option of permission.options || []) {
+    const button = node("button");
+    button.append(permissionChoice(option));
+    button.type = "button";
+    button.disabled = !access.canAnswerPermission || !canChoosePermission(option);
+    button.addEventListener("click", () => operate(() => answerTaskPermission(permission, option)));
+    options.append(button);
+  }
+  const cancel = byId("task-permission-cancel");
+  cancel.disabled = !access.canAnswerPermission;
+  cancel.onclick = () => operate(() => answerTaskPermission(permission, null));
+}
+
+async function answerTaskPermission(permission, option) {
+  const thread = currentThread;
+  if (permission !== pendingPermission(thread?.task) || !thread?.taskAccess?.canAnswerPermission) return;
+  if (option && !canChoosePermission(option)) return;
+  const cancelled = option === null;
+  const action = {
+    answerPermission: {
+      requestId: permission.requestId,
+      epoch: permission.epoch,
+      session: permission.session,
+      toolCall: permission.toolCall,
+      optionId: option?.optionId || "",
+      cancelled,
+    },
+  };
+  const ownerKey = JSON.stringify([session.board, thread.threadId, action.answerPermission]);
+  let owner = permissionWriteOwners.get(ownerKey);
+  if (!owner) {
+    owner = {};
+    permissionWriteOwners.set(ownerKey, owner);
+    if (permissionWriteOwners.size > 256) permissionWriteOwners.delete(permissionWriteOwners.keys().next().value);
+  }
+  await write(owner, "/threads/" + encodeURIComponent(thread.threadId) + "/task:change", action);
+  permissionWriteOwners.delete(ownerKey);
+  await refreshTaskDetails(workspaceFeed.signal);
+  notice(cancelled ? "Cancellation recorded by Board." : "Decision recorded by Board. Delivery to the agent is unconfirmed.");
 }
 
 function taskEditDraft(kind) {
@@ -925,11 +1092,14 @@ function renderTaskLease() {
   renderTaskStatus();
   if (active) {
     const thread = currentThread;
+    const deadline = Math.min(Number(lease.expiresAtMs), Number(pendingPermission(task)?.expiresAtMs ?? Infinity));
     taskLeaseTimer = setTimeout(() => {
       if (currentThread !== thread) return;
       renderTaskLease();
+      renderTaskMetadata(thread.task);
+      renderTaskPermission();
       void refreshTaskDetails(workspaceFeed?.signal).catch(error => notice(error.message, true));
-    }, Math.min(Number(lease.expiresAtMs) - Date.now() + 25, 2147483647));
+    }, Math.min(deadline - Date.now() + 25, 2147483647));
   }
 }
 
@@ -1948,6 +2118,7 @@ enableNotifications.addEventListener("click", async () => {
 });
 byId("disconnect").addEventListener("click", () => location.reload());
 window.addEventListener("pagehide", () => {
+  terminal.update();
   invalidateExternalRequest();
   clearMediaPreviews();
   clearTimeout(taskLeaseTimer);

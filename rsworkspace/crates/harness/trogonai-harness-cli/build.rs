@@ -51,6 +51,12 @@
 //! `trogonai_missing_tool_components`, and each of those
 //! tests is `#[cfg_attr(trogonai_missing_tool_components, ignore = "..")]`, so
 //! it lands in the ignored column rather than failing or passing unrun.
+//! `trogonai_missing_check_tool` does the same for the `run_check` component,
+//! which `mise run harness:file-tool-components` does not build.
+//!
+//! Bazel also sets `TROGONAI_EXACT_TOOL_COMPONENTS`, and then a file in that
+//! directory that is not one of those components or the `run_check` one fails
+//! the build.
 
 #![expect(
     clippy::expect_used,
@@ -213,6 +219,22 @@ fn main() -> io::Result<()> {
         );
         writeln!(directives, "cargo:rustc-cfg=trogonai_missing_tool_components")?;
     }
+    writeln!(directives, "cargo:rustc-check-cfg=cfg(trogonai_missing_check_tool)")?;
+    let test_check_tool = test_components.join(CHECK_TOOL_COMPONENT);
+    writeln!(directives, "cargo:rerun-if-changed={}", test_check_tool.display())?;
+    if !test_check_tool.is_file() {
+        writeln!(directives, "cargo:rustc-cfg=trogonai_missing_check_tool")?;
+    }
+    // Only Bazel sets this: its directory is built from labels copied out of
+    // the list, while cargo's `target/components` holds every component.
+    writeln!(directives, "cargo:rerun-if-env-changed=TROGONAI_EXACT_TOOL_COMPONENTS")?;
+    if std::env::var_os("TROGONAI_EXACT_TOOL_COMPONENTS").is_some() {
+        let unlisted = unlisted_components(&test_components)?;
+        assert!(
+            unlisted.is_empty(),
+            "`release_tool_components` in crates/harness/BUILD.bazel holds {unlisted:?}, which tool_components/constants.rs does not list"
+        );
+    }
 
     writeln!(
         directives,
@@ -223,6 +245,23 @@ fn main() -> io::Result<()> {
         writeln!(directives, "cargo:rustc-cfg=trogonai_skip_release_pty_tests")?;
     }
     Ok(())
+}
+
+/// The files in `directory` that are neither a tool component nor the
+/// `run_check` one, which a release carries beside them.
+fn unlisted_components(directory: &std::path::Path) -> io::Result<Vec<std::ffi::OsString>> {
+    let mut unlisted = Vec::new();
+    for entry in std::fs::read_dir(directory)? {
+        let name = entry?.file_name();
+        if !TOOL_COMPONENTS
+            .iter()
+            .chain([&CHECK_TOOL_COMPONENT])
+            .any(|listed| name == *listed)
+        {
+            unlisted.push(name);
+        }
+    }
+    Ok(unlisted)
 }
 
 /// Embeds the host-native component `variable` names, as

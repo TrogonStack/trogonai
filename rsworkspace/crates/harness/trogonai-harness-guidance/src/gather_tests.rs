@@ -188,7 +188,7 @@ fn a_skill_file_that_is_a_link_is_an_error_because_the_loader_reads_only_regular
     );
 
     let discovery = block_on(trogonai_harness_skills::load_visible_skills(
-        &fs,
+        trogonai_harness_skills::SkillHost::new(&fs, Some(&fs)),
         Some(Path::new("/w")),
         None,
         Path::new("/managed"),
@@ -308,7 +308,7 @@ fn two_skills_with_one_name_are_both_reported_the_way_the_loader_treats_them() {
 
     // The loader agrees: both are in its catalog and the name is ambiguous.
     let discovery = block_on(trogonai_harness_skills::load_visible_skills(
-        &fs,
+        trogonai_harness_skills::SkillHost::new(&fs, Some(&fs)),
         Some(Path::new("/w")),
         None,
         Path::new("/managed"),
@@ -328,7 +328,7 @@ fn a_skill_root_linked_to_another_is_not_a_duplicate_of_itself() {
     assert_eq!(codes(&lint_memory(&fs)), []);
 
     let discovery = block_on(trogonai_harness_skills::load_visible_skills(
-        &fs,
+        trogonai_harness_skills::SkillHost::new(&fs, Some(&fs)),
         Some(Path::new("/w")),
         None,
         Path::new("/managed"),
@@ -384,7 +384,7 @@ fn a_skill_link_the_loader_refuses_is_not_a_duplicate() {
         .with_directory("/w/.claude/skills")
         .with_link("/w/.claude/skills/ship", "/elsewhere/ship");
     let discovery = block_on(trogonai_harness_skills::load_visible_skills(
-        &fs,
+        trogonai_harness_skills::SkillHost::new(&fs, Some(&fs)),
         Some(Path::new("/w")),
         None,
         Path::new("/managed"),
@@ -407,7 +407,7 @@ fn a_skill_directory_linked_out_of_the_workspace_gets_the_loaders_reason() {
         .with_directory("/w/.agents/skills")
         .with_link("/w/.agents/skills/ship", "/elsewhere/ship");
     let discovery = block_on(trogonai_harness_skills::load_visible_skills(
-        &fs,
+        trogonai_harness_skills::SkillHost::new(&fs, Some(&fs)),
         Some(Path::new("/w")),
         None,
         Path::new("/managed"),
@@ -848,7 +848,7 @@ fn a_skill_linked_into_an_authorized_directory_is_linted_the_way_the_loader_load
     let authorized = SymlinkAuthorities::from_directories([PathBuf::from("/shared")]);
     let loaded = |authorities: &SymlinkAuthorities| {
         block_on(trogonai_harness_skills::load_visible_skills_with_authorities(
-            &fs,
+            trogonai_harness_skills::SkillHost::new(&fs, Some(&fs)),
             Some(Path::new("/w")),
             None,
             Path::new("/managed"),
@@ -1050,12 +1050,77 @@ fn package_and_mise_walks_do_not_follow_links_out_of_the_workspace() {
             .keys()
             .map(|dir| dir.display().to_string())
             .collect();
-        assert_eq!(manifests, [""], "{explicit:?}: {facts:?}");
+        // The linked manifest is found but not read; the linked directory is not walked.
+        assert_eq!(manifests, ["", "app"], "{explicit:?}: {facts:?}");
         assert_eq!(
-            facts.mise_tasks,
-            Known::Names(["build".to_owned(), "lint".to_owned()].into()),
+            facts.package_scripts.get(Path::new("app")),
+            Some(&Known::Unknown),
             "{explicit:?}"
         );
+        // Nor are the linked task directories, so any task may be defined there.
+        assert_eq!(facts.mise_tasks, Known::Unknown, "{explicit:?}");
+    }
+}
+
+/// Guidance naming a task that the inline `[tasks.build]` does not define.
+fn deploy_workspace() -> MemoryFileSystem {
+    MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "Run `mise run deploy`.\n")
+        .with_file("/w/mise.toml", "[tasks.build]\nrun = \"x\"\n")
+}
+
+#[test]
+fn a_task_in_a_task_directory_linked_out_of_the_workspace_is_not_missing() {
+    let fs = deploy_workspace()
+        .with_file("/outside/tasks/deploy", "")
+        .with_link("/w/mise-tasks", "/outside/tasks");
+    assert_eq!(codes(&lint_memory(&fs)), []);
+}
+
+#[test]
+fn a_task_directory_that_is_there_but_not_walked_leaves_the_tasks_unknown() {
+    let linked_below = deploy_workspace()
+        .with_file("/w/mise-tasks/lint", "")
+        .with_file("/outside/tasks/deploy", "")
+        .with_link("/w/mise-tasks/more", "/outside/tasks");
+    let unlistable = deploy_workspace()
+        .with_file("/w/mise-tasks/deploy", "")
+        .with_refused("/w/mise-tasks");
+    let unlistable_below = deploy_workspace()
+        .with_file("/w/mise-tasks/lint", "")
+        .with_file("/w/mise-tasks/more/deploy", "")
+        .with_refused("/w/mise-tasks/more");
+    for (case, fs) in [
+        ("linked below", linked_below),
+        ("unlistable", unlistable),
+        ("unlistable below", unlistable_below),
+    ] {
+        let facts = gather_from(&fs, &[], GatherLimits::default());
+        assert_eq!(facts.mise_tasks, Known::Unknown, "{case}");
+    }
+}
+
+#[test]
+fn a_task_directory_that_is_not_there_hides_no_task() {
+    let absent = deploy_workspace();
+    let a_file = deploy_workspace().with_file("/w/mise-tasks", "");
+    let dangling = deploy_workspace().with_link("/w/mise-tasks", "/outside/gone");
+    let dangling_below = deploy_workspace()
+        .with_file("/w/mise-tasks/build", "")
+        .with_link("/w/mise-tasks/more", "/outside/gone");
+    // Nothing is at `mise/tasks`, though its parent leads outside.
+    let parent_linked_out = deploy_workspace()
+        .with_file("/outside/mise/notes", "")
+        .with_link("/w/mise", "/outside/mise");
+    for (case, fs) in [
+        ("absent", absent),
+        ("a file", a_file),
+        ("dangling", dangling),
+        ("dangling below", dangling_below),
+        ("parent linked out", parent_linked_out),
+    ] {
+        let facts = gather_from(&fs, &[], GatherLimits::default());
+        assert_eq!(facts.mise_tasks, Known::Names(["build".to_owned()].into()), "{case}");
     }
 }
 
@@ -1181,6 +1246,27 @@ fn lint_opening(by_name: &MemoryFileSystem, at_open: &MemoryFileSystem) -> Resul
 }
 
 #[test]
+fn an_instruction_file_swapped_for_a_link_before_the_open_is_judged_as_opened() {
+    let by_name = MemoryFileSystem::new().with_file("/w/docs/AGENTS.md", "ok\n");
+    let elsewhere = MemoryFileSystem::new()
+        .with_file("/w/shared/RULES.md", "[gone](missing.md)\n")
+        .with_link("/w/docs/AGENTS.md", "/w/shared/RULES.md");
+    let report = lint_opening(&by_name, &elsewhere).expect("readable");
+    assert_eq!(report.documents.len(), 0, "{report:?}");
+    assert_eq!(
+        codes(&report),
+        [("docs/AGENTS.md".to_owned(), Code::UnloadedInstructions)]
+    );
+
+    // A link into its own directory is one the loader follows.
+    let beside = MemoryFileSystem::new()
+        .with_file("/w/docs/RULES.md", "[gone](missing.md)\n")
+        .with_link("/w/docs/AGENTS.md", "/w/docs/RULES.md");
+    let report = lint_opening(&by_name, &beside).expect("readable");
+    assert_eq!(codes(&report), [("docs/AGENTS.md".to_owned(), Code::BrokenLink)]);
+}
+
+#[test]
 fn a_link_swapped_after_the_open_does_not_change_the_bytes_read() {
     let fs = MemoryFileSystem::new()
         .with_file("/w/shown.md", "shown\n")
@@ -1262,5 +1348,15 @@ fn a_mise_config_that_cannot_be_read_as_text_leaves_the_tasks_unknown() {
         .with_file("/w/AGENTS.md", "`mise run build`\n")
         .with_file("/w/.mise.toml", "[tasks.other]\nrun = \"x\"\n")
         .with_bytes("/w/mise.toml", [0xff, 0xfe]);
+    assert_eq!(codes(&lint_memory(&fs)), []);
+}
+
+#[test]
+fn a_package_manifest_that_cannot_be_read_leaves_its_scripts_unknown() {
+    let fs = MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "`npm run deploy`\n")
+        .with_file("/w/package.json", "{\"scripts\": {\"build\": \"x\"}}\n")
+        .with_file("/w/app/package.json", "{\"scripts\": {\"deploy\": \"x\"}}\n")
+        .with_refused("/w/app/package.json");
     assert_eq!(codes(&lint_memory(&fs)), []);
 }

@@ -4,7 +4,7 @@ description = "The Pi harness style: read, bash, edit and write, a short prompt,
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.90"
-license = "Apache-2.0"
+license = "Apache-2.0 AND MIT"
 repository = "https://github.com/TrogonStack/trogonai"
 
 [[bin]]

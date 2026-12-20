@@ -1,4 +1,5 @@
 load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
+load("@npm_tsworkspace//tsworkspace:oxlint/package_json.bzl", oxlint_bin = "bin")
 
 js_library(
     name = "sources",
@@ -185,6 +186,20 @@ js_library(
     name = "fmt_inputs",
     srcs = glob(["src/**", "console/**", "tests/*.js"]) + ["package.json"],
     visibility = ["//tsworkspace:__pkg__"],
+)
+
+oxlint_bin.oxlint_test(
+    name = "lint",
+    args = ["."],
+    chdir = package_name(),
+    data = [
+        ":console",
+        ":sources",
+        "//tsworkspace:oxlint_config",
+    ] + glob([
+        "tests/**/*.js",
+        "tests/**/*.mjs",
+    ]),
 )
 
 js_test(

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trogonai.invalid/schemas/harness-fidelity/cases/run-record.v1.json",
+  "title": "Harness fidelity run record",
+  "type": "object",
+  "required": [
+    "case_id",
+    "style",
+    "reference_sha",
+    "invocation",
+    "model",
+    "effective_settings",
+    "host_limits",
+    "time",
+    "trust",
+    "cwd",
+    "home",
+    "reply_script",
+    "initial_filesystem",
+    "restore",
+    "driver"
+  ],
+  "properties": {
+    "case_id": { "type": "string" },
+    "style": { "enum": ["freehand", "pi"] },
+    "reference_sha": { "type": "string", "minLength": 40 },
+    "invocation": { "type": "object" },
+    "model": { "type": "object" },
+    "effective_settings": { "type": "object" },
+    "host_limits": { "type": "object" },
+    "time": { "type": "object" },
+    "trust": { "enum": ["trusted", "untrusted"] },
+    "cwd": { "type": "string" },
+    "home": { "type": "string" },
+    "reply_script": { "type": "array" },
+    "initial_filesystem": {
+      "type": "object",
+      "required": ["root", "digest"]
+    },
+    "restore": { "const": "replace workspace and home from tree/" },
+    "driver": {
+      "type": "object",
+      "required": [
+        "kind",
+        "synthetic_client",
+        "protocol",
+        "apply",
+        "restore_steps",
+        "preconditions",
+        "observations",
+        "runtime_evidence",
+        "missing_evidence"
+      ]
+    }
+  }
+}

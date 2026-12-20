@@ -30,7 +30,7 @@ use trogon_key_management::{
 };
 use trogon_key_management_openbao::{AdapterError, ClientIdentity, no_redirect_client};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 use trogonai_proto::platform::key_custody::v1alpha1 as pb;
 use zeroize::Zeroizing;
 
@@ -128,17 +128,18 @@ fn assembled_jetstream_openbao_custody_binds_routes_and_reconciles() {
 async fn assembled_custody_fixture() -> Result<(), Box<dyn std::error::Error>> {
     let nats = JetStreamTestServer::start().await;
     let jetstream = nats.jetstream().await;
-    let container = GenericImage::new("openbao/openbao", "2.6.2")
-        .with_exposed_port(8200.tcp())
-        .with_wait_for(WaitFor::message_on_stdout("Root Token:"))
-        .with_env_var("BAO_DEV_ROOT_TOKEN_ID", "fixture-token")
-        .with_cmd(["server", "-dev", "-dev-listen-address=0.0.0.0:8200"])
-        .start_tied()
-        .await?;
+    let container = start_tied(|| {
+        GenericImage::new("openbao/openbao", "2.6.2")
+            .with_exposed_port(8200.tcp())
+            .with_wait_for(WaitFor::message_on_stdout("Root Token:"))
+            .with_env_var("BAO_DEV_ROOT_TOKEN_ID", "fixture-token")
+            .with_cmd(["server", "-dev", "-dev-listen-address=0.0.0.0:8200"])
+    })
+    .await?;
     let endpoint = format!(
         "http://{}:{}",
         container.get_host().await?,
-        container.get_host_port_ipv4(8200).await?
+        published_port(&container, 8200).await
     );
     let client = no_redirect_client()?;
     client

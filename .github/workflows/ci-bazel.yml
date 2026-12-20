@@ -32,8 +32,8 @@ env:
 
 jobs:
   # Trusted runs send the job that does their Bazel work straight to the
-  # sunny-go self-hosted runners: verify on full runs, and the result job's
-  # package and workflow validation on the rest. The organization's hosted
+  # sunny-go self-hosted runners: verify on full runs, and validate's package
+  # and workflow validation on the rest. The organization's hosted
   # queue is the bottleneck on the Free plan, and a selection job in front
   # would itself wait in that line, so nothing is placed by asking which
   # runner is idle. A job waits for a self-hosted slot instead of a hosted
@@ -84,6 +84,10 @@ jobs:
         with:
           install_args: bazel buf go kubeconform node rust github:nats-io/nats-server github:bytecodealliance/wasm-tools github:open-telemetry/weaver github:rhysd/actionlint cargo:protoc-gen-buffa cargo:protoc-gen-buffa-packaging cargo:cargo-deny
           cache_save: ${{ env.CACHE_WRITER == 'true' }}
+
+      # The validate job checks this on a pull request without ci:full.
+      - name: Check standalone lockfiles
+        run: mise run --skip-tools github:workflows:ci-bazel:standalone-locks
 
       - name: Free runner disk
         if: ${{ runner.environment == 'github-hosted' }}
@@ -375,7 +379,7 @@ jobs:
   # unless ci:full selects the whole workspace. A merge queue entry lints the
   # whole workspace, as a push to main does.
   dylint:
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    if: &any-pr ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
     uses: ./.github/workflows/ci-dylint.yml
     permissions:
       actions: write
@@ -389,37 +393,41 @@ jobs:
     if: *full-pr
     uses: ./.github/workflows/ci-sandbox-windows.yml
 
+  # The file size and ignored-test ratchets run on every pull request: behind
+  # ci:full, files crossed their ceilings unseen and broke main (#3685). They
+  # take under half a minute, about what a job choosing them by changed path
+  # would, so nothing filters them and Bazel result never has to accept a skip.
+  # The substrate bindings job inside stays behind ci:full.
   sandbox-ratchets:
-    if: *full-pr
+    if: *any-pr
     uses: ./.github/workflows/ci-sandbox-ratchets.yml
 
   journal-source-proof:
     uses: ./.github/workflows/ci-journal-source-proof.yml
 
-  result:
-    # Branch rules require this job instead of verify, because a job named
-    # verify also exists in other workflows and a cancelled run skips it.
-    name: Bazel result
-    needs: [verify, coverage, fork-coverage, cargo, dylint, sandbox-conformance, sandbox-windows, sandbox-ratchets, journal-source-proof]
-    if: ${{ always() }}
-    # On a run without ci:full this loads every Bazel package and runs
-    # actionlint, so it waits for a self-hosted slot rather than for the
-    # hosted queue. On a full run it only reads the other jobs' results, so
-    # it runs hosted rather than holding a busy self-hosted slot.
-    runs-on: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full') && github.event.pull_request.head.repo.full_name == github.repository && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
-    timeout-minutes: 30
+  # A pull request without ci:full loads every Bazel package, runs actionlint
+  # and builds the crates whose manifests changed. It waits for a self-hosted
+  # slot rather than for the hosted queue, and it runs as its own job, without
+  # always(), so a run a newer push supersedes cancels it even while it still
+  # waits for a slot (#3596). Bazel result reports its outcome.
+  validate:
+    name: Bazel PR validation
+    if: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    # Building what a lockfile change reaches can take most of a cold build.
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The merge commit and its first parent, the base it is compared with.
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Install validation tools
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          install: ${{ env.FULL_BAZEL != 'true' }}
-          install_args: bazel rust go node github:rhysd/actionlint
-          cache: ${{ env.FULL_BAZEL != 'true' }}
+          install_args: bazel buf rust go node github:rhysd/actionlint
           cache_save: false
 
       # On a self-hosted runner the validation reads the bazel-remote cache
@@ -427,12 +435,50 @@ jobs:
       # only read. Hosted runners skip it: they cannot reach the cache, and the
       # config would only point Bazel at empty disk cache directories.
       - name: Configure Bazel cache
-        if: ${{ env.FULL_BAZEL != 'true' && runner.environment == 'self-hosted' }}
+        if: ${{ runner.environment == 'self-hosted' }}
         run: mise run --skip-tools github:workflows:ci-bazel:cache-config
 
       - name: Validate Bazel packages and workflows
-        if: ${{ env.FULL_BAZEL != 'true' }}
         run: mise run --skip-tools github:workflows:ci-bazel:validate-pr
+
+      # Analysis alone passes a dependency that only Cargo knows about, which
+      # then breaks main's build (#3114).
+      - name: Build crates with changed manifests
+        env:
+          BUILD_BASE: HEAD^1
+        run: mise run --skip-tools github:workflows:ci-bazel:build-affected
+
+      # Self-hosted workspaces outlive the job, and nothing in this config is a
+      # secret here, but a stale file would steer the next job's Bazel.
+      - name: Remove Bazel cache config
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        run: mise run --skip-tools github:workflows:ci-bazel:cache-config-cleanup
+
+  result:
+    # Branch rules require this job instead of verify, because a job named
+    # verify also exists in other workflows and a cancelled run skips it.
+    name: Bazel result
+    needs: [verify, validate, coverage, fork-coverage, cargo, dylint, sandbox-conformance, sandbox-windows, sandbox-ratchets, journal-source-proof]
+    # It runs even in a cancelled run, so it fails instead of leaving the
+    # required check skipped, which branch rules count as passing.
+    if: ${{ always() }}
+    # It only reads the other jobs' results, so it always runs hosted. A
+    # cancelled run keeps an always() job, and one waiting for a busy
+    # self-hosted slot held the concurrency group and the next run (#3596).
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .config/mise
+
+      - name: Install mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install: false
+          cache: false
 
       - name: Check Bazel jobs
         if: ${{ env.FULL_BAZEL == 'true' }}
@@ -446,18 +492,12 @@ jobs:
             ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && format('{0} {1} {2} {3} {4}', needs.cargo.result, needs.dylint.result, needs.sandbox-conformance.result, needs.sandbox-windows.result, needs.sandbox-ratchets.result) || '' }}
         run: mise run --skip-tools github:workflows:ci-bazel:result
 
-      # Supplemental verification gates the fast path too. A skipped or
-      # cancelled workflow must fail, never pass.
-      - name: Check Dylint
+      # Validation and supplemental verification gate the fast path. A skipped
+      # or cancelled job must fail, never pass.
+      - name: Check Dylint and PR validation
         if: ${{ env.FULL_BAZEL != 'true' }}
         env:
           SELECTION_RESULT: success
           SELECTED: 'true'
-          JOB_RESULTS: ${{ format('{0} {1}', needs.dylint.result, needs['journal-source-proof'].result) }}
+          JOB_RESULTS: ${{ format('{0} {1} {2} {3}', needs.validate.result, needs.dylint.result, needs['journal-source-proof'].result, needs['sandbox-ratchets'].result) }}
         run: mise run --skip-tools github:workflows:ci-bazel:result
-
-      # Self-hosted workspaces outlive the job, and nothing in this config is a
-      # secret here, but a stale file would steer the next job's Bazel.
-      - name: Remove Bazel cache config
-        if: ${{ always() && env.FULL_BAZEL != 'true' && runner.environment == 'self-hosted' }}
-        run: mise run --skip-tools github:workflows:ci-bazel:cache-config-cleanup

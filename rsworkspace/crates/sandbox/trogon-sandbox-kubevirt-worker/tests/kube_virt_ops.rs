@@ -4,6 +4,7 @@ mod support;
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
+use trogon_sandbox_contract::GuestArchitecture;
 use trogon_sandbox_kubevirt_worker::{
     CleanupOutcome, GUEST_POLICY_LABEL, KubeVirtOps, KubeVirtOpsError, LEASE_LABEL, ResourceReceipt, TENANT_LABEL,
     WORKER_LABEL, resource_name,
@@ -258,6 +259,18 @@ async fn the_vmi_template_carries_the_guest_policy_label_but_the_vm_does_not() -
     assert!(!labels.contains_key(GUEST_POLICY_LABEL));
     assert_eq!(labels.get(LEASE_LABEL).map(String::as_str), Some("lease-1"));
     assert_eq!(vm.data.pointer("/spec/running"), Some(&json!(true)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_vm_names_its_architecture_only_when_configured() -> TestResult {
+    let cluster = FakeCluster::new();
+    let architecture = "/spec/template/spec/architecture";
+    assert_eq!(lease_vm(&ops(&cluster)?, "lease-1").data.pointer(architecture), None);
+    let mut config = config(&cluster.namespace())?;
+    config.guest_architecture = Some(GuestArchitecture::Arm64);
+    let vm = lease_vm(&KubeVirtOps::new(cluster.client(), config), "lease-1");
+    assert_eq!(vm.data.pointer(architecture), Some(&json!("arm64")));
     Ok(())
 }
 

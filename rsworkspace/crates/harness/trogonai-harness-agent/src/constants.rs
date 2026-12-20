@@ -5,8 +5,6 @@ use crate::tool_contracts::{SecondaryPublicationReport, SecondarySinkOutcome};
 use std::time::Duration;
 use trogonai_harness_gateway::HttpStatus;
 use trogonai_harness_types::ModelRecoveryCause;
-use trogonai_harness_types::TurnSource;
-use trogonai_harness_types::lifecycle_id::TurnId;
 
 /// The trace scope the turn's own reasoning is written under.
 pub const AGENT_TRACE_SCOPE: &str = "agent";
@@ -26,6 +24,9 @@ pub(crate) const TRIMMED: [char; 4] = [' ', '\t', '\r', '\n'];
 
 /// What the model is told when its calls were dropped for the same reason.
 pub(crate) const LENGTH_LIMIT_BLOCKER: &str = "Provider response hit the length limit, so I did not execute the returned tool calls. Latest partial response is preserved above; retry with a narrower prompt or inspect stored tool output before continuing.";
+
+/// What separates an output from the identical-failure escalation appended to it.
+pub(crate) const IDENTICAL_FAILURE_ESCALATION: &str = "\n\nThis exact call has already failed ";
 
 /// What the dim footnote block a flush can emit begins with.
 pub(crate) const FOOTNOTE_PROJECTION_PREFIX: &str = "\n\u{1b}[2m[";
@@ -80,6 +81,9 @@ pub(crate) const TRACE_SCOPE: &str = "context_compaction";
 pub(crate) const LOG_EVENT_NAME: &str = "log";
 
 pub(crate) const PROVIDER_DETAIL_PREVIEW_BYTES: usize = 240;
+
+/// Unicode scalars or UTF-16 code units per tool result, depending on the transcript format.
+pub(crate) const SUMMARY_TOOL_RESULT_UNITS: usize = 2_000;
 
 /// Tokens reserved for the summary system prompt when chunking source text.
 pub(crate) const SUMMARY_PROMPT_RESERVE_TOKENS: usize = 512;
@@ -843,25 +847,6 @@ pub const SUBAGENT_TOOL_NAME: &str = "subagent";
 
 /// The marker a host writes into a body that reports a refusal.
 pub(crate) const NOT_OK_MARKER: &str = "\"ok\":false";
-
-/// The turn number every delegated child's single turn runs as.
-///
-/// It is fixed, not journaled: every turn of every child of a session runs as turn 1, and a
-/// child's tool calls carry its parent's session id (the child's tool context is cut from the
-/// parent's). So an MCP idempotency key also names the child and the queued work its turn runs
-/// ([`trogonai_harness_tooling::mcp_registry::ChildTurn`]), which tells one child turn from
-/// another and from a parent turn with the same number.
-pub const CHILD_TURN_ID: TurnId = TurnId::new(1);
-
-/// Where [`CHILD_TURN_ID`] comes from, for the MCP keys of a child's calls.
-///
-/// [`TurnSource::Process`], so a child's call rerun after a restart gets a new key rather than
-/// keeping its old one. A restart marks a child's running work interrupted rather than running
-/// it again, and the child's recovery checkpoint is picked up by whatever work the child runs
-/// next, under another work id. So the work id in the key does not survive into the rerun, and
-/// [`TurnSource::Durable`] would only drop the run from the key without keeping the rerun's key.
-/// Keeping it needs the checkpoint to say which work it was taken under (#3260).
-pub const CHILD_TURN_SOURCE: TurnSource = TurnSource::Process;
 
 /// What a child says became of a committed file change it was asked to publish.
 ///

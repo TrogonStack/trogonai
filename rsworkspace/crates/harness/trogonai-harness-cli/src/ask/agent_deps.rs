@@ -602,24 +602,14 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         result
     }
 
-    pub(crate) async fn commit_ask_state_replacement(
+    /// Writes the session down whole, without the recovery checkpoint the finished turn settled.
+    async fn commit_ask_state_replacement(
         &self,
-        clear_recovery_checkpoint: bool,
-    ) -> Result<(), CommitError> {
-        self.commit_ask_state_replacement_with_cancel(clear_recovery_checkpoint, &self.cancel)
-            .await
-    }
-
-    async fn commit_ask_state_replacement_with_cancel(
-        &self,
-        clear_recovery_checkpoint: bool,
         cancel: &trogonai_harness_host::CancelToken,
     ) -> Result<(), CommitError> {
         let now_ms = UnixMillis::from_system_time(self.clock.now()).unwrap_or(UnixMillis::new(0));
         let mut state = self.current_ask_state(now_ms);
-        if clear_recovery_checkpoint {
-            state.recovery_checkpoint = None;
-        }
+        state.recovery_checkpoint = None;
         let host = SessionHost {
             clock: &self.clock,
             timer: self.timer.as_ref(),
@@ -643,17 +633,6 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         Ok(())
     }
 
-    /// Brings the session listing up to the session as the run settles, when
-    /// bookkeeping commits left it behind.
-    pub(crate) async fn publish_ask_listing_if_behind(&self) {
-        let host = self.session_host();
-        self.with_writable_session(|mut writable| async move {
-            writable.publish_listing_if_behind(&self.log_options, &host).await;
-            (writable, ())
-        })
-        .await;
-    }
-
     /// Lands as an inherent method rather than a [`TurnClosing`] impl for the same `&self`-versus-`&mut self` reason [`Self::finalize_turn`] does: see the module doc comment.
     pub(crate) async fn propagate_history_turn(&self, turn: HistoryTurn) -> Result<(), TurnClosingError> {
         self.session
@@ -665,9 +644,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             let Some(writable) = writable_guard.as_mut() else {
                 return Ok(());
             };
-            if let NativeWritableSession::Conversation(session) = writable {
-                retain_external_root_user_turn(session, &turn);
-            }
+            retain_external_root_user_turn(writable.conversation_mut(), &turn);
         }
 
         let settlement = matches!(
@@ -677,38 +654,6 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         )
         .then(trogonai_harness_host::CancelToken::new);
         let cancel = settlement.as_ref().unwrap_or(&self.cancel);
-        #[expect(
-            clippy::expect_used,
-            reason = "the writable session checked above stays open: `with_writable_session` always puts it back"
-        )]
-        let degraded = self
-            .writable
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .expect("checked above")
-            .degraded_tail()
-            .is_some();
-        if degraded {
-            let now_ms = UnixMillis::from_system_time(self.clock.now()).unwrap_or(UnixMillis::new(0));
-            let current = self.current_ask_state(now_ms);
-            let host = SessionHost {
-                clock: &self.clock,
-                timer: self.timer.as_ref(),
-                entropy: self.entropy.as_ref(),
-                cancel,
-                tracer: &self.tracer,
-            };
-            self.with_writable_session(|mut writable| async move {
-                let result = writable
-                    .retry_degraded_with_state_replacement(current, &self.log_options, &host)
-                    .await;
-                (writable, result)
-            })
-            .await
-            .map_err(|err| TurnClosingError::new(err.to_string()))?;
-        }
-
         let now_ms = UnixMillis::from_system_time(self.clock.now()).unwrap_or(UnixMillis::new(0));
         let (total_input_tokens, total_output_tokens) = {
             let writable_guard = self.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -765,7 +710,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         match outcome {
             Ok(_) => Ok(()),
             Err(CommitError::Format(EventLogError::FrameTooLarge)) => self
-                .commit_ask_state_replacement_with_cancel(true, cancel)
+                .commit_ask_state_replacement(cancel)
                 .await
                 .map_err(|err| TurnClosingError::new(err.to_string())),
             Err(err) => Err(TurnClosingError::new(err.to_string())),
@@ -816,20 +761,6 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             .await;
         match outcome {
             Ok(_) => Ok(()),
-            Err(CommitError::Degraded) => {
-                let mut state = self.current_ask_state(now_ms);
-                state.recovery_checkpoint = Some(checkpoint);
-                let host = self.session_host();
-                self.with_writable_session(|mut writable| async move {
-                    let result = writable
-                        .retry_degraded_with_state_replacement(state, &self.log_options, &host)
-                        .await;
-                    (writable, result)
-                })
-                .await
-                .map_err(|err| CheckpointNotKeptError::new(err.to_string()))?;
-                Ok(())
-            }
             Err(CommitError::Format(EventLogError::FrameTooLarge)) => {
                 let mut state = self.current_ask_state(now_ms);
                 state.recovery_checkpoint = Some(checkpoint);
@@ -2246,6 +2177,7 @@ pub(crate) async fn process_queued_prompt_default<T: HttpTransport + Clone + 'st
         subagent_status_renderer,
         model_call: None,
         adoptions: None,
+        history_recovery: None,
     };
     let turn_run = TurnRun {
         config: &config,

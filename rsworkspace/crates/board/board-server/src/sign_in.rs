@@ -1,5 +1,5 @@
-//! Browser sign-in: an OIDC authorization code flow with PKCE in which Board is the confidential client and
-//! the browser only ever holds an opaque, HttpOnly session cookie (ADR 0018).
+//! Browser sign-in with a Board-owned OIDC flow or an ingress-managed session.
+//! Neither mode gives browser scripts a bearer token (ADR 0018).
 
 mod config;
 mod constants;
@@ -18,6 +18,7 @@ pub use config::{
     BrowserAccess, ClientAuthentication, ClientId, ClientSecret, PublicUrl, SessionLifetime, SignInConfig,
     SignInConfigError, TokenEntry,
 };
+pub(crate) use constants::SESSION_TAG_HEADER;
 pub(crate) use cookies::has_session;
 pub use cookies::{session_id, session_tag_matches};
 pub use provider::{ExchangeError, ProviderError, ProviderMetadata};

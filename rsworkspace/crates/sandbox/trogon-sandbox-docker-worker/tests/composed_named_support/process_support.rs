@@ -1,6 +1,14 @@
 use super::*;
 
 use trogon_nats::test_support::JetStreamTestServer;
+use trogon_std::ContainerFixtureError;
+
+pub(super) fn process_script() -> anyhow::Result<String> {
+    Ok(format!(
+        "{PARENT_HEAD}{}{PARENT_TAIL}",
+        serde_json::to_string(CHILD_SCRIPT)?
+    ))
+}
 
 /// A child process the lane owns, with bounded and redacted diagnostic tails of its output.
 pub(super) struct ManagedChild {
@@ -157,6 +165,13 @@ pub(super) async fn successful(command: &mut Command, input: Option<&[u8]>) -> a
         redact(&result.stderr, &secrets)
     );
     Ok(result.stdout)
+}
+
+/// [`successful`] for a `docker` command that starts or finds a fixture container.
+pub(super) async fn container_fixture(command: &mut Command) -> Result<Vec<u8>, ContainerFixtureError> {
+    successful(command, None)
+        .await
+        .map_err(|error| ContainerFixtureError::new(format_args!("{error:#}")))
 }
 
 pub(super) async fn grpc(address: &str, token: &str, method: &str, value: Value) -> anyhow::Result<Value> {

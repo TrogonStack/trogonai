@@ -40,6 +40,7 @@ fn expected_schedule(id: &str) -> Schedule {
         catchup_window: None,
         schedule: ScheduleEventSchedule::Every {
             every: std::time::Duration::from_secs(30),
+            starts_at: None,
         },
         delivery: ScheduleEventDelivery::NatsMessage {
             subject: "agent.run".to_string(),

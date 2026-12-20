@@ -106,7 +106,7 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
         placement: PlacementCapability {
             regions: Vec::new(),
             supports_native_passthrough: on,
-            ..PlacementCapability::default()
+            ..PlacementCapability::container_only()
         },
         ingress: IngressCapability {
             max_exposed_ports: u16::try_from(SandboxSpec::MAX_EXPOSED_PORTS).ok(),

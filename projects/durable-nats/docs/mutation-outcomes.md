@@ -11,7 +11,7 @@ A mutation is identified by its durable target, not by the transport
 correlation ID. `corrId` only correlates one request with one response. A
 retry after a disconnect may use a new `corrId` and still be the same mutation.
 
-There is no separate operation receipt. The committed evidence is the durable
+For promise, task and schedule operations, the committed evidence is the durable
 origin record that the mutation read or wrote: a promise, task, schedule, or
 the task state produced by a callback. The response to the first request and a
 later read usually return that same record. The record is not a history:
@@ -42,6 +42,40 @@ different intent returns status 200 with the retained record, not a typed
 conflict. The caller must compare the returned record with its intent. This is
 the conflict signal. A caller that checks only the status cannot distinguish
 these retries from an idempotent success.
+
+## Object mutations
+
+An [object commit](durable-objects.md#recover-a-lost-reply) changes one
+versioned key. If the caller supplies a command ID and fingerprint, the
+same commit records a receipt. Read it with `object.get` using the original
+command ID. A matching retry returns the original result and version.
+A conflicting fingerprint returns 409. An unmatched expected version returns
+200 with `committed: false` and leaves the key unchanged. Without a command
+ID, a lost reply may require application-level reconciliation.
+
+An [exclusive turn](durable-objects.md#exclusive-actor-turns) can lose its
+registration or grant reply. A raw caller can poll the same `waiterId` to
+recover its position or live token. A denial without a position means that
+registration has ended or never arrived. Withdrawal only removes a pending
+entry. An unconfirmed grant may hold the key until lease expiry. A fresh
+SDK invocation gets a new place in the queue.
+If renewal fails, stop the handler and discard its tentative state. Recover
+a lost `object.turn.commit` reply by reusing the original command ID and
+input. An earlier attempt may have committed before the failure.
+
+## Actor invocations
+
+For [`object.invoke`](durable-actors.md#wire-contract), recover by origin,
+name, key and invocation ID. A command receipt or live waiter ID cannot
+identify this call. The engine retains the record for the life of the origin.
+
+| Lost reply | Safe next step |
+| --- | --- |
+| `submit` | Repeat with the same method, encoded input and attempt limit. A mismatch returns 409 `invocation_conflict`. |
+| `claim` or `renew` | Stop work without a confirmed lease. The abandoned attempt counts toward the limit. The engine can reassign the head after expiry. |
+| `checkpoint` | Stop the attempt and use `get` to inspect the latest index and progress. A repeated write at an old index is fenced. |
+| `complete` or `fail` | Query status. A succeeded call retains its original result even after later writes. A new invocation ID would create new work. |
+| `cancel` | Read or repeat cancellation. Any terminal status wins over a later cancellation. Reconcile in-flight external effects separately. |
 
 ## Promise mutations
 

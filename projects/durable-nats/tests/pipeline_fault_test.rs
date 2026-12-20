@@ -14,9 +14,13 @@ use durable_nats::debug::DebugMode;
 use durable_nats::pipeline::{
     execute_request_with_io, flush_outbox, ExecuteError, ExecuteOptions, OutboxStatus, PipelineIo,
 };
-use durable_nats::protocol::{OutgoingMessage, OutgoingTimeout, RawRequest, RequestHead, VERSION};
+use durable_nats::protocol::{
+    OutgoingMessage, OutgoingTimeout, RawRequest, RequestHead, Value, VERSION,
+};
 use durable_nats::recovery::OutboxRecovery;
-use durable_nats::store::{Cache, CacheEntry, OriginState, PayloadLimit, StoreError};
+use durable_nats::store::{
+    ActorMessageIntent, Cache, CacheEntry, OriginState, PayloadLimit, StoreError,
+};
 use serde_json::value::RawValue;
 
 const ORIGIN: &str = "fault-origin";
@@ -661,6 +665,45 @@ async fn recovery_migrates_idle_legacy_timers_without_queued_outbox() {
     }
     assert_eq!(io.published_timeouts.load(Ordering::SeqCst), 140);
     assert!(io.store.lock().unwrap()[ORIGIN].0.timeouts.is_empty());
+}
+
+#[tokio::test]
+async fn recovery_dispatches_a_persisted_actor_message_without_new_client_traffic() {
+    let io = MemIo::default();
+    let mut state = OriginState::new(ORIGIN);
+    state.actor_messages.insert(
+        "message-1".to_owned(),
+        ActorMessageIntent {
+            message_id: "message-1".to_owned(),
+            source_name: "sender".to_owned(),
+            source_key: "a".to_owned(),
+            target_name: "receiver".to_owned(),
+            target_key: "b".to_owned(),
+            payload: Value {
+                data: Some("eyJvayI6dHJ1ZX0".to_owned()),
+                headers: None,
+            },
+            delivered: false,
+        },
+    );
+    io.store
+        .lock()
+        .unwrap()
+        .insert(ORIGIN.to_owned(), (state, 1));
+
+    let clock = ServerClock::with_local_source(|| 1_000);
+    let mut cache = HashMap::new();
+    assert_eq!(
+        flush_outbox(&io, &mut cache, ORIGIN, &clock).await,
+        OutboxStatus::Empty
+    );
+
+    let stored = &io.store.lock().unwrap()[ORIGIN].0;
+    assert!(stored.actor_messages["message-1"].delivered);
+    let recipient = &stored.actor_inboxes["receiver"]["b"];
+    let recipient_wire = serde_json::to_value(recipient).unwrap();
+    assert_eq!(recipient_wire["pending"], serde_json::json!(["message-1"]));
+    assert_eq!(recipient_wire["records"]["message-1"]["method"], "message");
 }
 
 #[tokio::test]

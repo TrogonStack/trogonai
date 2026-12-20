@@ -3,12 +3,14 @@ load("//.config/bazel:rust.bzl", "workspace_crate")
 
 # The one list of the file-tool component names, `include!`d by this crate's
 # library, by the build scripts of this crate, trogonai-harness-agent and
-# trogonai-harness-tui-app, and by the unit tests of trogonai-harness-tool-roles
-# and trogonai-harness-wasmtime-host that check their own lists against it.
+# trogonai-harness-tui-app, and by the unit tests of trogonai-harness-sdk-native,
+# trogonai-harness-tool-roles and trogonai-harness-wasmtime-host that check their
+# own lists against it.
 exports_files(
     ["tool_components/constants.rs"],
     visibility = [
         "//rsworkspace/crates/harness/trogonai-harness-agent:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-sdk-native:__pkg__",
         "//rsworkspace/crates/harness/trogonai-harness-tool-roles:__pkg__",
         "//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__",
         "//rsworkspace/crates/harness/trogonai-harness-wasmtime-host:__pkg__",
@@ -74,6 +76,7 @@ cargo_build_script(
     }) | {
         "TROGONAI_HARNESS_COMPONENTS_DIR": "$(execpath {})".format(_RELEASE_COMPONENTS),
         "TROGONAI_REQUIRE_TOOL_COMPONENTS": "1",
+        "TROGONAI_EXACT_TOOL_COMPONENTS": "1",
     },
     crate_root = "build.rs",
     data = [_RELEASE_COMPONENTS] + select({
@@ -97,79 +100,51 @@ workspace_crate(
     # stack allows; `cargo test` runs them with the same stack size.
     env = {"RUST_MIN_STACK": "67108864"},
     integration_tests = {
-        # These run the trogonai-agent binary. Bazel builds it without the file-tool
-        # components (`mise run harness:components` builds them, with cargo), so it
-        # warns on stderr and offers no file tools, and the tests start it from a
-        # scratch directory where its runfiles-relative path does not resolve.
+        # The tests tagged `manual` below do not run, or do not check anything, in
+        # the default Bazel build that `bazel test //...` uses.
         # `mise run github:workflows:ci-cargo:bazel-manual-tests` runs them under
-        # cargo after building the components.
-        "acp_host_tools": {"tags": ["manual"]},
-        # It also starts NATS in a container through Docker.
-        "acp_nats_journal": {"tags": [
-            "manual",
-            "requires-network",
-        ]},
+        # cargo after building the components they need.
+        #
+        # These use the agent's file tools, which only a `-c opt` build carries
+        # (see `release_build` above). To run one under Bazel, pass `-c opt`.
         "anthropic_messages_wire": {"tags": ["manual"]},
-        "ask_agent_trace": {"tags": ["manual"]},
         "ask_exit_codes": {"tags": ["manual"]},
         "ask_loaded_files": {"tags": ["manual"]},
         "ask_native_images": {"tags": ["manual"]},
-        "chat_cache_prefix_acp": {"tags": ["manual"]},
-        "configured_provider_throttling": {"tags": ["manual"]},
-        "configured_session_header": {"tags": ["manual"]},
-        "crash_resume_kill9": {"tags": ["manual"]},
-        "headless_build": {"tags": ["manual"]},
-        "interrupted_tool_acp": {"tags": ["manual"]},
-        "mcp_stale_tool_identity": {"tags": ["manual"]},
-        "model_discovery_details": {"tags": ["manual"]},
-        "native_ask_cache_usage": {"tags": ["manual"]},
-        "native_child_output": {"tags": ["manual"]},
-        "native_code_mode": {"tags": ["manual"]},
-        "native_config_overrides": {"tags": ["manual"]},
-        "native_config_surface": {"tags": ["manual"]},
         "native_context_assembly": {
             # The paired format-resume experiment writes this fixture into its
             # workspace with `include_bytes!`.
             "compile_data": ["tests/fixtures/format_receipt.py"],
             "tags": ["manual"],
         },
-        "native_lsp_approval": {"tags": ["manual"]},
         "native_mcp_absent": {"tags": ["manual"]},
-        "native_mcp_approval": {"tags": ["manual"]},
-        "native_mcp_large_results": {"tags": ["manual"]},
-        "native_mcp_profile_safety": {"tags": ["manual"]},
-        "native_mcp_shared_refresh": {"tags": ["manual"]},
-        "native_mcp_slow_tools": {"tags": ["manual"]},
-        "native_mcp_trace": {"tags": ["manual"]},
-        "native_profile_selection": {"tags": ["manual"]},
         "native_prompt_cache": {"tags": ["manual"]},
         "native_protocol_wire": {"tags": ["manual"]},
-        "native_quota_exhaustion": {"tags": ["manual"]},
-        "native_reply_usage": {"tags": ["manual"]},
         "native_request_budget": {"tags": ["manual"]},
-        "native_settings_errors": {"tags": ["manual"]},
-        "native_tool_components": {"tags": ["manual"]},
         "openai_responses_wire": {"tags": ["manual"]},
-        "opencode_built_in": {"tags": ["manual"]},
-        "openrouter_built_in": {"tags": ["manual"]},
-        "operation_replay_acp": {"tags": ["manual"]},
-        "pending_approval_restart_acp": {"tags": ["manual"]},
         "policy_enforcement_entry": {"tags": ["manual"]},
         "production_auth_entry_point": {"tags": ["manual"]},
-        "prompt_hooks_acp": {"tags": ["manual"]},
-        "session_title_route": {"tags": ["manual"]},
-        "sessions_local_time": {"tags": ["manual"]},
-        "sessions_resumable_only": {"tags": ["manual"]},
+        # This starts NATS in a container through Docker.
+        "acp_nats_journal": {"tags": [
+            "manual",
+            "requires-network",
+        ]},
+        # This runs the completion scripts in real shells, and skips each shell
+        # that the Bazel sandbox does not have.
+        "native_config_surface": {"tags": ["manual"]},
+        # These load components from `target/components`, which the Bazel sandbox
+        # does not have: the tests that need one are ignored, or fail naming it.
+        "native_code_mode": {"tags": ["manual"]},
+        "native_tool_components": {"tags": ["manual"]},
+        # On macOS this starts the agent under a nested sandbox-exec profile,
+        # which the Bazel sandbox there refuses.
         "shell_approval_state_backend_refusals": {"tags": ["manual"]},
-        "shell_output_presentation": {"tags": ["manual"]},
-        "shell_startup_snapshot": {"tags": ["manual"]},
-        "steering_replay_acp": {"tags": ["manual"]},
-        "terminal_host_contracts": {"tags": ["manual"]},
-        "tty_cancel_acp": {"tags": ["manual"]},
-        # This keeps its session evidence under the checkout's .trogonai directory,
-        # which the Bazel sandbox does not let a test write. It passes under
-        # `cargo test`.
-        "native_session_commit_concurrency": {"tags": ["manual"]},
+        # This serves the file tools from the components themselves, so it needs
+        # no embedded copy and runs in any build.
+        "file_search_contract": {
+            "data": [_RELEASE_COMPONENTS],
+            "rustc_env": {"TROGONAI_HARNESS_COMPONENTS_DIR": "{package}/../release_tool_components"},
+        },
         "configured_provider_routing": {
             "args": [
                 # These start the agent under a nested sandbox-exec profile, which

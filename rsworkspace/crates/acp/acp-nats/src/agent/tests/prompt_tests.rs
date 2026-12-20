@@ -2,7 +2,9 @@ use crate::AgentHandler;
 use crate::agent::Bridge;
 use crate::config::Config;
 use agent_client_protocol::v1::schema::StopReason;
-use agent_client_protocol::v1::schema::{PromptRequest, PromptResponse};
+use agent_client_protocol::v1::schema::{
+    PromptRequest, PromptResponse, QuotaExceededErrorData, QuotaMeterId, QuotaPoolId,
+};
 use agent_client_protocol::{Error, ErrorCode};
 use jsonrpc_nats::{Message, encode};
 use trogon_nats::AdvancedMockNatsClient;
@@ -267,6 +269,34 @@ async fn prompt_js_agent_error_response() {
     let err = result.unwrap_err();
     assert_eq!(err.code, ErrorCode::INTERNAL_ERROR);
     assert!(err.message.contains("agent blew up"));
+}
+
+#[tokio::test]
+async fn prompt_preserves_quota_exceeded_errors() {
+    let (mock, js, bridge) = mock_bridge();
+    let _cancel_tx = mock.inject_messages();
+
+    let (resp_consumer, resp_tx) = trogon_nats::jetstream::MockJetStreamConsumer::new();
+    js.consumer_factory.add_consumer(resp_consumer);
+
+    let data = QuotaExceededErrorData::new()
+        .pool_id(QuotaPoolId::new("plan"))
+        .meter_id(QuotaMeterId::new("five_hour"))
+        .resets_at("2026-10-06T18:00:00Z");
+    let agent_err = Error::quota_exceeded().data(serde_json::to_value(&data).unwrap());
+    reply_error_when_published(&js, resp_tx, &agent_err);
+
+    let error = bridge.prompt(PromptRequest::new("s1", vec![])).await.unwrap_err();
+    assert_eq!(
+        serde_json::to_value(&error).unwrap(),
+        serde_json::json!({
+            "code": -32003,
+            "message": "Quota exceeded",
+            "data": { "poolId": "plan", "meterId": "five_hour", "resetsAt": "2026-10-06T18:00:00Z" }
+        })
+    );
+    let recovered: QuotaExceededErrorData = serde_json::from_value(error.data.unwrap()).unwrap();
+    assert_eq!(recovered, data);
 }
 
 #[tokio::test(start_paused = true)]

@@ -1,5 +1,6 @@
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
+use trogonai_harness_host::private_state::LeafName;
 use trogonai_harness_host::private_state::counting::CountingPrivateDir;
 
 use futures_executor::block_on;
@@ -14,6 +15,7 @@ use crate::durable::DurableBytes;
 use crate::durable_state::{
     DurableSessionPreferences, DurableSessionState, ProviderAttempts, RecoveryCheckpoint, RecoveryToolState,
 };
+use crate::event_log_session::write_event_log_session;
 use crate::latest_publish::HeldCommitWait;
 use crate::layout::WorkspaceRoot;
 use crate::log_markers::OpenMode;
@@ -110,29 +112,17 @@ impl Harness {
     }
 
     /// An event-log session, the format only an older runtime still leaves.
-    fn start_event_log(&self, mut state: DurableSessionState) -> SessionId {
-        let checkpoint = state.recovery_checkpoint.take();
-        let mut session = block_on(crate::start::start_event_log_session(
-            &self.store,
-            state,
-            &Options::default(),
-            self.wait(),
-            &self.host(),
-        ))
+    fn start_event_log(&self, state: &DurableSessionState) -> SessionId {
+        let directory = block_on(
+            self.store
+                .root()
+                .require_writable()
+                .unwrap()
+                .child(&LeafName::new(state.id.as_str()).unwrap()),
+        )
         .unwrap();
-        if let Some(checkpoint) = checkpoint {
-            block_on(session.append_event(
-                crate::event_log::Event::RecoveryCheckpointSet(Box::new(crate::event_log::RecoveryCheckpointSet {
-                    checkpoint,
-                })),
-                UnixMillis::new(100),
-                crate::log::FailedTailDisposition::RollbackBeforeAdapterContinue,
-                &Options::default(),
-                &self.host(),
-            ))
-            .unwrap();
-        }
-        session.active_id().clone()
+        block_on(write_event_log_session(&directory, state, self.host().entropy));
+        state.id.clone()
     }
 
     fn state(&self, checkpoint: bool) -> DurableSessionState {
@@ -194,7 +184,7 @@ fn an_idle_checkpoint_is_observed_without_changing_its_journal_or_ownership() {
 #[test]
 fn a_held_commit_boundary_or_cancelled_observer_is_unavailable() {
     let h = Harness::new();
-    let id = h.start_event_log(h.state(true));
+    let id = h.start_event_log(&h.state(true));
     let dir = h
         .home
         .dir(Profile::DIR_NAME)
@@ -232,7 +222,7 @@ fn closed_history_only_wrong_workspace_and_oversized_sessions_do_not_hint() {
             _ => {}
         }
         let id = if case == 3 {
-            h.start_event_log(state)
+            h.start_event_log(&state)
         } else {
             let started = h.start(state);
             started.session.active_id().clone()
@@ -255,7 +245,7 @@ fn oversized_observation_does_not_read_the_complete_log_before_refusing() {
     let mut state = h.state(true);
     state.recovery_checkpoint.as_mut().unwrap().assistant_source =
         DurableBytes::new("x".repeat(MAX_OBSERVATION_BYTES * 2));
-    let id = h.start_event_log(state);
+    let id = h.start_event_log(&state);
     let counting = CountingPrivateDir::wrap(h.home.clone());
     let root = block_on(SessionsRoot::from_home(
         counting.as_ref(),

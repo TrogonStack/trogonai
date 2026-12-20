@@ -27,20 +27,27 @@ function evaluate(value, context) {
   return new Evaluator(expression, convert(context)).evaluate().coerceString();
 }
 
-const supplemental = ['cargo', 'sandbox-conformance', 'sandbox-windows', 'sandbox-ratchets'];
+// Suites that need ci:full or a merge queue entry.
+const fullOnly = ['cargo', 'sandbox-conformance', 'sandbox-windows'];
+const supplemental = [...fullOnly, 'sandbox-ratchets'];
 
 test('Bazel result runs fast validation by default and gates the full suites on request', () => {
   const gate = bazel.jobs.result;
   assert.equal(gate.name, 'Bazel result');
   assert.equal(gate.if, '${{ always() }}');
   assert.ok(bazel.on.pull_request.types.includes('labeled'));
-  const fast = gate.steps.find((step) => step.run?.endsWith(':validate-pr'));
+  const validate = bazel.jobs.validate;
+  const fast = validate.steps.find((step) => step.run?.endsWith(':validate-pr'));
+  const build = validate.steps.find((step) => step.run?.includes(':build-affected'));
+  assert.ok(gate.needs.includes('validate'));
+  assert.equal(fast.if, undefined);
+  assert.equal(build.if, undefined);
   const full = gate.steps.find((step) => step.run?.endsWith('ci-bazel:result'));
   for (const [event, labels, mode] of [
     ['pull_request', [], false], ['pull_request', ['dependencies'], false],
     ['pull_request', ['ci:full'], true], ['push', [], true], ['merge_group', [], true],
   ]) {
-    const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } } };
+    const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } }, needs: {} };
     context.env = { FULL_BAZEL: evaluate(bazel.env.FULL_BAZEL, context) };
     // Nothing chooses a runner in front of the jobs: trusted runs, reruns
     // included, go straight to the self-hosted label because a full verify
@@ -65,20 +72,45 @@ test('Bazel result runs fast validation by default and gates the full suites on 
       };
       const expected = (event === 'pull_request' ? selfHosted : variable !== 'off') ? (event === 'push' || event === 'merge_group' ? main : self) : 'ubuntu-latest';
       assert.equal(evaluate(bazel.jobs.verify['runs-on'], placed), expected);
-      // A full run's result job only reads the other jobs' results, so it
-      // stays hosted and never holds a cancelled run open for a busy slot.
-      assert.equal(evaluate(gate['runs-on'], placed), mode ? 'ubuntu-latest' : expected);
+      // The fast path's Bazel work waits for a self-hosted slot in its own
+      // job. The result job only reads the other jobs' results, so it stays
+      // hosted and never holds a cancelled run open for a busy slot (#3596).
+      if (event === 'pull_request') assert.equal(evaluate(validate['runs-on'], placed), expected);
+      assert.equal(gate['runs-on'], 'ubuntu-latest');
     }
     assert.equal(evaluate(bazel.jobs.verify.if, context), String(mode));
-    assert.equal(evaluate(fast.if, context), String(!mode));
+    assert.equal(evaluate(validate.if, context), String(!mode));
     assert.equal(evaluate(full.if, context), String(mode));
     assert.equal(evaluate(bazel['run-name'], context), mode ? 'Full Bazel verification' : 'Bazel PR validation');
     for (const id of supplemental) {
-      assert.equal(evaluate(bazel.jobs[id].if, context), String(event === 'merge_group' || (mode && event === 'pull_request')));
+      const runs = event === 'merge_group' || (event === 'pull_request' && (mode || !fullOnly.includes(id)));
+      assert.equal(evaluate(bazel.jobs[id].if, context), String(runs), `${id} ${event} ${labels}`);
       assert.ok(gate.needs.includes(id));
       const called = yaml.load(fs.readFileSync(path.join(root, bazel.jobs[id].uses), 'utf8'));
       assert.ok('workflow_call' in called.on && !('pull_request' in called.on));
       assert.deepEqual(called.on.push.branches, ['main']);
+    }
+  }
+});
+
+test('a superseded run ends without waiting for a self-hosted runner', () => {
+  // Cancelling a run cancels every job whose if no longer holds, queued ones
+  // included, but keeps an always() job. Bazel result must keep running so a
+  // cancelled run fails the required check rather than skipping it, which
+  // branch rules count as passing. It runs hosted, so it never holds the
+  // concurrency group while it waits for a busy self-hosted slot (#3596).
+  const gate = bazel.jobs.result;
+  assert.equal(gate.if, '${{ always() }}');
+  assert.equal(gate['runs-on'], 'ubuntu-latest');
+  assert.ok(gate.steps.every((step) => !step.run || step.run === 'mise run --skip-tools github:workflows:ci-bazel:result'));
+  // Every other job, in this workflow or one it calls, is cancelled with the
+  // run, whichever runner it waits for.
+  const called = Object.values(bazel.jobs).filter((job) => job.uses?.startsWith('./'))
+    .map((job) => yaml.load(fs.readFileSync(path.join(root, job.uses), 'utf8')));
+  for (const workflow of [bazel, ...called]) {
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      if (id === 'result' && workflow === bazel) continue;
+      assert.doesNotMatch(String(job.if ?? ''), /always\(\)|cancelled\(\)|failure\(\)/, `${workflow.name}: ${id}`);
     }
   }
 });
@@ -103,33 +135,65 @@ test('every trusted runner expression falls back to hosted when the variable is 
   assert.ok(pinned > 0);
 });
 
-test('Dylint runs on every pull request and both required results gate the fast path', () => {
+test('Dylint and the sandbox ratchets run on every pull request and gate the fast path', () => {
   const gate = bazel.jobs.result;
-  const check = gate.steps.find((step) => step.name === 'Check Dylint');
+  const check = gate.steps.find((step) => step.name === 'Check Dylint and PR validation');
   const full = gate.steps.find((step) => step.run?.endsWith('ci-bazel:result'));
   assert.notEqual(full, check);
+  assert.ok(gate.needs.includes('validate'));
   assert.ok(gate.needs.includes('dylint'));
   assert.ok(gate.needs.includes('journal-source-proof'));
+  assert.ok(gate.needs.includes('sandbox-ratchets'));
   assert.equal(check.run, full.run);
   assert.equal(check.env.SELECTED, 'true');
-  assert.equal(check.env.JOB_RESULTS, "${{ format('{0} {1}', needs.dylint.result, needs['journal-source-proof'].result) }}");
+  assert.equal(check.env.JOB_RESULTS, "${{ format('{0} {1} {2} {3}', needs.validate.result, needs.dylint.result, needs['journal-source-proof'].result, needs['sandbox-ratchets'].result) }}");
   for (const [event, labels, fullRun] of [
     ['pull_request', [], false], ['pull_request', ['ci:full'], true], ['push', [], true], ['merge_group', [], true],
   ]) {
     const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } } };
     context.env = { FULL_BAZEL: evaluate(bazel.env.FULL_BAZEL, context) };
     assert.equal(evaluate(bazel.jobs.dylint.if, context), String(event !== 'push'));
+    assert.equal(evaluate(bazel.jobs['sandbox-ratchets'].if, context), String(event !== 'push'));
     assert.equal(evaluate(check.if, context), String(!fullRun));
   }
   const called = yaml.load(fs.readFileSync(path.join(root, bazel.jobs.dylint.uses), 'utf8'));
   assert.ok('workflow_call' in called.on && !('pull_request' in called.on));
-  for (const dylint of ['success', 'skipped', 'cancelled', 'failure']) {
-    for (const proof of ['success', 'skipped', 'cancelled', 'failure']) {
-      const results = `${dylint} ${proof}`;
+  const outcomes = ['success', 'skipped', 'cancelled', 'failure'];
+  for (const validate of outcomes) for (const dylint of outcomes) {
+    for (const proof of outcomes) for (const ratchets of outcomes) {
+      const needs = {
+        validate: { result: validate }, dylint: { result: dylint },
+        'journal-source-proof': { result: proof }, 'sandbox-ratchets': { result: ratchets },
+      };
+      const results = evaluate(check.env.JOB_RESULTS, { needs });
       const run = spawnSync('bash', ['-c', 'source .config/mise/lib/ci-result.sh && ci_result "Bazel jobs"'], {
         cwd: root, encoding: 'utf8', env: { ...process.env, SELECTION_RESULT: 'success', SELECTED: 'true', JOB_RESULTS: results },
       });
-      assert.equal(run.status === 0, dylint === 'success' && proof === 'success', `${results}: ${run.stderr}`);
+      assert.equal(run.status === 0, [validate, dylint, proof, ratchets].every((result) => result === 'success'), `${results}: ${run.stderr}`);
+    }
+  }
+});
+
+test('the sandbox ratchets run unconditionally while the substrate bindings wait for ci:full', () => {
+  const called = yaml.load(fs.readFileSync(path.join(root, bazel.jobs['sandbox-ratchets'].uses), 'utf8'));
+  const { ratchets, 'relay-ratchets': relay } = called.jobs;
+  // A condition here would skip the ratchets inside a suite that still reports
+  // success, which is how files crossed their ceilings unseen (#3685).
+  for (const item of [relay, ratchets, ...ratchets.steps]) {
+    assert.equal(item.if, undefined);
+    assert.equal(item['continue-on-error'], undefined);
+  }
+  assert.deepEqual(ratchets.steps.filter((step) => step.run).map((step) => step.run), [
+    'mise run --skip-tools github:workflows:ci-sandbox-ratchets:file-sizes',
+    'mise run --skip-tools github:workflows:ci-sandbox-ratchets:ignored-tests',
+  ]);
+  for (const [event, labels, runs] of [
+    ['pull_request', [], false], ['pull_request', ['dependencies'], false],
+    ['pull_request', ['ci:full'], true], ['push', [], true], ['merge_group', [], true],
+  ]) {
+    const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } } };
+    for (const id of ['relay-substrate-bindings', 'substrate-bindings']) {
+      assert.equal(evaluate(called.jobs[id].if, context), String(runs), `${id} ${event} ${labels}`);
     }
   }
 });
@@ -323,7 +387,7 @@ test('light jobs ask RelayRunner for a runner so they never queue behind a Bazel
     'ci-sandbox-deploy-checks.yml': ['check-charts'],
     'ci-sandbox-ratchets.yml': ['ratchets', 'substrate-bindings'],
     'ci-dylint.yml': ['scope'],
-    'ci-harness.yml': ['checks', 'wasm', 'fuzz-check', 'bench', 'tla-traces'],
+    'ci-harness.yml': ['checks', 'wasm', 'agent-tests', 'sdk-consumer', 'fuzz-check', 'bench', 'tla-traces'],
     'pr-title.yml': ['lint-pr-title'],
   };
   for (const [file, ids] of Object.entries(light)) {
@@ -366,6 +430,25 @@ test('direct journal constructor remains required within the selected journal pr
   }
   const upload = steps.find((step) => step.with?.name?.startsWith('journal-rust-constructor-'));
   assert.equal(upload.with.path, 'projects/scheduler-journal-rust-proof/.evidence/result.json');
+  assert.equal(upload.with['include-hidden-files'], true);
+  assert.equal(upload.with['if-no-files-found'], 'error');
+});
+
+
+test('native journal codec checks remain selected and use separate strict evidence', () => {
+  const steps = workflows.find((workflow) => workflow.name === 'CI journal source proof').jobs.proof.steps;
+  const check = steps.find((step) => step.run === 'mise run --skip-tools github:workflows:ci-journal-source-proof:native-check');
+  const upload = steps.find((step) => step.with?.name?.startsWith('journal-native-checks-'));
+  assert.ok(check && upload);
+  assert.ok(steps.indexOf(check) > steps.findIndex((step) => step.id === 'scope'));
+  assert.ok(steps.indexOf(upload) > steps.indexOf(check));
+  for (const run of ['false', 'true']) {
+    const context = { steps: { scope: { outputs: { run } } } };
+    assert.equal(evaluate(check.if, context), run);
+    assert.equal(evaluate(upload.if, context), run);
+  }
+  assert.equal(check['continue-on-error'], undefined);
+  assert.equal(upload.with.path, 'projects/scheduler-journal-native-checks/.evidence/native-tests.json');
   assert.equal(upload.with['include-hidden-files'], true);
   assert.equal(upload.with['if-no-files-found'], 'error');
 });

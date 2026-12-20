@@ -1,4 +1,7 @@
+use std::future::Future;
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::{Context, Waker};
 use std::time::Duration;
 
 use futures_executor::block_on;
@@ -172,6 +175,122 @@ fn room_claimed_for_a_write_that_did_not_happen_is_given_back() {
     assert_eq!(store.quota().file_count(), 0);
 }
 
+/// Room for exactly one five-byte artifact.
+const ONE_ARTIFACT: Limits = Limits {
+    max_bytes: 5,
+    max_files: 1,
+};
+
+fn opened_for_one_artifact(session_dir: &PrivateStore) -> Store {
+    block_on(Store::open_with_limits(session_dir, SESSION_PATH, ONE_ARTIFACT)).expect("an empty store opens")
+}
+
+fn write_five_bytes(store: &mut Store, name: &str) -> Result<Artifact, StoreError> {
+    let handle = ArtifactHandle::parse(name).expect("a handle");
+    block_on(store.write_with_handle(handle, "application/pdf", b"bytes"))
+}
+
+/// Starts a write and drops it at the first place it has to wait.
+fn poll_once_and_drop(store: &mut Store, name: &str) {
+    let handle = ArtifactHandle::parse(name).expect("a handle");
+    let write = pin!(store.write_with_handle(handle, "application/pdf", b"bytes"));
+    assert!(write.poll(&mut Context::from_waker(Waker::noop())).is_pending());
+}
+
+/// Starts a write and drops it while its file is still being flushed.
+fn abandon_a_write(store: &mut Store, store_dir: &MemoryPrivateDir, name: &str) {
+    let gate = store_dir.faults().hold_file_sync();
+    poll_once_and_drop(store, name);
+    assert!(gate.entered(), "the write was dropped inside its file sync");
+    gate.release();
+}
+
+#[test]
+fn a_write_dropped_before_its_file_landed_gives_its_room_back() {
+    let (dir, session_dir) = session();
+    let store_dir = seeded(&dir);
+    let mut store = opened_for_one_artifact(&session_dir);
+
+    abandon_a_write(&mut store, &store_dir, "artifact-1-aa.pdf");
+    write_five_bytes(&mut store, "artifact-2-bb.pdf").expect("nothing landed, so the room is free");
+
+    assert_eq!(store.quota().used_bytes(), 5);
+    assert_eq!(store.quota().file_count(), 1);
+    assert_eq!(store_dir.names(), ["artifact-2-bb.pdf"], "the leftover is swept");
+}
+
+#[test]
+fn a_first_write_dropped_while_its_directory_is_made_gives_its_room_back() {
+    // Making each of the two directories syncs its parent, and then both parents are synced again.
+    for held in 1..=4 {
+        let (dir, session_dir) = session();
+        let mut store = opened_for_one_artifact(&session_dir);
+
+        let gate = dir.faults().hold_dir_sync_at(held);
+        poll_once_and_drop(&mut store, "artifact-1-aa.pdf");
+        assert!(gate.entered(), "the write was dropped inside directory sync {held}");
+        gate.release();
+        assert_eq!(store.quota(), Quota::new(ONE_ARTIFACT), "directory sync {held}");
+
+        write_five_bytes(&mut store, "artifact-2-bb.pdf").expect("nothing landed, so the room is free");
+        assert_eq!(store.quota().used_bytes(), 5);
+        assert_eq!(store.quota().file_count(), 1);
+    }
+}
+
+#[test]
+fn a_first_write_dropped_after_its_file_landed_stays_counted() {
+    let (dir, session_dir) = session();
+    let mut store = opened_for_one_artifact(&session_dir);
+
+    // The four syncs that make the directories durable come before the one for the file's own name.
+    let gate = dir.faults().hold_dir_sync_at(5);
+    poll_once_and_drop(&mut store, "artifact-1-aa.pdf");
+    assert!(gate.entered(), "the write was dropped after its rename");
+    gate.release();
+
+    assert_eq!(
+        write_five_bytes(&mut store, "artifact-2-bb.pdf").expect_err("the landed file takes the room"),
+        StoreError::Refused(ArtifactError::QuotaExceeded)
+    );
+    assert_eq!(store.quota().used_bytes(), 5);
+    assert_eq!(store.quota().file_count(), 1);
+}
+
+#[test]
+fn a_dropped_write_whose_file_landed_stays_counted() {
+    let (dir, session_dir) = session();
+    let store_dir = seeded(&dir);
+    let mut store = opened_for_one_artifact(&session_dir);
+
+    abandon_a_write(&mut store, &store_dir, "artifact-1-aa.pdf");
+    // A host that carries an operation on after its future is dropped can still publish the file.
+    store_dir.put_file("artifact-1-aa.pdf", *b"bytes", Mode::PRIVATE_FILE);
+
+    assert_eq!(
+        write_five_bytes(&mut store, "artifact-2-bb.pdf").expect_err("the landed file takes the room"),
+        StoreError::Refused(ArtifactError::QuotaExceeded)
+    );
+    assert_eq!(store.quota().used_bytes(), 5);
+    assert_eq!(store.quota().file_count(), 1);
+}
+
+#[test]
+fn a_file_that_landed_without_being_synced_stays_counted() {
+    let (dir, session_dir) = session();
+    let store_dir = seeded(&dir);
+    let mut store = opened_for_one_artifact(&session_dir);
+    // The first write syncs both parents and then the store's own directory.
+    store_dir.faults().fail_dir_sync_at(3);
+
+    let failure = write_five_bytes(&mut store, "artifact-1-aa.pdf").expect_err("an unconfirmed rename");
+
+    assert!(matches!(failure, StoreError::Durable(DurableError::Indeterminate(_))));
+    assert!(store_dir.names().contains(&"artifact-1-aa.pdf".to_owned()));
+    assert_eq!(store.quota().used_bytes(), 5);
+    assert_eq!(store.quota().file_count(), 1);
+}
+
 #[test]
 fn a_handle_the_store_does_not_hold_is_reported_as_missing() {
     let (_dir, session_dir) = session();
@@ -263,6 +382,94 @@ fn a_fetch_whose_directory_could_not_be_synced_gives_its_room_back_and_is_retrie
     assert!(
         dir.faults().dir_syncs() >= before_retry + 3,
         "the retry syncs both directories the failed creation left, and the file's own"
+    );
+}
+
+#[test]
+fn a_directory_a_crashed_creation_left_is_synced_into_its_parents_before_the_first_write() {
+    let (dir, session_dir) = session();
+    let artifacts = dir.put_isolated_dir("artifacts", Mode::PRIVATE_DIR);
+    artifacts.put_dir("web-fetch", Mode::PRIVATE_DIR);
+    let mut store = opened(&session_dir);
+    let clock = FixedClock::new();
+    let entropy = FixedEntropy::repeating([0xab, 0x07]);
+
+    block_on(store.write(&clock, &entropy, "application/pdf", b"bytes")).expect("a write");
+
+    assert_eq!(dir.faults().dir_syncs(), 1, "the name `artifacts` is synced");
+    assert_eq!(
+        artifacts.faults().dir_syncs(),
+        2,
+        "the name `web-fetch` is synced, then the file's own name"
+    );
+
+    block_on(store.write(&clock, &entropy, "application/pdf", b"more")).expect("a second write");
+    assert_eq!(dir.faults().dir_syncs(), 1, "the parents are synced once");
+    assert_eq!(artifacts.faults().dir_syncs(), 3);
+}
+
+#[test]
+fn a_crash_that_left_only_the_parent_directory_still_has_its_name_synced() {
+    let (dir, session_dir) = session();
+    dir.put_isolated_dir("artifacts", Mode::PRIVATE_DIR);
+    let mut store = opened(&session_dir);
+    let clock = FixedClock::new();
+    let entropy = FixedEntropy::repeating([0xab, 0x07]);
+
+    block_on(store.write(&clock, &entropy, "application/pdf", b"bytes")).expect("a write");
+
+    assert_eq!(dir.faults().dir_syncs(), 1, "the name `artifacts` is synced");
+}
+
+#[test]
+fn a_reopened_store_that_cannot_sync_refuses_the_write_and_keeps_what_it_holds() {
+    let (dir, session_dir) = session();
+    let store_dir = seeded(&dir);
+    store_dir.put_file("artifact-1-aa.pdf", b"four".to_vec(), Mode::PRIVATE_FILE);
+    let mut store = opened(&session_dir);
+    let clock = FixedClock::new();
+    let entropy = FixedEntropy::repeating([0xab, 0x07]);
+
+    dir.faults().fail_dir_sync_at(1);
+    let failure = block_on(store.write(&clock, &entropy, "application/pdf", b"bytes"))
+        .expect_err("a directory nobody could sync takes no write");
+
+    assert!(matches!(failure, StoreError::Durable(_)));
+    assert_eq!(
+        store_dir.names(),
+        vec!["artifact-1-aa.pdf".to_owned()],
+        "nothing is written"
+    );
+    assert_eq!(store.quota().file_count(), 1);
+    assert_eq!(store.quota().used_bytes(), 4);
+    let held = ArtifactHandle::parse("artifact-1-aa.pdf").expect("a handle");
+    assert_eq!(
+        block_on(store.read(&held, 16)).expect("what was already there"),
+        b"four"
+    );
+    block_on(store.write(&clock, &entropy, "application/pdf", b"bytes")).expect("the retry goes through");
+}
+
+#[test]
+fn the_first_write_lands_in_the_directory_that_was_counted_at_open() {
+    let (dir, session_dir) = session();
+    let artifacts = dir.put_dir("artifacts", Mode::PRIVATE_DIR);
+    let counted = artifacts.put_dir("web-fetch", Mode::PRIVATE_DIR);
+    let mut store = opened(&session_dir);
+    let replacement = artifacts.put_dir("web-fetch", Mode::PRIVATE_DIR);
+
+    let artifact = block_on(store.write(
+        &FixedClock::new(),
+        &FixedEntropy::repeating([0xab]),
+        "application/pdf",
+        b"bytes",
+    ))
+    .expect("a write into the directory the store opened");
+
+    assert_eq!(counted.names(), [artifact.handle.as_str()]);
+    assert!(
+        replacement.names().is_empty(),
+        "nothing lands where nothing was counted"
     );
 }
 

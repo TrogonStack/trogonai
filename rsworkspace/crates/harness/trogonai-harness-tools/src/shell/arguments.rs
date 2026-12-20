@@ -1,6 +1,6 @@
 //! Rules about what one `shell` call may carry.
 
-use trogonai_harness_terminal::limits::{MAX_COMMAND_BYTES, MAX_WRITE_BYTES};
+use trogonai_harness_terminal::limits::{MAX_COMMAND_BYTES, MAX_WRITE_BYTES, MAX_WRITE_ITEMS};
 use trogonai_harness_tooling::managed_execution_contract::{DEFAULT_WAIT_CEILING_MS, MAX_WAIT_CEILING_MS};
 
 use super::input::{Action, Input};
@@ -44,6 +44,9 @@ pub fn argument_problem(input: &Input) -> Option<&'static str> {
                 && chars.len() > MAX_WRITE_BYTES
             {
                 return Some("request.chars exceed 65536 bytes.");
+            }
+            if input.keys.len() > MAX_WRITE_ITEMS {
+                return Some("request.keys exceed 4096 keys.");
             }
         }
         Action::Stop => {}

@@ -2,7 +2,13 @@
 
 use std::time::Duration;
 
+use trogon_sandbox_contract::GuestArchitecture;
 use trogon_sandbox_protocol::GUEST_STREAM_LIMIT;
+
+/// The architecture of every sandbox this worker creates. An image create asks for it, the built in runtimes are
+/// amd64, and a snapshot keeps the architecture of the sandbox it was taken from:
+/// <https://vercel.com/docs/sandbox/concepts/images>.
+pub const GUEST_ARCHITECTURE: GuestArchitecture = GuestArchitecture::Amd64;
 
 /// Runtime names Vercel Sandbox accepts in the `runtime` field of a create call.
 pub const KNOWN_RUNTIMES: &[&str] = &["node26", "node24", "node22", "python3.13"];

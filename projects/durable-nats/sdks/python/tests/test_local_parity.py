@@ -27,11 +27,12 @@ from durable_nats_sdk.local_network import (
 )
 from durable_nats_sdk.network import ServerError, discover_engine
 from durable_nats_sdk.wire import ENGINE_INFO_CAPABILITY
+from tests._timeouts import HANG_DEADLINE
 
 CODEC = JsonCodec()
 
 
-async def _wait_until(predicate, timeout: float = 2.0) -> None:
+async def _wait_until(predicate, timeout: float = HANG_DEADLINE) -> None:
     async def poll() -> None:
         while not predicate():
             await asyncio.sleep(0)
@@ -111,11 +112,15 @@ async def test_local_engine_info_reports_supported_record_capabilities() -> None
     assert info.capabilities == frozenset(
         {
             ENGINE_INFO_CAPABILITY,
+            "object.invoke.v1",
+            "object.state.v1",
+            "object.turn.v1",
+            "object.turn.fifo.v1",
             "run.compensation.v1",
             "promise.settlement_sequence.v1",
             "task.attempt.v1",
-                "task.version_admission.v1",
-                "task.version_routing.v1",
+            "task.version_admission.v1",
+            "task.version_routing.v1",
         }
     )
 
@@ -378,7 +383,7 @@ async def test_manual_clock_controls_durable_sleep() -> None:
 
     clock.advance_by_ms(60_000)
 
-    assert await asyncio.wait_for(run_task, 1.0) == "done"
+    assert await asyncio.wait_for(run_task, HANG_DEADLINE) == "done"
     assert time.monotonic() - started < 1.0
     timer = network._promises[f"{root_id}/0"]
     assert timer["state"] == "resolved"
@@ -458,7 +463,7 @@ async def test_start_timer_task_is_idempotent() -> None:
 
 async def test_wait_for_promise_returns_for_a_missing_promise() -> None:
     network = LocalNetwork()
-    await asyncio.wait_for(network.wait_for_promise("missing"), 0.1)
+    await asyncio.wait_for(network.wait_for_promise("missing"), HANG_DEADLINE)
 
 
 async def test_wait_for_promise_returns_for_a_settled_promise() -> None:
@@ -481,7 +486,7 @@ async def test_wait_for_promise_returns_for_a_settled_promise() -> None:
         )
     )
 
-    await asyncio.wait_for(network.wait_for_promise("ordinary"), 0.1)
+    await asyncio.wait_for(network.wait_for_promise("ordinary"), HANG_DEADLINE)
 
 
 async def test_wait_for_promise_after_close_raises() -> None:

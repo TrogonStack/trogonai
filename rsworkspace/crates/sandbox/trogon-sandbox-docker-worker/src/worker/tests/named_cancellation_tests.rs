@@ -326,7 +326,7 @@ async fn escaped_identity(fixture: &Fixture, marker: &str) -> anyhow::Result<Opt
         Duration::from_secs(10),
         fixture.provider.run_command_for_lease(
             &fixture.lease,
-            vec!["node".into(), "--input-type=module".into(), "-e".into(), ESCAPED_IDENTITY.into(), marker.into()],
+            fixture::node_module(ESCAPED_IDENTITY, &[marker]),
             None,
             &CommandEnv::default(),
             5,
@@ -360,7 +360,7 @@ async fn escaped_session_with_cleared_environment_cannot_survive_settled_cancell
         let sentinel_before = fixture.ready(&sentinel_marker).await?;
         let marker = format!("escaped-{}", fresh_id());
         let mut request = fixture.request("escaped", "escaped-owned-key", &marker)?;
-        request.command = vec!["node".into(), "--input-type=module".into(), "-e".into(), ESCAPED_FAMILY.into(), marker.clone()];
+        request.command = fixture::node_module(ESCAPED_FAMILY, &[&marker]);
         let started = fixture.start(&request).await?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         let escaped = loop {
@@ -708,7 +708,7 @@ async fn signed_ordinary_detached_elevated_command_preserves_execution_without_s
             .provider
             .run_command_for_lease(
                 &fixture.lease,
-                vec!["node".into(), "--input-type=module".into(), "-e".into(), CAPABILITY_PROBE.into()],
+                fixture::node_module(CAPABILITY_PROBE, &[]),
                 Some("/tmp".into()),
                 &CommandEnv::default(),
                 5,
@@ -1023,7 +1023,7 @@ async fn unadmitted_supervisor_observer_control(fixture: &Fixture) -> anyhow::Re
             .provider
             .run_command_for_lease(
                 &fixture.lease,
-                vec!["node".into(), "--input-type=module".into(), "-e".into(), ALIVE_PROBE.into(), identities.to_string()],
+                fixture::node_module(ALIVE_PROBE, &[&identities.to_string()]),
                 Some("/tmp".into()),
                 &CommandEnv::default(),
                 5,

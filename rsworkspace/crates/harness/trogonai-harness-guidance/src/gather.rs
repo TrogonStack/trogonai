@@ -14,8 +14,9 @@
 //! skills and the manifests facts are read from alike, and it is judged on the
 //! file that was opened, so a link changed while lint runs cannot lead the read
 //! outside those bounds. An `AGENTS.md` that is a link is read only when the agent's
-//! instruction loader would follow it. The skill loader's own checks, which
-//! lint asks for skill verdicts, still read by name.
+//! instruction loader would follow it, which is judged on the opened file too.
+//! The skill loader, which lint asks for skill verdicts, judges the files it
+//! opens the same way.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -24,9 +25,9 @@ use trogonai_harness_host::fs::{FileSystem, FsError, contained_link_target};
 use trogonai_harness_host::{DirectoryTree, FinalSymlinkPolicy, OpenedRegularFile};
 use trogonai_harness_skills::roots::WORKSPACE_ROOTS;
 use trogonai_harness_skills::{
-    DEFAULT_SKILL_RESOURCE, RootPolicy, SkillDiagnosticCause, SymlinkAuthorities, canonical_path_has_read_authority,
-    linked_candidate_refusal, load_visible_skills_with_authorities, skill_file_refusal, workspace_skill_file_source,
-    workspace_skill_root_of,
+    DEFAULT_SKILL_RESOURCE, RootPolicy, SkillDiagnosticCause, SkillDirectory, SkillHost, SymlinkAuthorities,
+    canonical_path_has_read_authority, linked_candidate_refusal, load_visible_skills_with_authorities,
+    skill_file_refusal, workspace_skill_file_source, workspace_skill_root_of,
 };
 
 use crate::check::{Options, Report, fold, lint, probes};
@@ -180,7 +181,10 @@ pub async fn gather(
         // A catalog cut short by the budget cannot say which names repeat, so
         // the report checks no duplicates rather than half of them, and says so.
         match &catalog.cut_at {
-            None => facts.duplicate_skills = duplicate_skills(fs, root, authorities, &named_skills).await,
+            None => {
+                facts.duplicate_skills =
+                    duplicate_skills(SkillHost::new(fs, Some(tree)), root, authorities, &named_skills).await
+            }
             Some(cut) => {
                 facts.skill_catalog_cut.get_or_insert_with(|| SkillCatalogCut {
                     root: cut.clone(),
@@ -218,12 +222,21 @@ pub async fn gather(
         }
         // A `SKILL.md` the loader never opens has no loader verdict.
         let refused = if loader_reads {
-            skill_refusal(fs, root, &relative).await
+            skill_refusal(SkillHost::new(fs, Some(tree)), root, &relative).await
         } else {
             None
         };
-        let bytes = match (bounds.read(&relative).await, refused) {
-            (Ok(bytes), _) => bytes,
+        let read = if kind == DocumentKind::Instructions {
+            bounds.read_instructions(fs, &relative).await
+        } else {
+            bounds.read(&relative).await.map(Some)
+        };
+        let bytes = match (read, refused) {
+            (Ok(Some(bytes)), _) => bytes,
+            (Ok(None), _) => {
+                facts.unloaded_instructions.insert(relative);
+                continue;
+            }
             // A skill the loader refuses is still reported when its body
             // cannot be read, such as a `SKILL.md` link to nothing.
             (Err(_), Some(_)) => Vec::new(),
@@ -276,10 +289,15 @@ pub async fn gather(
             }
         };
         for manifest in walked.iter().filter(|p| file_name(p) == "package.json") {
-            if let Ok(text) = bounds.read_to_string(manifest).await {
-                let dir = manifest.parent().unwrap_or(Path::new("")).to_path_buf();
-                facts.package_scripts.insert(dir, package_scripts(&text));
-            }
+            let scripts = match bounds.read_to_string(manifest).await {
+                Ok(text) => package_scripts(&text),
+                // Gone, or replaced by a directory, since the walk.
+                Err(FsError::NotFound(_) | FsError::WrongKind(_)) => continue,
+                // A manifest that is there but cannot be read could define any script.
+                Err(_) => Known::Unknown,
+            };
+            let dir = manifest.parent().unwrap_or(Path::new("")).to_path_buf();
+            facts.package_scripts.insert(dir, scripts);
         }
     }
     if mise {
@@ -415,6 +433,26 @@ impl<'a> Bounds<'a> {
         read_all(self.open(relative).await?.as_ref()).await
     }
 
+    /// The contents of the `AGENTS.md` at `relative`, when the agent's
+    /// instruction loader reads the file that was opened: it lies inside the
+    /// directory holding the name, as a regular file there and a link into
+    /// that directory both do. `None` when it lies anywhere else.
+    async fn read_instructions(&self, fs: &dyn FileSystem, relative: &Path) -> Result<Option<Vec<u8>>, FsError> {
+        let path = self.root.join(relative);
+        // Resolved before the open, so a directory swapped for a link afterwards
+        // cannot vouch for what was opened.
+        let holder = fs.canonicalize(path.parent().unwrap_or(self.root)).await?;
+        let file = self.open(relative).await?;
+        let opened = file
+            .path_evidence()
+            .await
+            .map_err(|_| FsError::PermissionDenied(path))?;
+        if !canonical_path_has_read_authority(&SymlinkAuthorities::default(), &holder, &opened) {
+            return Ok(None);
+        }
+        read_all(file.as_ref()).await.map(Some)
+    }
+
     async fn read_to_string(&self, relative: &Path) -> Result<String, FsError> {
         String::from_utf8(self.read(relative).await?).map_err(|_| FsError::NotUtf8(self.canonical_root.join(relative)))
     }
@@ -494,6 +532,9 @@ async fn loader_spelling(fs: &dyn FileSystem, root: &Path, resolved: &Path, budg
 /// Whether the agent's instruction loader reads the `AGENTS.md` at
 /// `relative`: a regular file always, a link only into the directory holding
 /// it, by the loader's own rule.
+///
+/// This judges a name, to report a link without opening it.
+/// [`Bounds::read_instructions`] judges the file actually opened.
 async fn loader_follows(fs: &dyn FileSystem, root: &Path, relative: &Path) -> bool {
     let path = root.join(relative);
     match fs.read_link(&path).await {
@@ -534,6 +575,10 @@ struct Walker<'a> {
     cut_at: Option<PathBuf>,
     /// The first directory not entered because it is deeper than the limit.
     too_deep: Option<PathBuf>,
+    /// Whether a directory under a start was there but not entered, because it
+    /// resolves outside the bounds or the host would not list it. What it
+    /// holds is unknown.
+    refused: bool,
 }
 
 impl<'a> Walker<'a> {
@@ -553,6 +598,7 @@ impl<'a> Walker<'a> {
             bounds,
             cut_at: None,
             too_deep: None,
+            refused: false,
         }
     }
 
@@ -565,7 +611,8 @@ impl<'a> Walker<'a> {
     /// # Errors
     ///
     /// Only when `start` itself cannot be listed, or resolves outside the
-    /// bounds; a subdirectory that cannot be listed is skipped.
+    /// bounds; a subdirectory either is true of is skipped, and recorded in
+    /// [`Self::refused`].
     async fn files_under(&mut self, start: &Path) -> Result<Vec<PathBuf>, FsError> {
         if !self.bounds.admits(self.fs, start).await {
             return Err(FsError::PermissionDenied(self.root.join(start)));
@@ -595,6 +642,7 @@ impl<'a> Walker<'a> {
                         if self.fs.read_link(&entry).await.ok().flatten().is_some()
                             && !self.bounds.admits(self.fs, &relative).await
                         {
+                            self.refused = true;
                             continue;
                         }
                         if depth >= self.max_depth {
@@ -604,13 +652,23 @@ impl<'a> Walker<'a> {
                         stack.push((relative, depth + 1));
                     }
                     Ok(meta) if meta.is_file => out.push(dir.join(&name)),
-                    _ => {}
+                    // Neither a file nor a directory, or nothing by now.
+                    Ok(_) | Err(FsError::NotFound(_) | FsError::WrongKind(_)) => {}
+                    Err(_) => self.refused = true,
                 }
             }
             let Some((next, next_depth)) = stack.pop() else {
                 return Ok(out);
             };
-            entries = self.fs.read_dir(&self.root.join(&next)).await.unwrap_or_default();
+            entries = match self.fs.read_dir(&self.root.join(&next)).await {
+                Ok(entries) => entries,
+                // Gone, or replaced by a file, since it was listed.
+                Err(FsError::NotFound(_) | FsError::WrongKind(_)) => Vec::new(),
+                Err(_) => {
+                    self.refused = true;
+                    Vec::new()
+                }
+            };
             dir = next;
             depth = next_depth;
         }
@@ -688,7 +746,7 @@ async fn loader_skill_files(fs: &dyn FileSystem, root: &Path, budget: usize) -> 
 /// finds the same skill. Only the workspace's own skill roots count, so the
 /// walk stops at `root`.
 async fn duplicate_skills(
-    fs: &dyn FileSystem,
+    host: SkillHost<'_>,
     root: &Path,
     authorities: &SymlinkAuthorities,
     named: &[PathBuf],
@@ -699,7 +757,7 @@ async fn duplicate_skills(
         global_roots: &[],
     };
     let discovery =
-        load_visible_skills_with_authorities(fs, Some(root), root.parent(), root, &policy, authorities).await;
+        load_visible_skills_with_authorities(host, Some(root), root.parent(), root, &policy, authorities).await;
     // One entry per kept skill: its name, the directory it really is, and
     // every spelling of its `SKILL.md` the lint may be asked about.
     let mut kept: Vec<(String, PathBuf, Vec<PathBuf>)> = Vec::new();
@@ -707,7 +765,8 @@ async fn duplicate_skills(
         let Ok(directory) = skill.path().strip_prefix(root) else {
             continue;
         };
-        let canonical = fs
+        let canonical = host
+            .files()
             .canonicalize(skill.path())
             .await
             .unwrap_or_else(|_| skill.path().to_path_buf());
@@ -728,7 +787,7 @@ async fn duplicate_skills(
         let Some(directory) = spelling.parent() else {
             continue;
         };
-        let Ok(canonical) = fs.canonicalize(&root.join(directory)).await else {
+        let Ok(canonical) = host.files().canonicalize(&root.join(directory)).await else {
             continue;
         };
         if let Some(&index) = by_directory.get(&canonical) {
@@ -773,13 +832,14 @@ async fn duplicate_skills(
 /// Why the skill loader would skip the `SKILL.md` at `relative`, judged from
 /// the entry itself before its body is read. Like the loader, it looks at the
 /// file inside the skill directory's resolved path.
-async fn skill_refusal(fs: &dyn FileSystem, root: &Path, relative: &Path) -> Option<SkillDiagnosticCause> {
+async fn skill_refusal(host: SkillHost<'_>, root: &Path, relative: &Path) -> Option<SkillDiagnosticCause> {
     let skill_dir = relative.parent().unwrap_or(Path::new(""));
-    let resolved = fs
+    let resolved = host
+        .files()
         .canonicalize(&root.join(skill_dir))
         .await
         .unwrap_or_else(|_| root.join(skill_dir));
-    skill_file_refusal(fs, &resolved.join(file_name(relative)), &file_name(skill_dir)).await
+    skill_file_refusal(host, &SkillDirectory::resolved(resolved), &file_name(skill_dir)).await
 }
 
 /// The loader's reason for skipping a skill file that leads out of what it may
@@ -793,7 +853,8 @@ async fn linked_out_cause(fs: &dyn FileSystem, bounds: &Bounds<'_>, relative: &P
 }
 
 /// Every mise task the root defines, inline or as a file. Unknown when there
-/// is no mise config at all, or one that pulls tasks in from elsewhere.
+/// is no mise config at all, one that pulls tasks in from elsewhere, or a task
+/// directory lint may not or cannot look into.
 async fn mise_facts(bounds: &Bounds<'_>, walker: &mut Walker<'_>) -> Known {
     let mut names = BTreeSet::new();
     let mut any = false;
@@ -812,11 +873,22 @@ async fn mise_facts(bounds: &Bounds<'_>, walker: &mut Walker<'_>) -> Known {
         }
     }
     for dir in MISE_TASK_DIRS {
-        // A task directory that is itself a link out is refused by the walk,
-        // as a linked directory under it would be.
+        // Asked first, as the walk refuses a name below a link out of the
+        // workspace whether or not anything is there.
+        match walker.fs.metadata(&bounds.root.join(dir)).await {
+            Ok(meta) if meta.is_dir => {}
+            Ok(_) | Err(FsError::NotFound(_) | FsError::WrongKind(_)) => continue,
+            Err(_) => return Known::Unknown,
+        }
+        // mise follows a link out of the workspace, so a task directory that is
+        // there but not walked could hold any task.
         let Ok(found) = walker.files_under(Path::new(dir)).await else {
-            continue;
+            return Known::Unknown;
         };
+        // The same goes for a directory below it.
+        if walker.refused {
+            return Known::Unknown;
+        }
         any = true;
         names.extend(
             found

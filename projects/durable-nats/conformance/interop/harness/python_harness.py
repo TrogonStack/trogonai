@@ -7,9 +7,12 @@ Subcommands:
           [--codec native|standard] [--request-transport connect|nats]
   replay  --nats URL --http URL --root-id ID
   signal  --nats URL --http URL --group GROUP --steps JSON
+  object  --nats URL --http URL --group GROUP --steps JSON [--request-transport connect|nats]
+  actor   --nats URL --http URL --group GROUP --steps JSON [--request-transport connect|nats]
+  turn    --nats URL --http URL --group GROUP --steps JSON [--request-transport connect|nats]
 
-Every subcommand writes one JSON object to stdout. Worker readiness is a JSON
-line; the final client/replay result is a JSON line.
+Each result, worker readiness notification and optional turn entry marker
+is a separate JSON line on stdout.
 """
 
 from __future__ import annotations
@@ -19,8 +22,19 @@ import asyncio
 import base64
 import json
 import time
+from contextlib import AsyncExitStack
+from pathlib import Path
 from typing import Any
 
+from durable_nats_sdk import (
+    ActorClient,
+    ActorContext,
+    ActorWorker,
+    DurableObject,
+    ObjectCommandConflictError,
+    ObjectContext,
+    ObjectHandle,
+)
 from durable_nats_sdk.client import Client
 from durable_nats_sdk.codec import JsonCodec
 from durable_nats_sdk.errors import ServerError, signal_error_code
@@ -392,6 +406,123 @@ async def run_signal(args: argparse.Namespace) -> None:
     _emit({"sdk": "python", "steps": results})
 
 
+async def run_actor(args: argparse.Namespace) -> None:
+    def record_effect(ledger_path: str, ctx: ActorContext[int], index: int) -> None:
+        with Path(ledger_path).open("a") as ledger:
+            print(ctx.invocation_id, ctx.attempt, index, file=ledger)
+
+    async def add(ctx: ActorContext[int], value: int) -> int:
+        for i in range((ctx.progress or 0) + 1, value + 1):
+            await asyncio.to_thread(record_effect, step["ledger"], ctx, i)
+            ctx.state += 1
+            await ctx.checkpoint(i)
+            if step.get("hold") and i == 3:
+                _emit({"checkpointed": True})
+                await asyncio.sleep(60)
+        return ctx.state
+
+    results = []
+    async with AsyncExitStack() as stack:
+        if args.request_transport == "connect":
+            client = await stack.enter_async_context(
+                await Client.connect(args.nats, args.http, group=args.group)
+            )
+            actor = client.actor("counter")
+            worker = client.actor_worker("counter", 0, lease_ms=2000)
+        else:
+            network = await NatsNetwork.connect(args.nats, origin=args.group)
+            stack.push_async_callback(network.close)
+            actor = ActorClient(network, "counter")
+            worker = ActorWorker(network, "counter", 0, lease_ms=2000)
+        worker.register("add", add)
+        for step in json.loads(args.steps):
+            if step["op"] == "work":
+                results.append({"worked": await worker.run_once() is not None})
+                continue
+            if step["op"] == "submit":
+                record = await actor.submit(
+                    step["key"], "add", step["input"], invocation_id=step["id"]
+                )
+            elif step["op"] == "get":
+                record = await actor.get(step["key"], step["id"])
+            else:
+                raise ValueError("unknown actor operation")
+            result = {
+                "status": record.status,
+                "sequence": record.sequence,
+                "attempt": record.attempt,
+                "checkpointIndex": record.checkpoint_index,
+            }
+            if record.status == "succeeded":
+                result["result"] = record.result
+            results.append(result)
+    _emit({"sdk": "python", "steps": results})
+
+
+async def run_object(args: argparse.Namespace) -> None:
+    if args.command == "actor":
+        return await run_actor(args)
+
+    def deposit(
+        ctx: ObjectContext[dict[str, Any]], value: dict[str, Any]
+    ) -> dict[str, Any]:
+        ctx.state["balance"] += value["amount"]
+        ctx.state["memo"] = value["memo"]
+        return ctx.state
+
+    async def deposit_exclusive(
+        ctx: ObjectContext[dict[str, Any]], value: dict[str, Any]
+    ) -> dict[str, Any]:
+        if "delayMs" in step:
+            _emit({"entered": True})
+            await asyncio.sleep(step["delayMs"] / 1000)
+        return deposit(ctx, value)
+
+    exclusive = args.command == "turn"
+    account = DurableObject(
+        name="account",
+        initial_state={"balance": 0, "memo": ""},
+        handlers={} if exclusive else {"deposit": deposit},
+        exclusive_handlers={"deposit": deposit_exclusive} if exclusive else {},
+        views={"state": lambda ctx: ctx.state},
+    )
+    results = []
+    async with AsyncExitStack() as stack:
+        if args.request_transport == "connect":
+            client = await stack.enter_async_context(
+                await Client.connect(args.nats, args.http, group=args.group)
+            )
+        else:
+            network = await NatsNetwork.connect(args.nats, origin=args.group)
+            stack.push_async_callback(network.close)
+        for step in json.loads(args.steps):
+            handle = (
+                client.object(account, step["key"])
+                if args.request_transport == "connect"
+                else ObjectHandle(network, account, step["key"])
+            )
+            try:
+                if step["op"] == "view":
+                    value = await handle.view("state")
+                elif step["op"] == "deposit" and exclusive:
+                    value = await handle.call_exclusive(
+                        "deposit",
+                        step["input"],
+                        command_id=step.get("commandId"),
+                        lease_ms=step.get("leaseMs", 30_000),
+                    )
+                elif step["op"] == "deposit":
+                    value = await handle.call(
+                        "deposit", step["input"], command_id=step.get("commandId")
+                    )
+                else:
+                    raise ValueError("unknown object operation")
+                results.append({"ok": True, "value": value})
+            except ObjectCommandConflictError as exc:
+                results.append({"ok": False, "code": exc.code})
+    _emit({"sdk": "python", "steps": results})
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
@@ -430,6 +561,16 @@ def main() -> None:
     signal.add_argument("--group", required=True)
     signal.add_argument("--steps", required=True)
     signal.set_defaults(fn=run_signal)
+
+    objects = sub.add_parser("object", aliases=["turn", "actor"])
+    objects.add_argument("--nats", required=True)
+    objects.add_argument("--http", required=True)
+    objects.add_argument("--group", required=True)
+    objects.add_argument("--steps", required=True)
+    objects.add_argument(
+        "--request-transport", default="nats", choices=["nats", "connect"]
+    )
+    objects.set_defaults(fn=run_object)
 
     args = parser.parse_args()
     asyncio.run(args.fn(args))

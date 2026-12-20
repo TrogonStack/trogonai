@@ -1,18 +1,21 @@
 //! Native deadlines retain their meaning and their configured scope.
 #![allow(clippy::panic, clippy::unwrap_used)]
 use serde_json::{Value, json};
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use terminal_acceptance_tests::Reply;
 
 use terminal_acceptance_tests::private_modes;
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 fn run_ask(profile: &terminal_acceptance_tests::Profile, label: &str, extra: &[&str]) {
     let stdout = profile.home().join(format!("{label}-stdout.internal.trogonai.md"));
     let stderr = profile.home().join(format!("{label}-stderr.internal.trogonai.md"));
-    let mut child = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    let mut child = Command::new(agent_binary::path())
         .arg("ask")
         .args(extra)
         .arg("Run the controlled tool acceptance request.")
@@ -95,7 +98,7 @@ fn check_native_mcp(description_repeats: usize) {
     settings["context_limits"] = json!({"mcp_description_bytes":8});
     settings["permission"] = json!({"*":"deny", "capability_search":"allow", "mcp_slow_wait":"allow"});
     std::fs::write(settings_path, settings.to_string()).unwrap();
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_slow_server.py");
+    let fixture = fixture::path("mcp_slow_server.py");
     let log = profile.home().join("slow-wire.internal.trogonai.md");
     private_modes::write_private(
         profile.home().join(".trogonai-agent/mcp.json"),

@@ -42,9 +42,18 @@ Exit codes:
     2  usage error, the tests fail even with the fix, or the task itself fails
     3  INCONCLUSIVE  without the fix the crate does not compile (an error, not
                      a lint: lints are capped to warnings there), the tests
-                     time out or do not run, or the run fails with no test
-                     failing, so the failure says nothing about the
+                     time out or do not run, the run fails with no test
+                     failing, or every failing test failed in a container
+                     fixture, so the failure says nothing about the
                      behaviour the fix changes
+
+A failure counts as a fixture failure when a panic comes from
+trogon_nats::test_support (its own tests excluded), or when a panic message
+or returned error is one of its container start errors. This holds for a fix
+to the fixture itself too: its test must assert on the result, not panic
+inside the fixture. So does a test that returns or unwraps
+trogon_std::ContainerFixtureError, the error of a container started with the
+docker command. An engine error from the code under test still counts as proof.
 
 Set FIX_PROOF_TIMEOUT (seconds, default 600) to change how long the test
 run may take once it is built.
@@ -67,6 +76,14 @@ MARKER = "// fix-proof: "
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # Panics that usually mean the test lost its setup, not that an assertion caught the behaviour.
 SETUP_PANIC = re.compile(r"called `(?:Option|Result)::unwrap\(\)` on|index out of bounds|attempt to \w+ with overflow")
+RUNNING = re.compile(r"^\s*Running (.+?) \(.*$", re.MULTILINE)
+PANIC = re.compile(r"^thread '.*' (?:\(\d+\) )?panicked at (.+):\d+:\d+:$", re.MULTILINE)
+# The shared container fixtures. Their own tests assert on behaviour, so a panic there is a real failure.
+FIXTURE_PATH = re.compile(r"(?:^|/)crates/platform/trogon-nats/src/test_support(?:\.rs$|/(?!(?:.*/)?tests(?:\.rs$|/)))")
+# The fixtures also return start errors, which a test unwraps in its own file. This is how those errors print:
+# the two type names with {:?}, and the attempt count every one of them carries with {}.
+# A test that runs the docker command itself returns trogon_std::ContainerFixtureError, which prints its marker both ways.
+FIXTURE_ERROR = re.compile(r"\b(?:ContainerStartError|ConfiguredFixtureStartupError) \{|\(attempts made: \d+\)|container fixture failed: ")
 # A stop signal never raises in the handler, which could fire anywhere, even
 # halfway through restoring the files. It records the signal and kills the
 # running cargo; prove() then stops at the next safe point.
@@ -149,7 +166,9 @@ def usage(message: str) -> int:
 def capped_wrapper(directory: str) -> str:
     """A rustc wrapper that caps lints to warnings. Cargo runs it for workspace crates only."""
     path = Path(directory) / "cap-lints-rustc"
-    path.write_text('#!/bin/sh\nexec "$@" --cap-lints=warn\n')
+    # bash, not sh: dash drops variables whose names are not shell identifiers,
+    # and Cargo sets CARGO_BIN_EXE_<name> for binaries with hyphenated names.
+    path.write_text('#!/usr/bin/env bash\nexec "$@" --cap-lints=warn\n')
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
     return str(path)
 
@@ -158,6 +177,8 @@ def cargo(args: list[str], timeout: float | None = None, capped: str | None = No
     """Run cargo; `capped` is a capped_wrapper, which turns lint errors in workspace crates into warnings."""
     _, workspace = roots()
     env = {**os.environ, "CARGO_TERM_COLOR": "never"}
+    # Uncaptured output has no section per failing test, so a fixture failure could not be told apart.
+    env.pop("RUST_TEST_NOCAPTURE", None)
     if capped:
         env["RUSTC_WORKSPACE_WRAPPER"] = capped
     process = subprocess.Popen(
@@ -222,18 +243,25 @@ def test(crate: str, selection: list[str], test_filter: str, timeout: float, ign
     )
 
 
-def tests_with(output: str, outcome: str) -> list[str]:
-    """Tests with this outcome, named by test binary too, since two binaries can share a test name."""
-    found, binary = [], ""
+def tests_with(output: str, outcome: str, test_filter: str) -> list[str]:
+    """Tests with this outcome, named by test binary too, since two binaries can share a test name.
+
+    A test that runs its own binary as a child and lets it print to stdout puts the child's result lines here too. The
+    outer test prints its own result after the child's, so the last one counts. A child test that the outer run does
+    not run itself either does not match the filter or is reported as ignored.
+    """
+    outcomes, binary = {}, ""
     for line in output.splitlines():
-        running = re.match(r"^\s*Running (.+?) \(", line)
+        running = RUNNING.match(line)
         if running:
             binary = running.group(1)
             continue
-        result = re.match(rf"^test (.+?) \.\.\. {outcome}$", line)
-        if result:
-            found.append(f"{binary}: {result.group(1)}" if binary else result.group(1))
-    return found
+        result = re.match(r"^test (.+?) \.\.\. (ok|FAILED|ignored)(?:$|, )", line)
+        if result and test_filter in result.group(1):
+            name = f"{binary}: {result.group(1)}" if binary else result.group(1)
+            if outcomes.get(name) != "ignored":
+                outcomes[name] = result.group(2)
+    return [name for name, last in outcomes.items() if last == outcome]
 
 
 def compile_errors(output: str) -> str:
@@ -248,14 +276,33 @@ def compile_errors(output: str) -> str:
     return "\n".join(picked[:12])
 
 
+def failure_sections(output: str) -> dict[str, str]:
+    """What libtest prints for each failing test (a panic, or the Err a test returned), named as tests_with names it."""
+    sections = {}
+    # Splitting on the one group gives: text before any binary, then binary, text, binary, text...
+    first, *rest = RUNNING.split(output)
+    for binary, text in [("", first), *zip(rest[::2], rest[1::2])]:
+        for name, body in re.findall(
+            r"^---- (.+?) stdout ----\n(.*?)(?=^---- .+? stdout ----$|^failures:$|\Z)", text, re.MULTILINE | re.DOTALL
+        ):
+            lines = [line for line in body.rstrip().splitlines() if not line.startswith("note: run with `RUST_BACKTRACE")]
+            sections[f"{binary}: {name}" if binary else name] = "\n".join(lines)
+    return sections
+
+
 def failures(output: str) -> str:
-    """The output libtest prints for each failing test: a panic, or the Err a test returned."""
-    sections = re.findall(r"^---- (.+?) stdout ----\n(.*?)(?=^---- .+? stdout ----$|^failures:$|\Z)", output, re.MULTILINE | re.DOTALL)
-    kept = []
-    for name, body in sections:
-        lines = [line for line in body.rstrip().splitlines() if not line.startswith("note: run with `RUST_BACKTRACE")]
-        kept.append(f"---- {name}\n" + "\n".join(lines))
-    return "\n\n".join(kept)
+    return "\n\n".join(f"---- {name}\n{body}" for name, body in failure_sections(output).items())
+
+
+def failed_in_fixture(section: str) -> bool:
+    """Whether a container fixture failed this test, so the failure says nothing about the code under test."""
+    # Only panics and a returned Err count: the log lines before them can mention a start that was retried.
+    _, *panics = PANIC.split(section)
+    if panics:
+        paths, messages = panics[::2], panics[1::2]
+        return any(FIXTURE_PATH.search(path) for path in paths) or any(FIXTURE_ERROR.search(text) for text in messages)
+    _, _, returned = f"\n{section}".rpartition("\nError: ")
+    return bool(FIXTURE_ERROR.search(returned))
 
 
 def comment_out(target: Target) -> None:
@@ -352,7 +399,7 @@ def prove(
     print(f"fix-proof: running tests matching '{test_filter}' with the fix")
     with_fix = test(crate, selection, test_filter, timeout, ignored)
     stop_if_asked()
-    passed = tests_with(with_fix.output, "ok")
+    passed = tests_with(with_fix.output, "ok", test_filter)
     if with_fix.timed_out or with_fix.code != 0:
         report("ERROR: the tests do not pass with the fix", failures(with_fix.output) or with_fix.output[-2000:])
         return USAGE
@@ -405,8 +452,8 @@ def prove(
             "behaviour it checks. Give the test its own deadline and assert on the result.",
         )
         return INCONCLUSIVE
-    failed = tests_with(without_fix.output, "FAILED")
-    still_passing = tests_with(without_fix.output, "ok")
+    failed = tests_with(without_fix.output, "FAILED", test_filter)
+    still_passing = tests_with(without_fix.output, "ok", test_filter)
     missing = [name for name in passed if name not in still_passing and name not in failed]
     if missing:
         report(
@@ -425,6 +472,22 @@ def prove(
         )
         return INCONCLUSIVE
     detail = failures(without_fix.output)
+    sections = failure_sections(without_fix.output)
+    # libtest marks a should_panic test on its result line, but not in its section.
+    in_fixture = [name for name in failed if failed_in_fixture(sections.get(name.removesuffix(" - should panic"), ""))]
+    proving = [name for name in failed if name not in in_fixture]
+    if not proving:
+        report(
+            f"INCONCLUSIVE: {len(in_fixture)} test(s) failed without the fix, but only in a container fixture",
+            "The container engine or the fixture failed, so the tests never showed what\n"
+            "the fix changes. Check the engine and run this again. If the fix is in the\n"
+            "fixture itself, make its test assert on the result instead.\n\n"
+            "Failed in a fixture:\n  " + "\n  ".join(in_fixture) + "\n\n" + detail,
+        )
+        return INCONCLUSIVE
+    fixture_note = ""
+    if in_fixture:
+        fixture_note = "\n\nNot counted, failed in a container fixture:\n  " + "\n  ".join(in_fixture)
     caution = ""
     if SETUP_PANIC.search(detail):
         caution = (
@@ -433,8 +496,8 @@ def prove(
             "behaviour the fix changes. Quote it only if it is the behaviour itself."
         )
     report(
-        f"PROVEN: {len(failed)} of {len(passed)} test(s) fail without the fix",
-        "Failing without the fix:\n  " + "\n  ".join(failed) + "\n\n" + detail + caution,
+        f"PROVEN: {len(proving)} of {len(passed)} test(s) fail without the fix",
+        "Failing without the fix:\n  " + "\n  ".join(proving) + fixture_note + "\n\n" + detail + caution,
     )
     return PROVEN
 
