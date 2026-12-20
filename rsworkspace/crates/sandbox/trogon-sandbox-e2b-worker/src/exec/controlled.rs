@@ -14,6 +14,7 @@ use super::deadline::Deadline;
 use super::e2b_exec::E2bExec;
 use super::execution::Execution;
 use super::failure::{custody_unavailable, invalid_spec};
+use super::launch_failure::LaunchFailure;
 use super::launch_fingerprint::LaunchFingerprint;
 use super::launch_release::LaunchRelease;
 use super::stored_command::StoredCommand;
@@ -35,11 +36,11 @@ fn canceled(record: &CommandRecord) -> CancelCommandLaunchResponse {
     }
 }
 
-/// The record with cancellation requested, and settled at once when nothing was launched yet.
+/// The record with cancellation requested, and settled at once when nothing was launched or the launch left nothing.
 fn cancellation_requested(record: &CommandRecord) -> CommandRecord {
     let mut next = record.clone();
     next.cancel_requested = true;
-    if next.phase == CommandPhase::Reserved {
+    if matches!(next.phase, CommandPhase::Reserved | CommandPhase::Failed) {
         next.phase = CommandPhase::Canceled;
     }
     next
@@ -82,6 +83,12 @@ impl E2bExec {
                 self.restore_controlled_execution(sandbox, &owner, execution).await?;
                 return Ok(ExecutionId::new(execution.execution_id.clone()));
             }
+            if candidate.record.phase == CommandPhase::Failed {
+                return Err(LeaseError::Backend {
+                    message: "the command launch failed before its command started; launch it under a new launch_key"
+                        .into(),
+                });
+            }
             if candidate.record.phase != CommandPhase::Reserved {
                 return Err(LeaseError::Backend {
                     message: "command launch outcome is pending its original native bootstrap".into(),
@@ -97,10 +104,25 @@ impl E2bExec {
         }
         let stored = stored.ok_or_else(custody_unavailable)?;
         let execution_id = stored.record.execution_id.clone().ok_or_else(custody_unavailable)?;
-        self.check_fresh_worker_launch()?;
-        let execution = self
-            .prepare_execution(sandbox, request, &execution_id, LaunchRelease::Deferred)
-            .await?;
+        let prepared = match self.check_fresh_worker_launch() {
+            Ok(()) => {
+                self.prepare_execution(sandbox, request, &execution_id, LaunchRelease::Deferred)
+                    .await
+            }
+            Err(error) => Err(LaunchFailure::NothingLeft(error)),
+        };
+        let execution = match prepared {
+            Ok(execution) => execution,
+            Err(failure) => {
+                // A record that cannot be written stays preparing, so cancellation keeps answering that it is pending.
+                if matches!(failure, LaunchFailure::NothingLeft(_))
+                    && let Err(error) = self.settle_failed_launch(stored).await
+                {
+                    tracing::warn!(%execution_id, %error, "could not record that a command launch failed");
+                }
+                return Err(failure.into());
+            }
+        };
         let captured = CapturedExecution {
             execution_id: execution_id.to_string(),
             user: SandboxUserName::new(execution.user.clone()).map_err(|_| custody_unavailable())?,
@@ -139,6 +161,28 @@ impl E2bExec {
         self.remember_execution(sandbox, &request.lease_id, &execution_id, execution)
             .await;
         Ok(execution_id)
+    }
+
+    /// Ends the record of a launch that left nothing behind, as canceled when a cancellation came first.
+    async fn settle_failed_launch(&self, mut stored: StoredCommand) -> Result<(), LeaseError> {
+        for _ in 0..MAX_CUSTODY_ATTEMPTS {
+            let mut next = stored.record.clone();
+            next.phase = if next.cancel_requested {
+                CommandPhase::Canceled
+            } else {
+                CommandPhase::Failed
+            };
+            if self.command_custody.replace(&stored, next).await?.is_some() {
+                return Ok(());
+            }
+            stored = self
+                .command_custody
+                .load(&stored.record.owner, &stored.record.launch_key)
+                .await?
+                .filter(|current| current.record.phase == CommandPhase::Preparing)
+                .ok_or_else(custody_unavailable)?;
+        }
+        Err(custody_unavailable())
     }
 
     /// Records the native process a preparing launch started, so cancellation can find exactly it.

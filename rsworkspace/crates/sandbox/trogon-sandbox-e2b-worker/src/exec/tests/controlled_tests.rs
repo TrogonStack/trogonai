@@ -1,10 +1,13 @@
+use std::sync::{Arc, Mutex, PoisonError};
+
+use futures::FutureExt;
 use trogon_sandbox_contract::{
     CancelCommandLaunchRequest, CancelCommandLaunchResponse, CommandDeadline, CommandExecution, ExecutionId,
     LaunchCancellation, LaunchKey, LeaseError, LeaseId, ProviderKind, RunCommandRequest, SandboxUserName, StdinMode,
 };
 use trogon_sandbox_protocol::subjects;
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Match, Mock, MockServer, Request, ResponseTemplate};
 
 use super::scripted_store_tests::{Fault, Op, ScriptedStore};
 use super::{Script, TestResult, exited, fixture, mount_file, mount_script, owner, pid_and_exit, run_request};
@@ -12,7 +15,9 @@ use crate::LeaseSandbox;
 use crate::exec::command_owner::CommandOwner;
 use crate::exec::command_phase::CommandPhase;
 use crate::exec::command_record::CommandRecord;
-use crate::exec::constants::{KILL_SCRIPT, LAUNCH_SCRIPT, MAX_CUSTODY_ATTEMPTS, PROCESS_IDENTITY, RELEASE_SCRIPT};
+use crate::exec::constants::{
+    KILL_SCRIPT, LAUNCH_SCRIPT, MAX_CUSTODY_ATTEMPTS, PROCESS_IDENTITY, RELEASE_SCRIPT, SETTLE_LOST_LAUNCH_SCRIPT,
+};
 use crate::exec::e2b_exec::E2bExec;
 use crate::exec::launch_fingerprint::LaunchFingerprint;
 use crate::snapshots::{CapturedDeadline, CapturedExecution, ProcessIdentity};
@@ -445,5 +450,185 @@ async fn a_cancellation_scoped_to_another_request_is_denied() -> TestResult {
         .handle_cancel_command_launch_with_scope(&c.sandbox, &request, &scope, &payload)
         .await;
     assert_eq!(response, CancelCommandLaunchResponse::Canceled { execution_id: None });
+    Ok(())
+}
+
+const FAILED_KEY: &str = "failed";
+
+impl Controlled {
+    /// A launcher that fails, and a settling script that answers with `settled`.
+    async fn failing_guest(&self, settled: Vec<u8>) -> TestResult {
+        mount_script(&self.server, LAUNCH_SCRIPT, exited(1)?).await;
+        mount_script(&self.server, SETTLE_LOST_LAUNCH_SCRIPT, settled).await;
+        Ok(())
+    }
+
+    async fn launch_failed(&self) -> Result<LeaseError, Box<dyn std::error::Error>> {
+        self.exec
+            .start_controlled(&self.sandbox, &controlled_request(FAILED_KEY)?, self.owner.clone())
+            .await
+            .err()
+            .ok_or_else(|| "the launch must fail".into())
+    }
+
+    async fn cancel_failed(&self) -> Result<CancelCommandLaunchResponse, Box<dyn std::error::Error>> {
+        Ok(self
+            .exec
+            .cancel_controlled(&self.sandbox, &self.cancel_request(FAILED_KEY)?, self.owner.clone())
+            .await)
+    }
+
+    fn failed_phase(&self) -> Result<CommandPhase, Box<dyn std::error::Error>> {
+        Ok(self
+            .store
+            .record(&self.owner, &LaunchKey::new(FAILED_KEY)?)
+            .ok_or("the record must exist")?
+            .phase)
+    }
+
+    async fn launches(&self) -> Result<usize, Box<dyn std::error::Error>> {
+        let requests = self
+            .server
+            .received_requests()
+            .await
+            .ok_or("requests are not recorded")?;
+        Ok(requests
+            .iter()
+            .filter(|request| Script(LAUNCH_SCRIPT).matches(request))
+            .count())
+    }
+}
+
+fn says(error: &LeaseError, fragment: &str) -> bool {
+    matches!(error, LeaseError::Backend { message } if message.contains(fragment))
+}
+
+#[tokio::test]
+async fn a_launch_that_left_nothing_is_retried_and_canceled_with_a_definite_answer() -> TestResult {
+    let c = controlled().await?;
+    c.failing_guest(exited(0)?).await?;
+    assert!(says(&c.launch_failed().await?, "bootstrap failed"));
+    let retried = c.launch_failed().await?;
+    assert!(says(&retried, "failed before its command started"), "{retried:?}");
+    assert_eq!(c.launches().await?, 1);
+
+    let nothing = CancelCommandLaunchResponse::Canceled { execution_id: None };
+    assert_eq!(c.cancel_failed().await?, nothing);
+    assert_eq!(c.cancel_failed().await?, nothing);
+    let retried = c.launch_failed().await?;
+    assert!(matches!(retried, LeaseError::InvalidSpec { .. }), "{retried:?}");
+    assert_eq!(c.launches().await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_launcher_left_nothing_to_settle() -> TestResult {
+    let c = controlled().await?;
+    Mock::given(method("POST"))
+        .and(Script(LAUNCH_SCRIPT))
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&c.server)
+        .await;
+    assert!(says(&c.launch_failed().await?, "rate limit"));
+    assert_eq!(
+        c.cancel_failed().await?,
+        CancelCommandLaunchResponse::Canceled { execution_id: None }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_launch_that_may_have_left_something_stays_pending() -> TestResult {
+    // The settling script could not prove the process stopped, or could not finish its work.
+    for settled in [pid_and_exit()?, exited(1)?] {
+        let c = controlled().await?;
+        c.failing_guest(settled).await?;
+        c.launch_failed().await?;
+        assert_eq!(c.failed_phase()?, CommandPhase::Preparing);
+        assert!(says(&c.launch_failed().await?, "pending its original native bootstrap"));
+        assert!(pending(&c.cancel_failed().await?, "bootstrap"));
+    }
+    Ok(())
+}
+
+/// The cancellation finds the launch still preparing, and the launch settles before it can answer again.
+#[tokio::test]
+async fn a_cancel_during_the_settlement_of_a_failed_launch_is_kept() -> TestResult {
+    let c = controlled().await?;
+    mount_script(&c.server, LAUNCH_SCRIPT, exited(1)?).await;
+    let (mut canceler, sandbox) = fixture(&c.server)?;
+    canceler.command_custody = Box::new(c.store.clone());
+    let (request, owner, reply) = (c.cancel_request(FAILED_KEY)?, c.owner.clone(), exited(0)?);
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let answered = answers.clone();
+    Mock::given(method("POST"))
+        .and(Script(SETTLE_LOST_LAUNCH_SCRIPT))
+        .respond_with(move |_: &Request| {
+            // The scripted store never waits, so this cancellation completes before the settling script replies.
+            let answer = canceler
+                .cancel_controlled(&sandbox, &request, owner.clone())
+                .now_or_never();
+            answered.lock().unwrap_or_else(PoisonError::into_inner).push(answer);
+            ResponseTemplate::new(200).set_body_bytes(reply.clone())
+        })
+        .mount(&c.server)
+        .await;
+    c.launch_failed().await?;
+    let during = std::mem::take(&mut *answers.lock().unwrap_or_else(PoisonError::into_inner));
+    assert!(
+        matches!(during.as_slice(), [Some(answer)] if pending(answer, "bootstrap")),
+        "{during:?}"
+    );
+    assert_eq!(c.failed_phase()?, CommandPhase::Canceled);
+    assert_eq!(
+        c.cancel_failed().await?,
+        CancelCommandLaunchResponse::Canceled { execution_id: None }
+    );
+    Ok(())
+}
+
+/// Each side reads the record, and the other side writes it before the first one can.
+#[tokio::test]
+async fn a_cancel_and_a_failed_launch_never_overwrite_each_other() -> TestResult {
+    let c = controlled().await?;
+    c.failing_guest(exited(0)?).await?;
+    c.store.script(
+        Op::Replace,
+        [Fault::Pass, Fault::Rewrite(|record| record.cancel_requested = true)],
+    );
+    c.launch_failed().await?;
+    assert_eq!(c.failed_phase()?, CommandPhase::Canceled);
+
+    let c = controlled().await?;
+    c.seed(FAILED_KEY, CommandPhase::Preparing, false, false)?;
+    c.store.script(
+        Op::Replace,
+        [Fault::Rewrite(|record| record.phase = CommandPhase::Failed)],
+    );
+    assert_eq!(
+        c.cancel_failed().await?,
+        CancelCommandLaunchResponse::Canceled { execution_id: None }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_launch_that_cannot_be_recorded_stays_pending() -> TestResult {
+    let mut contended = vec![Fault::Pass];
+    contended.extend((0..MAX_CUSTODY_ATTEMPTS).map(|_| Fault::Conflict));
+    // The faults of the store's writes, then those of its reads.
+    for (replaces, loads) in [
+        (vec![Fault::Pass, Fault::Fail], vec![]),
+        (contended, vec![]),
+        (vec![Fault::Pass, Fault::Conflict], vec![Fault::Pass, Fault::Fail]),
+    ] {
+        let c = controlled().await?;
+        c.failing_guest(exited(0)?).await?;
+        c.store.script(Op::Replace, replaces);
+        c.store.script(Op::Load, loads);
+        assert!(says(&c.launch_failed().await?, "bootstrap failed"));
+        assert_eq!(c.failed_phase()?, CommandPhase::Preparing);
+        assert!(pending(&c.cancel_failed().await?, "bootstrap"));
+    }
     Ok(())
 }

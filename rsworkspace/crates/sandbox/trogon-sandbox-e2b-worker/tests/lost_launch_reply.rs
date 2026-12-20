@@ -321,61 +321,134 @@ async fn a_launcher_still_at_work_cannot_outlive_its_settlement() -> TestResult 
     Ok(())
 }
 
-/// A cancellable command only starts once its durable record says so, which a lost launch reply never reaches.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_lost_reply_never_starts_a_cancellable_command() -> TestResult {
-    let broker = test_support::LocalNats::start().await;
-    let guest = plain(Guest::create())?;
-    let envd = plain(
-        NativeEnvd::start_with(guest.clone(), |guest, request| {
-            if !is_launch(request) {
-                return Ok(None);
-            }
-            start(guest, request)?;
-            Ok(Some(Reply::cut_short()))
+/// A verified launch and its cancellation, through the same entry points a worker uses.
+struct Cancellable {
+    exec: E2bExec,
+    sandbox: LeaseSandbox,
+    request: RunCommandRequest,
+}
+
+impl Cancellable {
+    fn new(broker: &test_support::LocalNats, envd: &NativeEnvd, guest: &Guest) -> TestResult<Self> {
+        Ok(Self {
+            exec: configured(async_nats::jetstream::new(broker.client.clone()))?,
+            sandbox: lease_sandbox(&envd.url, LEASE)?,
+            request: command(
+                guest,
+                json!({"launch_key": "lost-cancellable", "require_launch_cancellation": true}),
+            )?,
         })
-        .await,
-    )?;
-    let observed = async {
-        let sandbox = lease_sandbox(&envd.url, LEASE)?;
-        let exec = configured(async_nats::jetstream::new(broker.client.clone()))?;
-        let lease = LeaseId::new(LEASE);
-        let request = command(
-            &guest,
-            json!({"launch_key": "lost-cancellable", "require_launch_cancellation": true}),
-        )?;
-        let subject = subjects::provider_run_command(ProviderKind::E2b, &lease);
-        let (scope, payload) = verified(&request, &subject, LEASE)?;
-        let response = exec
-            .handle_run_command_with_scope(&sandbox, &request, &scope, &payload)
-            .await;
-        let members = plain(guest.group_members(plain(guest.last_binding())?))?;
-        let paths = plain(guest.execution_paths())?;
+    }
+
+    async fn launch(&self) -> TestResult<RunCommandResponse> {
+        let subject = subjects::provider_run_command(ProviderKind::E2b, &self.request.lease_id);
+        let (scope, payload) = verified(&self.request, &subject, LEASE)?;
+        Ok(self
+            .exec
+            .handle_run_command_with_scope(&self.sandbox, &self.request, &scope, &payload)
+            .await)
+    }
+
+    async fn cancel(&self) -> TestResult<CancelCommandLaunchResponse> {
         let request = CancelCommandLaunchRequest {
-            lease_id: lease.clone(),
+            lease_id: self.request.lease_id.clone(),
             launch_key: LaunchKey::new("lost-cancellable")?,
         };
-        let subject = subjects::provider_cancel_command_launch(ProviderKind::E2b, &lease);
+        let subject = subjects::provider_cancel_command_launch(ProviderKind::E2b, &request.lease_id);
         let (scope, payload) = verified(&request, &subject, LEASE)?;
-        let canceled = exec
-            .handle_cancel_command_launch_with_scope(&sandbox, &request, &scope, &payload)
-            .await;
-        Ok::<_, Box<dyn std::error::Error>>((response, members, paths, canceled, plain(written(&guest))?))
+        Ok(self
+            .exec
+            .handle_cancel_command_launch_with_scope(&self.sandbox, &request, &scope, &payload)
+            .await)
+    }
+}
+
+/// Runs the launcher, whose command waits for its release, and loses the reply.
+fn lose_held_reply(guest: &Arc<Guest>, request: &Request) -> Result<Option<Reply>, Boxed> {
+    if !is_launch(request) {
+        return Ok(None);
+    }
+    start(guest, request)?;
+    Ok(Some(Reply::cut_short()))
+}
+
+/// A cancellable command only starts once its durable record says so, which a lost launch reply never reaches.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lost_reply_settles_a_cancellable_command_that_never_started() -> TestResult {
+    let broker = test_support::LocalNats::start().await;
+    let guest = plain(Guest::create())?;
+    let envd = plain(NativeEnvd::start_with(guest.clone(), lose_held_reply).await)?;
+    let observed = async {
+        let launch = Cancellable::new(&broker, &envd, &guest)?;
+        let response = launch.launch().await?;
+        let members = plain(guest.group_members(plain(guest.last_binding())?))?;
+        let paths = plain(guest.execution_paths())?;
+        let retried = launch.launch().await?;
+        let canceled = launch.cancel().await?;
+        Ok::<_, Box<dyn std::error::Error>>((response, members, paths, retried, canceled, plain(written(&guest))?))
     }
     .await;
     envd.shutdown().await;
     plain(guest.cleanup())?;
-    let (response, members, paths, canceled, written) = observed?;
+    let (response, members, paths, retried, canceled, written) = observed?;
     assert!(matches!(response, RunCommandResponse::Denied(_)), "{response:?}");
     assert_eq!(written, 0, "the command ran without durable custody");
     assert!(members.is_empty(), "the idle runner survived: {members:?}");
     assert!(paths.is_empty(), "the launch left {paths:?}");
     assert!(
-        !matches!(
-            canceled,
-            CancelCommandLaunchResponse::Canceled { execution_id: Some(_) }
-        ),
-        "nothing ran, so no execution can be reported as canceled: {canceled:?}"
+        matches!(&retried, RunCommandResponse::Denied(LeaseError::Backend { message }) if message.contains("failed before its command started")),
+        "{retried:?}"
+    );
+    assert_eq!(canceled, CancelCommandLaunchResponse::Canceled { execution_id: None });
+    Ok(())
+}
+
+/// The settling script is held until a cancellation has written its intent to the durable record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_while_a_lost_launch_is_being_settled_is_answered_once_it_is() -> TestResult {
+    let broker = test_support::LocalNats::start().await;
+    let guest = plain(Guest::create())?;
+    let settling = Arc::new(tokio::sync::Notify::new());
+    let (resume, resumed) = std::sync::mpsc::channel::<()>();
+    let (reached, resumed) = (settling.clone(), Mutex::new(resumed));
+    let envd = plain(
+        NativeEnvd::start_with(guest.clone(), move |guest, request| {
+            if !is_launch(request) {
+                reached.notify_one();
+                let resumed = resumed.lock().map_err(|_| "the settlement is poisoned")?;
+                // Every later script of this launch finds the sender gone and goes straight on.
+                let _ = resumed.recv_timeout(Duration::from_secs(20));
+            }
+            lose_held_reply(guest, request)
+        })
+        .await,
+    )?;
+    let observed = async {
+        let launch = Cancellable::new(&broker, &envd, &guest)?;
+        let (response, during) = tokio::join!(launch.launch(), async {
+            settling.notified().await;
+            let during = launch.cancel().await;
+            drop(resume);
+            during
+        });
+        Ok::<_, Box<dyn std::error::Error>>((response?, during?, launch.cancel().await?, launch.launch().await?))
+    }
+    .await;
+    envd.shutdown().await;
+    plain(guest.cleanup())?;
+    let (response, during, after, retried) = observed?;
+    assert!(
+        matches!(response, RunCommandResponse::Denied(LeaseError::Backend { .. })),
+        "{response:?}"
+    );
+    assert!(
+        matches!(during, CancelCommandLaunchResponse::Pending { .. }),
+        "{during:?}"
+    );
+    assert_eq!(after, CancelCommandLaunchResponse::Canceled { execution_id: None });
+    assert!(
+        matches!(retried, RunCommandResponse::Denied(LeaseError::InvalidSpec { .. })),
+        "{retried:?}"
     );
     Ok(())
 }
