@@ -31,6 +31,30 @@ fn embedded_bytes_that_are_not_a_component_are_refused_by_name() {
 }
 
 #[test]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        error_string_comparison,
+        reason = "that the message a person reads names the cause is the contract under test"
+    )
+)]
+fn a_component_that_does_not_load_says_why() {
+    let missing = tempfile::tempdir().expect("a directory").path().join("missing.wasm");
+    let cause = std::fs::read(&missing).expect_err("no such file").to_string();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let error = runtime
+        .block_on(CompiledToolRoles::load(&[
+            ToolComponentPath::new(missing).expect("a path")
+        ]))
+        .expect_err("a missing component is refused")
+        .to_string();
+    assert!(error.contains(&cause), "the system's error is missing from: {error}");
+}
+
+#[test]
 fn embedded_components_are_admitted_as_their_files_are() {
     let names = ["trogonai-write-tool.wasm", "trogonai-edit-tool.wasm"];
     let files = names.map(|name| component_artifact(name).expect("not built; run mise run harness:components"));
