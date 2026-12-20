@@ -35,6 +35,11 @@ Always release the lease in a `finally`. Native Node 22 does not parse `await us
 - `SandboxWsClient.connectWithToken({ gatewayWsUrl, token })` for browsers. Mint the token on your backend with `POST {gatewayHttpUrl}/v1/sessions` and header `X-Sandbox-API-Key`; the response is `{ token, expires_at }`. Tokens do not refresh: reconnect with a new one.
 - `client.close()` ends the session.
 
+## Interactive terminals
+
+- `await sandbox.terminal()` opens a shell that closes when its socket disconnects.
+- `await sandbox.terminal({ persistent: true })` requests a shell that survives a socket disconnect within the live lease. The SDK requires the gateway to confirm persistence. Save the lease ID and `terminal.terminalId` before disconnecting. Use `await terminal.close()` to end the shell.
+
 ## Lease
 
 - Failed multi-server restoration rolls back only its new unnamed executions, confirms termination, and preserves adopted/potentially reused processes and the primary failure. Extensible errors carry `restoreCleanup` with stopped/incomplete execution IDs. Inspect incomplete or unknown cleanup before retrying.

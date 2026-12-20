@@ -105,6 +105,33 @@ describe('Sandbox.terminal', () => {
     client.close();
   });
 
+  it('requires an explicit persistence receipt and closes a legacy socket-bound shell', async () => {
+    onRequest(ctx, (frame, socket) => {
+      requests.push(frame);
+      if (frame.tool === 'sandbox_terminal_open') {
+        respond(socket, frame, { outcome: 'opened', terminal_id: 'legacy' });
+      } else {
+        respond(socket, frame, { outcome: 'done' });
+      }
+    });
+    const client = await connectTestClient(ctx);
+    await expect(sandboxOver(client).terminal({ persistent: true })).rejects.toMatchObject({ code: 'unsupported' });
+    expect(requests.map((r) => r.tool)).toEqual(['sandbox_terminal_open', 'sandbox_terminal_close']);
+    expect(requests[0].payload).toMatchObject({ persistent: true });
+    expect(requests[1].payload).toEqual({ terminal_id: 'legacy' });
+    client.close();
+  });
+
+  it('exposes persistence only after the gateway acknowledges it', async () => {
+    onRequest(ctx, (frame, socket) => {
+      respond(socket, frame, { outcome: 'opened', terminal_id: 't1', persistent: true });
+    });
+    const client = await connectTestClient(ctx);
+    const terminal = await sandboxOver(client).terminal({ persistent: true });
+    expect(terminal.persistent).toBe(true);
+    client.close();
+  });
+
   it('surfaces an unsupported provider as a typed error', async () => {
     onRequest(ctx, (frame, socket) => {
       respondError(socket, frame, 'unsupported', 'the provider does not support interactive terminals');

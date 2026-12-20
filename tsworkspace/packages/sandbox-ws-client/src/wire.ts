@@ -1470,6 +1470,8 @@ export interface TenantUsage {
 }
 
 export interface TerminalOpenRequest {
+  /** Keep the PTY alive across socket disconnects until closed or the lease ends. */
+  persistent?: boolean;
   lease_id: LeaseId;
   cols: number;
   rows: number;

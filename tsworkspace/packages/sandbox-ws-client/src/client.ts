@@ -348,6 +348,7 @@ const MAX_UNCLAIMED_TERMINAL_EVENTS = 256;
 
 /** A terminal the gateway opened: its id and the stream of its output. */
 export interface OpenedTerminal {
+  persistent?: boolean;
   terminalId: string;
   events: AsyncIterable<TerminalOutputEvent>;
 }
@@ -793,17 +794,34 @@ export class SandboxWsClient {
    * no PTY support (`unsupported`) or the terminal cannot start.
    */
   async openTerminal(request: TerminalOpenRequest): Promise<OpenedTerminal> {
-    const result = await this.dispatch<{ outcome: 'opened'; terminal_id: string }>('sandbox_terminal_open', {
-      ...request,
-    });
+    const result = await this.dispatch<{ outcome: 'opened'; terminal_id: string; persistent?: boolean }>(
+      'sandbox_terminal_open',
+      { ...request },
+    );
+    if (result?.outcome !== 'opened' || typeof result.terminal_id !== 'string' || !result.terminal_id) {
+      throw new SandboxWsError('invalid_response', 'invalid terminal receipt', { outcomeUnknown: true });
+    }
     const terminalId = result.terminal_id;
+    if (request.persistent && result.persistent !== true) {
+      try {
+        await this.terminalClose(terminalId);
+      } catch (cause) {
+        throw new SandboxWsError('unsupported', 'terminal persistence and cleanup were not confirmed', {
+          outcomeUnknown: true,
+          cause,
+        });
+      } finally {
+        this.unclaimedTerminalEvents.delete(terminalId);
+      }
+      throw new SandboxWsError('unsupported', 'the gateway did not acknowledge terminal persistence');
+    }
     const queue = this.createQueue<TerminalOutputEvent>(terminalId);
     const held = this.unclaimedTerminalEvents.get(terminalId);
     this.unclaimedTerminalEvents.delete(terminalId);
     for (const event of held ?? []) {
       queue.push(event as TerminalOutputEvent);
     }
-    return { terminalId, events: this.iterateTerminal(terminalId, queue) };
+    return { terminalId, persistent: result.persistent === true, events: this.iterateTerminal(terminalId, queue) };
   }
 
   private async *iterateTerminal(

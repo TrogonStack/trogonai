@@ -10,6 +10,7 @@ use crate::{TerminalSubscription, ToolContext};
 /// A terminal this socket opened.
 pub(crate) struct OpenTerminal {
     pub lease_id: LeaseId,
+    pub persistent: bool,
     pub stop: CancellationToken,
     pub output: TerminalSubscription,
     pub close_state: TerminalCloseState,
@@ -44,12 +45,14 @@ impl TerminalSessions {
         self.open.remove(terminal_id)
     }
 
-    /// Closes every terminal this socket still holds. Best effort and bounded: the socket is already gone, and the
+    /// Closes socket-bound terminals and retries interrupted closes. Best effort and bounded: the socket is already gone, and the
     /// worker also ends terminals when the lease is released.
     pub(crate) async fn close_all(&mut self, ctx: &ToolContext) {
         for (terminal_id, open) in self.open.drain() {
             open.stop.cancel();
-            if open.close_state == TerminalCloseState::BackendClosed {
+            if open.close_state == TerminalCloseState::BackendClosed
+                || (open.persistent && open.close_state == TerminalCloseState::Open)
+            {
                 continue;
             }
             let close = ctx
