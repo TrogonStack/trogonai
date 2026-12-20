@@ -39,10 +39,267 @@ const REQUIRE_MESSAGE = `CommonJS ${'req'}${'uire'}() is forbidden`;
 const MODULE_EXPORTS_MESSAGE = `CommonJS ${'module'}.${'exports'} is forbidden`;
 const CJS_REF_MESSAGE = `${CJS_EXT} reference is forbidden`;
 const TSCONFIG_COMMONJS = /"module"\s*:\s*"commonjs"/i;
-const WORKFLOW_FORBIDDEN_NODE_ACTION = new RegExp(
-  `^[ \\t]*(?:-[ \\t]*)?uses[ \\t]*:[ \\t]*['"]?(${'actions/setup-node'}|${'pnpm/action-setup'})(?:@|['"]|[ \\t]|#|$)`,
-  'gm',
-);
+const FORBIDDEN_WORKFLOW_ACTION = new RegExp(`^(${'actions/setup-node'}|${'pnpm/action-setup'})(?:@|$)`);
+const YAML_BLOCK_SCALAR_HEADER = /^[|>](?:\d+[+-]?|[+-]\d*)?$/;
+
+function splitYamlMapping(line) {
+  let i = 0;
+  while (i < line.length) {
+    while (i < line.length && (line[i] === ' ' || line[i] === '\t')) i += 1;
+    if (line[i] === '-' && (i + 1 === line.length || line[i + 1] === ' ' || line[i + 1] === '\t')) {
+      i += 1;
+      continue;
+    }
+    break;
+  }
+  const keyIndent = i;
+  if (i >= line.length) return null;
+
+  let colon = -1;
+  if (line[i] === '"') {
+    i += 1;
+    while (i < line.length) {
+      if (line[i] === '\\') i += 2;
+      else if (line[i] === '"') {
+        i += 1;
+        break;
+      } else i += 1;
+    }
+    while (i < line.length && (line[i] === ' ' || line[i] === '\t')) i += 1;
+    if (line[i] === ':') colon = i;
+  } else if (line[i] === "'") {
+    i += 1;
+    while (i < line.length) {
+      if (line[i] === "'") {
+        if (line[i + 1] === "'") i += 2;
+        else {
+          i += 1;
+          break;
+        }
+      } else i += 1;
+    }
+    while (i < line.length && (line[i] === ' ' || line[i] === '\t')) i += 1;
+    if (line[i] === ':') colon = i;
+  } else {
+    while (i < line.length) {
+      const ch = line[i];
+      if (ch === '{' || ch === '}' || ch === '[' || ch === ']' || ch === ',') return null;
+      if (ch === ':' && (i + 1 === line.length || line[i + 1] === ' ' || line[i + 1] === '\t')) {
+        colon = i;
+        break;
+      }
+      i += 1;
+    }
+  }
+
+  if (colon === -1) return null;
+
+  const key = unquoteYamlScalar(line.slice(keyIndent, colon));
+  if (key === '') return null;
+  const rawVal = line.slice(colon + 1).trim();
+  return { keyIndent, key, rawVal };
+}
+
+function stripYamlComment(line) {
+  let quote = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote === '"') {
+      if (ch === '\\') {
+        i += 1;
+      } else if (ch === '"') {
+        quote = null;
+      }
+    } else if (quote === "'") {
+      if (ch === "'") {
+        if (line[i + 1] === "'") {
+          i += 1;
+        } else {
+          quote = null;
+        }
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '#' && (i === 0 || line[i - 1] === ' ' || line[i - 1] === '\t')) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+function unquoteYamlScalar(raw) {
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).replaceAll("''", "'");
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return trimmed.slice(1, -1);
+    }
+  }
+  return trimmed;
+}
+
+function scanFlowMappingUses(text) {
+  const values = [];
+  let quote = null;
+  let tokenStart = 0;
+  const parts = [];
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote === '"') {
+      if (ch === '\\') i += 1;
+      else if (ch === '"') quote = null;
+    } else if (quote === "'") {
+      if (ch === "'") {
+        if (text[i + 1] === "'") i += 1;
+        else quote = null;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ',' || ch === '{' || ch === '}' || ch === '[' || ch === ']') {
+      parts.push(text.slice(tokenStart, i));
+      tokenStart = i + 1;
+    }
+  }
+  parts.push(text.slice(tokenStart));
+
+  for (const part of parts) {
+    const entry = splitYamlMapping(part);
+    if (!entry) continue;
+    if (entry.key === 'uses' && entry.rawVal) {
+      values.push(unquoteYamlScalar(entry.rawVal));
+    }
+  }
+  return values;
+}
+
+function countFlowDelta(text) {
+  let delta = 0;
+  let quote = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote === '"') {
+      if (ch === '\\') i += 1;
+      else if (ch === '"') quote = null;
+    } else if (quote === "'") {
+      if (ch === "'") {
+        if (text[i + 1] === "'") i += 1;
+        else quote = null;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '{' || ch === '[') {
+      delta += 1;
+    } else if (ch === '}' || ch === ']') {
+      delta -= 1;
+    }
+  }
+  return delta;
+}
+
+function checkWorkflowUses(normalized, content) {
+  const violations = [];
+  const seenLines = new Set();
+  const reportIfForbidden = (value, lineNumber) => {
+    const match = FORBIDDEN_WORKFLOW_ACTION.exec(value.trim());
+    if (!match || seenLines.has(lineNumber)) return;
+    seenLines.add(lineNumber);
+    violations.push(
+      `${normalized}:${lineNumber}: use jdx/mise-action with .config/mise/config.toml instead of ${match[1]}`,
+    );
+  };
+
+  const lines = content.split(/\r?\n/);
+  let blockScalar = null;
+  let pendingUses = null;
+  let flowDepth = 0;
+
+  const flushBlockScalar = () => {
+    if (blockScalar?.forUses) {
+      reportIfForbidden(blockScalar.lines.join(' '), blockScalar.usesLine);
+    }
+    blockScalar = null;
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const lineNumber = i + 1;
+    const rawLine = lines[i];
+    const indent = /^[ ]*/.exec(rawLine)[0].length;
+    const rawTrimmed = rawLine.trim();
+
+    if (blockScalar !== null) {
+      if (rawTrimmed === '') continue;
+      if (indent > blockScalar.parentIndent) {
+        if (blockScalar.forUses) {
+          blockScalar.lines.push(rawTrimmed);
+        }
+        continue;
+      }
+      flushBlockScalar();
+    }
+
+    const cleanLine = stripYamlComment(rawLine);
+    const trimmed = cleanLine.trim();
+    if (trimmed === '') continue;
+
+    if (pendingUses !== null) {
+      if (indent > pendingUses.parentIndent) {
+        reportIfForbidden(unquoteYamlScalar(trimmed), pendingUses.lineNumber);
+        pendingUses = null;
+        continue;
+      }
+      pendingUses = null;
+    }
+
+    if (flowDepth > 0) {
+      for (const value of scanFlowMappingUses(cleanLine)) {
+        reportIfForbidden(value, lineNumber);
+      }
+      flowDepth = Math.max(0, flowDepth + countFlowDelta(cleanLine));
+      continue;
+    }
+
+    const flowItem = trimmed.replace(/^(?:-[ \t]+)+/, '');
+    if (flowItem.startsWith('{') || flowItem.startsWith('[')) {
+      for (const value of scanFlowMappingUses(flowItem)) {
+        reportIfForbidden(value, lineNumber);
+      }
+      flowDepth = Math.max(0, countFlowDelta(flowItem));
+      continue;
+    }
+
+    const entry = splitYamlMapping(cleanLine);
+    if (!entry) continue;
+    const { keyIndent, key, rawVal } = entry;
+
+    if (YAML_BLOCK_SCALAR_HEADER.test(rawVal)) {
+      blockScalar = { parentIndent: keyIndent, forUses: key === 'uses', usesLine: lineNumber, lines: [] };
+      continue;
+    }
+
+    if (key === 'uses') {
+      if (rawVal === '') {
+        pendingUses = { parentIndent: indent, lineNumber };
+      } else {
+        reportIfForbidden(unquoteYamlScalar(rawVal), lineNumber);
+      }
+      continue;
+    }
+
+    if (rawVal.startsWith('{') || rawVal.startsWith('[')) {
+      for (const value of scanFlowMappingUses(rawVal)) {
+        reportIfForbidden(value, lineNumber);
+      }
+      flowDepth = Math.max(0, countFlowDelta(rawVal));
+    }
+  }
+
+  flushBlockScalar();
+  return violations;
+}
 
 function lineNumberAt(content, index) {
   let line = 1;
@@ -87,17 +344,7 @@ export function checkFile(relativePath, content) {
   const isWorkflow =
     normalized.startsWith('.github/workflows/') && (ext === '.yml' || ext === '.yaml');
   if (isWorkflow) {
-    const seenLines = new Set();
-    for (const match of content.matchAll(WORKFLOW_FORBIDDEN_NODE_ACTION)) {
-      const lineNumber = lineNumberAt(content, match.index ?? 0);
-      if (seenLines.has(lineNumber)) {
-        continue;
-      }
-      seenLines.add(lineNumber);
-      violations.push(
-        `${normalized}:${lineNumber}: use jdx/mise-action with .config/mise/config.toml instead of ${match[1]}`,
-      );
-    }
+    violations.push(...checkWorkflowUses(normalized, content));
   }
 
   const isJs = JS_EXTENSIONS.has(ext);

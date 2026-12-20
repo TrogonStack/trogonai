@@ -58,6 +58,20 @@ test('workflows must use jdx/mise-action instead of setup-node or pnpm/action-se
     checkFile('.github/workflows/example.yml', `steps:\n  - name: Node\n    uses: '${setupNode}@abc123'\n`).length,
     1,
   );
+  assert.equal(checkFile('.github/workflows/example.yml', `steps:\n  - {uses: ${setupNode}@v4}\n`).length, 1);
+  assert.equal(
+    checkFile('.github/workflows/example.yml', `steps:\n  - { name: setup, "uses": '${pnpmSetup}@v4' }\n`).length,
+    1,
+  );
+  assert.equal(checkFile('.github/workflows/example.yml', `steps:\n  - "uses": ${setupNode}@v4\n`).length, 1);
+  assert.equal(
+    checkFile('.github/workflows/example.yml', `steps:\n  - uses: >-\n      ${setupNode}@v4\n`).length,
+    1,
+  );
+  assert.equal(
+    checkFile('.github/workflows/example.yml', `steps:\n  - uses:\n      ${pnpmSetup}@v4\n`).length,
+    1,
+  );
   assert.deepEqual(
     checkFile(
       '.github/workflows/example.yml',
@@ -66,6 +80,13 @@ test('workflows must use jdx/mise-action instead of setup-node or pnpm/action-se
         'steps:',
         `  - name: Install Node with mise instead of ${setupNode}`,
         '    uses: jdx/mise-action@v5',
+        '  - name: Write workflow fixture',
+        '    run: |',
+        "      cat <<'EOF' > fixture.yml",
+        '      steps:',
+        `        - uses: ${setupNode}@v4`,
+        `        - uses: ${pnpmSetup}@v4`,
+        '      EOF',
         '',
       ].join('\n'),
     ),
