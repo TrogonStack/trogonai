@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 #[path = "targeted_process_support/authority.rs"]
@@ -314,7 +315,12 @@ async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> any
         ))
         .await?;
     trogon_nats::test_support::confirm_subscribed(&nats.client).await?;
-    let mut worker = targeted_process_support::worker(&nats, &directory.path().join("state"), &owner, &signer)?;
+    let mut worker = targeted_process_support::worker_with_own_pid_namespaces(
+        &nats,
+        &directory.path().join("state"),
+        &owner,
+        &signer,
+    )?;
     let observation = async {
         let message = first_heartbeat(&mut heartbeats, "the actual owned Docker worker").await?;
         let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;

@@ -11,6 +11,7 @@ pub fn requires_targeted_dispatch(provider: ProviderKind) -> bool {
             | ProviderKind::Instabox
             | ProviderKind::Celesto
             | ProviderKind::Proxmox
+            | ProviderKind::Space
             | ProviderKind::Wasmcloud
     )
 }

@@ -7,7 +7,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::header::AUTHORIZATION;
 use reqwest::{StatusCode, Url};
 use serde_json::{Value, json};
-use wiremock::matchers::{body_bytes, body_json, header, method, path, query_param};
+use wiremock::matchers::{body_bytes, body_json, body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::constants::OWNER_LABEL;
@@ -92,6 +92,7 @@ fn create_request() -> CreateRequest {
         ttl_seconds: Some(3600),
         cpus: 1,
         memory_mib: 2048,
+        guest_architecture: None,
     }
 }
 
@@ -130,6 +131,27 @@ async fn create_has_owned_display_name_native_expiry_and_stable_replay_key() -> 
         assert_eq!(granted.id.as_str(), ID);
         assert_eq!(granted.status, SandboxStatus::Creating);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_names_the_platform_when_an_architecture_is_chosen() -> Result<()> {
+    let control = MockServer::start().await;
+    let api = mock_api(&control, &control)?;
+    let identity = SandboxIdentity::new("test-tenant", "test-lease", "first-attempt");
+    Mock::given(method("POST"))
+        .and(path("/management/v1/sandboxes"))
+        .and(body_partial_json(
+            json!({ "platform": { "os": "linux", "architecture": "arm64" } }),
+        ))
+        .respond_with(ResponseTemplate::new(202).set_body_json(sandbox(&identity, "creating")))
+        .expect(1)
+        .mount(&control)
+        .await;
+
+    let mut request = create_request();
+    request.guest_architecture = Some(trogon_sandbox_contract::GuestArchitecture::Arm64);
+    api.create(&identity, &request).await?;
     Ok(())
 }
 

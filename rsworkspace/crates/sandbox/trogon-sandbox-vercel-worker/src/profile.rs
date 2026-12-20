@@ -1,9 +1,9 @@
 use std::sync::LazyLock;
 
-use crate::constants::{DEFAULT_MAX_VCPUS, MILLIS_PER_VCPU};
+use crate::constants::{DEFAULT_MAX_VCPUS, GUEST_ARCHITECTURE, MILLIS_PER_VCPU};
 
 use trogon_sandbox_contract::{
-    CapabilitySupport, DormancyCapability, EgressCapability, EgressEnforcementLevel, IngressCapability,
+    CapabilitySupport, DormancyCapability, EgressCapability, EgressEnforcementLevel, GuestRuntime, IngressCapability,
     IsolationCapability, IsolationTier, LifecycleCapability, PerformanceProfile, PlacementCapability,
     ProviderCapabilityProfile, ProviderKind, ResourceCapability, ResourceLimitMechanism, ResourceRange, SandboxSpec,
     SnapshotCapability, VolumeCapability, VolumeMode,
@@ -121,8 +121,9 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
         resources: resources(DEFAULT_MAX_VCPUS),
         placement: PlacementCapability {
             regions: Vec::new(),
+            guest: Some(GuestRuntime::native_linux(GUEST_ARCHITECTURE)),
             supports_native_passthrough: on,
-            ..PlacementCapability::default()
+            ..PlacementCapability::container_only()
         },
         ingress: IngressCapability {
             max_exposed_ports: u16::try_from(SandboxSpec::MAX_EXPOSED_PORTS).ok(),

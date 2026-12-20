@@ -29,6 +29,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
 #[path = "support/private_modes.rs"]
 mod private_modes;
 #[path = "support/turn_guidance.rs"]
@@ -201,7 +205,7 @@ fn fixture(scenario: Scenario) -> Fixture {
         "model_metadata":{"mock":{"context_window":100000,"max_output_tokens":4000,"supports_tool_use":true}}}}});
     private_modes::write_private(dir.join("home/settings.json"), settings.to_string()).unwrap();
     if scenario == Scenario::Script {
-        let server = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_script_steps_server.py");
+        let server = fixture::path("mcp_script_steps_server.py");
         let config = json!({"mcp":{"steps":{
             "command":"/usr/bin/python3",
             "args":["-I","-S",server,dir.join("calls.log")],
@@ -213,7 +217,7 @@ fn fixture(scenario: Scenario) -> Fixture {
 }
 
 fn agent(fixture: &Fixture, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .args(["ask", "--provider", "mock", "--model", "mock", "--yolo", "--json"])
         .args(args)

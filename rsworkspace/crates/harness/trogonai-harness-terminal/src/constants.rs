@@ -21,6 +21,10 @@ pub(crate) const AUTHORITY_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 /// deadline far enough in the future.
 pub(crate) const RESPONSE_WAIT: Duration = Duration::from_secs(60 * 60 * 24 * 365 * 100);
 
+/// The longest `host::await_test_failure_release` holds an injected failure.
+/// Longer than any test waits before it creates the release file.
+pub(crate) const TEST_FAILURE_HOLD_LIMIT: Duration = Duration::from_secs(30);
+
 /// As many exchanges as a client will carry on at once.
 pub(crate) const MAX_ACTIVE_REQUESTS: usize = 32;
 

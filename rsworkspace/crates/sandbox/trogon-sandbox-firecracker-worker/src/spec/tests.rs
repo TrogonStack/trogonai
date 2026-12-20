@@ -3,11 +3,11 @@ use std::num::NonZeroU32;
 use anyhow::{Context, bail};
 use trogon_sandbox_contract::{
     CredentialInjection, CredentialProvider, CredentialRequest, CredentialScope, CredentialTransform, DomainPattern,
-    DomainRule, DriveId, DriveMount, DriveName, EnvVarName, ForwardUrl, FsPathEntry, FsPolicy, HeaderName,
-    HostMountAccess, InjectHosts, LeasePersistence, LeasePrewarm, LeaseRequestKey, LiteralPath, MountAccess, MountPath,
-    OciImageRef, ProviderKind, PullSecretId, RemoteMount, RemoteMountSource, RequestForward, S3BucketName, SandboxSpec,
-    SandboxSpecParts, SandboxTags, SecretBinding, SecretBindingParts, SecretBindings, SecretMode, SecretName,
-    SecretTarget, TenantId,
+    DomainRule, DriveId, DriveMount, DriveName, EnvVarName, ForwardUrl, FsPathEntry, FsPolicy, GuestArchitecture,
+    GuestOs, GuestRuntime, GuestTarget, HeaderName, HostMountAccess, InjectHosts, LeasePersistence, LeasePrewarm,
+    LeaseRequestKey, LiteralPath, MountAccess, MountPath, OciImageRef, ProviderKind, PullSecretId, RemoteMount,
+    RemoteMountSource, RequestForward, S3BucketName, SandboxSpec, SandboxSpecParts, SandboxTags, SecretBinding,
+    SecretBindingParts, SecretBindings, SecretMode, SecretName, SecretTarget, TenantId,
 };
 
 use super::*;
@@ -563,4 +563,29 @@ fn a_machine_size_the_profile_does_not_advertise_is_refused_not_ignored() -> any
         },
         "disk_mib",
     )
+}
+
+#[test]
+fn only_the_guest_platform_of_the_host_is_accepted() -> anyhow::Result<()> {
+    let host = crate::profile::PROFILE
+        .placement
+        .guest
+        .context("no guest for this host")?;
+    for architecture in [GuestArchitecture::Arm64, GuestArchitecture::Amd64] {
+        let name = move |parts: &mut SandboxSpecParts| {
+            parts.platform.guest = Some(GuestTarget {
+                os: GuestOs::Linux,
+                architecture,
+                execution_mode: None,
+                accelerator: None,
+            });
+            Ok(())
+        };
+        if host == GuestRuntime::native_linux(architecture) {
+            accept(&config(), &request(name)?)?;
+        } else {
+            rejected(name, "does not run the requested guest")?;
+        }
+    }
+    Ok(())
 }

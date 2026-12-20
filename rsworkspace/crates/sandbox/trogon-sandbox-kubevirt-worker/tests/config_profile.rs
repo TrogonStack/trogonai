@@ -21,6 +21,7 @@ fn config(disk_size_gi: u32) -> Result<KubeVirtConfig, Box<dyn Error>> {
         cosign_verifier: None,
         volume: None,
         warm_pool: WarmPoolConfig::default(),
+        guest_architecture: None,
     })
 }
 

@@ -5,6 +5,7 @@
 use crate::constants::KEYED_STREAM_KEY_LIMIT;
 use anyhow::{Result, bail};
 use async_nats::jetstream::{self, kv};
+use std::sync::Arc;
 use trogon_decider::Evolve;
 use trogon_decider_nats::{
     JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectScopeError,
@@ -62,36 +63,34 @@ impl StreamSubjectResolver<str> for KeyedResolver {
     }
 }
 
+/// The NATS handles keyed aggregates in one stream share. They add up to about 3 KB, so
+/// [`KeyedStreams`] holds them behind an `Arc` to keep them out of the futures that hold it.
+pub(crate) struct KeyedHandles {
+    pub(crate) js: jetstream::Context,
+    pub(crate) stream: jetstream::stream::Stream,
+    pub(crate) snapshots: kv::Store,
+}
+
 /// One family of keyed aggregates, all under `scope`.
 #[derive(Clone)]
 pub(crate) struct KeyedStreams {
-    js: jetstream::Context,
-    stream: jetstream::stream::Stream,
-    snapshots: kv::Store,
+    handles: Arc<KeyedHandles>,
     scope: &'static str,
 }
 
 impl KeyedStreams {
-    pub(crate) fn new(
-        js: jetstream::Context,
-        stream: jetstream::stream::Stream,
-        snapshots: kv::Store,
-        scope: &'static str,
-    ) -> Self {
-        Self {
-            js,
-            stream,
-            snapshots,
-            scope,
-        }
+    pub(crate) fn new(handles: Arc<KeyedHandles>, scope: &'static str) -> Self {
+        Self { handles, scope }
     }
 
     pub(crate) fn store(&self) -> Result<JetStreamStore<KeyedResolver>, SubjectScopeError> {
+        let KeyedHandles { js, stream, snapshots } = &*self.handles;
         Ok(
-            JetStreamStore::builder(self.js.clone(), self.stream.clone(), self.snapshots.clone())
-                .with_subject_resolver(KeyedResolver {
+            JetStreamStore::builder(js.clone(), stream.clone(), snapshots.clone()).with_subject_resolver(
+                KeyedResolver {
                     scope: SubjectScope::new(self.scope)?,
-                }),
+                },
+            ),
         )
     }
 

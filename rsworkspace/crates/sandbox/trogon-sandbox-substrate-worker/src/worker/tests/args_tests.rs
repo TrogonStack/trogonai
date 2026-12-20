@@ -1,5 +1,6 @@
 use clap::Parser;
 use trogon_sandbox_actor_agent::MIN_AGENT_PROTOCOL_VERSION_ENV;
+use trogon_sandbox_contract::GuestArchitecture;
 use trogon_std::env::InMemoryEnv;
 
 use super::super::{ServeError, WorkerArgs};
@@ -111,6 +112,19 @@ fn the_arguments_describe_a_valid_provider_configuration() -> TestResult {
     assert_eq!(config.agent_port, 9000);
     assert_eq!(config.agent_image, IMAGE);
     assert!(config.router_tls.is_none());
+    Ok(())
+}
+
+#[test]
+fn the_guest_architecture_is_unset_by_default_and_must_be_known() -> TestResult {
+    let env = InMemoryEnv::new();
+    let unset = parse(&["--allow-insecure-router"])?.substrate_config(&env)?;
+    assert_eq!(unset.guest_architecture, None);
+    for (name, architecture) in [("arm64", GuestArchitecture::Arm64), ("amd64", GuestArchitecture::Amd64)] {
+        let args = parse(&["--allow-insecure-router", "--guest-architecture", name])?;
+        assert_eq!(args.substrate_config(&env)?.guest_architecture, Some(architecture));
+    }
+    assert!(parse(&["--allow-insecure-router", "--guest-architecture", "riscv64"]).is_err());
     Ok(())
 }
 

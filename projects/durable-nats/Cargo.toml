@@ -59,6 +59,12 @@ trogon-nats = { path = "../../rsworkspace/crates/platform/trogon-nats", features
 [target.'cfg(unix)'.dev-dependencies]
 testcontainers = { version = "0.27", features = ["watchdog"] }
 
+# For the build cache, not speed: below 3, aws-lc-sys's build script leaves the
+# registry source path in its C objects, so mbx cannot reuse them in a checkout
+# at another path. See the same override in rsworkspace/Cargo.toml (#3586).
+[profile.dev.package.aws-lc-sys]
+opt-level = 3
+
 # ---- Interop tests --------------------------------------------------------
 
 [[test]]
