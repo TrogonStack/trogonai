@@ -53,6 +53,7 @@ toml = { workspace = true }
 tracing = { workspace = true }
 tracing-opentelemetry = { workspace = true }
 trogon-connector-control = { workspace = true }
+trogon-dashboard-auth = { workspace = true }
 zeroize = { workspace = true }
 trogon-credential-domain = { workspace = true }
 trogon-decider = { workspace = true }

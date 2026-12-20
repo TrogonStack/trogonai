@@ -9,6 +9,7 @@ use bollard::container::LogOutput;
 use bollard::exec::{CreateExecOptions, StartExecOptions, StartExecResults};
 use futures::StreamExt;
 use tokio::io::AsyncWriteExt;
+use trogon_sandbox_providers::BoundedDocker;
 use trogon_sandbox_providers::DockerEngine;
 use trogon_sandbox_providers::LocalDockerProvider;
 
@@ -35,7 +36,7 @@ impl DockerBrowserProbeRuntime {
 impl BrowserProbeRuntime for DockerBrowserProbeRuntime {
     async fn image_id(&self, reference: &str) -> anyhow::Result<String> {
         self.docker
-            .inspect_image(reference)
+            .bounded_inspect_image(reference)
             .await
             .context("browser image must be preloaded on the Docker daemon")?
             .id
@@ -52,7 +53,7 @@ impl BrowserProbeRuntime for DockerBrowserProbeRuntime {
             .context("start browser probe container")?;
         let exec = self
             .docker
-            .create_exec(
+            .bounded_create_exec(
                 &started.container_id,
                 CreateExecOptions {
                     cmd: Some(spec.command.clone()),
@@ -68,7 +69,7 @@ impl BrowserProbeRuntime for DockerBrowserProbeRuntime {
             .context("create browser probe exec")?;
         let StartExecResults::Attached { mut output, mut input } = self
             .docker
-            .start_exec(&exec.id, None::<StartExecOptions>)
+            .bounded_start_exec(&exec.id, None::<StartExecOptions>)
             .await
             .context("start browser probe exec")?
         else {
@@ -91,7 +92,7 @@ impl BrowserProbeRuntime for DockerBrowserProbeRuntime {
         for _ in 0..50 {
             let state = self
                 .docker
-                .inspect_exec(&exec.id)
+                .bounded_inspect_exec(&exec.id)
                 .await
                 .context("inspect browser probe exec")?;
             if state.running == Some(false) {

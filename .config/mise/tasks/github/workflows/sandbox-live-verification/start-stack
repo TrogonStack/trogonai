@@ -14,11 +14,9 @@ docker compose -f "$compose_file" down --remove-orphans
 docker compose -f "$compose_file" up -d --build
 
 healthz="http://127.0.0.1:${SANDBOX_NATS_MONITOR_PORT}/healthz"
-for _ in $(seq 1 60); do
-  curl -fsS "$healthz" >/dev/null 2>&1 && break
-  sleep 1
-done
-curl -fsS "$healthz" >/dev/null
+# One passing answer is enough. NATS answers 503 for a moment while the broker
+# creates its buckets, so a second request after a pass can fail.
+curl -fsS --retry 60 --retry-delay 1 --retry-all-errors "$healthz" >/dev/null
 
 # An empty repository variable still arrives set, and would replace the
 # worker's default instead of falling back to it.

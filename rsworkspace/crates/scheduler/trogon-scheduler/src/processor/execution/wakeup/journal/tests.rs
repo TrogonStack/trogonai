@@ -1,3 +1,5 @@
+mod codec_properties_tests;
+
 use serde_json::{Value, json};
 use trogon_decider_runtime::{AppendStreamRequest, Event, EventId, Headers, StreamPosition, StreamWritePrecondition};
 use uuid::Uuid;

@@ -10,7 +10,7 @@
 //! the native tools' are, and carried out by its component.
 //!
 //! These need the tool components `mise run harness:components` builds. A checkout
-//! that has not built them skips, saying so. Once they are built, the binary
+//! that has not built them reports them ignored. Once they are built, the binary
 //! under test carries them too, and the tests of what it serves with nothing
 //! selected run; before, the test of a binary with no file tools runs instead.
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
@@ -22,8 +22,12 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use terminal_acceptance_tests::Reply;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
+#[path = "support/tool_components.rs"]
+mod tool_components;
 
 const FINISHED: &str = "TOOL_COMPONENT_FINISHED";
 
@@ -34,25 +38,6 @@ const WORKSPACE_ONLY: &str = "Paths are workspace-relative.";
 
 /// The selection that once kept the native file tools, now refused.
 const NATIVE: &str = "native";
-
-fn components() -> Option<PathBuf> {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components");
-    [
-        "trogonai-workspace-read-tool.wasm",
-        "trogonai-list-files-tool.wasm",
-        "trogonai-grep-tool.wasm",
-        "trogonai-glob-tool.wasm",
-        "trogonai-write-tool.wasm",
-        "trogonai-edit-tool.wasm",
-        "trogonai-create-folder-tool.wasm",
-        "trogonai-delete-tool.wasm",
-        "trogonai-rename-tool.wasm",
-        "trogonai-copy-tool.wasm",
-    ]
-    .iter()
-    .all(|name| directory.join(name).is_file())
-    .then_some(directory)
-}
 
 fn read_then_finish(path: &str) -> Vec<terminal_acceptance_tests::Reply> {
     calls_then_finish(&[("read", "read_file", path)])
@@ -120,7 +105,7 @@ fn run_ask_to_exit(
 ) -> std::process::ExitStatus {
     let stdout = profile.home().join("stdout.internal.trogonai.md");
     let stderr = profile.home().join("stderr.internal.trogonai.md");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .arg("ask")
         .arg("--no-save")
@@ -249,11 +234,9 @@ fn tool_description(request: &Value, name: &str) -> String {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_model_listing_is_answered_by_the_selected_component() {
-    let Some(components) = components() else {
-        eprintln!("skipping: needs the tool components; run mise run harness:components");
-        return;
-    };
+    let components = tool_components::directory();
     let provider = terminal_acceptance_tests::Provider::new(list_then_finish("src"));
     let profile = terminal_acceptance_tests::Profile::new("tool-component-list", Some(provider.url()), false);
     std::fs::create_dir_all(profile.workspace().join("src/core")).unwrap();
@@ -270,11 +253,9 @@ fn a_model_listing_is_answered_by_the_selected_component() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_model_read_is_answered_by_the_selected_component() {
-    let Some(components) = components() else {
-        eprintln!("skipping: needs the tool components; run mise run harness:components");
-        return;
-    };
+    let components = tool_components::directory();
     let provider = terminal_acceptance_tests::Provider::new(read_then_finish("note.txt"));
     let profile = terminal_acceptance_tests::Profile::new("tool-component-read", Some(provider.url()), false);
     std::fs::write(profile.workspace().join("note.txt"), "kept in the workspace\n").unwrap();
@@ -318,11 +299,9 @@ fn external_provider(calls: &[(&'static str, &'static str, String)]) -> terminal
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_selected_component_reads_and_lists_external_paths_policy_allows() {
-    let Some(components) = components() else {
-        eprintln!("skipping: needs the tool components; run mise run harness:components");
-        return;
-    };
+    let components = tool_components::directory();
     let profile = terminal_acceptance_tests::Profile::new("tool-component-external", None, false);
     let (calls, outside) = external_calls(&profile);
     let provider = external_provider(&calls);
@@ -370,11 +349,9 @@ fn a_selected_component_reads_and_lists_external_paths_policy_allows() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_selected_component_reaches_no_external_path_a_rule_denies() {
-    let Some(components) = components() else {
-        eprintln!("skipping: needs the tool components; run mise run harness:components");
-        return;
-    };
+    let components = tool_components::directory();
     let profile = terminal_acceptance_tests::Profile::new("tool-component-denied", None, false);
     let (calls, outside) = external_calls(&profile);
     let provider = external_provider(&calls);
@@ -470,19 +447,9 @@ struct Change {
 }
 
 impl Change {
-    /// Runs `name` with `arguments` once under the `permission` rules, or
-    /// `None` when the components are not built.
-    fn run(
-        label: &str,
-        name: &'static str,
-        arguments: Value,
-        permission: Value,
-        prepare: impl FnOnce(&Path),
-    ) -> Option<Self> {
-        let Some(components) = components() else {
-            eprintln!("skipping: needs the tool components; run mise run harness:components");
-            return None;
-        };
+    /// Runs `name` with `arguments` once under the `permission` rules.
+    fn run(label: &str, name: &'static str, arguments: Value, permission: Value, prepare: impl FnOnce(&Path)) -> Self {
+        let components = tool_components::directory();
         let provider = terminal_acceptance_tests::Provider::new(call_then_finish("change", name, arguments));
         let profile = terminal_acceptance_tests::Profile::new(label, Some(provider.url()), false);
         let settings = profile.home().join(".trogonai-agent/settings.json");
@@ -500,7 +467,7 @@ impl Change {
         // A refused change makes the run exit unsuccessfully; what the model
         // was told is what these tests check.
         run_ask_to_exit(&profile, Some(&components));
-        Some(Self { profile, provider })
+        Self { profile, provider }
     }
 
     fn told(&self) -> String {
@@ -513,16 +480,15 @@ impl Change {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn an_allowed_component_write_lands_and_is_reported_like_a_native_write() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-write",
         "write_file",
         json!({"path": "out/new.txt", "content": "hello\n"}),
         json!({"*": "allow"}),
         |_| {},
-    ) else {
-        return;
-    };
+    );
 
     let description = tool_description(&change.provider.request(0), "write_file");
     assert!(
@@ -538,16 +504,15 @@ fn an_allowed_component_write_lands_and_is_reported_like_a_native_write() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_denied_component_write_leaves_the_workspace_untouched() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-write-denied",
         "write_file",
         json!({"path": "kept.txt", "content": "replaced"}),
         json!({"edit": "deny"}),
         |workspace| std::fs::write(workspace.join("kept.txt"), "original").unwrap(),
-    ) else {
-        return;
-    };
+    );
 
     assert_eq!(
         std::fs::read_to_string(change.workspace().join("kept.txt")).unwrap(),
@@ -557,16 +522,15 @@ fn a_denied_component_write_leaves_the_workspace_untouched() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn an_allowed_component_edit_replaces_its_one_match() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-edit",
         "edit_file",
         json!({"path": "notes.txt", "old_string": "two", "new_string": "2"}),
         json!({"*": "allow"}),
         |workspace| std::fs::write(workspace.join("notes.txt"), "one two three\n").unwrap(),
-    ) else {
-        return;
-    };
+    );
 
     assert_eq!(
         std::fs::read_to_string(change.workspace().join("notes.txt")).unwrap(),
@@ -576,19 +540,18 @@ fn an_allowed_component_edit_replaces_its_one_match() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_component_edit_reaches_a_file_as_large_as_native_takes() {
     let mut before = "a".repeat(12 * 1024 * 1024);
     before.push_str("\nmarker\n");
     let expected = before.replace("marker", "edited");
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-edit-large",
         "edit_file",
         json!({"path": "large.txt", "old_string": "marker", "new_string": "edited"}),
         json!({"*": "allow"}),
         move |workspace| std::fs::write(workspace.join("large.txt"), &before).unwrap(),
-    ) else {
-        return;
-    };
+    );
 
     assert!(
         std::fs::read_to_string(change.workspace().join("large.txt")).unwrap() == expected,
@@ -599,16 +562,15 @@ fn a_component_edit_reaches_a_file_as_large_as_native_takes() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn an_edit_whose_old_text_is_absent_is_refused_in_the_native_words() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-edit-missing",
         "edit_file",
         json!({"path": "notes.txt", "old_string": "four", "new_string": "4"}),
         json!({"*": "allow"}),
         |workspace| std::fs::write(workspace.join("notes.txt"), "one two three\n").unwrap(),
-    ) else {
-        return;
-    };
+    );
 
     assert!(
         change.told().contains("edit_file failed: old_string not found in file"),
@@ -622,16 +584,15 @@ fn an_edit_whose_old_text_is_absent_is_refused_in_the_native_words() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_component_write_of_the_same_contents_says_nothing_changed() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-write-same",
         "write_file",
         json!({"path": "same.txt", "content": "same\n"}),
         json!({"*": "allow"}),
         |workspace| std::fs::write(workspace.join("same.txt"), "same\n").unwrap(),
-    ) else {
-        return;
-    };
+    );
 
     assert_eq!(
         change.told(),
@@ -640,16 +601,15 @@ fn a_component_write_of_the_same_contents_says_nothing_changed() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_component_cannot_write_outside_the_workspace() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-write-outside",
         "write_file",
         json!({"path": "../escaped.txt", "content": "outside"}),
         json!({"*": "allow"}),
         |_| {},
-    ) else {
-        return;
-    };
+    );
 
     let parent = change
         .workspace()
@@ -660,16 +620,15 @@ fn a_component_cannot_write_outside_the_workspace() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn an_allowed_component_create_folder_makes_it_and_answers_in_the_native_words() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-create-folder",
         "create_folder",
         json!({"path": "out/new"}),
         json!({"*": "allow"}),
         |_| {},
-    ) else {
-        return;
-    };
+    );
 
     let description = tool_description(&change.provider.request(0), "create_folder");
     assert!(
@@ -682,8 +641,9 @@ fn an_allowed_component_create_folder_makes_it_and_answers_in_the_native_words()
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_component_create_folder_over_an_existing_directory_changes_nothing() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-create-folder-existing",
         "create_folder",
         json!({"path": "kept"}),
@@ -692,9 +652,7 @@ fn a_component_create_folder_over_an_existing_directory_changes_nothing() {
             std::fs::create_dir(workspace.join("kept")).unwrap();
             std::fs::write(workspace.join("kept/inside.txt"), "x").unwrap();
         },
-    ) else {
-        return;
-    };
+    );
 
     assert_eq!(change.told(), "directory already exists: kept");
     assert_eq!(
@@ -704,16 +662,15 @@ fn a_component_create_folder_over_an_existing_directory_changes_nothing() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_component_create_folder_over_a_file_is_refused_in_the_native_words() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-create-folder-file",
         "create_folder",
         json!({"path": "taken"}),
         json!({"*": "allow"}),
         |workspace| std::fs::write(workspace.join("taken"), "a file").unwrap(),
-    ) else {
-        return;
-    };
+    );
 
     assert!(
         change
@@ -726,32 +683,30 @@ fn a_component_create_folder_over_a_file_is_refused_in_the_native_words() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_denied_component_create_folder_leaves_the_workspace_untouched() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-create-folder-denied",
         "create_folder",
         json!({"path": "never"}),
         json!({"create_folder": "deny"}),
         |_| {},
-    ) else {
-        return;
-    };
+    );
 
     assert!(!change.workspace().join("never").exists(), "{}", change.told());
     assert!(!change.told().contains("created"), "{}", change.told());
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_component_cannot_create_a_folder_outside_the_workspace() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-create-folder-outside",
         "create_folder",
         json!({"path": "../escaped-folder"}),
         json!({"*": "allow"}),
         |_| {},
-    ) else {
-        return;
-    };
+    );
 
     let parent = change
         .workspace()
@@ -762,16 +717,15 @@ fn a_component_cannot_create_a_folder_outside_the_workspace() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn an_allowed_component_delete_removes_the_file_and_answers_in_the_native_words() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-delete",
         "delete_file",
         json!({"path": "old.txt"}),
         json!({"*": "allow"}),
         |workspace| std::fs::write(workspace.join("old.txt"), "x").unwrap(),
-    ) else {
-        return;
-    };
+    );
 
     let description = tool_description(&change.provider.request(0), "delete_file");
     assert!(
@@ -784,8 +738,9 @@ fn an_allowed_component_delete_removes_the_file_and_answers_in_the_native_words(
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_component_delete_of_a_directory_that_is_not_empty_is_refused_in_the_native_words() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-delete-full",
         "delete_file",
         json!({"path": "full"}),
@@ -794,9 +749,7 @@ fn a_component_delete_of_a_directory_that_is_not_empty_is_refused_in_the_native_
             std::fs::create_dir(workspace.join("full")).unwrap();
             std::fs::write(workspace.join("full/kept.txt"), "x").unwrap();
         },
-    ) else {
-        return;
-    };
+    );
 
     assert!(
         change.told().contains("delete_file failed: directory not empty: full"),
@@ -807,16 +760,15 @@ fn a_component_delete_of_a_directory_that_is_not_empty_is_refused_in_the_native_
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_delete_of_a_missing_path_is_refused_before_any_component_runs() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-delete-missing",
         "delete_file",
         json!({"path": "never.txt"}),
         json!({"*": "allow"}),
         |_| {},
-    ) else {
-        return;
-    };
+    );
 
     // The core resolves an existing-path target before any executor runs, so
     // the answer is the one the native tool gets, and no component is asked.
@@ -828,24 +780,24 @@ fn a_delete_of_a_missing_path_is_refused_before_any_component_runs() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_denied_component_delete_leaves_the_file() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-delete-denied",
         "delete_file",
         json!({"path": "kept.txt"}),
         json!({"delete_file": "deny"}),
         |workspace| std::fs::write(workspace.join("kept.txt"), "x").unwrap(),
-    ) else {
-        return;
-    };
+    );
 
     assert!(change.workspace().join("kept.txt").is_file(), "{}", change.told());
     assert!(!change.told().contains("deleted"), "{}", change.told());
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_component_cannot_delete_outside_the_workspace() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-delete-outside",
         "delete_file",
         json!({"path": "../outside-delete.txt"}),
@@ -853,9 +805,7 @@ fn a_component_cannot_delete_outside_the_workspace() {
         |workspace| {
             std::fs::write(workspace.parent().unwrap().join("outside-delete.txt"), "keep").unwrap();
         },
-    ) else {
-        return;
-    };
+    );
 
     let outside = change
         .workspace()
@@ -866,16 +816,15 @@ fn a_component_cannot_delete_outside_the_workspace() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn an_allowed_component_rename_moves_the_file_and_answers_in_the_native_words() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-rename",
         "rename_file",
         json!({"old_path": "old.txt", "new_path": "moved/new.txt"}),
         json!({"*": "allow"}),
         |workspace| std::fs::write(workspace.join("old.txt"), "x").unwrap(),
-    ) else {
-        return;
-    };
+    );
 
     let description = tool_description(&change.provider.request(0), "rename_file");
     assert!(
@@ -889,16 +838,15 @@ fn an_allowed_component_rename_moves_the_file_and_answers_in_the_native_words() 
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn an_allowed_component_copy_duplicates_the_file_and_answers_in_the_native_words() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-copy",
         "copy_file",
         json!({"source": "template.txt", "destination": "out/copy.txt"}),
         json!({"*": "allow"}),
         |workspace| std::fs::write(workspace.join("template.txt"), "hello").unwrap(),
-    ) else {
-        return;
-    };
+    );
 
     let description = tool_description(&change.provider.request(0), "copy_file");
     assert!(
@@ -915,16 +863,15 @@ fn an_allowed_component_copy_duplicates_the_file_and_answers_in_the_native_words
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_component_rename_of_a_missing_source_is_refused_in_the_native_words() {
-    let Some(change) = Change::run(
+    let change = Change::run(
         "tool-component-rename-missing",
         "rename_file",
         json!({"old_path": "never.txt", "new_path": "new.txt"}),
         json!({"*": "allow"}),
         |_| {},
-    ) else {
-        return;
-    };
+    );
 
     assert!(
         change
@@ -937,6 +884,7 @@ fn a_component_rename_of_a_missing_source_is_refused_in_the_native_words() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_denied_component_rename_or_copy_changes_nothing() {
     for (label, name, arguments) in [
         (
@@ -950,11 +898,9 @@ fn a_denied_component_rename_or_copy_changes_nothing() {
             json!({"source": "kept.txt", "destination": "copied.txt"}),
         ),
     ] {
-        let Some(change) = Change::run(label, name, arguments, json!({ (name): "deny" }), |workspace| {
+        let change = Change::run(label, name, arguments, json!({ (name): "deny" }), |workspace| {
             std::fs::write(workspace.join("kept.txt"), "x").unwrap()
-        }) else {
-            return;
-        };
+        });
 
         assert!(
             change.workspace().join("kept.txt").is_file(),
@@ -967,6 +913,7 @@ fn a_denied_component_rename_or_copy_changes_nothing() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_component_cannot_rename_or_copy_outside_the_workspace() {
     for (label, name, arguments) in [
         (
@@ -980,11 +927,9 @@ fn a_component_cannot_rename_or_copy_outside_the_workspace() {
             json!({"source": "kept.txt", "destination": "../escaped-copy.txt"}),
         ),
     ] {
-        let Some(change) = Change::run(label, name, arguments, json!({"*": "allow"}), |workspace| {
+        let change = Change::run(label, name, arguments, json!({"*": "allow"}), |workspace| {
             std::fs::write(workspace.join("kept.txt"), "x").unwrap();
-        }) else {
-            return;
-        };
+        });
 
         let parent = change
             .workspace()

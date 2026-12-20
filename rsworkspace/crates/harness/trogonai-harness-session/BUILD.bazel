@@ -7,6 +7,8 @@ workspace_crate(
     compile_data = [
         "tests/fixtures/**",
         "tests/parity/**",
+        # lib.rs includes the event-log fixture writer from tests/support by path.
+        "tests/support/event_log_session.rs",
         # A session test includes the agent crate's portable journal fixture.
         "//rsworkspace/crates/harness/trogonai-harness-agent:portable_journal_fixtures",
     ],

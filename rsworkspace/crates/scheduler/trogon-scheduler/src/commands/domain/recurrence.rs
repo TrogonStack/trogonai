@@ -47,6 +47,8 @@ pub enum RecurrenceError {
     },
     #[error("schedule every duration must be positive")]
     EveryNotPositive,
+    #[error("schedule every starts_at is outside the protobuf timestamp range")]
+    EveryStartsAtOutOfRange,
     #[error("schedule timezone '{id}' is not a known IANA timezone")]
     Timezone { id: String },
     #[error("cron expression '{expr}' is invalid: {reason}")]
@@ -78,7 +80,12 @@ pub(crate) enum RecurrenceStep {
 #[derive(Debug, Clone)]
 pub(crate) enum Recurrence {
     At(DateTime<Utc>),
-    Every(chrono::Duration),
+    /// A fixed interval. With a `start`, occurrences are the slots
+    /// `start + k * every`; without one the cadence follows the planning cursor.
+    Every {
+        every: chrono::Duration,
+        start: Option<DateTime<Utc>>,
+    },
     Cron {
         schedule: Box<cron::Schedule>,
         timezone: chrono_tz::Tz,
@@ -104,8 +111,8 @@ impl TryFrom<&v1::Schedule> for Recurrence {
                 at.at.as_option().ok_or(RecurrenceError::MissingField { field: "at" })?,
                 "at",
             )?)),
-            ScheduleKind::Every(every) => {
-                let every = every
+            ScheduleKind::Every(message) => {
+                let every = message
                     .every
                     .as_option()
                     .ok_or(RecurrenceError::MissingField { field: "every" })?;
@@ -115,7 +122,19 @@ impl TryFrom<&v1::Schedule> for Recurrence {
                 if every <= chrono::Duration::zero() {
                     return Err(RecurrenceError::EveryNotPositive);
                 }
-                Ok(Self::Every(every))
+                let start = message
+                    .starts_at
+                    .as_option()
+                    .map(|start| {
+                        let start = to_utc(start, "every.starts_at")?;
+                        // Stored events were validated on the way in; re-check so a
+                        // corrupt value cannot reach the slot arithmetic.
+                        crate::commands::domain::EveryStartsAt::new(start)
+                            .map(crate::commands::domain::EveryStartsAt::as_datetime)
+                            .map_err(|_| RecurrenceError::EveryStartsAtOutOfRange)
+                    })
+                    .transpose()?;
+                Ok(Self::Every { every, start })
             }
             ScheduleKind::Cron(cron) => {
                 let schedule =
@@ -168,7 +187,7 @@ impl Recurrence {
         explicit_window: bool,
     ) -> Result<RecurrenceStep, RecurrenceError> {
         let cursor = match (self, last) {
-            (Self::Every(every), Some(last)) => {
+            (Self::Every { every, .. }, Some(last)) => {
                 let Some(at) = interval_on_or_after(last, *every, activated_at) else {
                     return Ok(RecurrenceStep::Exhausted);
                 };
@@ -180,7 +199,9 @@ impl Recurrence {
             }
             (_, Some(last)) => OccurrenceCursor::after(last),
             (_, None) if explicit_window => OccurrenceCursor::ActiveSince(activated_at),
-            (Self::Cron { .. }, None) => OccurrenceCursor::ActiveSince(activated_at.max(now - PAST_OCCURRENCE_GRACE)),
+            (Self::Cron { .. } | Self::Every { start: Some(_), .. }, None) => {
+                OccurrenceCursor::ActiveSince(activated_at.max(now - PAST_OCCURRENCE_GRACE))
+            }
             (_, None) => OccurrenceCursor::first(now),
         };
         self.plan_next(cursor)
@@ -197,9 +218,19 @@ impl Recurrence {
             (Self::At(at), OccurrenceCursor::First { now }) => (*at > now - PAST_AT_GRACE).then_some(*at),
             (Self::At(at), OccurrenceCursor::After(last)) => (*at > last).then_some(*at),
             (
-                Self::Every(every),
+                Self::Every { every, start: None },
                 OccurrenceCursor::First { now } | OccurrenceCursor::ActiveSince(now) | OccurrenceCursor::After(now),
             ) => now.checked_add_signed(*every),
+            (
+                Self::Every {
+                    every,
+                    start: Some(start),
+                },
+                cursor,
+            ) => {
+                let (bound, inclusive) = calendar_probe(cursor);
+                anchored_slot(*start, *every, bound, inclusive)
+            }
             (Self::Cron { schedule, timezone }, cursor) => {
                 let (probe, inclusive) = calendar_probe(cursor);
                 schedule
@@ -215,6 +246,34 @@ impl Recurrence {
             None => RecurrenceStep::Exhausted,
         })
     }
+}
+
+/// The earliest slot `start + k * every` (k >= 0) at or after `bound`, or
+/// strictly after it when `inclusive` is false. Constant time, and exact in
+/// nanoseconds so sub-second cadences keep their phase.
+fn anchored_slot(
+    start: DateTime<Utc>,
+    every: chrono::Duration,
+    bound: DateTime<Utc>,
+    inclusive: bool,
+) -> Option<DateTime<Utc>> {
+    let reached = if inclusive { bound <= start } else { bound < start };
+    if reached {
+        return Some(start);
+    }
+    let period = every.to_std().ok()?.as_nanos();
+    let elapsed = (bound - start).to_std().ok()?.as_nanos();
+    let steps = if inclusive {
+        elapsed.div_ceil(period)
+    } else {
+        elapsed / period + 1
+    };
+    let offset = steps.checked_mul(period)?;
+    let delay = chrono::Duration::new(
+        (offset / 1_000_000_000).try_into().ok()?,
+        (offset % 1_000_000_000).try_into().ok()?,
+    )?;
+    start.checked_add_signed(delay)
 }
 
 // Advance across a deliberate pause in constant time, retaining subsecond

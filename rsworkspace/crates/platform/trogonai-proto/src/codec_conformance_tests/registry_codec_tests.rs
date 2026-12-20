@@ -102,17 +102,23 @@ fn registered_calendar_state_and_storage_schemas_use_distinct_type_urls() {
 
 #[cfg(feature = "grpc-nats-micro")]
 #[test]
-fn registered_transport_types_preserve_discovery_and_content_payloads() {
+fn registered_transport_types_preserve_discovery_payloads() {
     let mut registry = TypeRegistry::new();
     echo::register_types(&mut registry);
     micro::register_types(&mut registry);
-    crate::content::v1alpha1::register_types(&mut registry);
     assert_registered::<echo::SayRequest>(&registry, json!({"message": "hello"}));
     assert_registered::<echo::SayResponse>(&registry, json!({"message": "hello"}));
     assert_registered::<echo::FailRequest>(&registry, json!({"code": "UNAVAILABLE", "message": "retry"}));
     assert_registered::<echo::FailResponse>(&registry, json!({"message": "failed"}));
     assert_registered::<micro::ServiceOptions>(&registry, json!({"version": "1.2.3"}));
     assert_registered::<micro::MethodOptions>(&registry, json!({"metadata": {"region": "west"}}));
+}
+
+#[cfg(feature = "schedules")]
+#[test]
+fn registered_content_type_preserves_payloads() {
+    let mut registry = TypeRegistry::new();
+    crate::content::v1alpha1::register_types(&mut registry);
     assert_registered::<crate::content::v1alpha1::Content>(
         &registry,
         json!({"contentType": "text/plain", "data": "aGk="}),

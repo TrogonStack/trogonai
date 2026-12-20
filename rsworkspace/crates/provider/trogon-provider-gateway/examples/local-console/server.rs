@@ -1,6 +1,7 @@
 //! Starting the host, its browser sessions and the HTTPS Console's routes.
 use super::*;
 use request::conflict;
+use tracing::Instrument as _;
 
 impl Session {
     pub fn expired(&self) -> bool {
@@ -39,9 +40,23 @@ impl Session {
 
 impl Host {
     pub async fn start(home: PathBuf, port: u16, provider: ChatGpt, simulated: bool) -> Result<Arc<Self>, ()> {
+        let storage = if compose() {
+            Some(storage::Storage::open().await?)
+        } else {
+            None
+        };
+        Self::start_with(home, port, provider, simulated, storage).await
+    }
+
+    pub async fn start_with(
+        home: PathBuf,
+        port: u16,
+        provider: ChatGpt,
+        simulated: bool,
+        storage: Option<storage::Storage>,
+    ) -> Result<Arc<Self>, ()> {
         let installation = installation::metadata(&home, 0, None).await?;
-        let (server, store, tenant, storage) = if compose() {
-            let data = storage::Storage::open().await?;
+        let (server, store, tenant, storage) = if let Some(data) = storage {
             (None, data.registrations.clone(), data.tenant.clone(), Some(data))
         } else {
             let (server, _, client) = bus().await;
@@ -68,6 +83,7 @@ impl Host {
             tenant,
             storage,
             plans: Default::default(),
+            removals: Default::default(),
             person: SubjectPrincipal::from_tokens("person", "local-owner").unwrap(),
             store,
             attempts: Default::default(),
@@ -126,7 +142,7 @@ impl Host {
 
     pub fn router(self: &Arc<Self>) -> Router {
         Router::new()
-            .fallback(post(handle))
+            .fallback(post(receive))
             .layer(DefaultBodyLimit::max(16384))
             .with_state(self.clone())
     }
@@ -144,6 +160,8 @@ impl Host {
                 }
             }
         }
+        self.removals.close();
+        self.removals.wait().await;
     }
 
     async fn session(
@@ -195,6 +213,19 @@ impl Host {
             )),
         ))
     }
+}
+
+/// Both operations can remove a credential, which takes several steps. Run them
+/// apart from the request, so a caller that gives up can't stop them partway.
+async fn receive(host: State<Arc<Host>>, uri: Uri, headers: HeaderMap, body: axum::body::Bytes) -> Reply {
+    let removes = matches!(uri.path().rsplit('/').next(), Some("disconnect" | "status"));
+    let request = Box::pin(handle(host, uri, headers, body));
+    if removes {
+        return tokio::spawn(request.in_current_span())
+            .await
+            .map_err(|_| constants::DOWN)?;
+    }
+    request.await
 }
 
 async fn handle(State(host): State<Arc<Host>>, uri: Uri, headers: HeaderMap, body: axum::body::Bytes) -> Reply {
@@ -262,7 +293,7 @@ async fn handle(State(host): State<Arc<Host>>, uri: Uri, headers: HeaderMap, bod
     if !plan
         && session.slots[index].active.is_none()
         && let Some(storage) = &host.storage
-        && let Some(response) = Box::pin(durable::legacy_router(
+        && let Some(response) = Box::pin(durable::removal_router(
             &host,
             storage,
             index,

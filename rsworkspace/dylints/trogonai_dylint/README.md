@@ -24,9 +24,15 @@ driver loads both.
 
 ```bash
 cd rsworkspace/dylints/trogonai_dylint
-rustup run "$(python -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml","rb"))["toolchain"]["channel"])')" cargo test
+rustup run "$(python -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml","rb"))["toolchain"]["channel"])')" cargo check --locked
 ```
 
-Declare the lint in `src/lib.rs`, register it in `register_lints`, and give it
-fixtures under `ui/` (dependency-free cases) or `examples/` (cases needing real
-`tracing`/`opentelemetry` types).
+CI and `mise run rust-lint` run exactly this check. The crate holds no lint yet,
+so it has no tests: the check only proves it builds from `Cargo.lock`. The
+shared library's own tests cover its lints.
+
+Declare the lint in `src/lib.rs`, register it in `register_lints`, add
+`dylint_testing` back as a dev-dependency (it was dropped while the crate had no
+lint; `cargo check --locked` in CI should become `cargo test --locked` then),
+and give it fixtures under `ui/` (dependency-free cases) or `examples/` (cases
+needing real `tracing`/`opentelemetry` types).
