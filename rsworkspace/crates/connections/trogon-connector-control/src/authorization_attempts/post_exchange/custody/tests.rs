@@ -73,6 +73,7 @@ fn stage_attempt_ref() -> exchange_v1::AttemptRef {
 
 fn staged_bundle() -> exchange_v1::StagedTokenBundle {
     exchange_v1::StagedTokenBundle {
+        recorded_at: Default::default(),
         stage: stage_attempt_ref().into(),
         bundle: credentials_v1::TokenBundle {
             secret_version_ref: staged_ref().into(),
@@ -104,6 +105,27 @@ where
             .expect("publish response");
         request
     })
+}
+
+#[test]
+fn staged_metadata_keeps_custody_time_and_accepts_older_replies() {
+    let old = staged_bundle();
+    assert_eq!(
+        validate_staged(old.clone(), &attempt_ref(), Some(&staged_ref()))
+            .unwrap()
+            .recorded_at,
+        None
+    );
+
+    let recorded_at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(123);
+    let mut current = old;
+    current.recorded_at = buffa_types::google::protobuf::Timestamp::from(recorded_at).into();
+    assert_eq!(
+        validate_staged(current, &attempt_ref(), Some(&staged_ref()))
+            .unwrap()
+            .recorded_at,
+        Some(recorded_at)
+    );
 }
 
 #[tokio::test]
