@@ -81,7 +81,8 @@ pub(super) struct Connection {
     pub(super) until: Instant,
     pub(super) link: Option<Link>,
     pub(super) removals: TaskTracker,
-    pub(super) _bus: Option<TlsTestServer>,
+    /// The bus and the relay journal's restore server, when isolated.
+    pub(super) servers: Option<[TlsTestServer; 2]>,
 }
 
 #[derive(Default)]

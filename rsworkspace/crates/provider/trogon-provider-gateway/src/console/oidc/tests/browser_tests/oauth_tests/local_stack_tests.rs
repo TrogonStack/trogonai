@@ -191,8 +191,10 @@ async fn managed_openrouter_checks_only_its_own_key() {
     let id = uuid::Uuid::new_v4().to_string();
     let key = trogon_std::SecretString::new(rotated_access()).unwrap();
     let broker = Box::pin(NativeBrokerFixture::start_openrouter(stack.tenant.as_str(), &id, key)).await;
+    let (_restore_server, _, restore) = bus().await;
     let managed = Box::pin(local_gateway_tests::Managed::start(
         stack.js.clone(),
+        restore,
         &stack.tenant,
         stack.person,
         &id,
@@ -335,8 +337,10 @@ async fn assert_journal(js: &jetstream::Context, routes: u64, invocations: u64) 
 async fn check_managed_relay(tenant: &TenantAccount, person: SubjectPrincipal, id: &str, broker: &NativeBrokerFixture) {
     let (_discovery, _, discovery_client) = bus().await;
     let js = jetstream::new(discovery_client);
+    let (_restore_server, _, restore) = bus().await;
     let managed = Box::pin(local_gateway_tests::Managed::start(
         js.clone(),
+        restore,
         tenant,
         person,
         id,
