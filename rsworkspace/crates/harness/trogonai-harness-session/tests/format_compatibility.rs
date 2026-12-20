@@ -9,6 +9,7 @@
 //! not a rewritten fixture.
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,15 +34,17 @@ use trogonai_harness_session::conversation_recovery::{
 use trogonai_harness_session::decode_session_metadata;
 use trogonai_harness_session::durable_state::DurableSessionPreferences;
 use trogonai_harness_session::durable_state::{DurableHistory, DurableSessionState};
-use trogonai_harness_session::event_log::{Event, HistoryTurnCommitted};
+use trogonai_harness_session::event_log::{Envelope, Event, EventIdentifier, HistoryTurnCommitted, encode_frame};
 use trogonai_harness_session::event_log::{EventLogError, decode_frame};
 use trogonai_harness_session::latest_publish::HeldCommitWait;
 use trogonai_harness_session::layout::WorkspaceRoot;
-use trogonai_harness_session::log::{Boundary, FailedTailDisposition, Options};
 use trogonai_harness_session::log_markers::{AUTHORITY_FILE, CHECKPOINT_FILE, EVENTS_FILE, MANIFEST_FILE, OpenMode};
-use trogonai_harness_session::log_markers::{DecodedWatermark, PUBLICATION_INTENT_FILE};
+use trogonai_harness_session::log_markers::{
+    DecodedWatermark, PUBLICATION_INTENT_FILE, PublicationIntent, PublicationKind,
+};
 use trogonai_harness_session::migration::{MigrationSettings, load_schema_v3_read_only};
 use trogonai_harness_session::native_embed::NativeEmbedSessionStore;
+use trogonai_harness_session::replay::CommitPosition;
 use trogonai_harness_session::resume::{LegacyImageRepair, WritableResumeError};
 use trogonai_harness_session::root::SessionsRoot;
 use trogonai_harness_session::store::SessionStore;
@@ -49,7 +52,6 @@ use trogonai_harness_session::store_types::ResumeOptions;
 use trogonai_harness_session::store_types::ResumeTarget;
 use trogonai_harness_session::stored_session::SessionFormatError;
 use trogonai_harness_session::writable::SessionHost;
-use trogonai_harness_session::writable::commit::CommitError;
 use trogonai_harness_session::writable::migrate::MigrationError;
 use trogonai_harness_types::chat::ImageAttachment;
 use trogonai_harness_types::config::ReasoningEffort;
@@ -271,85 +273,72 @@ fn an_event_log_v3_session_converts_with_both_turns_intact() {
     );
 }
 
-struct InterruptPublication(trogonai_harness_session::log::Boundary);
-
-impl trogonai_harness_session::log::CrashPoints for InterruptPublication {
-    fn at(
-        &self,
-        point: trogonai_harness_session::log::Boundary,
-    ) -> Result<(), trogonai_harness_session::log::InterruptedError> {
-        if point == self.0 {
-            Err(trogonai_harness_session::log::InterruptedError(point))
-        } else {
-            Ok(())
-        }
-    }
-}
-
 fn resume_interrupted_v3_publication(admitted: bool, watermark_published: bool) {
     let (home, sessions) = home();
-    session_dir_with(
-        &sessions,
-        &[
-            (EVENTS_FILE, EVENT_LOG_V3_EVENTS),
-            (WATERMARK_NAME, EVENT_LOG_V3_WATERMARK),
-            (CHECKPOINT_FILE, EVENT_LOG_V3_CHECKPOINT),
-            (AUTHORITY_FILE, EVENT_LOG_V3_AUTHORITY),
-            (MANIFEST_FILE, EVENT_LOG_V3_MANIFEST),
-        ],
-    );
     let harness = Harness::new();
     let store = store_in(&home);
     let id = SessionId::new(SESSION).expect("the fixture id");
-    let mut original = block_on(store.root().resume_for_write(&id, &Options::default(), &harness.host()))
-        .expect("the public native writer opens the v3 fixture");
-    let prior = original.position();
-    let state = original.state();
-    let event = Event::HistoryTurnCommitted(HistoryTurnCommitted {
-        conversation_language: state.conversation_language.clone(),
-        total_input_tokens: state.total_input_tokens,
-        total_output_tokens: state.total_output_tokens,
-        work_id: None,
-        turn: state.history.turns()[0].clone(),
-    });
-    let timestamp = state.updated_at;
-    let interrupted = block_on(original.append_event(
-        event,
-        timestamp,
-        FailedTailDisposition::RetryExpectedTail,
-        &Options {
-            crash_points: Arc::new(InterruptPublication(if watermark_published {
-                Boundary::AfterWatermarkRename
-            } else {
-                Boundary::AfterCommitIntentSync
-            })),
-            ..Options::default()
-        },
-        &harness.host(),
-    ));
-    assert_eq!(interrupted, Err(CommitError::Indeterminate));
-    let directory = original.log().store().handle().clone();
-    let intent = block_on(trogonai_harness_session::authority::read_optional_session_file(
-        directory.as_ref(),
-        PUBLICATION_INTENT_FILE,
-        4096,
-    ))
-    .expect("the pending publication is readable");
-    assert!(intent.is_some(), "the interrupted writer leaves its intent");
-    let watermark = block_on(trogonai_harness_session::authority::read_optional_session_file(
-        directory.as_ref(),
-        WATERMARK_NAME,
-        4096,
-    ))
-    .expect("the watermark is readable")
-    .expect("the watermark remains present");
-    let selected = DecodedWatermark::position_for(&watermark, &id, prior.log_generation)
-        .expect("the actual writer left a valid watermark");
-    assert_eq!(
-        selected.through_seq.get(),
-        prior.through_seq.get() + u64::from(watermark_published)
+    let generation = EventIdentifier::from_bytes([0; EventIdentifier::BYTES]);
+    let prior = DecodedWatermark::position_for(EVENT_LOG_V3_WATERMARK.as_bytes(), &id, generation)
+        .expect("the fixture's watermark");
+    // What the older runtime left when it stopped between appending a turn and
+    // settling it: the frame and the record of the attempt, and then the
+    // watermark too when it got that far.
+    let operation_id = EventIdentifier::from_bytes([9; EventIdentifier::BYTES]);
+    let appended = encode_frame(&Envelope {
+        log_generation: generation,
+        seq: prior.through_seq.saturating_add(1),
+        event_id: operation_id,
+        timestamp: UnixMillis::new(1_700_000_060_000),
+        event: Event::HistoryTurnCommitted(HistoryTurnCommitted {
+            conversation_language: ConversationLanguage::default(),
+            total_input_tokens: 120,
+            total_output_tokens: 45,
+            work_id: None,
+            turn: HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+                UserTurn::new("one more"),
+                "the third turn was being committed",
+            ))),
+        }),
+    })
+    .expect("a turn frame");
+    let events = format!("{EVENT_LOG_V3_EVENTS}{appended}");
+    let proposed = CommitPosition {
+        log_generation: generation,
+        through_seq: prior.through_seq.saturating_add(1),
+        through_event_id: operation_id,
+        through_event_log_bytes: NonZeroU64::new(events.len() as u64).expect("a log has bytes"),
+    };
+    let intent = PublicationIntent {
+        session_id: id.clone(),
+        operation_id,
+        kind: PublicationKind::WatermarkAdvance,
+        prior,
+        proposed,
+    }
+    .encode()
+    .expect("a pending publication record");
+    let watermark = if watermark_published {
+        DecodedWatermark {
+            session_id: id.clone(),
+            position: proposed,
+        }
+        .encode()
+        .expect("a watermark")
+    } else {
+        EVENT_LOG_V3_WATERMARK.to_owned()
+    };
+    session_dir_with(
+        &sessions,
+        &[
+            (EVENTS_FILE, &events),
+            (WATERMARK_NAME, &watermark),
+            (CHECKPOINT_FILE, EVENT_LOG_V3_CHECKPOINT),
+            (AUTHORITY_FILE, EVENT_LOG_V3_AUTHORITY),
+            (MANIFEST_FILE, EVENT_LOG_V3_MANIFEST),
+            (PUBLICATION_INTENT_FILE, &intent),
+        ],
     );
-    drop(original);
 
     let target = ResumeTarget::Id(id.clone());
     let result = if admitted {
@@ -377,17 +366,15 @@ fn resume_interrupted_v3_publication(admitted: bool, watermark_published: bool) 
     assert_eq!(resumed.state().id, id);
     let mut expected = vec![Some("it says the session resumed"), Some("the second turn is here too")];
     if watermark_published {
-        expected.push(Some("it says the session resumed"));
+        expected.push(Some("the third turn was being committed"));
     }
     assert_eq!(assistant_texts(resumed.state().history.turns()), expected);
     assert!(
-        block_on(trogonai_harness_session::authority::read_optional_session_file(
-            directory.as_ref(),
-            PUBLICATION_INTENT_FILE,
-            4096,
-        ))
-        .expect("the publication marker can be checked")
-        .is_none(),
+        sessions
+            .dir(SESSION)
+            .expect("the session directory")
+            .read(PUBLICATION_INTENT_FILE)
+            .is_none(),
         "the native publication is settled before migration"
     );
 }

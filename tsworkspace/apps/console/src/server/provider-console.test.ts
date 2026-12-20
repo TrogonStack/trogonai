@@ -42,10 +42,20 @@ async function fixture(relay: RequestListener) {
   return consoleClient(await listen(relay));
 }
 
-async function consoleClient(relayPort: number) {
-  const port = await listen(providerConsole({ dist, origin, relayPort }));
+async function consoleClient(relayPort: number, authMode: 'oidc' | 'trusted-proxy' = 'oidc', publicOrigin = origin) {
+  const port = await listen(providerConsole({ dist, origin: publicOrigin, relayPort, authMode }));
+  return client(port, publicOrigin);
+}
+
+function client(port: number, publicOrigin: string) {
   return async (method: string, path: string, headers: OutgoingHttpHeaders = {}, body = '') => {
-    const req = request({ host: '127.0.0.1', port, method, path, headers: { host: 'localhost:8443', ...headers } });
+    const req = request({
+      host: '127.0.0.1',
+      port,
+      method,
+      path,
+      headers: { host: new URL(publicOrigin).host, ...headers },
+    });
     req.end(body);
     const [reply] = await once(req, 'response');
     let text = '';
@@ -258,6 +268,31 @@ it('reads accounts from the relay across Console instances and never shares brow
   expect(paths).toEqual([status, status, status, status, '/auth/provider/disconnect', status]);
 });
 
+it('publishes Compose sign-in metadata only for a configured issuer and never calls account operations', async () => {
+  const localOAuth = vi.fn<RequestListener>((_, res) => res.writeHead(500).end());
+  const gateway = '172.16.0.1';
+  const composeIssuer = 'https://login.localhost:18447/realms/trogonai';
+  const call = client(await listen(providerConsole({ dist, origin, localOAuth, gateway, composeIssuer })), origin);
+  const withoutIssuer = client(await listen(providerConsole({ dist, origin, localOAuth, gateway })), origin);
+  const standalone = client(await listen(providerConsole({ dist, origin, localOAuth, composeIssuer })), origin);
+  for (const path of ['/.well-known/trogonai-authentication', '/auth/config']) {
+    const reply = await call('GET', path + '?source=dashboard', { cookie: 'lang=en', authorization: 'unused' });
+    expect(reply.status).toBe(200);
+    expect(reply.headers['content-type']).toBe('application/json');
+    expect(reply.headers['cache-control']).toBe('no-store');
+    expect(reply.headers['set-cookie']).toBeUndefined();
+    expect(JSON.parse(reply.text).spec).toMatchObject({
+      publicOrigin: origin,
+      methods: [{ kind: 'oidc', spec: { issuer: composeIssuer } }],
+    });
+    expect((await call('GET', path, { host: 'other.example' })).status).toBe(403);
+    expect((await call('POST', path, { origin })).status).toBe(404);
+    expect((await withoutIssuer('GET', path)).status).toBe(404);
+    expect((await standalone('GET', path)).status).toBe(404);
+  }
+  expect(localOAuth).not.toHaveBeenCalled();
+});
+
 it('only trusts the configured Docker gateway as an added local peer and still verifies host and origin', async () => {
   const gateway = '172.16.0.1';
   const localOAuth: RequestListener = (_, res) => res.writeHead(204).end();
@@ -285,4 +320,156 @@ it('only trusts the configured Docker gateway as an added local peer and still v
   expect(await submit(gateway, gateway, { origin: 'https://other.example' })).toBe(403);
   expect(await submit(gateway, gateway)).toBe(204);
   expect(await submit('127.0.0.1', gateway)).toBe(204);
+});
+
+const proxyOrigin = 'https://console.example';
+const authorization = 'Bearer header.payload.signature';
+const callbackCookie = '__Host-trogon_connector_oauth=callback';
+const rpc = '/trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService/ListEligibleCredentials';
+
+it('forwards the proxy bearer only on allowed protected requests and the binding cookie only on callbacks', async () => {
+  const seen = vi.fn();
+  const relayPort = await listen((req, res) => {
+    seen(
+      req.url,
+      req.headers.authorization,
+      req.headers.cookie,
+      req.headers['x-forwarded-user'],
+      req.headers['x-auth-request-email'],
+    );
+    res.writeHead(204).end();
+  });
+  const call = await consoleClient(relayPort, 'trusted-proxy', proxyOrigin);
+  const headers = {
+    origin: proxyOrigin,
+    authorization,
+    cookie: 'proxy=ignored; ' + callbackCookie + '; other=ignored',
+    'x-forwarded-user': 'untrusted',
+    'x-auth-request-email': 'untrusted',
+  };
+  for (const path of ['/.well-known/trogonai-authentication?test', '/auth/config', '/auth/session']) {
+    expect((await call('GET', path, headers)).status).toBe(204);
+    expect(seen).toHaveBeenLastCalledWith(
+      path,
+      path === '/auth/session' ? authorization : undefined,
+      undefined,
+      undefined,
+      undefined,
+    );
+  }
+  for (const path of [
+    rpc,
+    '/auth/provider/status',
+    '/auth/provider/connect',
+    '/auth/provider/reconnect',
+    '/auth/provider/test',
+    '/auth/provider/disconnect',
+  ]) {
+    expect((await call('POST', path, headers)).status).toBe(204);
+    expect(seen).toHaveBeenLastCalledWith(path, authorization, undefined, undefined, undefined);
+  }
+  for (const [method, path] of [
+    ['GET', '/auth/provider/callback?error=access_denied'],
+    ['POST', '/auth/provider/callback'],
+  ]) {
+    expect((await call(method, path, headers)).status).toBe(204);
+    expect(seen).toHaveBeenLastCalledWith(path, authorization, callbackCookie, undefined, undefined);
+  }
+});
+
+it('fails closed on missing or ambiguous proxy credentials, incorrect origins and unrecognized routes', async () => {
+  const relay = vi.fn((_req, res) => res.writeHead(204).end());
+  const call = await consoleClient(await listen(relay), 'trusted-proxy');
+  for (const credential of [
+    undefined,
+    'Basic invalid',
+    'Bearer opaque',
+    'Bearer a.b.',
+    authorization + ', ' + authorization,
+    [authorization, authorization],
+  ]) {
+    const headers = {
+      origin,
+      'x-forwarded-user': 'untrusted',
+      cookie: 'session=ignored',
+      ...(credential && { Authorization: credential }),
+    };
+    expect((await call('GET', '/auth/session', headers)).status).toBe(401);
+    expect((await call('POST', rpc, headers)).status).toBe(401);
+    expect((await call('POST', '/auth/provider/status', headers)).status).toBe(401);
+  }
+  expect((await call('POST', rpc, { authorization })).status).toBe(403);
+  expect((await call('POST', rpc, { authorization, origin: proxyOrigin })).status).toBe(403);
+  expect((await call('GET', '/auth/session', { authorization, host: 'wrong.example' })).status).toBe(403);
+  expect(
+    (await call('GET', '/auth/provider/callback', { authorization, cookie: callbackCookie + '; ' + callbackCookie }))
+      .status,
+  ).toBe(400);
+  for (const path of ['/auth/login', '/auth/logout', '/auth/session', '/auth/provider/other', rpc + '?path=1']) {
+    expect((await call('POST', path, { origin, authorization })).status).toBe(404);
+  }
+  for (const path of ['/auth/session?test', '/auth/callback?test', '/oauth/logout', '/internal/provider-ready']) {
+    expect((await call('GET', path, { authorization })).status).toBe(404);
+  }
+  expect(relay).not.toHaveBeenCalled();
+});
+
+it('keeps bearer credentials and the proxy session endpoint out of direct OIDC', async () => {
+  const seen = vi.fn();
+  const call = await fixture((req, res) => {
+    seen(req.headers.authorization, req.headers.cookie);
+    res.writeHead(204).end();
+  });
+  expect((await call('GET', '/auth/session', { authorization })).status).toBe(404);
+  expect((await call('POST', rpc, { origin, authorization, cookie: 'lang=en' })).status).toBe(204);
+  expect(seen).toHaveBeenCalledExactlyOnceWith(undefined, 'lang=en');
+});
+
+it('requires HTTPS and a loopback peer even behind a trusted proxy', async () => {
+  const options = { dist, relayPort: 8316, authMode: 'trusted-proxy' } as const;
+  for (const value of ['http://console.example', proxyOrigin + '/', proxyOrigin + '/path', proxyOrigin + '?test']) {
+    expect(() => providerConsole({ ...options, origin: value })).toThrow();
+  }
+  const handler = providerConsole({ ...options, origin: proxyOrigin });
+  const port = await listen((req, res) => {
+    Object.defineProperty(req.socket, 'remoteAddress', { value: '172.16.0.2' });
+    handler(req, res);
+  });
+  const req = request({
+    host: '127.0.0.1',
+    port,
+    path: '/auth/session',
+    headers: { host: 'console.example', authorization, 'x-forwarded-for': '127.0.0.1' },
+  });
+  req.end();
+  const [reply] = await once(req, 'response');
+  reply.resume();
+  expect(reply.statusCode).toBe(403);
+});
+
+it('passes one session tag only on proxy POSTs and returns only the fixed mismatch marker', async () => {
+  const seen = vi.fn();
+  const relayPort = await listen((req, res) => {
+    seen(req.headers.authorization, req.headers['trogonai-session']);
+    res.writeHead(409, { 'TrogonAI-Session': req.url === rpc ? 'mismatch' : 'other' }).end();
+  });
+  const proxy = await consoleClient(relayPort, 'trusted-proxy');
+  const direct = await consoleClient(relayPort);
+  const headers = { origin, authorization: authorization.toLowerCase(), 'TrogonAI-Session': 'opaque-tag' };
+  const reply = await proxy('POST', rpc, headers);
+  expect(reply.status).toBe(409);
+  expect(reply.headers['trogonai-session']).toBe('mismatch');
+  expect(seen).toHaveBeenLastCalledWith(headers.authorization, 'opaque-tag');
+  for (const invalid of [['one', 'two'], 'one,two']) {
+    const rejected = await proxy('POST', rpc, { ...headers, 'TrogonAI-Session': invalid });
+    expect(rejected.status).toBe(409);
+    expect(rejected.headers['trogonai-session']).toBe('mismatch');
+  }
+  expect(seen).toHaveBeenCalledOnce();
+  expect((await proxy('GET', '/auth/session', headers)).headers['trogonai-session']).toBeUndefined();
+  expect(seen).toHaveBeenLastCalledWith(headers.authorization, undefined);
+  expect((await proxy('GET', '/auth/config', headers)).headers['trogonai-session']).toBeUndefined();
+  expect(seen).toHaveBeenLastCalledWith(undefined, undefined);
+  expect((await direct('POST', rpc, headers)).headers['trogonai-session']).toBeUndefined();
+  expect(seen).toHaveBeenLastCalledWith(undefined, undefined);
 });

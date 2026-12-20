@@ -2,6 +2,7 @@
 //! Credentials and rotations remain in the broker's protected custody stores.
 use super::*;
 use link::now;
+use local_gateway_tests::Removal;
 use managed_broker::DurableAuth;
 use request::conflict;
 use storage::Storage;
@@ -142,7 +143,7 @@ pub async fn restore_browser(
         return Err(());
     }
     let expires = remaining(saved.session_until)?;
-    if saved.legacy_revision(host, storage).await?.is_some() {
+    if saved.removal(host, storage).await?.is_some() {
         return Ok(Some((saved.browser, expires, None)));
     }
     let until = saved.until;
@@ -168,8 +169,8 @@ impl Saved {
         }
     }
 
-    async fn legacy_revision(&self, host: &Host, storage: &Storage) -> Result<Option<u64>, ()> {
-        local_gateway_tests::legacy(
+    async fn removal(&self, host: &Host, storage: &Storage) -> Result<Option<Removal>, ()> {
+        local_gateway_tests::removal(
             &storage.gateway(self.slot).await?,
             &self.id,
             &host.person,
@@ -203,7 +204,14 @@ impl Saved {
         }))
     }
 
-    async fn remove_legacy(&self, host: &Host, storage: &Storage, link: Link) -> Result<(), ()> {
+    async fn remove(&self, host: &Host, storage: &Storage, link: Link) -> Result<(), Code> {
+        Box::pin(self.remove_steps(host, storage, link)).await.map_err(|()| {
+            terminal::error(constants::CLEANUP_FAILED);
+            constants::DOWN
+        })
+    }
+
+    async fn remove_steps(&self, host: &Host, storage: &Storage, link: Link) -> Result<(), ()> {
         let _guard = storage.boot.lock().await;
         let (current, saved) = read(storage, self.slot).await?.ok_or(())?;
         if current.revision != link.revision || saved.id != self.id || self.until <= now()? {
@@ -211,7 +219,7 @@ impl Saved {
         }
         let gateway = self.gateway(host, storage).await?;
         let (js, inputs) = storage.clients(self.slot).await?;
-        Box::pin(local_gateway_tests::disconnect_legacy(
+        Box::pin(local_gateway_tests::disconnect_removal(
             &js,
             &host.tenant,
             host.person.clone(),
@@ -237,9 +245,9 @@ impl Saved {
 #[path = "plan.rs"]
 mod plan;
 
-// OpenRouter has no unattended service access. An older link may only be
-// viewed and removed by the browser already associated with it.
-pub async fn legacy_router(
+// OpenRouter has no unattended service access. A link that can only be removed
+// may be viewed and removed by the browser already associated with it.
+pub async fn removal_router(
     host: &Host,
     storage: &Storage,
     index: usize,
@@ -255,11 +263,7 @@ pub async fn legacy_router(
     if saved.browser != browser || scope(host, slot, None).map_err(|_| constants::DOWN)? != saved.deployment {
         return Ok(None);
     }
-    let Some(revision) = saved
-        .legacy_revision(host, storage)
-        .await
-        .map_err(|_| constants::DOWN)?
-    else {
+    let Some(Removal { revision, legacy }) = saved.removal(host, storage).await.map_err(|_| constants::DOWN)? else {
         return Ok(None);
     };
     if saved.until <= now().map_err(|_| constants::DOWN)? {
@@ -279,21 +283,15 @@ pub async fn legacy_router(
     }
     if op == "ledger" && form.get("connectionId") == Some(saved.id.as_str()) {
         form.only(&["slot", "connectionId", "cursor"])?;
-        if !view.legacy_ledger.as_ref().is_some_and(|(id, _)| id == &saved.id) {
+        if !view.removal_ledger.as_ref().is_some_and(|(id, _)| id == &saved.id) {
             let (gateway, inputs) = storage.clients(slot).await.map_err(|_| constants::DOWN)?;
-            view.legacy_ledger = Some((
+            view.removal_ledger = Some((
                 saved.id.clone(),
                 ledger::Ledger::new(gateway, jetstream::new(inputs.broker), saved.ledger_start),
             ));
         }
-        let (_, ledger) = view.legacy_ledger.as_ref().ok_or(constants::DOWN)?;
-        return tokio::time::timeout(
-            Duration::from_secs(10),
-            Box::pin(ledger.legacy(&saved.id, form.get("cursor"))),
-        )
-        .await
-        .map_err(|_| constants::DOWN)?
-        .map(Some);
+        let (_, ledger) = view.removal_ledger.as_ref().ok_or(constants::DOWN)?;
+        return ledger.view(legacy, &saved.id, form.get("cursor")).await.map(Some);
     }
     if op != "disconnect"
         || form.get("connectionId") != Some(saved.id.as_str())
@@ -302,10 +300,8 @@ pub async fn legacy_router(
         return Ok(Some(conflict("reconnect")));
     }
     form.only(&["slot", "connectionId", "revision"])?;
-    Box::pin(saved.remove_legacy(host, storage, link))
-        .await
-        .map_err(|_| constants::DOWN)?;
-    view.legacy_ledger = None;
+    saved.remove(host, storage, link).await?;
+    view.removal_ledger = None;
     Ok(Some(Code::NO_CONTENT.into_response()))
 }
 
