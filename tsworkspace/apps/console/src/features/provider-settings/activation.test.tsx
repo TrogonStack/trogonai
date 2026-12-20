@@ -49,7 +49,7 @@ function reply(step: Step, init?: RequestInit, changes: Echo = {}) {
 }
 
 async function checked(lifecycle = ProviderConnectionLifecycle.PENDING) {
-  const context = setup();
+  const context = await setup();
   const connection = screen.getByRole('textbox', { name: 'Connection ID' });
   const check = screen.getByRole('button', { name: 'Check connection' });
   fireEvent.change(context.project, { target: { value: ' project-a ' } });

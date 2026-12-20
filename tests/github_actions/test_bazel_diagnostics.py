@@ -16,7 +16,7 @@ class BazelDiagnosticsTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.workspace = self.root / "workspace"
         self.runner_temp = self.root / "runner-temp"
         self.output_root = self.root / "bazel"

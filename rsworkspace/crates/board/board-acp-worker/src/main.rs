@@ -5,7 +5,10 @@ use std::time::Duration;
 
 use acp_nats::{AcpPrefix, Bridge, Config, NatsConfig};
 use anyhow::{Context, Result, bail, ensure};
-use board_acp_worker::{PermissionPolicy, SandboxRuntime, SandboxSettings, TaskClient, WorkerSettings, stdio_bridge};
+use board_acp_worker::{
+    BoardPermissionResponder, PermissionPolicy, SandboxRuntime, SandboxSettings, TaskClient, WorkerSettings,
+    stdio_bridge,
+};
 use board_client::BoardClient;
 use clap::{Args as ClapArgs, Parser};
 use tokio_util::sync::CancellationToken;
@@ -45,6 +48,12 @@ struct Args {
     /// Allow the actions the agent asks permission for. By default they are refused.
     #[arg(long)]
     allow_permissions: bool,
+    /// Route permission requests through the Board task for an authorized reviewer.
+    #[arg(long)]
+    supervised_permissions: bool,
+    /// How long a supervised permission request may wait for a reviewer.
+    #[arg(long, default_value = "30s", value_parser = humantime::parse_duration)]
+    permission_timeout: Duration,
     /// The ACP prefix `acp-host` serves. With `--sandbox`, each task's host
     /// serves a prefix under this one.
     #[arg(long, env = acp_nats::ENV_ACP_PREFIX, default_value = acp_nats::DEFAULT_ACP_PREFIX)]
@@ -124,6 +133,10 @@ async fn main() -> Result<()> {
         args.lease >= Duration::from_secs(3),
         "--lease must be at least 3s so renewals can keep up"
     );
+    ensure!(
+        !(args.sandbox.sandbox && args.supervised_permissions),
+        "--supervised-permissions is not supported with --sandbox"
+    );
     let token = SystemEnv.var("BOARD_TOKEN").ok();
     let board = board_client::connect(&args.endpoint, connectrpc::Protocol::Connect, token.as_deref(), None)?;
 
@@ -192,7 +205,18 @@ async fn main() -> Result<()> {
     }
 
     let bridge = Arc::new(Bridge::new(nats.clone(), jetstream, SystemClock, &meter, config));
-    let client = Arc::new(TaskClient::new(policy));
+    let client = if args.supervised_permissions {
+        Arc::new(TaskClient::with_broker(
+            policy,
+            Arc::new(BoardPermissionResponder::new(
+                board.clone(),
+                args.board.clone(),
+                args.permission_timeout,
+            )),
+        ))
+    } else {
+        Arc::new(TaskClient::new(policy))
+    };
     let client_task = tokio::spawn(acp_nats::client::run(nats, client.clone(), bridge.clone()));
     run_shared(&board, bridge, client, client_task, &settings, args.host_wait, &stop).await
 }
@@ -211,6 +235,7 @@ async fn run_shared(
         client_task.abort();
         return Ok(());
     };
+    client.set_agent_info(&agent);
     info!(agent = ?agent.agent_info, "Connected to the agent");
     // Without the client task nobody receives the agent's updates or answers
     // its permission requests, so its end stops the worker: the current task

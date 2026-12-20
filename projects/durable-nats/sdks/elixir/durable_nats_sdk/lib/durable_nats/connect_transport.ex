@@ -4,11 +4,11 @@ defmodule DurableNats.ConnectTransport do
   alias DurableNats.{Compensation, SignalWire, Wire}
 
   @kind_to_endpoint %{
-    "object.get" => {"ObjectService", "Get"},
-    "object.invoke" => {"ObjectService", "Invoke"},
-    "object.commit" => {"ObjectService", "Commit"},
-    "object.turn" => {"ObjectService", "Turn"},
-    "object.turn.commit" => {"ObjectService", "CommitTurn"},
+    "object.get" => {"ObjectService", "GetObject"},
+    "object.invoke" => {"ObjectService", "InvokeObject"},
+    "object.commit" => {"ObjectService", "CommitObject"},
+    "object.turn" => {"ObjectService", "TurnObject"},
+    "object.turn.commit" => {"ObjectService", "CommitObjectTurn"},
     "engine.info" => {"EngineService", "Info"},
     "promise.get" => {"PromiseService", "Get"},
     "promise.search" => {"PromiseService", "Search"},

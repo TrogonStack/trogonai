@@ -9,10 +9,8 @@ use trogonai_harness_types::config::ReasoningEffort;
 use trogonai_harness_types::{ModelId, Profile, UnixMillis};
 
 use crate::durable_state::DurableSessionPreferences;
-use crate::latest_publish::HeldCommitWait;
 use crate::layout::WorkspaceRoot;
 use crate::migration::MigrationSettings;
-use crate::start::start_event_log_session;
 
 use super::*;
 
@@ -65,15 +63,6 @@ impl Harness {
             entropy: &self.entropy,
             cancel: &self.cancel,
             tracer: &self.tracer,
-        }
-    }
-
-    fn wait(&self) -> HeldCommitWait {
-        HeldCommitWait {
-            within: PATIENCE,
-            clock: Arc::clone(&self.clock),
-            timer: Arc::clone(&self.timer),
-            cancel: self.cancel.clone(),
         }
     }
 }
@@ -255,11 +244,9 @@ fn a_session_standing_among_the_sessions_is_not_thrown_away_by_the_staging() {
     let harness = Harness::new();
     let store = store_over(&home());
     let staging = staging(&store);
-    let session = block_on(start_event_log_session(
-        &store,
+    let session = block_on(store.root().start_conversation_session(
         state("ordinary1"),
         &Options::default(),
-        harness.wait(),
         &harness.host(),
     ))
     .expect("a session in the sessions directory");

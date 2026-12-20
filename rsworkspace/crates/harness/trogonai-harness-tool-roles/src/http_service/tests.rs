@@ -38,3 +38,13 @@ fn an_answered_request_is_recorded_with_its_status_and_no_failure() {
     assert_eq!(call.status, Some(404));
     assert_eq!(call.failure, None);
 }
+
+#[tokio::test]
+async fn a_tls_request_negotiates_post_quantum_key_exchange() {
+    let server = trogon_std::tls::test_support::KeyExchangeRecorder::start();
+    let stream = TcpStream::connect(server.address()).await.expect("a connection");
+
+    assert!(matches!(tls("localhost", stream).await, Err(HttpError::Tls(_))));
+
+    assert_eq!(server.next_group(), Some(rustls::NamedGroup::X25519MLKEM768));
+}

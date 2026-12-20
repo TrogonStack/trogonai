@@ -19,6 +19,11 @@ use http::{
     },
 };
 use serde::{Deserialize, Serialize};
+use trogon_dashboard_auth::proxy::TrustedProxy;
+use trogon_dashboard_auth::{
+    AUTHENTICATION_CONFIG_PATH, OidcScopeSource, PublicAuthenticationMechanism, PublicDashboardAuthentication,
+    WELL_KNOWN_AUTHENTICATION_PATH,
+};
 
 use super::config::{ClientId, ClientSecret, PublicUrl, SessionLifetime, TokenEntry};
 use super::constants::{
@@ -70,6 +75,12 @@ pub struct SignInReadiness {
     ready: Arc<OnceLock<Arc<BrowserSignIn>>>,
 }
 
+#[derive(Clone)]
+struct AuthenticationDiscovery {
+    authentication: PublicDashboardAuthentication,
+    readiness: Option<SignInReadiness>,
+}
+
 impl SignInReadiness {
     /// Sign-in that is configured but has not reached the IdP and the session store yet.
     pub fn pending(public_url: PublicUrl) -> Self {
@@ -118,13 +129,47 @@ impl SignInReadiness {
 /// The browser routes a gateway mounts, settled at startup.
 pub enum BrowserRoutes {
     SignIn(SignInReadiness),
+    TrustedProxy(TrustedProxy, PublicUrl),
     WithoutSignIn(TokenEntry),
 }
 
 impl BrowserRoutes {
+    /// Serve configuration even while sign-in is pending, using the same readiness as the login route.
+    pub fn mount_with_public_authentication(
+        self,
+        router: Router,
+        authentication: Option<PublicDashboardAuthentication>,
+    ) -> Router {
+        let readiness = match &self {
+            Self::SignIn(readiness) => Some(readiness.clone()),
+            Self::TrustedProxy(..) => None,
+            Self::WithoutSignIn(_) => return self.mount(router),
+        };
+        let router = if let Some(authentication) = authentication {
+            let routes = Router::new()
+                .route(WELL_KNOWN_AUTHENTICATION_PATH, get(public_authentication))
+                .route(AUTHENTICATION_CONFIG_PATH, get(public_authentication))
+                .with_state(AuthenticationDiscovery {
+                    authentication,
+                    readiness,
+                });
+            router.merge(routes)
+        } else {
+            router
+        };
+        self.mount(router)
+    }
+
     pub fn mount(self, router: Router) -> Router {
         match self {
             Self::SignIn(sign_in) => sign_in.mount(router),
+            Self::TrustedProxy(proxy, public_url) => router
+                .merge(
+                    Router::new()
+                        .route(SESSION_PATH, get(external_session))
+                        .with_state(proxy),
+                )
+                .layer(middleware::from_fn_with_state(public_url, proxy_origin_guard)),
             Self::WithoutSignIn(token_entry) => {
                 router.route(SESSION_PATH, get(move || async move { without_sign_in(token_entry) }))
             }
@@ -271,6 +316,25 @@ fn no_store(mut response: Response) -> Response {
     response
 }
 
+async fn public_authentication(State(mut discovery): State<AuthenticationDiscovery>) -> Response {
+    if let [method] = discovery.authentication.spec.methods.as_mut_slice()
+        && let PublicAuthenticationMechanism::Oidc(spec) = &mut method.mechanism
+    {
+        if let Some(sign_in) = discovery.readiness.as_ref().and_then(SignInReadiness::get) {
+            spec.scopes = sign_in
+                .provider
+                .scope()
+                .split_ascii_whitespace()
+                .map(str::to_owned)
+                .collect();
+            spec.scope_source = OidcScopeSource::Effective;
+        } else {
+            spec.scope_source = OidcScopeSource::Required;
+        }
+    }
+    no_store(Json(discovery.authentication).into_response())
+}
+
 fn failure_page(status: StatusCode) -> Response {
     let body = format!(
         "<!doctype html><meta charset=utf-8><title>Sign-in failed</title>\
@@ -290,6 +354,33 @@ fn see_other(location: &str) -> Response {
 fn same_origin(headers: &HeaderMap, public_url: &PublicUrl) -> bool {
     let mut origins = headers.get_all(ORIGIN).iter();
     matches!((origins.next(), origins.next()), (Some(origin), None) if origin.as_bytes() == public_url.origin().as_bytes())
+}
+
+#[derive(Serialize)]
+struct ExternalSignInRequired {
+    external: bool,
+}
+
+async fn external_session(State(proxy): State<TrustedProxy>, headers: HeaderMap) -> Response {
+    let response = match proxy.authenticate(&headers).await {
+        Ok(identity) => Json(identity.session()).into_response(),
+        Err(_) => (
+            StatusCode::UNAUTHORIZED,
+            Json(ExternalSignInRequired { external: true }),
+        )
+            .into_response(),
+    };
+    no_store(response)
+}
+
+/// The ingress injects Authorization from a cookie, so the bearer exemption below does not apply here.
+async fn proxy_origin_guard(State(public_url): State<PublicUrl>, request: Request, next: Next) -> Response {
+    if !matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS)
+        && !same_origin(request.headers(), &public_url)
+    {
+        return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
+    }
+    next.run(request).await
 }
 
 /// Rejects a state-changing request that rides on the session cookie from any other origin.

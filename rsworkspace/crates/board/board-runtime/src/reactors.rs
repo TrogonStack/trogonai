@@ -11,13 +11,18 @@ use board_domain::reactor::{
     FailStep, IssueCommand, Lane, Pending, ReactorDecideError, ReactorState, Retry, SettleStep, StepOutcome,
     v1::ReactorEvent,
 };
+use std::sync::Arc;
 use trogon_decider::{Decider, Evolve};
 use trogon_decider_nats::ensure_stream;
 use trogon_decider_runtime::{
     CommandError, ConflictRetryLimit, EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead,
 };
 
-use crate::{Store, keyed_streams::KeyedStreams, snapshot::PAGE};
+use crate::{
+    Store,
+    keyed_streams::{KeyedHandles, KeyedStreams},
+    snapshot::PAGE,
+};
 
 mod constants;
 mod fault_point;
@@ -79,7 +84,14 @@ impl ProcessManager {
         .await?;
         Ok(Self {
             store: store.clone(),
-            streams: KeyedStreams::new(store.js.clone(), stream, store.snapshots.clone(), SCOPE),
+            streams: KeyedStreams::new(
+                Arc::new(KeyedHandles {
+                    js: store.js.clone(),
+                    stream,
+                    snapshots: store.snapshots.clone(),
+                }),
+                SCOPE,
+            ),
             kind,
         })
     }

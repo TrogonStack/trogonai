@@ -22,7 +22,7 @@ use crate::conversation_storage::{
     inspect_conversation_state,
 };
 use crate::discovery::{cleanup_candidate_diagnostic, compaction_growth_diagnostic};
-use crate::doctor_recovered_copies::unreferenced_copies;
+use crate::doctor_recovered_copies::{RecoverySource, unreferenced_copies};
 use crate::latest_pointer::LATEST_SESSIONS_DIR;
 use crate::layout;
 use crate::loaded_writable::open_conversation_writable_session_settling;
@@ -31,7 +31,7 @@ use crate::log::{
     session_lock_name,
 };
 use crate::log_markers::{
-    CleanupMode, CleanupReport, CommitWatermarkInspection, CommitWatermarkStatus, EVENTS_FILE, MANIFEST_FILE, OpenMode,
+    CleanupReport, CommitWatermarkInspection, CommitWatermarkStatus, EVENTS_FILE, MANIFEST_FILE, OpenMode,
     PUBLICATION_INTENT_FILE,
 };
 use crate::projection::{MANIFEST_MAX_BYTES, Manifest, decode_manifest, is_manifest_stale};
@@ -43,8 +43,10 @@ use crate::store_types::{
     AUTOMATIC_LEGACY_MAX_BYTES, DoctorDiagnostic, DoctorInspectionOptions, DoctorInspectionResult, DoctorIssueKind,
     ResumeOptions,
 };
-use crate::writable::commit::CommitError;
-use crate::writable::{SessionHost, SessionResumeError, cleanup::has_validated_compaction_temp, open_writable_session};
+use crate::writable::{
+    SessionHost, SessionResumeError,
+    cleanup::{has_validated_compaction_temp, sweep_event_log},
+};
 
 /// What one `doctor` run reads with, and what it reads through.
 ///
@@ -58,33 +60,22 @@ pub struct Inspection<'a> {
     pub host: &'a SessionHost<'a>,
 }
 
-/// What a repair of one session the report named could not do.
-#[derive(Debug, thiserror::Error)]
-pub enum CleanupForDoctorError {
-    /// The session would not be taken up for writing.
-    #[error(transparent)]
-    Resume(#[from] SessionResumeError),
-    /// The sweep would not be written down.
-    #[error(transparent)]
-    Cleanup(#[from] CommitError),
-}
-
 /// Sweeps up after one session the report named as having leftovers.
 ///
 /// A `doctor` run reads without taking anything, so the repair is a second
-/// opening that does take the session. It is opened without settling a fence
+/// opening that does take the session. It is taken without settling a fence
 /// that is still standing: finishing somebody's half-written handover is a
 /// decision for whoever asked for the session itself, not for a sweep, so a
 /// session in that state is refused rather than carried the rest of the way.
 ///
 /// # Errors
 ///
-/// See [`CleanupForDoctorError`].
+/// See [`SessionResumeError`].
 pub async fn cleanup_for_doctor(
     root: &SessionsRoot,
     session_id: &SessionId,
     host: &SessionHost<'_>,
-) -> Result<CleanupReport, CleanupForDoctorError> {
+) -> Result<CleanupReport, SessionResumeError> {
     let options = Options {
         resolve_authority_intent: false,
         ..Options::default()
@@ -110,8 +101,7 @@ pub async fn cleanup_for_doctor(
             ..CleanupReport::default()
         });
     }
-    let mut session = open_writable_session(writable, &options, host).await?;
-    Ok(session.cleanup_orphans(CleanupMode::Delete, host).await?)
+    sweep_event_log(&writable, &options, host).await
 }
 
 /// Why a leftover staging directory could not be removed.
@@ -400,7 +390,11 @@ async fn inspect_conversation_session(
         Ok(ConversationRead::Unsettled(boundary)) => {
             report(diagnostics, session_id, DoctorIssueKind::CleanupCandidate);
             if let Some(boundary) = boundary {
-                for copy in unreferenced_copies(store, conversation, session_id, boundary, inspection).await {
+                let source = RecoverySource::Conversation {
+                    store: conversation,
+                    boundary,
+                };
+                for copy in unreferenced_copies(store, source, session_id, inspection).await {
                     report(diagnostics, &copy, DoctorIssueKind::RecoveredCopyUnreferenced);
                 }
             }
@@ -590,6 +584,12 @@ async fn inspect_schema_v3_session(
                 }
             },
         );
+        let source = RecoverySource::SchemaV3 {
+            dir: session_dir.as_ref(),
+        };
+        for copy in unreferenced_copies(store, source, session_id, inspection).await {
+            report(diagnostics, &copy, DoctorIssueKind::RecoveredCopyUnreferenced);
+        }
         return;
     };
 

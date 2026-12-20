@@ -5,7 +5,7 @@ use std::time::Duration;
 use anyhow::Context;
 use clap::{ArgGroup, Parser};
 use reqwest::Url;
-use trogon_sandbox_contract::WorkerId;
+use trogon_sandbox_contract::{GuestArchitecture, WorkerId};
 use trogon_sandbox_docker_sandboxes_worker::api::CloudApi;
 use trogon_sandbox_docker_sandboxes_worker::{DEFAULT_MAX_LEASES, DockerSandboxesProvider, DockerSandboxesWorker};
 use trogon_sandbox_observability::{DOCKER_SANDBOXES_WORKER, ObservabilityArgs, bootstrap};
@@ -51,6 +51,12 @@ struct Args {
     )]
     boot_timeout_seconds: u64,
 
+    /// Creates every sandbox for this architecture, `arm64` or `amd64`, and advertises that guest platform, so leases
+    /// that name it are placed here. Unset lets Docker choose and advertises none. The Docker account and every image
+    /// must support it.
+    #[arg(long, env = "TROGON_SANDBOX_DOCKER_SANDBOXES_GUEST_ARCHITECTURE")]
+    guest_architecture: Option<GuestArchitecture>,
+
     #[arg(long, env = "TROGON_SANDBOX_WORKER_ID")]
     worker_id: Option<String>,
 
@@ -69,13 +75,16 @@ async fn main() -> anyhow::Result<()> {
     let api = cloud_api(&args, &SystemEnv)?;
     let worker_id = args.worker_id.map(WorkerId::new).transpose()?;
     register_state_dir(&args.state_dir);
-    let provider = Arc::new(DockerSandboxesProvider::new(
-        api,
-        &args.state_dir,
-        worker_id,
-        args.max_leases,
-        Duration::from_secs(args.boot_timeout_seconds),
-    )?);
+    let provider = Arc::new(
+        DockerSandboxesProvider::new(
+            api,
+            &args.state_dir,
+            worker_id,
+            args.max_leases,
+            Duration::from_secs(args.boot_timeout_seconds),
+        )?
+        .with_guest_architecture(args.guest_architecture),
+    );
     let client = nats_connect::connect_persistent(&args.nats_url, args.nats_creds_file.as_deref())
         .await
         .map_err(|source| {
@@ -145,3 +154,6 @@ async fn shutdown_signal() {
         () = terminate => {}
     }
 }
+
+#[cfg(test)]
+mod tests;

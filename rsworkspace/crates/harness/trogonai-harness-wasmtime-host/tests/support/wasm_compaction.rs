@@ -43,7 +43,7 @@ fn component_path() -> std::path::PathBuf {
         super::support::verify_provenance_at(&path, "trogonai-embed.wasm", root);
         path
     } else {
-        super::support::required_component("trogonai-embed.wasm").expect("rebuilt embed component required")
+        super::support::required_component("trogonai-embed.wasm")
     }
 }
 

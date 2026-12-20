@@ -49,6 +49,7 @@ oxlint_bin.oxlint_test(
     data = [
         ".oxlintrc.json",
         ":sources",
+        "//tsworkspace:oxlint_config",
     ],
 )
 

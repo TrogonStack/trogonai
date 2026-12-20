@@ -1208,3 +1208,103 @@ async fn vercel_task_claims_require_current_token_and_epoch() -> anyhow::Result<
     server.abort();
     Ok(())
 }
+
+async fn supervised_task() -> anyhow::Result<(vercel_schemas_tests::Fixture, reqwest::RequestBuilder)> {
+    let fixture = vercel_schemas_tests::Fixture::start_supervised().await?;
+    let http = reqwest::Client::new();
+    let base = format!("{}/v1/boards/{}", fixture.endpoint, fixture.board);
+    let created: Value = http
+        .post(format!("{base}/tasks:change"))
+        .bearer_auth(&fixture.auth.owner)
+        .json(&json!({"create":{"post":{"channel":"dev/tasks","content":{"markdown":"Supervise"}}}}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let id = created["threadId"].as_str().unwrap();
+    let change = http
+        .post(format!("{base}/threads/{id}/task:change"))
+        .bearer_auth(&fixture.auth.owner);
+    for body in [
+        json!({"claim":{"leaseMs":"60000"}}),
+        json!({"recordSession":{"epoch":"1","session":"worker"}}),
+    ] {
+        change
+            .try_clone()
+            .unwrap()
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?;
+    }
+    Ok((fixture, change))
+}
+
+#[tokio::test]
+async fn supervised_task_accepts_omitted_checkout_with_and_without_a_key() -> anyhow::Result<()> {
+    let (_fixture, change) = supervised_task().await?;
+    let mut body =
+        json!({"recordLiveRun":{"epoch":"1","session":"worker","liveRun":{"agent":"agent","liveness":"running"}}});
+    for report in [
+        change.try_clone().unwrap().header("idempotency-key", "report"),
+        change.try_clone().unwrap(),
+    ] {
+        let response = report.json(&body).send().await?;
+        assert_eq!(response.status(), reqwest::StatusCode::OK, "{}", response.text().await?);
+    }
+    body["recordLiveRun"]["liveRun"]["checkout"] = json!(" ");
+    assert!(change.json(&body).send().await?.status().is_client_error());
+    Ok(())
+}
+
+#[tokio::test]
+async fn supervised_task_feed_preserves_request_identity_deadline_and_clears() -> anyhow::Result<()> {
+    let (fixture, change) = supervised_task().await?;
+    let expires = chrono::Utc::now().timestamp_millis() + 30_000;
+    for body in [
+        json!({"requestPermission":{"epoch":"1","session":"worker","toolCall":"call","requestId":"first",
+            "expiresAtMs":expires.to_string(),"options":[{"optionId":"allow","kind":"allow_once","label":"Allow once"}]}}),
+        json!({"answerPermission":{"epoch":"1","session":"worker","toolCall":"call","requestId":"first","optionId":"allow"}}),
+        json!({"clearPermission":{"epoch":"1","session":"worker","toolCall":"call","requestId":"first"}}),
+        json!({"recordLiveRun":{"epoch":"1","session":"worker","liveRun":{"agent":"agent","liveness":"running","checkout":"work"}}}),
+        json!({"clearLiveRun":{"epoch":"1","session":"worker"}}),
+    ] {
+        change
+            .try_clone()
+            .unwrap()
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?;
+    }
+    let feed: Value = reqwest::Client::new()
+        .get(format!("{}/events?channel=dev%2Ftasks&last=5", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let events = feed["events"].as_array().unwrap();
+    let kinds: Vec<_> = events.iter().map(|event| event["type"].as_str().unwrap()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "task.permission_requested",
+            "task.permission_answered",
+            "task.permission_cleared",
+            "task.live_run_recorded",
+            "task.live_run_cleared"
+        ]
+    );
+    for event in &events[..3] {
+        assert_eq!(event["payload"]["request_id"], "first");
+    }
+    for event in &events[..2] {
+        assert_eq!(event["payload"]["expires_at_ms"], expires);
+    }
+    assert!(events[2]["payload"].get("expires_at_ms").is_none());
+    assert_eq!(events[3]["payload"]["checkout"], "work");
+    Ok(())
+}

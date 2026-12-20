@@ -207,3 +207,38 @@ A future budget should name the engine and SDK hashes, hardware or runner,
 topology, injected RTT, sample count, and which table column it constrains.
 The request formulas and delay slopes in this directory are the anchors for
 that separate decision.
+
+## Rust journal read timing
+
+After the shared executor change, a separate local probe timed one
+`promise.get` at a time. Native requests use a reply inbox and pass through
+the JetStream request stream and its pull consumer. The server publishes
+the reply before acknowledging the request. Connect posts directly to the
+HTTP adapter. Both adapters call the same executor and load JetStream KV.
+
+Each run used a new Docker NATS 2.14.6 broker, one partition, one engine
+and a pending Wasm workflow with 200 settled child calls. The Rust client
+warmed both connections with 20 reads each. It read each child over both
+transports, alternating which went first, and verified each result. Across
+three runs all 1,200 measured reads took one dispatch attempt.
+
+| Median time per read (ms) | Native NATS | Connect |
+|---|---:|---:|
+| Client call | 7.39 | 5.17 |
+| Before executor entry | 1.40 | 0.36 |
+| Executor, including KV | 3.42 | 3.41 |
+| KV load alone | 2.59 | 2.63 |
+| After executor exit | 1.51 | 0.71 |
+| Total outside executor | 3.41 | 1.35 |
+
+Temporary release instrumentation recorded client and executor entry times
+on the same host and monotonic durations around the client call, executor
+and state load. Time outside the executor is the client duration minus
+executor duration for each read. Medians are computed independently.
+Native NATS spent longer outside the executor in 501 of 600 pairs. The
+median paired difference was 1.67 ms outside and 0.02 ms inside.
+
+These figures include SDK work, scheduling and instrumentation on a busy
+macOS arm64 host. They do not isolate broker persistence, consumer polling
+or inbox setup individually. They measure a single read and cannot predict
+[full workflow recovery](../../docs/wasm-runtime.md#measure-recovery-locally).
