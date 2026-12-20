@@ -71,7 +71,8 @@ pub mod watchers;
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{self, kv};
 use board_domain::board::{Board, BoardCommand, BoardEvent};
-use board_domain::thread::{ThreadCommand, ThreadEvent, ThreadState};
+use board_domain::task::TaskCommand;
+use board_domain::thread::{ThreadAction, ThreadCommand, ThreadEvent, ThreadState};
 use futures_util::StreamExt;
 use trogon_decider::{Evolve, StateSnapshot};
 use trogon_decider_nats::{
@@ -79,8 +80,8 @@ use trogon_decider_nats::{
     ensure_stream, subject_current_position,
 };
 use trogon_decider_runtime::{
-    EventDecode, EventDecodeOutcome, ExecutionResult, ReadFrom, ReadStreamRequest, SnapshotPayloadDecode,
-    SnapshotPayloadEncode, SnapshotType, StreamRead,
+    ConflictRetryLimit, EventDecode, EventDecodeOutcome, ExecutionResult, ReadFrom, ReadStreamRequest,
+    SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, StreamRead,
 };
 
 fn valid_id(value: &str, prefix: &str) -> bool {
@@ -618,6 +619,15 @@ impl Store {
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
         let mut execution = snapshots.command(&adapter, cmd).with_expected_revision(expected);
+        // Live reports, lease renewal and reviewer answers can race on the same
+        // thread. Re-decide against the winner so the lease and call fences
+        // still apply. Never relax an explicit revision supplied by a caller.
+        if expected.is_none()
+            && let ThreadAction::Task { command, .. } = &cmd.action
+            && (command.lease_epoch().is_some() || matches!(command, TaskCommand::AnswerPermission { .. }))
+        {
+            execution = execution.with_conflict_retry(ConflictRetryLimit::try_new(3)?);
+        }
         if let Some(command_id) = ids.command_id {
             execution = execution.with_command_id(command_id);
         }

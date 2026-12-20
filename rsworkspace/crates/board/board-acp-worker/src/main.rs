@@ -235,6 +235,7 @@ async fn run_shared(
         client_task.abort();
         return Ok(());
     };
+    client.set_agent_info(&agent);
     info!(agent = ?agent.agent_info, "Connected to the agent");
     // Without the client task nobody receives the agent's updates or answers
     // its permission requests, so its end stops the worker: the current task

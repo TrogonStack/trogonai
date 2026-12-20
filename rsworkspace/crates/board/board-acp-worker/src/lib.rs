@@ -7,7 +7,7 @@
 //! task's thread as the prompt, and renews the claim while the turn runs.
 //! When the turn ends it posts the agent's answer to the thread and completes
 //! the task, or fails it when the turn did not end normally. Permission
-//! requests are answered by a fixed [`PermissionPolicy`].
+//! requests use [`PermissionPolicy`] unless a reviewer is supervising the turn.
 //!
 //! With a sandbox configured, each task instead runs in a sandbox lease of its
 //! own, with an `acp-host` started for it (see [`sandbox`]).
@@ -18,6 +18,7 @@ mod agent_client;
 pub mod board_permission;
 mod constants;
 pub mod lease_agent;
+mod live_run;
 pub mod permission;
 mod prompt;
 pub mod sandbox;

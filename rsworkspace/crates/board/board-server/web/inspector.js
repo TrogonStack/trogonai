@@ -643,11 +643,30 @@ async function refreshTasks(signal) {
 
 function renderTaskDetails(task) {
   byId("task-details").hidden = !task;
-  const metadata = byId("task-metadata");
-  metadata.replaceChildren();
   renderTaskEditors();
   renderTaskLease();
   renderTaskPermission();
+  renderTaskMetadata(task);
+}
+
+function hasLiveLease(task) {
+  return task?.state === "claimed" && Number(task.lease?.expiresAtMs) > Date.now();
+}
+
+function runReference(value) {
+  let url;
+  try { url = new URL(value); } catch { return value; }
+  if (url.protocol !== "https:" || url.username || url.password) return value;
+  const link = node("a", url.href);
+  link.href = url.href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+
+function renderTaskMetadata(task) {
+  const metadata = byId("task-metadata");
+  metadata.replaceChildren();
   if (!task) return;
 
   const fields = [
@@ -659,25 +678,38 @@ function renderTaskDetails(task) {
     ["Recorded agent session", task.session],
     ["Reason", task.reason],
   ];
-  if (task.liveRun) {
+  if (task.permission?.responseCancelled) {
+    fields.push(["Permission", "Canceled for " + task.permission.toolCall]);
+  } else if (task.permission?.responseOptionId) {
+    const {options, responseOptionId, toolCall} = task.permission;
+    const answer = options?.find(option => option.optionId === responseOptionId);
+    fields.push(["Permission", (answer?.label || responseOptionId) + " for " + toolCall]);
+  }
+  if (task.liveRun && hasLiveLease(task)) {
     fields.push(
       ["Checkout", task.liveRun.checkout],
       ["Machine", task.liveRun.machine],
       ["Agent", task.liveRun.agent],
-      ["Liveness", task.liveRun.liveness],
-      ["Terminal", task.liveRun.terminal],
-      ["Diff", task.liveRun.diff],
-      ["Result", task.liveRun.result],
+      ["Liveness", pendingPermission(task) ? "Waiting for permission" : task.liveRun.liveness],
+      ["Terminal", runReference(task.liveRun.terminal)],
+      ["Diff", runReference(task.liveRun.diff)],
+      ["Result", runReference(task.liveRun.result)],
     );
+  } else if (task.session) {
+    fields.push(["Liveness", "Recorded session only"]);
   }
   for (const [name, value] of fields) {
-    if (value) metadata.append(node("dt", name), node("dd", value));
+    if (!value) continue;
+    const detail = node("dd");
+    detail.append(value);
+    metadata.append(node("dt", name), detail);
   }
 }
 
 function pendingPermission(task) {
   const permission = task?.permission;
-  if (!permission || permission.responseOptionId || permission.responseCancelled) return null;
+  if (!permission || permission.responseOptionId || permission.responseCancelled ||
+      !hasLiveLease(task) || permission.epoch !== task.lease.epoch || permission.session !== task.session) return null;
   return permission;
 }
 
@@ -695,17 +727,17 @@ function renderTaskPermission() {
     const button = node("button", option.label || option.optionId);
     button.type = "button";
     button.disabled = !access.canAnswerPermission;
-    button.addEventListener("click", () => operate(() => answerTaskPermission(option.optionId, false)));
+    button.addEventListener("click", () => operate(() => answerTaskPermission(permission, option.optionId, false)));
     options.append(button);
   }
   const cancel = byId("task-permission-cancel");
   cancel.disabled = !access.canAnswerPermission;
+  cancel.onclick = () => operate(() => answerTaskPermission(permission, "", true));
 }
 
-async function answerTaskPermission(optionId = "", cancelled = false) {
+async function answerTaskPermission(permission, optionId, cancelled) {
   const thread = currentThread;
-  const permission = pendingPermission(thread?.task);
-  if (!thread || !permission || !thread.taskAccess?.canAnswerPermission) return;
+  if (permission !== pendingPermission(thread?.task) || !thread?.taskAccess?.canAnswerPermission) return;
   const action = {
     answerPermission: {
       epoch: permission.epoch,
@@ -715,19 +747,18 @@ async function answerTaskPermission(optionId = "", cancelled = false) {
       cancelled,
     },
   };
-  const ownerKey = JSON.stringify([thread.threadId, action.answerPermission]);
+  const ownerKey = JSON.stringify([session.board, thread.threadId, action.answerPermission]);
   let owner = permissionWriteOwners.get(ownerKey);
   if (!owner) {
     owner = {};
     permissionWriteOwners.set(ownerKey, owner);
+    if (permissionWriteOwners.size > 256) permissionWriteOwners.delete(permissionWriteOwners.keys().next().value);
   }
   await write(owner, "/threads/" + encodeURIComponent(thread.threadId) + "/task:change", action);
   permissionWriteOwners.delete(ownerKey);
   await refreshTaskDetails(workspaceFeed.signal);
   notice(cancelled ? "Permission request canceled." : "Permission answer sent.");
 }
-
-byId("task-permission-cancel").addEventListener("click", () => operate(() => answerTaskPermission("", true)));
 
 function taskEditDraft(kind) {
   const key = currentThread.threadId + ":" + kind;
@@ -1024,6 +1055,8 @@ function renderTaskLease() {
     taskLeaseTimer = setTimeout(() => {
       if (currentThread !== thread) return;
       renderTaskLease();
+      renderTaskMetadata(thread.task);
+      renderTaskPermission();
       void refreshTaskDetails(workspaceFeed?.signal).catch(error => notice(error.message, true));
     }, Math.min(Number(lease.expiresAtMs) - Date.now() + 25, 2147483647));
   }

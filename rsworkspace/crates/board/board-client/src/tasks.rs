@@ -438,7 +438,9 @@ pub async fn record_live_run(
         live_run: buffa::MessageField::some(live_run),
         ..Default::default()
     };
-    settle(client, board, task, "live-run", Action::RecordLiveRun(record.into())).await
+    // Each snapshot supersedes the previous one under the same claim.
+    change(client, board, &task.id, None, Action::RecordLiveRun(record.into())).await?;
+    Ok(())
 }
 
 pub async fn clear_live_run(client: &BoardClient, board: &str, task: &HeldTask, session: &str) -> Result<()> {

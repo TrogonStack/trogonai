@@ -265,6 +265,48 @@ fn permission_requests_are_fenced_by_epoch_identity_and_offered_options() {
         "worker",
         101,
     );
+    let request = |options| TaskCommand::RequestPermission {
+        epoch: 1,
+        session: "session-1".into(),
+        tool_call: "call-1".into(),
+        options,
+    };
+    assert_eq!(task.decide(&request(options.clone()), "worker", 102), Ok(vec![]));
+    let mut changed = options;
+    changed[0].kind = "allow_always".into();
+    assert_eq!(
+        task.decide(&request(changed), "worker", 102),
+        Err(TaskError::PermissionPending)
+    );
+    let answer = |cancelled| TaskCommand::AnswerPermission {
+        epoch: 1,
+        session: "session-1".into(),
+        tool_call: "call-1".into(),
+        option_id: "allow-once".into(),
+        cancelled,
+    };
+    assert_eq!(answer(false).lease_epoch(), None, "reviewers do not hold the lease");
+    assert_eq!(
+        task.decide(&answer(true), "reviewer", 102),
+        Err(TaskError::PermissionOption)
+    );
+    let mut replaced = task.clone();
+    for session in ["session-1", "session-2"] {
+        apply(
+            &mut replaced,
+            TaskCommand::RecordSession {
+                epoch: 1,
+                session: session.into(),
+            },
+            "worker",
+            102,
+        );
+        assert_eq!(replaced.permission().is_some(), session == "session-1");
+    }
+    assert_eq!(
+        replaced.decide(&answer(false), "reviewer", 103),
+        Err(TaskError::PermissionMismatch)
+    );
     assert_eq!(
         task.permission().map(|permission| permission.tool_call.as_str()),
         Some("call-1")

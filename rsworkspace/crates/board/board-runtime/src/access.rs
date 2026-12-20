@@ -456,22 +456,20 @@ impl Store {
                 .linked_task_claims(board, std::slice::from_ref(&root.id), &actor, workload)
                 .await?
                 .is_empty();
+        let now_ms = crate::tasks::clock_ms()?;
         let can_manage_lease = can_use_lease
             && task.lease_is_workload.is_none_or(|kind| kind == workload)
-            && task.can_manage_native_lease(&actor, crate::tasks::clock_ms()?);
+            && task.can_manage_native_lease(&actor, now_ms);
         let can_configure = native_task_configuration_access(permissions, locked, Some(&root.author), &actor);
         let can_answer_permission = can_write
             && !workload
-            && task.status().case().is_some_and(|status| {
-                matches!(status, TaskStatusCase::Claimed(claimed)
-                    if claimed
-                        .lease
-                        .as_option()
-                        .is_some_and(|lease| lease.expires_at_ms > crate::tasks::clock_ms().unwrap_or_default()))
-            })
             && task.permission().is_some_and(|permission| {
-                permission.response_option_id.as_deref().unwrap_or_default().is_empty()
+                task.session() == Some(permission.session.as_str())
+                    && permission.response_option_id.as_deref().unwrap_or_default().is_empty()
                     && !permission.response_cancelled.unwrap_or(false)
+                    && matches!(task.status().case(), Some(TaskStatusCase::Claimed(claimed))
+                        if claimed.lease.as_option().is_some_and(|lease|
+                            lease.epoch == permission.epoch && lease.expires_at_ms > now_ms))
             });
         let can_complete = if let Some(TaskStatusCase::Claimed(claimed)) = task.status().case()
             && can_manage_lease

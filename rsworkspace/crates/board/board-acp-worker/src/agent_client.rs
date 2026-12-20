@@ -2,7 +2,7 @@
 mod tests;
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::{Mutex, PoisonError};
 
 use acp_nats::ClientHandler;
@@ -12,10 +12,10 @@ use agent_client_protocol::v1::schema::{
 };
 use tracing::info;
 
+use crate::live_run::LiveRun;
 use crate::{PermissionError, PermissionIdentity, PermissionResponder};
 
-/// How the worker answers an agent's permission request. Nobody watches a
-/// worker's session, so the answer is decided up front.
+/// How an unattended worker answers an agent's permission request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionPolicy {
     /// Pick the agent's "reject once" option, so the agent can carry on
@@ -42,8 +42,8 @@ impl PermissionPolicy {
 
 /// The worker's side of the ACP connection: keeps the text the agent writes
 /// in each open session, to post as the task's result, and answers
-/// permission requests by policy. Text for a session that is not open, such
-/// as one already taken after a cancel, is dropped.
+/// permission requests by policy or through a supervised responder.
+/// Updates for closed sessions are dropped.
 ///
 /// A user message starts a new turn: the text kept is only the agent's since
 /// the last one, so the history a `session/load` replays leaves the last
@@ -53,6 +53,8 @@ pub struct TaskClient {
     texts: Mutex<HashMap<String, TurnText>>,
     broker: Option<Arc<dyn PermissionResponder>>,
     permission_epoch: Mutex<Option<u64>>,
+    agent_name: OnceLock<String>,
+    live_run: Mutex<Option<LiveRun>>,
 }
 
 /// The text of a session's latest turn: the user's message and the agent's
@@ -69,17 +71,38 @@ impl TaskClient {
             policy,
             texts: Mutex::new(HashMap::new()),
             broker: None,
+            agent_name: OnceLock::new(),
+            live_run: Mutex::new(None),
             permission_epoch: Mutex::new(None),
         }
     }
 
     pub fn with_broker(policy: PermissionPolicy, broker: Arc<dyn PermissionResponder>) -> Self {
         Self {
-            policy,
-            texts: Mutex::new(HashMap::new()),
             broker: Some(broker),
-            permission_epoch: Mutex::new(None),
+            ..Self::new(policy)
         }
+    }
+
+    pub fn set_agent_info(&self, response: &agent_client_protocol::v1::schema::InitializeResponse) {
+        if let Some(info) = response.agent_info.as_ref().filter(|info| !info.name.trim().is_empty()) {
+            self.agent_name.get_or_init(|| info.name.clone());
+        }
+    }
+
+    pub(crate) fn start_run(
+        &self,
+        session: &str,
+        cwd: &std::path::Path,
+    ) -> tokio::sync::watch::Receiver<board_client::trogonai::board::v1::TaskLiveRun> {
+        let name = self.agent_name.get().map_or("ACP agent", String::as_str);
+        let (run, updates) = LiveRun::start(session, cwd, name);
+        *self.live_run.lock().unwrap_or_else(PoisonError::into_inner) = Some(run);
+        updates
+    }
+
+    pub(crate) fn end_run(&self) {
+        self.live_run.lock().unwrap_or_else(PoisonError::into_inner).take();
     }
 
     pub fn bind_permission_epoch(&self, epoch: u64) {
@@ -159,6 +182,9 @@ impl ClientHandler for TaskClient {
     }
 
     async fn session_notification(&self, args: SessionNotification) -> agent_client_protocol::Result<()> {
+        if let Some(run) = self.live_run.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+            run.observe(&args);
+        }
         let (from_user, chunk) = match args.update {
             SessionUpdate::UserMessageChunk(chunk) => (true, chunk),
             SessionUpdate::AgentMessageChunk(chunk) => (false, chunk),

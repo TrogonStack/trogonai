@@ -129,3 +129,39 @@ async fn timeout_and_cancellation_settle_without_a_response() {
         .unwrap();
     assert_eq!(next.await.unwrap().unwrap().option_id, "allow");
 }
+
+#[tokio::test]
+async fn dropped_waiter_releases_its_slot_and_cancellation_cannot_select_an_option() {
+    let broker = PermissionBroker::new(Duration::from_secs(5));
+    let first = identity(4, "session", "first");
+    let mut abandoned = Box::pin(broker.request(first.clone(), vec![option("allow")]));
+    tokio::select! {
+        biased;
+        result = &mut abandoned => panic!("unexpected early answer: {result:?}"),
+        () = std::future::ready(()) => {}
+    }
+    drop(abandoned);
+    let second = identity(4, "session", "second");
+    let request = broker.request(second.clone(), vec![option("allow")]);
+    let review = async {
+        tokio::task::yield_now().await;
+        let allow = PermissionChoice {
+            option_id: "allow".into(),
+            cancelled: false,
+        };
+        assert_eq!(broker.respond(&first, allow.clone()), Err(PermissionError::Stale));
+        assert_eq!(
+            broker.respond(
+                &second,
+                PermissionChoice {
+                    cancelled: true,
+                    ..allow.clone()
+                }
+            ),
+            Err(PermissionError::InvalidOption)
+        );
+        broker.respond(&second, allow).unwrap();
+    };
+    let (result, ()) = tokio::join!(request, review);
+    assert_eq!(result.unwrap().option_id, "allow");
+}

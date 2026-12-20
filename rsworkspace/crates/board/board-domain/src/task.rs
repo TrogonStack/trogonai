@@ -227,10 +227,8 @@ pub enum TaskCommand {
 impl Eq for TaskCommand {}
 
 impl TaskCommand {
-    /// The claim epoch this command must prove a live lease for, or `None`
-    /// when it needs no live claim. Every command that `decide` checks with
-    /// `require_lease` answers `Some`, so callers that gate on the claim
-    /// (workload-only tasks, the lease holder's actor kind) stay in step.
+    /// The epoch for commands that require the caller to hold the lease.
+    /// A reviewer proves the request still belongs to a live lease separately.
     pub fn lease_epoch(&self) -> Option<u64> {
         match self {
             TaskCommand::Renew { epoch, .. }
@@ -241,13 +239,13 @@ impl TaskCommand {
             | TaskCommand::Fail { epoch, .. }
             | TaskCommand::RecordSession { epoch, .. }
             | TaskCommand::RequestPermission { epoch, .. }
-            | TaskCommand::AnswerPermission { epoch, .. }
             | TaskCommand::ClearPermission { epoch, .. }
             | TaskCommand::RecordLiveRun { epoch, .. }
             | TaskCommand::ClearLiveRun { epoch, .. } => Some(*epoch),
             TaskCommand::Block { epoch, .. } => *epoch,
             // Expire fences on the epoch but is the timer's, not the holder's.
             TaskCommand::Claim { .. }
+            | TaskCommand::AnswerPermission { .. }
             | TaskCommand::Unblock
             | TaskCommand::Cancel
             | TaskCommand::Reopen
@@ -796,7 +794,13 @@ impl TaskExt for Task {
                 self.live_run = Default::default();
                 self.status = canceled_status().into();
             }
-            Some(TaskEventCase::SessionRecorded(recorded)) => self.session = Some(recorded.session.clone()),
+            Some(TaskEventCase::SessionRecorded(recorded)) => {
+                if self.session() != Some(recorded.session.as_str()) {
+                    self.permission = Default::default();
+                    self.live_run = Default::default();
+                    self.session = Some(recorded.session.clone());
+                }
+            }
             Some(TaskEventCase::PermissionRequested(requested)) => self.permission = requested.permission.clone(),
             Some(TaskEventCase::PermissionAnswered(answered)) => {
                 if let Some(permission) = self.permission.as_option_mut()
@@ -955,7 +959,9 @@ impl TaskExt for Task {
                 if pending.epoch != *epoch || pending.session != *session || pending.tool_call != *tool_call {
                     return Err(TaskError::PermissionMismatch);
                 }
-                if !*cancelled && !pending.options.iter().any(|option| option.option_id == *option_id) {
+                if (*cancelled && !option_id.is_empty())
+                    || (!*cancelled && !pending.options.iter().any(|option| option.option_id == *option_id))
+                {
                     return Err(TaskError::PermissionOption);
                 }
                 if !pending.response_option_id.as_deref().unwrap_or_default().is_empty()

@@ -2,7 +2,6 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::oneshot;
-use tokio_util::sync::CancellationToken;
 
 pub use agent_client_protocol::v1::schema::PermissionOption;
 
@@ -58,7 +57,6 @@ struct Pending {
 pub struct PermissionBroker {
     pending: Mutex<Option<Pending>>,
     timeout: Duration,
-    cancelled: Mutex<CancellationToken>,
 }
 
 impl PermissionBroker {
@@ -66,7 +64,6 @@ impl PermissionBroker {
         Self {
             pending: Mutex::new(None),
             timeout,
-            cancelled: Mutex::new(CancellationToken::new()),
         }
     }
 
@@ -76,12 +73,15 @@ impl PermissionBroker {
         if pending.identity != *identity {
             return Err(PermissionError::Stale);
         }
-        if !choice.cancelled
-            && !pending
+        let valid = if choice.cancelled {
+            choice.option_id.is_empty()
+        } else {
+            pending
                 .options
                 .iter()
-                .any(|option| option.option_id.to_string() == choice.option_id)
-        {
+                .any(|option| *option.option_id.0 == choice.option_id)
+        };
+        if !valid {
             return Err(PermissionError::InvalidOption);
         }
         let pending = pending_slot.take().ok_or(PermissionError::Stale)?;
@@ -89,9 +89,9 @@ impl PermissionBroker {
     }
 
     pub fn cancel(&self) {
-        let mut cancelled = self.cancelled.lock().unwrap_or_else(PoisonError::into_inner);
-        cancelled.cancel();
-        *cancelled = CancellationToken::new();
+        if let Some(pending) = self.pending.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            let _ = pending.answer.send(Err(PermissionError::Cancelled));
+        }
     }
 
     pub async fn request(
@@ -100,28 +100,22 @@ impl PermissionBroker {
         options: Vec<PermissionOption>,
     ) -> Result<PermissionChoice, PermissionError> {
         let (sender, receiver) = oneshot::channel();
-        let cancelled = self.cancelled.lock().unwrap_or_else(PoisonError::into_inner).clone();
         {
             let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
-            if pending.is_some() {
+            if pending.as_ref().is_some_and(|request| !request.answer.is_closed()) {
                 return Err(PermissionError::Replaced);
             }
             *pending = Some(Pending {
-                identity: identity.clone(),
+                identity,
                 options,
                 answer: sender,
             });
         }
-        let result = tokio::select! {
-            result = receiver => result.unwrap_or(Err(PermissionError::Stale)),
-            () = tokio::time::sleep(self.timeout) => Err(PermissionError::TimedOut),
-            () = cancelled.cancelled() => Err(PermissionError::Cancelled),
-        };
-        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
-        if pending.as_ref().is_some_and(|current| current.identity == identity) {
-            pending.take();
-        }
-        result
+        // Dropping the receiver releases this slot without touching a newer waiter.
+        tokio::time::timeout(self.timeout, receiver)
+            .await
+            .map_err(|_| PermissionError::TimedOut)?
+            .unwrap_or(Err(PermissionError::Stale))
     }
 }
 

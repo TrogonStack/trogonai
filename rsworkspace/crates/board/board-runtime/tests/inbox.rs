@@ -6,8 +6,8 @@ use board_domain::{
     board::{AccessContext, BoardAction, Grant, Grantee, Permission, Principal},
     inbox::InboxOwner,
     issue::{IssueChange, IssueStatus, NewIssue},
-    task::TaskCommand,
-    thread::{Content, ThreadAction},
+    task::{TaskCommand, TaskExt},
+    thread::{Content, ThreadAction, ThreadCommand},
 };
 use board_runtime::{
     InboxSyncPause, Store,
@@ -109,25 +109,37 @@ async fn comment(store: &Store, owner: &Caller, issue: &str, key: &str, text: &s
         .message_id)
 }
 
-#[tokio::test]
-async fn permission_requests_become_authorized_inbox_attention_and_retract_after_answer() -> anyhow::Result<()> {
-    let broker = common::Server::start().await;
-    let store = Store::open(broker.jetstream().await).await?;
-    let owner = caller("owner", false);
-    let observer = caller("observer", false);
+fn permission_request(epoch: u64, tool_call: &str) -> TaskCommand {
+    TaskCommand::RequestPermission {
+        epoch,
+        session: "session-inbox".into(),
+        tool_call: tool_call.into(),
+        options: vec![trogonai_proto::board::threads::v1::TaskPermissionOption {
+            option_id: "allow".into(),
+            label: "Allow once".into(),
+            kind: "allow_once".into(),
+        }],
+    }
+}
+
+async fn pending_permission(
+    store: &Store,
+    owner: &Caller,
+    observer: &Caller,
+) -> anyhow::Result<(ThreadCommand, u64, u64)> {
     store
         .mutate_board(
             BOARD,
-            &owner,
+            owner,
             BoardAction::Create {
                 name: "Permissions".into(),
             },
         )
         .await?;
-    grant(&store, &owner, "observer", observer.access.principal.clone()).await?;
+    grant(store, owner, "observer", observer.access.principal.clone()).await?;
 
     let thread = format!("thr-{}", ulid::Ulid::generate().to_string().to_lowercase());
-    let create = board_domain::thread::ThreadCommand {
+    let create = ThreadCommand {
         actor_profile: None,
         actor_is_workload: false,
         can_write_locked: false,
@@ -148,7 +160,7 @@ async fn permission_requests_become_authorized_inbox_attention_and_retract_after
     store.thread(BOARD, &create).await?;
 
     let now = board_runtime::inbox::now_ms()?;
-    let claim = board_domain::thread::ThreadCommand {
+    let claim = ThreadCommand {
         actor_profile: None,
         actor_is_workload: true,
         can_write_locked: true,
@@ -175,39 +187,33 @@ async fn permission_requests_become_authorized_inbox_attention_and_retract_after
                 session: "session-inbox".into(),
             },
         ),
-        (
-            "permission-request",
-            TaskCommand::RequestPermission {
-                epoch,
-                session: "session-inbox".into(),
-                tool_call: "call-inbox".into(),
-                options: vec![trogonai_proto::board::threads::v1::TaskPermissionOption {
-                    option_id: "allow".into(),
-                    label: "Allow once".into(),
-                    kind: "allow_once".into(),
-                }],
-            },
-        ),
+        ("permission-request", permission_request(epoch, "call-inbox")),
     ] {
         store
             .thread(
                 BOARD,
-                &board_domain::thread::ThreadCommand {
-                    actor_profile: None,
-                    actor_is_workload: true,
-                    can_write_locked: true,
-                    thread_id: thread.clone(),
-                    actor: "agent".into(),
+                &ThreadCommand {
                     idempotency_key: Some(key.into()),
                     action: ThreadAction::Task {
                         command,
                         now_ms: now + 10,
                     },
+                    ..claim.clone()
                 },
             )
             .await?;
     }
+    Ok((claim, epoch, now))
+}
 
+#[tokio::test]
+async fn permission_requests_become_authorized_inbox_attention_and_retract_after_answer() -> anyhow::Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let owner = caller("owner", false);
+    let observer = caller("observer", false);
+    let (claim, epoch, now) = pending_permission(&store, &owner, &observer).await?;
+    let thread = claim.thread_id;
     let attention = store.sync_inbox(BOARD, &observer).await?;
     let item = attention.items.get(&thread).expect("permission inbox item");
     assert_eq!(attention.unread_count_at(0), 1);
@@ -215,6 +221,21 @@ async fn permission_requests_become_authorized_inbox_attention_and_retract_after
         item.reasons
             .values()
             .any(|reason| { reason.source_id.starts_with("permission:") && reason.preview.contains("Allow once") })
+    );
+
+    let view = store
+        .read_inbox(BOARD, &observer, InboxReadOptions::default(), now)
+        .await?;
+    assert_eq!(view.unread_count, 1);
+    assert!(view.items[0].preview.contains("Allow once"));
+    let mut reader = observer.clone();
+    reader.access.role_cap = [Permission::Read].into();
+    let restricted = store
+        .read_inbox(BOARD, &reader, InboxReadOptions::default(), now)
+        .await?;
+    assert!(
+        restricted.items.is_empty(),
+        "review access must be checked on every read"
     );
 
     store
@@ -240,6 +261,13 @@ async fn permission_requests_become_authorized_inbox_attention_and_retract_after
             },
         )
         .await?;
+    let answered = store
+        .read_inbox(BOARD, &observer, InboxReadOptions::default(), now + 20)
+        .await?;
+    assert!(
+        answered.items.is_empty(),
+        "settled requests disappear even before another scan"
+    );
     let settled = store.sync_inbox(BOARD, &observer).await?;
     assert_eq!(settled.unread_count_at(0), 0);
     assert!(
@@ -248,6 +276,120 @@ async fn permission_requests_become_authorized_inbox_attention_and_retract_after
             .values()
             .all(|reason| !reason.source_id.starts_with("permission:"))
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn permission_clear_survives_concurrent_lease_and_live_run_updates() -> anyhow::Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let observer = caller("observer", false);
+    let (claim, epoch, now) = pending_permission(&store, &caller("owner", false), &observer).await?;
+    let thread = &claim.thread_id;
+    assert!(store.sync_inbox(BOARD, &observer).await?.items.contains_key(thread));
+    let change = |command| ThreadCommand {
+        idempotency_key: None,
+        action: ThreadAction::Task {
+            command,
+            now_ms: now + 20,
+        },
+        ..claim.clone()
+    };
+    let report = change(TaskCommand::RecordLiveRun {
+        epoch,
+        session: "session-inbox".into(),
+        live_run: trogonai_proto::board::threads::v1::TaskLiveRun {
+            checkout: Some("/workspace".into()),
+            agent: Some("worker".into()),
+            liveness: Some("running".into()),
+            ..Default::default()
+        },
+    });
+    let renew = change(TaskCommand::Renew {
+        epoch,
+        lease_ms: 60_000,
+    });
+    let clear = change(TaskCommand::ClearPermission {
+        epoch,
+        session: "session-inbox".into(),
+        tool_call: "call-inbox".into(),
+    });
+    let results = tokio::join!(
+        store.thread(BOARD, &report),
+        store.thread(BOARD, &renew),
+        store.thread(BOARD, &clear)
+    );
+    for result in [results.0, results.1, results.2] {
+        assert!(result.is_ok(), "a concurrent update lost its write: {:?}", result.err());
+    }
+    let state = store.thread_state(BOARD, thread).await?;
+    let task = state.task().unwrap();
+    assert!(task.live_run().is_some());
+    assert!(task.permission().is_none());
+    let settled = store.sync_inbox(BOARD, &observer).await?;
+    assert_eq!(settled.unread_count_at(now + 20), 0);
+    assert!(settled.items[thread].reasons.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn permission_reconciliation_preserves_replacements_and_unrelated_attention() -> anyhow::Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let owner = caller("owner", false);
+    let observer = caller("observer", false);
+    let (claim, epoch, now) = pending_permission(&store, &owner, &observer).await?;
+    let thread = &claim.thread_id;
+    let initial = store.sync_inbox(BOARD, &observer).await?;
+    let item = &initial.items[thread];
+    let original = &item.reasons.values().next().unwrap().source_id;
+    let original_revision = item.review_revisions[original];
+    let transition = |key: &str, command| ThreadCommand {
+        idempotency_key: Some(key.into()),
+        action: ThreadAction::Task {
+            command,
+            now_ms: now + 20,
+        },
+        ..claim.clone()
+    };
+    let clear = transition(
+        "clear-first",
+        TaskCommand::ClearPermission {
+            epoch,
+            session: "session-inbox".into(),
+            tool_call: "call-inbox".into(),
+        },
+    );
+    store.thread(BOARD, &clear).await?;
+    let pause = std::sync::Arc::new(InboxSyncPause::new());
+    let mut stale_store = store.clone();
+    stale_store.pause_next_inbox_advance(pause.clone());
+    let stale_observer = observer.clone();
+    let stale = tokio::spawn(async move { stale_store.sync_inbox(BOARD, &stale_observer).await });
+    tokio::time::timeout(Duration::from_secs(15), pause.arrived()).await?;
+
+    let next = transition("request-next", permission_request(epoch, "call-next"));
+    store.thread(BOARD, &next).await?;
+    comment(&store, &owner, thread, "related", "@observer still relevant").await?;
+    let latest = store.sync_inbox(BOARD, &observer).await?;
+    pause.release();
+    let resumed = tokio::time::timeout(Duration::from_secs(15), stale).await???;
+    assert_eq!(resumed, latest);
+    let item = &resumed.items[thread];
+    assert_eq!(item.review_revisions[original], original_revision);
+    assert_eq!(item.reasons.len(), 2);
+    assert!(
+        item.reasons
+            .values()
+            .any(|reason| reason.source_id.ends_with(":call-next"))
+    );
+    store
+        .thread(BOARD, &transition("release-next", TaskCommand::Release { epoch }))
+        .await?;
+    let released = store.sync_inbox(BOARD, &observer).await?;
+    let remaining = &released.items[thread].reasons;
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining.values().next().unwrap().preview, "@observer still relevant");
     Ok(())
 }
 

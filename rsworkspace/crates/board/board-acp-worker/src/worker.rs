@@ -17,11 +17,11 @@ use board_client::trogonai::board::v1 as api;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
-use trogon_std::env::{ReadEnv, SystemEnv};
 
 use crate::agent_client::{TaskClient, TurnText};
 use crate::constants::{
-    ACTIVE_TURN_RETRY, HOST_WAIT_BACKOFF_MAX, HOST_WAIT_BACKOFF_START, OPERATION_ACTIVE, OPERATION_META, RETRY_AFTER,
+    ACTIVE_TURN_RETRY, HOST_WAIT_BACKOFF_MAX, HOST_WAIT_BACKOFF_START, LIVE_RUN_RPC_TIMEOUT, OPERATION_ACTIVE,
+    OPERATION_META, RETRY_AFTER,
 };
 use crate::prompt::task_prompt;
 
@@ -147,23 +147,12 @@ pub(crate) struct Claimed {
     pub(crate) thread: api::Thread,
 }
 
-const LIVE_RUN_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
-
 /// Clear live-run metadata without allowing cleanup to strand the worker.
 /// Terminal task transitions also clear this projection, but doing it here
 /// keeps the lifecycle explicit for stopped turns and future transitions.
-async fn clear_live_run_best_effort(
-    board: &BoardClient,
-    settings: &WorkerSettings,
-    task: &HeldTask,
-    session: &str,
-    recorded: bool,
-) {
-    if !recorded {
-        return;
-    }
+async fn clear_live_run_best_effort(board: &BoardClient, settings: &WorkerSettings, task: &HeldTask, session: &str) {
     match tokio::time::timeout(
-        LIVE_RUN_CLEANUP_TIMEOUT,
+        LIVE_RUN_RPC_TIMEOUT,
         tasks::clear_live_run(board, &settings.board, task, session),
     )
     .await
@@ -180,6 +169,7 @@ struct PermissionBinding<'a> {
 
 impl Drop for PermissionBinding<'_> {
     fn drop(&mut self) {
+        self.client.end_run();
         self.client.cancel_permissions();
         self.client.clear_permission_epoch();
     }
@@ -230,32 +220,6 @@ pub(crate) async fn work(
     if recorded_session(&thread) != Some(&*session.0) {
         tasks::record_session(board, &settings.board, &task, &session.0).await?;
     }
-    let live_run_recorded = match tasks::record_live_run(
-        board,
-        &settings.board,
-        &task,
-        &session.0,
-        board_client::trogonai::board::v1::TaskLiveRun {
-            checkout: cwd.display().to_string(),
-            machine: SystemEnv.var("HOSTNAME").unwrap_or_else(|_| "unknown".into()),
-            agent: "acp-agent".into(),
-            liveness: "running".into(),
-            terminal: session.0.to_string(),
-            diff: String::new(),
-            result: String::new(),
-            ..Default::default()
-        },
-    )
-    .await
-    {
-        Ok(()) => true,
-        Err(error) => {
-            // Live-run metadata is observational. A transient projection
-            // failure must not prevent the agent from doing the task.
-            warn!(task = %task.id, %error, "Could not record live-run metadata");
-            false
-        }
-    };
     info!(task = %task.id, session = %session, cwd = %cwd.display(), "Opened an agent session");
     let request = PromptRequest::new(
         session.clone(),
@@ -265,7 +229,16 @@ pub(crate) async fn work(
     client.open(&session.0);
     let expires_at_ms = task.live_until(&thread)?;
     let prompt = prompt_when_free(agent, request);
-    let held = tasks::hold(board, &settings.board, &task, expires_at_ms, prompt, stop.cancelled()).await;
+    let updates = client.start_run(&session.0, cwd);
+    let publish = crate::live_run::publish(board, &settings.board, &task, &session.0, updates);
+    let held = {
+        let hold = tasks::hold(board, &settings.board, &task, expires_at_ms, prompt, stop.cancelled());
+        tokio::pin!(hold);
+        tokio::select! {
+            result = &mut hold => result,
+            () = publish => hold.await,
+        }
+    };
     // A turn a lost claim started already wrote `resumed`; the retried
     // prompt only adds what came after, and nothing when the turn had ended.
     let text = resumed + &client.take_text(&session.0);
@@ -273,14 +246,15 @@ pub(crate) async fn work(
         Ok(Some(ended)) => ended,
         Ok(None) => {
             cancel(agent, &session).await;
+            clear_live_run_best_effort(board, settings, &task, &session.0).await;
             tasks::release(board, &settings.board, &task).await?;
             return Ok(Turn::Stopped);
         }
         Err(error) => {
             if !resumable(board, settings, &task.id).await {
                 cancel(agent, &session).await;
-                clear_live_run_best_effort(board, settings, &task, &session.0, live_run_recorded).await;
             }
+            clear_live_run_best_effort(board, settings, &task, &session.0).await;
             return Err(error.context(format!("task {}", task.id)));
         }
     };

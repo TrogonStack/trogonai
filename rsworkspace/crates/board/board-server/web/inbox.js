@@ -48,7 +48,13 @@ export function inbox(request, openIssue) {
     for (const item of items) {
       const row = document.createElement("li");
       row.className = "inbox-item";
+      const permission = item.threadId && item.reasons.some(reason =>
+        reason.kind === "review_request" && reason.sourceId?.startsWith("permission:"));
+      const reviewTask = () => location.assign("/board/inspect?" +
+        new URLSearchParams({board, view: "tasks", thread: item.threadId}));
+      const taskOnly = permission && !Number(item.issueNumber);
       const title = button(item.title, async () => {
+        if (taskOnly) return reviewTask();
         await openIssue(board, item.issueId, item.commentId);
         panel.close();
       }, "issue-link");
@@ -60,6 +66,7 @@ export function inbox(request, openIssue) {
       preview.textContent = item.preview;
       const actions = document.createElement("div");
       actions.className = "actions";
+      if (permission && !taskOnly) actions.append(button("Review permission", reviewTask));
       actions.append(
         button("Mark read", async () => {
           await api("/inbox:markRead", "POST", {issueId:item.issueId, throughRevision:item.revision});

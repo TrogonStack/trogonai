@@ -44,13 +44,23 @@ async function verify() {
   const destination = endpoint + "/board/inspect?" + new URLSearchParams({board, view: "tasks", thread: created.threadId});
   const browser = await chromium.launch({headless: true, executablePath: process.env.BOARD_TEST_CHROMIUM});
 
-  async function open(token, expectedState = "Ready") {
+  async function open(token, fromInbox = false) {
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
     await signIn(page, token);
-    await page.goto(destination);
+    if (fromInbox) {
+      await page.goto(endpoint + "/board?" + new URLSearchParams({board}));
+      await page.getByRole("button", {name: "Connect", exact: true}).click();
+      await page.getByRole("button", {name: "Inbox", exact: true}).click();
+      const inbox = page.getByRole("dialog", {name: "Inbox", exact: true});
+      await inbox.getByText("Agent permission request: Allow once", {exact: true}).waitFor();
+      await inbox.getByRole("button", {name: "Open Inspector lifecycle fixture.", exact: true}).click();
+      await page.waitForURL(destination);
+    } else {
+      await page.goto(destination);
+    }
     await page.getByRole("button", {name: "Connect", exact: true}).click();
-    await state(page, expectedState);
+    await state(page, fromInbox ? "Claimed" : "Ready");
     await idle(page);
     return page;
   }
@@ -121,10 +131,14 @@ async function verify() {
     await idle(owner);
     const secondLease = (await request(path)).task.lease;
     assert.ok(BigInt(secondLease.epoch) > BigInt(firstLease.epoch));
+    await sameActor.clock.install();
     await request(mutation, {recordSession: {epoch: secondLease.epoch, session: "session-inspector-fixture"}});
     await owner.locator("#task-metadata").getByText("Recorded agent session", {exact: true}).waitFor();
     await owner.locator("#task-metadata").getByText("session-inspector-fixture", {exact: true}).waitFor();
-    await request(mutation, {recordLiveRun: {
+    await state(owner, "Recorded session only");
+    const terminal = "https://runner.example.com/terminals/fixture";
+    const result = "https://runner.example.com/results/fixture";
+    const recordRun = refs => request(mutation, {recordLiveRun: {
       epoch: secondLease.epoch,
       session: "session-inspector-fixture",
       liveRun: {
@@ -132,14 +146,24 @@ async function verify() {
         machine: "runner-a",
         agent: "acp-agent",
         liveness: "running",
-        terminal: "session-inspector-fixture",
-        diff: "diff://task-lifecycle",
-        result: "result://task-lifecycle",
+        ...refs,
       },
     }});
-    for (const value of ["/workspace/checkout", "runner-a", "acp-agent", "running", "diff://task-lifecycle", "result://task-lifecycle"]) {
-      await owner.locator("#task-metadata").getByText(value, {exact: true}).waitFor();
+    const metadata = owner.locator("#task-metadata");
+    await recordRun({terminal: "term-1", diff: "data:text/plain,fixture", result: "http://runner.example.com/results/fixture"});
+    await state(owner, "term-1");
+    await state(owner, "data:text/plain,fixture");
+    assert.equal(await metadata.getByRole("link").count(), 0);
+    await recordRun({terminal, diff: "src/task.rs", result});
+    for (const value of ["/workspace/checkout", "runner-a", "acp-agent", "running", "src/task.rs"]) {
+      await state(owner, value);
     }
+    for (const url of [terminal, result]) {
+      const link = metadata.getByRole("link", {name: url, exact: true});
+      assert.equal(await link.getAttribute("href"), url);
+      assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+    }
+    assert.equal(await metadata.getByRole("link").count(), 2);
 
     phase = "supervised permission approval and stale response";
     await request(mutation, {requestPermission: {
@@ -153,18 +177,42 @@ async function verify() {
     assert.equal(pendingInbox.items[0].reasons[0].kind, "review_request");
     assert.match(pendingInbox.items[0].reasons[0].sourceId, /^permission:/);
     await observer.getByRole("region", {name: "Pending agent permission", exact: true}).waitFor();
-    await observer.getByRole("button", {name: "Allow once", exact: true}).click();
+    await state(sameActor, "Waiting for permission");
+    await sameActor.clock.fastForward(65_000);
+    await state(sameActor, "Recorded session only");
+    assert.equal(await button(sameActor, "Allow once").isVisible(), false);
+    assert.equal(await sameActor.locator("#task-metadata a").count(), 0);
+    const answers = [];
+    await observer.route("**" + mutation, async route => {
+      answers.push(route.request().postDataJSON());
+      if (answers.length === 1) {
+        await route.fulfill({status: 503, json: {message: "Permission delivery interrupted."}});
+      } else {
+        await route.continue();
+      }
+    });
+    await button(observer, "Allow once").click();
+    await observer.getByRole("status").filter({hasText: "Permission delivery interrupted."}).waitFor();
+    await idle(observer);
+    await button(observer, "Allow once").click();
     await observer.getByRole("status").filter({hasText: "Permission answer sent."}).waitFor();
+    assert.equal(answers.length, 2);
+    assert.ok(answers[0].idempotencyKey);
+    assert.deepEqual(answers[0], answers[1]);
+    await state(owner, "Allow once for call-inspector-fixture");
     const answeredInbox = await request("/inbox", undefined, observerToken);
     assert.equal(answeredInbox.unreadCount ?? "0", "0");
-    const stale = await requestRaw(mutation, {answerPermission: {
-      epoch: secondLease.epoch,
-      session: "session-inspector-fixture",
-      toolCall: "call-inspector-fixture",
-      optionId: "reject-once",
-      cancelled: false,
-    }}, observerToken);
-    assert.equal(stale.status, 412, "a settled permission request rejects a stale answer");
+    async function assertLateAnswerRejected(toolCall, optionId) {
+      const response = await requestRaw(mutation, {answerPermission: {
+        epoch: secondLease.epoch,
+        session: "session-inspector-fixture",
+        toolCall,
+        optionId,
+      }}, observerToken);
+      assert.equal(response.status, 400);
+      assert.equal((await response.json()).code, "failed_precondition");
+    }
+    await assertLateAnswerRejected("call-inspector-fixture", "reject-once");
 
     await request(mutation, {clearPermission: {
       epoch: secondLease.epoch,
@@ -180,10 +228,13 @@ async function verify() {
       options: [{optionId: "allow-once", label: "Allow once", kind: "allow_once"}],
     }});
     await observer.close();
-    const reconnectedObserver = await open(observerToken, "Claimed");
+    const reconnectedObserver = await open(observerToken, true);
     await reconnectedObserver.getByRole("region", {name: "Pending agent permission", exact: true}).waitFor();
+    await assertLateAnswerRejected("call-inspector-fixture", "allow-once");
     await reconnectedObserver.getByRole("button", {name: "Cancel request", exact: true}).click();
     await reconnectedObserver.getByRole("status").filter({hasText: "Permission request canceled."}).waitFor();
+    await state(owner, "Canceled for call-inspector-reconnect");
+    await assertLateAnswerRejected("call-inspector-reconnect", "allow-once");
     const canceledInbox = await request("/inbox", undefined, observerToken);
     assert.equal(canceledInbox.unreadCount ?? "0", "0");
     const afterCancel = await request(path);
@@ -204,6 +255,9 @@ async function verify() {
     await button(owner, "Fail task").click();
     await owner.getByRole("status").filter({hasText: "Simulated lost failure acknowledgement."}).waitFor();
     await state(owner, "Failed");
+    assert.equal(await metadata.getByRole("link").count(), 0);
+    await state(owner, "Recorded session only");
+    assert.equal(await metadata.getByText("Permission", {exact: true}).count(), 0);
     assert.equal(await button(owner, "Reopen task").isVisible(), false);
     assert.equal(await owner.getByLabel("Failure reason", {exact: true}).inputValue(), "The fixture check failed.");
     await change(owner, "Retry failure", "fail", "Failed");
