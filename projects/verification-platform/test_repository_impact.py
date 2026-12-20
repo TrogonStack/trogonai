@@ -5,6 +5,9 @@ from unittest.mock import patch
 
 import repository_checks as checks
 import repository_impact as history
+from repository_project import digest, encode
+from repository_requirements import MANIFEST
+from repository_starter import requirements
 from test_repository_project import RepositoryCase
 
 
@@ -31,6 +34,7 @@ class ImpactTests(RepositoryCase):
         current = self.load()
         result = history.check(current, self.start)
         self.assertTrue(result["advisory"])
+        self.assertNotIn("requirement_impact", result)
         self.assertEqual(result["stage"], "focused")
         self.assertEqual(result["unchanged"], ["removal"])
         self.assertEqual(result["checks"], [])
@@ -107,3 +111,101 @@ class ImpactTests(RepositoryCase):
         with self.assertRaisesRegex(ValueError, "missing hypothesis"):
             history.check(repo, None)
         self.assertFalse((self.state / "checks" / repo.commit / "report.json").exists())
+
+    def save_rules(self, manifest):
+        (self.root / MANIFEST).write_bytes(encode(manifest))
+        self.commit()
+        return self.load()
+
+    def test_requirement_addition_edit_and_removal_without_linked_checks(self):
+        manifest = requirements(self.repo.checks[0])
+        rule = manifest["requirements"].pop()
+        rule.update(checks=[], obligations=[])
+        manifest["requirements"] = [rule]
+        first = self.save_rules(manifest)
+        added = history.impact(first, self.start)["requirement_impact"]
+        self.assertIsNone(added["base_manifest"])
+        self.assertEqual(added["manifest"], digest(encode(manifest)))
+        self.assertEqual(added["reasons"], {rule["id"]: ["new requirement"]})
+        history.check(first, None)
+        rule["then"] = "A confidential revision"
+        rule["unknowns"] = []
+        rule["assumptions"] = ["A confidential assumption"]
+        second = self.save_rules(manifest)
+        edited = history.impact(second, first.commit)["requirement_impact"]
+        self.assertEqual(edited["base_manifest"], added["manifest"])
+        self.assertEqual(edited["manifest"], digest(encode(manifest)))
+        self.assertEqual(edited["reasons"], {rule["id"]: ["rule changed", "assumptions changed", "unknowns changed"]})
+        self.assertNotIn("confidential", json.dumps(edited))
+        (self.root / MANIFEST).unlink()
+        self.commit()
+        removed = history.impact(self.load(), first.commit)["requirement_impact"]
+        self.assertIsNone(removed["manifest"])
+        self.assertEqual(removed["removed"], [rule["id"]])
+        self.assertEqual(removed["affected"], [])
+
+    def test_linked_source_change_is_visible_without_selecting_an_unchanged_producer(self):
+        manifest = requirements(self.repo.checks[0])
+        source = self.root / "policy.rs"
+        source.write_text("fn resume() {}")
+        linked, other = manifest["requirements"]
+        linked["implementation"] = [{"path": source.name, "symbol": "resume"}]
+        before = self.save_rules(manifest)
+        history.check(before, None)
+        self.lean.reset_mock()
+        source.write_text("fn resume() -> bool { false }")
+        self.commit()
+        current = self.load()
+        focused = history.check(current, before.commit)
+        self.assertEqual(focused["checks"], [])
+        self.assertEqual(focused["unchanged"], ["removal"])
+        self.lean.assert_not_called()
+        trace = focused["requirement_impact"]
+        self.assertEqual(trace["base_manifest"], trace["manifest"])
+        self.assertEqual(trace["affected"], [linked["id"]])
+        self.assertEqual(trace["unchanged"], [other["id"]])
+        self.assertEqual(trace["reasons"], {linked["id"]: ["implementation changed"]})
+        self.assertNotIn(source.name, json.dumps(trace))
+        self.assertFalse(current.session.exists())
+
+    def test_answer_and_binding_changes_are_scoped_to_linked_rules(self):
+        manifest = requirements(self.repo.checks[0])
+        first, second = manifest["requirements"]
+        decision = {"id": "pause", "state": "open", "responsible": None, "question": "What is permitted?"}
+        manifest["decisions"] = [decision]
+        first["decisions"] = [decision["id"]]
+        before = self.save_rules(manifest)
+        history.check(before, None)
+        decision.update(state="answered", answer="Sensitive answer", responsible="owner", rationale="Reviewed")
+        first["obligations"] = second["obligations"]
+        current = self.save_rules(manifest)
+        result = history.impact(current, before.commit)["requirement_impact"]
+        self.assertEqual(result["unchanged"], [second["id"]])
+        self.assertEqual(result["reasons"], {first["id"]: ["decisions changed", "formal obligations changed"]})
+        self.assertNotIn(decision["answer"], json.dumps(result))
+
+    def test_propagated_prerequisite_change_reaches_only_linked_rules(self):
+        config = json.loads(self.config.read_bytes())
+        config["checks"].extend([dict(self.repo.checks[0], id=name) for name in ("premise", "implication")])
+        config["dependencies"] = {"removal": {"required": ["premise"], "implication": "implication"}}
+        self.config.write_bytes(encode(config))
+        manifest = requirements(self.repo.checks[0])
+        first, second = manifest["requirements"]
+        second.update(checks=[], obligations=[])
+        before = self.save_rules(manifest)
+        history.check(before, None)
+        config["checks"][1]["objective"] = "Revised premise"
+        self.config.write_bytes(encode(config))
+        self.commit()
+        result = history.impact(self.load(), before.commit)["requirement_impact"]
+        self.assertEqual(result["unchanged"], [second["id"]])
+        self.assertEqual(result["reasons"], {first["id"]: ["check changed: removal"]})
+
+    def test_invalid_manifest_at_either_revision_stops_the_comparison(self):
+        broken = self.save_rules({"version": 1, "requirements": []})
+        with self.assertRaisesRegex(ValueError, "Define 1 to 64"):
+            history.impact(broken, self.start)
+        history.check(broken, None)
+        current = self.save_rules(requirements(self.repo.checks[0]))
+        with self.assertRaisesRegex(ValueError, "Define 1 to 64"):
+            history.impact(current, broken.commit)

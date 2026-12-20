@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-github-workflow https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-requirement-impact https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:bytecodealliance/wasm-tools github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -209,6 +209,13 @@ Commit your change. Compare the committed inputs and run only the affected check
 Use the full SHA of an ancestor with a successful full check or submission in this worktree. The comparison reads the baseline configuration from Git and verifies the private report and each evidence digest. It lists new, changed, unchanged and removed checks. A missing or damaged baseline requires a new full check at that revision. Reports from older tools without input and tool identities also need a fresh run.
 
 The comparison includes check definitions, source and control files, adjacent TLA+ modules and tool pins. Hydro build scripts and Lean metaprogramming can read other inputs. The CLI flags those checks for a fresh run when it detects them. An unchanged result only describes the recorded inputs.
+
+If either commit contains a [requirements manifest](trace-requirements.md),
+read `requirement_impact` alongside the check lists. It identifies requirements
+needing review, unchanged inputs and removed rules. For example, a change to
+a linked Rust file can leave the Lean model untouched. The check stays in
+`unchanged` while the rule appears in `requirement_impact.affected`. Review
+the implementation against the rule even when the focused run is empty.
 
 An empty focused result means no checks ran. Focused runs cannot become a baseline or publish a guarantee. Run `check` without flags to force every producer. The first `submit` always runs all checks again and starts an independent review for that commit.
 

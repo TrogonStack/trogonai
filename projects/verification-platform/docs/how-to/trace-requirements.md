@@ -90,6 +90,16 @@ or implementation correspondence.
 
 Use [`trogon verify plan`](plan-verification-work.md) to separate questions for a domain expert from proposed checks, assumption work and implementation bindings. It preserves missing work without executing or assigning it.
 
+## Review a change
+
+[Compare a new commit with a full check or submission](repository-cli.md#find-affected-checks-before-a-full-run)
+using `trogon verify impact --since "$BASE" --json`. The separate
+`requirement_impact` section uses committed rules, linked decisions, check
+dependencies and the contents of linked source files at both revisions.
+A changed file triggers review even if the named symbol did not change.
+A removed rule is listed separately. This comparison does not transfer
+approval or prove behavior.
+
 ## Inspect an Atlas origin
 
 [Associate a supported Atlas scenario origin](inspect-atlas-origin.md) with a declared requirement under an independently selected issuer pin. The origin inspection preserves the original model reference and leaves semantic correspondence and approval unestablished.

@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 
 import repository_checks
 from repository_project import COMMIT, CONFIG, Project, git, private, require
+from repository_requirements import committed_rules, enforce_bindings
 
 
 def baseline(repo: Project, revision: str):
@@ -31,6 +32,43 @@ def baseline(repo: Project, revision: str):
     return prior, packets
 
 
+def _requirement_impact(previous: Project, repo: Project, changes: dict) -> dict | None:
+    base_manifest, before = committed_rules(previous)
+    manifest, current = committed_rules(repo)
+    if base_manifest is None and manifest is None:
+        return None
+    reasons = {}
+    for name in sorted(current):
+        if name not in before:
+            reasons[name] = ["new requirement"]
+            continue
+        old, rule = before[name], current[name]
+        changed = []
+        if any(old[key] != rule[key] for key in ("given", "when", "then")):
+            changed.append("rule changed")
+        for field, label in (
+            ("checks", "check links"),
+            ("implementation", "implementation"),
+            ("assumptions", "assumptions"),
+            ("unknowns", "unknowns"),
+            ("decisions", "decisions"),
+            ("obligations", "formal obligations"),
+        ):
+            if old.get(field) != rule.get(field):
+                changed.append(f"{label} changed")
+        changed.extend(f"check changed: {check}" for check in sorted(rule["checks"]) if changes[check])
+        if changed:
+            reasons[name] = changed
+    return {
+        "base_manifest": base_manifest,
+        "manifest": manifest,
+        "affected": list(reasons),
+        "unchanged": sorted(current.keys() - reasons.keys()),
+        "removed": sorted(before.keys() - current.keys()),
+        "reasons": reasons,
+    }
+
+
 def impact(repo: Project, revision: str):
     repo.clean()
     previous, packets = baseline(repo, revision)
@@ -47,9 +85,10 @@ def impact(repo: Project, revision: str):
                 changes[name] = repository_checks.compare(root, spec, packets[name])
             except ValueError as error:
                 changes[name] = [f"cannot confirm inputs: {error}"]
-    repo.clean()
     changes = repo.graph.propagate(previous.graph, changes)
-    return {
+    requirements = _requirement_impact(previous, repo, changes)
+    repo.clean()
+    result = {
         "stage": "impact",
         "commit": repo.commit,
         "base": previous.commit,
@@ -59,11 +98,12 @@ def impact(repo: Project, revision: str):
         "removed": sorted(packets.keys() - changes.keys()),
         "reasons": {name: reasons for name, reasons in changes.items() if reasons},
     }
+    if requirements is not None:
+        result["requirement_impact"] = requirements
+    return result
 
 
 def check(repo: Project, since: str | None, only: str | None = None):
-    from repository_requirements import enforce_bindings
-
     enforce_bindings(repo)
     if since is None and only is None:
         # Only full runs can supply a baseline. The report is replaced after every check succeeds.
