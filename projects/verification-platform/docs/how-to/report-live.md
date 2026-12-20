@@ -59,6 +59,12 @@ mise run --skip-tools artifacts:wasm-components
 5. For Kubernetes, a dedicated kind node uses the local Alpine image by digest and a `runc` RuntimeClass. A separate command intent authorizes one detached `/bin/echo` of the fixed input digest. The adapter saves its handle to JetStream, checks exit, timeout, truncation and output, then reconciles the broker's delete operation.
 6. A lost response never authorizes a second launch. Retry with the same request on the same broker to read the prior operation, buffered evidence or command handle. Missing evidence leaves the occurrence unresolved. A successful report can still owe cleanup.
 
+## Investigate outstanding cleanup
+
+For Kubernetes, the adapter checks the original delete operation before it sends a request. It submits the delete only when the broker confirms that exact operation is missing. If the broker is unavailable or the operation is queued or running, keep the occurrence and retry the same request.
+
+If the CLI reports `report cleanup unresolved`, the operation ended without a deletion receipt. Check the original lease and operation in the broker ledger. A completed report only confirms execution. Preserve its result and resolve the outstanding lease with the broker operator. Do not start another run to clear the error. Only a matching successful `Deleted` result can confirm cleanup.
+
 ## Trust boundary
 
 The local broker uses development access, ephemeral dispatch signing keys and one JetStream replica. The script creates a dedicated host and uses only non-sensitive test input. The worker's Kubernetes adapter runs ordinary containers in kind. Both local policies record `isolation_verified=false`. The exercise cannot qualify microVM isolation, multi-tenant access controls, production provenance, rollout of a signed Decider or end-to-end recovery after broker loss.
