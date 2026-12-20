@@ -1195,7 +1195,7 @@
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-modal-worker/Cargo.toml 633e0a722c839fe3b14af4aab9a3923458bf16befd0e116f7c660fadda5d5077",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-proxmox-worker/Cargo.toml 1ab6091a15d94fdb7b82ae9719dac80423dda48c3c9100f5d3a7ae4d2aa1381e",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-space-worker/Cargo.toml eb9335cf154275c647fa6c12c7e01ab725a7340b7c3962cedb9dd60a15d626c6",
-          "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-subprocess-worker/Cargo.toml b5307efbcb852b24380d0dc2f2af1e31929f782b3738e64dc2f31a218314711f",
+          "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-subprocess-worker/Cargo.toml 62ed476d9bb36fbffc612610927d50b911ea239fd57c19b71e50516a2fa78878",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-windows-fence/Cargo.toml 3f6f2314403b847221def07ee26c030f6dfd376fc35e716c77a4b6278d524b51",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-fence-helper/Cargo.toml c834baabe944822b5f7765a11648846da8cb038d5fcbfdf04bc96142c88db31b",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-v8-wasm-worker/Cargo.toml 31841514a39cfeee01abd1542b1ab76e21b35cbf188c0f38c26bd860d95148c9",

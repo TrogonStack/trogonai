@@ -47,7 +47,7 @@ const localMessages = {
   active: 'Connected. Select Check again to verify your key with OpenRouter.',
   disconnected: 'Disconnected from this browser.',
   reconnect:
-    'This connection was saved before TrogonAI recorded service permissions. Disconnect the account, then reconnect with OpenRouter to grant access.',
+    'This connection can only be removed. It was saved before TrogonAI recorded service permissions, or an earlier disconnect did not finish. Disconnect the account, then reconnect with OpenRouter to grant access.',
 };
 
 const localErrors = {

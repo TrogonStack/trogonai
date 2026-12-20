@@ -216,6 +216,15 @@ impl Gateway {
                 }),
             )
             .route(
+                "/board/inspect-terminal.js",
+                axum::routing::get(async || {
+                    (
+                        [("content-type", "text/javascript")],
+                        include_str!("../web/inspector-terminal.js"),
+                    )
+                }),
+            )
+            .route(
                 "/board/inspect-emojis.js",
                 axum::routing::get(async || {
                     match serde_json::to_string(&board_domain::emoji::catalog().collect::<Vec<_>>()) {

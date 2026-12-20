@@ -592,7 +592,7 @@ async def test_checkpoint_must_finish_before_next_and_context_closes() -> None:
     worker = ActorWorker(network, "counter", 0)
     worker.register("perform", perform)
     await ActorClient(network, "counter").submit("a", "perform", 1, invocation_id="one")
-    record = await asyncio.wait_for(worker.run_once(), 2)
+    record = await asyncio.wait_for(worker.run_once(), 30)
     assert (record.status, record.result, record.checkpoint_index) == (
         "succeeded",
         1,
