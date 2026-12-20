@@ -1621,9 +1621,7 @@ mod tests {
             Duration::from_millis(5),
         );
         cancellation
-            .register_cleanup(|| async {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            })
+            .register_cleanup(std::future::pending::<()>)
             .expect("register slow hook");
         let timed_out = ack_after_observe(&cancellation, &requests).await;
         assert_eq!(timed_out["cleanup"]["outcome"], "timed_out");

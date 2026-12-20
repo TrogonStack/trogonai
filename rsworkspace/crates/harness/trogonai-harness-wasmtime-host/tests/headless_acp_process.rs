@@ -152,12 +152,8 @@ fn initialize_at_protocol_v1(runner: &mut Runner) {
 )]
 #[test]
 fn a_native_run_answers_a_prompt_through_a_provider_component() {
-    let Some(core) = support::required_component("trogonai-core.wasm") else {
-        return;
-    };
-    let Some(provider) = support::required_component("trogonai-reference-provider.wasm") else {
-        return;
-    };
+    let core = support::required_component("trogonai-core.wasm");
+    let provider = support::required_component("trogonai-reference-provider.wasm");
     let configuration = json!({"defaultModel": OFFLINE_MODEL}).to_string();
     let mut runner = Runner::spawn(&[
         "core",
@@ -210,9 +206,7 @@ fn a_native_run_answers_a_prompt_through_a_provider_component() {
 )]
 #[test]
 fn a_default_deny_run_answers_initialize_and_names_the_missing_session_store() {
-    let Some(core) = support::required_component("trogonai-core.wasm") else {
-        return;
-    };
+    let core = support::required_component("trogonai-core.wasm");
     let mut runner = Runner::spawn(&["core", core.to_str().expect("the component path is UTF-8")]);
 
     // Without standard streams the guest reads end-of-input and the runner

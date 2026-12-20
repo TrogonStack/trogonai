@@ -179,6 +179,36 @@ assert_manifest '
 helm template ci "${chart}" -f "${values}" --set board.signIn=null > "${work}/without-sign-in.yaml"
 assert_manifest 'select(.kind == "ConfigMap") | .data | has("BOARD_PUBLIC_URL") == false' "${work}/without-sign-in.yaml"
 
+proxy_args=(--set-string board.signIn.mode=trusted-proxy --set-string board.signIn.publicUrl=https://board.example.invalid)
+helm template ci "${chart}" -f "${values}" "${proxy_args[@]}" > "${work}/trusted-proxy.yaml"
+kubeconform -strict -summary "${work}/trusted-proxy.yaml"
+assert_manifest '
+  select(.kind == "ConfigMap") | .data | (
+  .BOARD_AUTH_MODE == "trusted-proxy" and
+  .BOARD_PUBLIC_URL == "https://board.example.invalid" and
+  .BOARD_OIDC_ISSUER == "https://id.example.invalid" and .BOARD_OIDC_AUDIENCE == "board-render" and
+  (has("BOARD_OIDC_CLIENT_ID") or has("BOARD_OIDC_CLIENT_SECRET_FILE") or
+   has("BOARD_SESSION_LIFETIME_SECS") or has("BOARD_OIDC_TOKEN_AUTH_METHOD")) == false)
+' "${work}/trusted-proxy.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec | (
+  ([.volumes[] | select(.name == "oidc-client")] | length) == 0 and
+  ([.containers[0].volumeMounts[] | select(.name == "oidc-client")] | length) == 0)
+' "${work}/trusted-proxy.yaml"
+assert_browser_token_entry_off "${work}/trusted-proxy.yaml"
+
+helm template ci "${chart}" -f "${values}" \
+  --set-string board.signIn.mode=oidc \
+  --set-string board.signIn.publicUrl=https://board.example.invalid \
+  --set-string board.signIn.clientId=board-web \
+  --set-string board.signIn.clientSecret.existingSecret=existing-board-oidc-client \
+  > "${work}/explicit-oidc.yaml"
+assert_manifest '
+  select(.kind == "ConfigMap") | .data | (
+  .BOARD_AUTH_MODE == "oidc" and .BOARD_OIDC_CLIENT_ID == "board-web" and
+  .BOARD_OIDC_CLIENT_SECRET_FILE == "/var/run/board/oidc-client/client-secret")
+' "${work}/explicit-oidc.yaml"
+
 helm template ci "${chart}" -f "${values}" \
   --set-string board.signIn.publicUrl=https://board.example.invalid \
   --set-string board.signIn.clientId=board-web \
@@ -281,6 +311,14 @@ reject_values --set-string board.telemetry.otlpMetricsEndpoint=grpc://otel-colle
 reject_values --set-string board.telemetry.otlpMetricsEndpoint=https:///v1/metrics
 reject_values --set-string board.telemetry.otlpMetricsEndpoint=https://user@otel-collector/v1/metrics
 reject_values --set-string board.signIn.publicUrl=https://board.example.invalid
+reject_values --set-string board.signIn.mode=trusted-proxy
+reject_values --set-string board.signIn.mode=trusted-proxy --set-string board.signIn.publicUrl=https://board.example.invalid/
+reject_values --set-string board.signIn.mode=oidc
+reject_values --set-string board.signIn.mode=unsupported
+reject_values "${proxy_args[@]}" --set-string board.signIn.clientId=board-web
+reject_values "${proxy_args[@]}" --set-string board.signIn.clientSecret.existingSecret=existing-board-oidc-client
+reject_values "${proxy_args[@]}" --set-string board.signIn.tokenAuthMethod=client_secret_basic
+reject_values "${proxy_args[@]}" --set board.signIn.sessionLifetimeSeconds=3600
 reject_values --set-string board.signIn.clientId=board-web \
   --set-string board.signIn.clientSecret.existingSecret=existing-board-oidc-client
 reject_values --set-string board.signIn.publicUrl=http://board.example.invalid --set-string board.signIn.clientId=board-web \

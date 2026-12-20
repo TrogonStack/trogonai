@@ -62,6 +62,7 @@ fn create_command_with_data(id: &str, data: Vec<u8>) -> CommandEnvelope {
                             nanos: 0,
                             ..buffa_types::google::protobuf::Duration::default()
                         }),
+                        starts_at: MessageField::none(),
                     }
                     .into(),
                 ),
@@ -106,6 +107,7 @@ fn schedule_created_event(id: &str) -> host::AnyEnvelope {
                             nanos: 0,
                             ..buffa_types::google::protobuf::Duration::default()
                         }),
+                        starts_at: MessageField::none(),
                     }
                     .into(),
                 ),
