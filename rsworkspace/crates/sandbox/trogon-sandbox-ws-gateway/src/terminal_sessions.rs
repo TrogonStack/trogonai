@@ -1,20 +1,11 @@
 use std::collections::HashMap;
 
-use tokio_util::sync::CancellationToken;
-use trogon_sandbox_contract::{LeaseId, TerminalId, TerminalOp};
+use trogon_sandbox_contract::{TerminalId, TerminalOp};
 
+use crate::ToolContext;
 use crate::constants::TERMINAL_CLEANUP_TIMEOUT;
 use crate::terminal_close_state::TerminalCloseState;
-use crate::{TerminalSubscription, ToolContext};
-
-/// A terminal this socket opened.
-pub(crate) struct OpenTerminal {
-    pub lease_id: LeaseId,
-    pub writer: Option<crate::terminal_directory::Writer>,
-    pub stop: CancellationToken,
-    pub output: TerminalSubscription,
-    pub close_state: TerminalCloseState,
-}
+use crate::terminal_directory::OpenTerminal;
 
 /// The terminals one socket opened. Input, resize and close are accepted only for these.
 #[derive(Default)]

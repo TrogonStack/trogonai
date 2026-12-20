@@ -1,9 +1,9 @@
 use std::collections::VecDeque;
 
-use serde_json::{Value, json};
+use serde_json::Value;
+use trogon_sandbox_contract::TerminalOutput;
 
-const MAX_FRAMES: usize = 64;
-const MAX_BYTES: usize = 8192;
+use crate::constants::{MAX_BYTES, MAX_FRAMES};
 
 /// A single ordered window covers both replay and live delivery. Slow sockets never stall the worker.
 #[derive(Default)]
@@ -53,7 +53,10 @@ impl TerminalHistory {
                 continue;
             }
             if *seq > *cursor {
-                batch.push(json!({"type":"resync", "from_seq":seq}));
+                let Ok(reset) = serde_json::to_value(TerminalOutput::Resync { from_seq: *seq }) else {
+                    break;
+                };
+                batch.push(reset);
             }
             batch.push(frame.clone());
             *cursor = seq.saturating_add(1);
@@ -67,33 +70,4 @@ fn size(frame: &Value) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn detects_holes_without_replaying_seen_frames() {
-        let mut history = TerminalHistory::default();
-        for seq in [0, 1, 1, 4] {
-            history.push(json!({"type":"data", "seq":seq, "data":"eA=="}));
-        }
-        let mut cursor = 2;
-        assert_eq!(
-            history.read(&mut cursor),
-            vec![
-                json!({"type":"resync","from_seq":4}),
-                json!({"type":"data","seq":4,"data":"eA=="})
-            ]
-        );
-        assert!(history.read(&mut cursor).is_empty());
-    }
-
-    #[test]
-    fn keeps_the_latest_chunk_even_when_larger_than_the_window() {
-        let mut history = TerminalHistory::default();
-        history.push(json!({"type":"data","seq":0,"data":"eA=="}));
-        history.push(json!({"type":"data","seq":1,"data":"x".repeat(MAX_BYTES+1)}));
-        let batch = history.read(&mut 0);
-        assert_eq!(batch.len(), 2);
-        assert_eq!(batch[0], json!({"type":"resync","from_seq":1}));
-    }
-}
+mod tests;
