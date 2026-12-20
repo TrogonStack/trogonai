@@ -251,29 +251,3 @@ fn a_session_started_without_a_hold_on_its_files_is_kept() {
     assert_eq!(disposition, PristineDiscardDisposition::Retained);
     assert!(stored_names(&store).contains(&"s1".to_owned()));
 }
-
-#[test]
-fn an_event_log_session_nothing_happened_in_is_left_where_it_is() {
-    let home = home();
-    let store = store_over(&home, workspace(), OpenMode::Writable);
-    let harness = Harness::new();
-    let mut session = block_on(store.root().start_writable_session(
-        state(workspace()),
-        &crate::log::Options::default(),
-        &harness.host(),
-    ))
-    .expect("a fresh event-log session");
-    block_on(crate::start::attach_writable_child_capability(
-        store.root().display_root(),
-        &mut session,
-    ))
-    .expect("a hold on its files");
-    assert!(session.is_pristine_started());
-
-    let disposition = block_on(
-        store.discard_pristine_native_session(NativeWritableSession::from_event_log(session), &harness.tracer),
-    );
-
-    assert_eq!(disposition, PristineDiscardDisposition::Retained);
-    assert!(stored_names(&store).contains(&"s1".to_owned()));
-}

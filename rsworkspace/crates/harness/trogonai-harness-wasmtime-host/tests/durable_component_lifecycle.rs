@@ -380,7 +380,7 @@ impl HostProviderBackend for Provider {
 fn component() -> &'static (wasmtime::Engine, Component) {
     static COMPONENT: OnceLock<(wasmtime::Engine, Component)> = OnceLock::new();
     COMPONENT.get_or_init(|| {
-        let path = support::required_component("trogonai-durable-embed.wasm").expect("fresh built component");
+        let path = support::required_component("trogonai-durable-embed.wasm");
         let engine = engine().unwrap();
         let component = Component::from_file(&engine, path).unwrap();
         (engine, component)
@@ -1078,8 +1078,7 @@ async fn durable_remote_lifecycle(kill_acceptor: bool, artifact: &Path) {
 )]
 #[tokio::test]
 async fn suspended_remote_work_survives_no_guest_callback_ack_and_acceptor_process_loss() {
-    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT)
-        .expect("official trogonai-durable-bound-embed.wasm");
+    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT);
     durable_remote_lifecycle(true, &artifact).await;
 }
 
@@ -1089,8 +1088,7 @@ async fn suspended_remote_work_survives_no_guest_callback_ack_and_acceptor_proce
 )]
 #[tokio::test]
 async fn suspended_remote_work_without_process_loss_has_the_same_once_only_outcome() {
-    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT)
-        .expect("official trogonai-durable-bound-embed.wasm");
+    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT);
     durable_remote_lifecycle(false, &artifact).await;
 }
 

@@ -122,6 +122,19 @@ impl LiveServer {
         }
     }
 
+    // The normal kill-on-drop teardown discards the engine's last OTLP batch.
+    #[cfg(unix)]
+    pub async fn shutdown(mut self) {
+        use rustix::process::{kill_process, Pid, Signal};
+        let pid = Pid::from_raw(self._server.id().expect("running engine") as i32).unwrap();
+        kill_process(pid, Signal::TERM).expect("signal engine");
+        let status = tokio::time::timeout(Duration::from_secs(30), self._server.wait())
+            .await
+            .expect("engine shutdown timeout")
+            .expect("wait for engine");
+        assert!(status.success(), "engine shutdown failed");
+    }
+
     pub async fn capture(&self, origin: &str, id: &str) -> Vec<u8> {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("capture.json");

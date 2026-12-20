@@ -5,7 +5,6 @@
 use std::sync::atomic::Ordering;
 
 use thiserror::Error;
-use trogonai_harness_session::NativeWritableSession;
 use trogonai_harness_session::durable_state::RecoveryCheckpoint;
 use trogonai_harness_session::event_log::{Event, EventLogError, HistoryTurnCommitted};
 use trogonai_harness_session::log::{FailedTailDisposition, Options};
@@ -23,9 +22,7 @@ use crate::server::ServerHost;
 use crate::wire::StopReason;
 
 use super::context::AcpContext;
-use super::recovery_checkpoint::{
-    RecoveryCheckpointError, append_steers, commit_acp_state_replacement, current_acp_state,
-};
+use super::recovery_checkpoint::{RecoveryCheckpointError, append_steers, commit_acp_state_replacement};
 
 /// Why a turn's history could not be written down.
 #[derive(Debug, Error)]
@@ -233,19 +230,7 @@ pub(crate) async fn persist_acp_history_turn(
     writable.prepare_history_turn_for_commit(&mut turn).await?;
 
     let session_host = host.session_host();
-    if let NativeWritableSession::Conversation(session) = writable {
-        retain_external_root_user_turn(session, &turn);
-    }
-
-    if writable.degraded_tail().is_some() {
-        let now = UnixMillis::from_system_time(session_host.clock.now()).unwrap_or(UnixMillis::new(0));
-        let mut current = current_acp_state(active, writable, now)?;
-        current.recovery_checkpoint = None;
-        writable
-            .retry_degraded_with_state_replacement(current, options, &session_host)
-            .await?;
-        return Ok(());
-    }
+    retain_external_root_user_turn(writable.conversation_mut(), &turn);
 
     let now = UnixMillis::from_system_time(session_host.clock.now()).unwrap_or(UnixMillis::new(0));
     let event = {

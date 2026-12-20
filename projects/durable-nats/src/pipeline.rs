@@ -325,14 +325,17 @@ impl RequestExecutor {
         task_execution_limit: Option<i64>,
         transport: Transport,
     ) -> Result<Option<Vec<u8>>, ExecuteError> {
-        self.execute_with_io(
-            &io,
-            Some(io.js),
-            origin,
-            req,
-            opts,
-            task_execution_limit,
-            transport,
+        durable_nats_tracing::operation(
+            "execute request",
+            self.execute_with_io(
+                &io,
+                Some(io.js),
+                origin,
+                req,
+                opts,
+                task_execution_limit,
+                transport,
+            ),
         )
         .await
     }
@@ -498,7 +501,9 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             cas_backoff(conflicts).await;
         }
         let served_from_cache = cache.contains_key(origin);
-        io.load(cache, origin).await.map_err(ExecuteError::Load)?;
+        durable_nats_tracing::operation("load state", io.load(cache, origin))
+            .await
+            .map_err(ExecuteError::Load)?;
         let now = match transport {
             Transport::InProcess => opts.now,
             Transport::Nats | Transport::ConnectRpc => opts
@@ -563,7 +568,12 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
         }
 
         let snapshot = cache[origin].state.clone();
-        match io.save(cache, origin, &snapshot, revision).await {
+        match durable_nats_tracing::operation(
+            "save state",
+            io.save(cache, origin, &snapshot, revision),
+        )
+        .await
+        {
             Ok(new_rev) => {
                 final_revision = new_rev;
                 state_result = Some(cache[origin].state.clone());
