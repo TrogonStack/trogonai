@@ -278,6 +278,9 @@ impl WarmPool {
             {
                 warn!(pod = ?pod.metadata.name, error = %error, "failed to delete a failed warm pod");
             }
+            if !self.inner.serves_warm_pod(pod) {
+                continue;
+            }
             if matches!(state, Some(WarmSlotState::Ready | WarmSlotState::Warming))
                 && let Some(digest) = &digest
             {

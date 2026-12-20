@@ -12,7 +12,7 @@ use durable_nats_sdk::connect_network::ConnectNetwork;
 use durable_nats_sdk::network::{NatsNetwork, Network, Transport};
 use testcontainers::core::{IntoContainerPort, WaitFor};
 use testcontainers::{ContainerAsync, GenericImage, ImageExt};
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -61,7 +61,10 @@ async fn wait_for_http(addr: &str) {
 
 impl LiveServer {
     pub async fn start() -> Self {
-        let binary = server_binary();
+        Self::start_with_binary(server_binary()).await
+    }
+
+    pub async fn start_with_binary(binary: std::path::PathBuf) -> Self {
         assert!(
             binary.exists(),
             "durable-nats binary not found at {binary:?}; run `cargo build` in durable-execution or set DURABLE_NATS_BIN"
@@ -77,21 +80,19 @@ impl LiveServer {
                 .expect("DURABLE_WASM_LIVE_MONITOR_URL is required with an external broker");
             (None, nats_url, monitor_url)
         } else {
-            let nats = GenericImage::new("nats", "2.14.6")
-                .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
-                .with_exposed_port(4222.tcp())
-                .with_exposed_port(8222.tcp())
-                .with_cmd(vec!["--jetstream", "-m", "8222"])
-                .with_startup_timeout(READY_TIMEOUT)
-                .start_tied()
-                .await
-                .expect("start NATS container");
-            let nats_port = nats.get_host_port_ipv4(4222).await.expect("NATS port");
+            let nats = start_tied(|| {
+                GenericImage::new("nats", "2.14.6")
+                    .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+                    .with_exposed_port(4222.tcp())
+                    .with_exposed_port(8222.tcp())
+                    .with_cmd(vec!["--jetstream", "-m", "8222"])
+                    .with_startup_timeout(READY_TIMEOUT)
+            })
+            .await
+            .expect("start NATS container");
+            let nats_port = published_port(&nats, 4222).await;
             let nats_url = format!("nats://127.0.0.1:{nats_port}");
-            let monitor_port = nats
-                .get_host_port_ipv4(8222)
-                .await
-                .expect("NATS monitor port");
+            let monitor_port = published_port(&nats, 8222).await;
             let monitor_url = format!("http://127.0.0.1:{monitor_port}");
             (Some(nats), nats_url, monitor_url)
         };
@@ -119,6 +120,19 @@ impl LiveServer {
             _nats: nats,
             _server: server,
         }
+    }
+
+    // The normal kill-on-drop teardown discards the engine's last OTLP batch.
+    #[cfg(unix)]
+    pub async fn shutdown(mut self) {
+        use rustix::process::{kill_process, Pid, Signal};
+        let pid = Pid::from_raw(self._server.id().expect("running engine") as i32).unwrap();
+        kill_process(pid, Signal::TERM).expect("signal engine");
+        let status = tokio::time::timeout(Duration::from_secs(30), self._server.wait())
+            .await
+            .expect("engine shutdown timeout")
+            .expect("wait for engine");
+        assert!(status.success(), "engine shutdown failed");
     }
 
     pub async fn capture(&self, origin: &str, id: &str) -> Vec<u8> {

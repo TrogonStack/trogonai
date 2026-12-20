@@ -20,6 +20,7 @@ fn schedule_created() -> v1::ScheduleCreated {
                         nanos: 0,
                         ..buffa_types::google::protobuf::Duration::default()
                     }),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),

@@ -351,17 +351,17 @@ impl Scan {
         if envelope.seq != self.last_seq.checked_add(1).ok_or_else(invalid)? {
             return Err(invalid());
         }
-        let record = facts.record.clone()?;
+        let record = facts.record.as_ref().map_err(|error| *error)?;
         if record.is_some() && self.turn_open {
             return Err(invalid());
         }
-        match record {
+        match *record {
             Some(Record::Chunk {
                 instance,
                 index,
                 total_bytes,
                 checksum,
-                data,
+                ref data,
             }) => {
                 if self.canonical.is_some() {
                     return Err(invalid());
@@ -393,7 +393,7 @@ impl Scan {
                     return Err(invalid());
                 }
                 // record.validate() checks exact encoded length before base64 allocates a bounded chunk.
-                let decoded = trogonai_harness_text::base64::decode(&data).map_err(|_| invalid())?;
+                let decoded = trogonai_harness_text::base64::decode(data).map_err(|_| invalid())?;
                 if decoded.len() != length || ContentHash::of(&decoded) != checksum {
                     return Err(invalid());
                 }
@@ -406,7 +406,7 @@ impl Scan {
                 chunks,
                 total_bytes,
                 checksum,
-                predecessor,
+                ref predecessor,
                 ..
             }) => {
                 if self.canonical.is_some()
@@ -447,7 +447,7 @@ impl Scan {
                     seq: envelope.seq,
                     end_bytes: self.bytes.checked_add(line.len() as u64).ok_or_else(invalid)?,
                     checkpoint,
-                    predecessor,
+                    predecessor: predecessor.clone(),
                 });
                 self.publication = facts.publication.clone();
             }

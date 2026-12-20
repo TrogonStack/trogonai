@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import ProviderSettings from './provider-settings';
+import { stubProviderFetch } from './test-support';
 
 const accounts = [
   { label: 'Personal', provider: 'OpenRouter', slot: 'default' },
@@ -77,9 +78,12 @@ it('offers local OAuth without the hosted directory, then checks and forgets the
   fireEvent.click(button('Check again'));
   fireEvent.click(await screen.findByRole('button', { name: 'Disconnect account' }));
   expect(screen.getByText(/will remain valid/)).toBeVisible();
+  const timeout = vi.spyOn(AbortSignal, 'timeout');
   request.mockResolvedValueOnce(new Response(null, { status: 204 }));
   fireEvent.click(button('Confirm disconnection'));
   expect(await screen.findByText('Disconnected from this browser.')).toBeVisible();
+  expect(timeout).toHaveBeenLastCalledWith(50_000);
+  timeout.mockRestore();
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     '/auth/provider/status',
     '/auth/provider/status',
@@ -162,7 +166,8 @@ it.each([
 it('keeps local errors out of the hosted account contract', async () => {
   marker.remove();
   window.history.replaceState(null, '', '/provider-settings?view=personal');
-  open(Response.json({ ...available, localError: 'denied' }));
+  stubProviderFetch(vi.fn().mockResolvedValueOnce(Response.json({ ...available, localError: 'denied' })));
+  render(<ProviderSettings />);
   expect(await screen.findByRole('alert')).toHaveTextContent(/Could not check/);
   expect(button('Back to project credentials')).toBeVisible();
 });

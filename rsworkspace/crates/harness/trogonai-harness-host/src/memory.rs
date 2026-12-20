@@ -447,6 +447,7 @@ impl Contents {
     }
 
     fn remove_directory(&mut self, path: &Path) {
+        self.directories.remove(path);
         if self.created.remove(path) {
             self.children.remove(path);
         }
@@ -511,6 +512,14 @@ impl Contents {
         let inode = self.allocate();
         self.directories.insert(path.to_path_buf(), inode);
         inode
+    }
+
+    /// Where the directory a handle opened is now, or `NotFound` once it is gone.
+    fn held(&self, inode: u64) -> Result<PathBuf, FsError> {
+        self.directories
+            .iter()
+            .find_map(|(path, held)| (*held == inode).then(|| path.clone()))
+            .ok_or_else(|| FsError::NotFound(PathBuf::from("<directory>")))
     }
 
     /// Where a name lands once every link along it has been followed.
@@ -713,6 +722,56 @@ impl Contents {
                 self.add_directory(&target);
             }
         }
+    }
+
+    /// Whether any name is stored beneath this one.
+    fn holds_names(&self, directory: &Path) -> bool {
+        self.children.0.contains_key(directory)
+    }
+
+    /// Refuses a name a handle would store in a directory that has been removed,
+    /// as a host refuses it through the descriptor.
+    fn require_held_parent(&self, name: &Path) -> Result<(), FsError> {
+        self.require_parent(name)
+            .map_err(|_| FsError::NotFound(name.to_path_buf()))
+    }
+
+    /// Moves an entry that is there onto another name as `rename(2)` does.
+    ///
+    /// Both names have the links above them followed already, and the new one's
+    /// directory is there. A refusal is reported at `blamed`.
+    fn move_entry(&mut self, from: &Path, to: &Path, blamed: &Path) -> Result<(), FsError> {
+        if from == to {
+            return Ok(());
+        }
+        if self.is_directory(from) {
+            if to.starts_with(from) {
+                return Err(FsError::Other {
+                    path: blamed.to_path_buf(),
+                    message: "a directory cannot be moved inside itself".to_owned(),
+                });
+            }
+            if self.files.contains_key(to) || self.links.contains_key(to) {
+                return Err(FsError::WrongKind(blamed.to_path_buf()));
+            }
+            if self.holds_names(to) {
+                return Err(FsError::NotEmpty(blamed.to_path_buf()));
+            }
+            self.remove_directory(to);
+            self.rekey(from, to);
+            return Ok(());
+        }
+        if self.is_directory(to) {
+            return Err(FsError::WrongKind(blamed.to_path_buf()));
+        }
+        self.take_file(to);
+        self.take_link(to);
+        if let Some(stored) = self.take_file(from) {
+            self.put_file(to.to_path_buf(), stored);
+        } else if let Some(stored) = self.take_link(from) {
+            self.put_link(to.to_path_buf(), stored);
+        }
+        Ok(())
     }
 
     /// Which file a name points at, without following a link.
@@ -951,6 +1010,9 @@ impl FileSystem for MemoryFileSystem {
         };
         contents.permitted(&landing)?;
         contents.require_parent(&landing).map_err(|error| error.at(path))?;
+        if contents.is_directory(&landing) {
+            return Err(FsError::WrongKind(path.to_path_buf()));
+        }
         contents.insert(landing, bytes.to_vec());
         Ok(())
     }
@@ -1162,19 +1224,10 @@ impl FileSystem for MemoryFileSystem {
         let source = contents.resolve_parent(from).map_err(|error| error.at(from))?;
         let destination = contents.resolve_parent(to).map_err(|error| error.at(to))?;
         contents.require_parent(&destination).map_err(|error| error.at(to))?;
-        if let Some(stored) = contents.take_file(&source) {
-            contents.put_file(destination, stored);
-            return Ok(());
-        }
-        if let Some(stored) = contents.take_link(&source) {
-            contents.put_link(destination, stored);
-            return Ok(());
-        }
-        if !contents.is_directory(&source) {
+        if !contents.occupied(&source) {
             return Err(FsError::NotFound(from.to_path_buf()));
         }
-        contents.rekey(&source, &destination);
-        Ok(())
+        contents.move_entry(&source, &destination, from)
     }
 
     /// Removes the named file or link, with the links above it followed.
@@ -1206,10 +1259,7 @@ impl FileSystem for MemoryFileSystem {
         if !contents.is_directory(&entry) {
             return Err(FsError::NotFound(path.to_path_buf()));
         }
-        let occupied = contents
-            .names()
-            .any(|candidate| candidate.as_path() != entry && candidate.starts_with(&entry));
-        if occupied {
+        if contents.holds_names(&entry) {
             return Err(FsError::NotEmpty(path.to_path_buf()));
         }
         contents.remove_directory(&entry);
@@ -1234,16 +1284,19 @@ fn stack_of(path: &Path) -> Vec<OsString> {
     names
 }
 
-/// A directory in a [`MemoryFileSystem`], addressed by where it was opened.
+/// A directory in a [`MemoryFileSystem`], held by the number it was given when
+/// it was opened.
 ///
-/// A map cannot be swapped underneath a handle the way a real directory can, so
-/// there is nothing here for a handle to pin, and this double does not pretend
-/// otherwise. What it is honest about is the algebra the resolver depends on:
-/// which names are directories, which are links, and what the links say.
+/// The number stays with the directory when it is renamed and is dropped when it
+/// is removed, so a handle follows the directory it opened as a descriptor does:
+/// it keeps working under the new name after a rename. The path is looked up from
+/// the number at each call. A directory removed under a handle lives on as a real
+/// one kept open does, even if another is made at the old name: it lists as empty,
+/// and everything else answers `NotFound`, so nothing can be stored in it.
 #[derive(Debug, Clone)]
 struct MemoryDirectory {
     contents: Arc<Mutex<Contents>>,
-    path: PathBuf,
+    inode: u64,
 }
 
 #[derive(Debug)]
@@ -1320,8 +1373,8 @@ impl Directory for MemoryDirectory {
     }
 
     async fn open_child(&self, name: &str) -> Result<Child, FsError> {
-        let child = self.path.join(name);
-        let contents = crate::lock(&self.contents);
+        let mut contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
         if contents.links.contains_key(&child) {
             return Ok(Child::SymLink);
         }
@@ -1329,21 +1382,25 @@ impl Directory for MemoryDirectory {
             return Err(FsError::WrongKind(child));
         }
         if contents.is_directory(&child) {
+            let inode = contents.directory_inode(&child);
             return Ok(Child::Directory(Box::new(Self {
                 contents: Arc::clone(&self.contents),
-                path: child,
+                inode,
             })));
         }
         Err(FsError::NotFound(child))
     }
 
     async fn child_identity(&self, name: &str) -> Result<FileIdentity, FsError> {
-        crate::lock(&self.contents).identity(&self.path.join(name))
+        let mut contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
+        contents.identity(&child)
     }
 
     async fn read_child_link(&self, name: &str) -> Result<PathBuf, FsError> {
-        let child = self.path.join(name);
-        crate::lock(&self.contents)
+        let contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
+        contents
             .links
             .get(&child)
             .map(|stored| stored.target.clone())
@@ -1352,9 +1409,13 @@ impl Directory for MemoryDirectory {
 
     async fn children(&self) -> Result<Vec<ChildEntry>, FsError> {
         let contents = crate::lock(&self.contents);
+        // A removed directory lives on, empty, while a handle holds it.
+        let Ok(dir) = contents.held(self.inode) else {
+            return Ok(Vec::new());
+        };
         let mut named: BTreeMap<String, FileKind> = BTreeMap::new();
         for stored in contents.names() {
-            let Ok(relative) = stored.strip_prefix(&self.path) else {
+            let Ok(relative) = stored.strip_prefix(&dir) else {
                 continue;
             };
             let Some(name) = relative
@@ -1364,7 +1425,7 @@ impl Directory for MemoryDirectory {
             else {
                 continue;
             };
-            let child = self.path.join(name);
+            let child = dir.join(name);
             let kind = if contents.links.contains_key(&child) {
                 FileKind::SymLink
             } else if contents.files.contains_key(&child) {
@@ -1382,18 +1443,26 @@ impl Directory for MemoryDirectory {
 
     async fn children_bounded(&self, limit: DirectoryEntryLimit) -> Result<crate::DirectoryChildrenBatch, FsError> {
         let contents = crate::lock(&self.contents);
-        contents.permitted(&self.path)?;
-        if !contents.is_directory(&self.path) {
-            return Err(if contents.occupied(&self.path) {
-                FsError::WrongKind(self.path.clone())
+        // A removed directory lives on, empty, while a handle holds it.
+        let Ok(dir) = contents.held(self.inode) else {
+            return Ok(crate::DirectoryChildrenBatch::new(
+                Vec::new(),
+                0,
+                DirectoryCoverage::Complete,
+            ));
+        };
+        contents.permitted(&dir)?;
+        if !contents.is_directory(&dir) {
+            return Err(if contents.occupied(&dir) {
+                FsError::WrongKind(dir.clone())
             } else {
-                FsError::NotFound(self.path.clone())
+                FsError::NotFound(dir.clone())
             });
         }
         let mut names = contents
             .children
             .0
-            .get(&self.path)
+            .get(&dir)
             .into_iter()
             .flat_map(|children| children.keys());
         let mut raw_retained = 0;
@@ -1403,7 +1472,7 @@ impl Directory for MemoryDirectory {
             let Some(name) = raw.to_str() else {
                 continue;
             };
-            let path = self.path.join(name);
+            let path = dir.join(name);
             let kind = if contents.links.contains_key(&path) {
                 FileKind::SymLink
             } else if contents.files.contains_key(&path) {
@@ -1425,8 +1494,8 @@ impl Directory for MemoryDirectory {
     }
 
     async fn read_child_prefix(&self, name: &str, limit: usize) -> Result<Vec<u8>, FsError> {
-        let child = self.path.join(name);
         let contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
         contents.permitted(&child)?;
         if contents.links.contains_key(&child) || contents.is_directory(&child) {
             return Err(FsError::WrongKind(child));
@@ -1448,7 +1517,7 @@ impl Directory for MemoryDirectory {
         let requested = if path.is_absolute() {
             path.to_path_buf()
         } else {
-            self.path.join(path)
+            crate::lock(&self.contents).held(self.inode)?.join(path)
         };
         let contents = crate::lock(&self.contents);
         contents.permitted(&requested)?;
@@ -1487,16 +1556,21 @@ impl Directory for MemoryDirectory {
     }
 
     async fn identity(&self) -> Result<FileIdentity, FsError> {
-        crate::lock(&self.contents).identity(&self.path)
+        let mut contents = crate::lock(&self.contents);
+        let dir = contents.held(self.inode)?;
+        contents.identity(&dir)
     }
 
     async fn child_state(&self, name: &str) -> Result<EntryState, FsError> {
-        crate::lock(&self.contents).state(&self.path.join(name))
+        let mut contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
+        contents.state(&child)
     }
 
     async fn create_child_dir(&self, name: &str) -> Result<(), FsError> {
-        let child = self.path.join(name);
         let mut contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
+        contents.require_held_parent(&child)?;
         if contents.occupied(&child) {
             return Err(FsError::AlreadyExists(child));
         }
@@ -1505,18 +1579,15 @@ impl Directory for MemoryDirectory {
     }
 
     async fn remove_child_dir(&self, name: &str) -> Result<(), FsError> {
-        let child = self.path.join(name);
         let mut contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
         if contents.files.contains_key(&child) || contents.links.contains_key(&child) {
             return Err(FsError::WrongKind(child));
         }
         if !contents.is_directory(&child) {
             return Err(FsError::NotFound(child));
         }
-        let holds_a_name = contents
-            .names()
-            .any(|candidate| candidate.as_path() != child && candidate.starts_with(&child));
-        if holds_a_name {
+        if contents.holds_names(&child) {
             return Err(FsError::NotEmpty(child));
         }
         contents.remove_directory(&child);
@@ -1524,8 +1595,8 @@ impl Directory for MemoryDirectory {
     }
 
     async fn remove_child_file(&self, name: &str) -> Result<(), FsError> {
-        let child = self.path.join(name);
         let mut contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
         if contents.take_link(&child).is_some() || contents.take_file(&child).is_some() {
             return Ok(());
         }
@@ -1540,9 +1611,10 @@ impl Directory for MemoryDirectory {
         name: &str,
         permissions: FilePermissions,
     ) -> Result<Box<dyn StagedFile>, FsError> {
-        let child = self.path.join(name);
         let mut contents = crate::lock(&self.contents);
+        let child = contents.held(self.inode)?.join(name);
         contents.permitted(&child)?;
+        contents.require_held_parent(&child)?;
         if contents.occupied(&child) {
             return Err(FsError::AlreadyExists(child));
         }
@@ -1582,34 +1654,26 @@ impl Directory for MemoryDirectory {
             .as_any()
             .downcast_ref::<Self>()
             .ok_or_else(|| FsError::Other {
-                path: self.path.join(from),
+                path: PathBuf::from(from),
                 message: "directory capabilities came from different hosts".to_owned(),
             })?;
         if !Arc::ptr_eq(&self.contents, &destination.contents) {
             return Err(FsError::Other {
-                path: self.path.join(from),
+                path: PathBuf::from(from),
                 message: "directory capabilities came from different trees".to_owned(),
             });
         }
-        let source = self.path.join(from);
-        let destination = destination.path.join(to);
         let mut contents = crate::lock(&self.contents);
-        if !replace && contents.occupied(&destination) {
-            return Err(FsError::AlreadyExists(destination));
+        let source = contents.held(self.inode)?.join(from);
+        let target = contents.held(destination.inode)?.join(to);
+        contents.require_held_parent(&target)?;
+        if !contents.occupied(&source) {
+            return Err(FsError::NotFound(source));
         }
-        if let Some(stored) = contents.take_file(&source) {
-            contents.put_file(destination, stored);
-            return Ok(());
+        if !replace && contents.occupied(&target) {
+            return Err(FsError::AlreadyExists(target));
         }
-        if let Some(stored) = contents.take_link(&source) {
-            contents.put_link(destination, stored);
-            return Ok(());
-        }
-        if contents.is_directory(&source) {
-            contents.rekey(&source, &destination);
-            return Ok(());
-        }
-        Err(FsError::NotFound(source))
+        contents.move_entry(&source, &target, &target)
     }
 }
 
@@ -1672,9 +1736,10 @@ impl DirectoryTree for MemoryFileSystem {
     /// Hands out the root, which every filesystem has whether or not anything is
     /// stored under it.
     async fn root(&self) -> Result<Box<dyn Directory>, FsError> {
+        let inode = crate::lock(&self.contents).directory_inode(Path::new("/"));
         Ok(Box::new(MemoryDirectory {
             contents: Arc::clone(&self.contents),
-            path: PathBuf::from("/"),
+            inode,
         }))
     }
 }

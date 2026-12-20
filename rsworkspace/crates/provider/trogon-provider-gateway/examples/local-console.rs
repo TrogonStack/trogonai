@@ -1,6 +1,8 @@
 //! Single-user development host. The HTTPS Console is a separate process.
 //! Compose persists custody and browser bindings. Tests can also run isolated fixtures.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// The request handler nests every connection step in one future.
+#![recursion_limit = "256"]
 use async_nats::jetstream;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use nkeys::KeyPair;
@@ -82,9 +84,9 @@ use axum::{
     routing::post,
 };
 use futures_util::FutureExt as _;
-use host::{Authorization, Connection, Flow, Host, Installation, Pending, Plan, Session, Slot};
+use host::{Authorization, Connection, Flow, Host, Installation, Pending, Plan, Servers, Session, Slot};
 use link::Link;
-use local_gateway_tests::{Managed, Provider, bus};
+use local_gateway_tests::{Managed, Provider, bus, bus_in};
 use managed_broker::NativeBrokerFixture;
 use request::{Access, Binding, Form, Operation, Reply};
 use serde::Deserialize;

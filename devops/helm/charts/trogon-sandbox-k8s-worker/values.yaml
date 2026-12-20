@@ -30,6 +30,10 @@ honorImageUser: false
 orphanReclaimGraceSecs: null
 k8sNamespace: sandbox-leases
 runtimeClass: kata-fc
+# Pins sandbox pods to Linux nodes of one architecture, arm64 or amd64, and
+# advertises that guest platform to the broker. Leave it unset to let pods run
+# on any node and advertise none. Sets SANDBOX_K8S_GUEST_ARCHITECTURE.
+guestArchitecture: null
 serviceAccountName: sandbox-k8s-worker
 image: busybox:latest
 resources:

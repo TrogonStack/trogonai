@@ -62,6 +62,8 @@ export const REASON_BROKER_UNREACHABLE =
 export const REASON_ISOLATION_CONFIG =
   "isolation not satisfiable: existing broker profile requires a dedicated account; set DURABLE_NATS_LIVE_NATS_CREDS or DURABLE_NATS_LIVE_NATS_ANONYMOUS=1";
 export const REASON_ENGINE_START = "engine failed to start";
+export const ENGINE_START_ATTEMPTS = 3;
+export const ENGINE_READY_BANNER = "Server started.";
 
 const RUN_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const WATCHDOG_FILE = fileURLToPath(new URL("./liveWatchdog.ts", import.meta.url));
@@ -384,6 +386,20 @@ function portOpen(port: number, timeoutMs = 500): Promise<boolean> {
     socket.once("connect", () => finish(true));
     socket.setTimeout(timeoutMs);
   });
+}
+
+/**
+ * True when the engine appended its start-up banner to its log after `offset`.
+ * The banner is printed only once the engine has bound its own listener, so
+ * unlike a TCP connect it cannot be satisfied by another process holding the port.
+ */
+async function engineLoggedReady(logPath: string, offset: number): Promise<boolean> {
+  try {
+    const text = (await readFile(logPath)).subarray(offset).toString("utf8");
+    return text.includes(ENGINE_READY_BANNER);
+  } catch {
+    return false;
+  }
 }
 
 async function waitForTcp(port: number, timeoutMs: number, deps: HarnessDeps): Promise<void> {
@@ -920,13 +936,33 @@ export class LiveHarness {
     }
   }
 
+  /**
+   * The engine binds its own port, so the one picked by freePort can be taken
+   * before it does. Retry a failed start on a fresh port.
+   */
   private async startEngine(binary: string, natsUrl: string): Promise<void> {
+    let last: LivePrerequisiteError | undefined;
+    for (let attempt = 0; attempt < ENGINE_START_ATTEMPTS; attempt++) {
+      try {
+        await this.startEngineOnce(binary, natsUrl);
+        return;
+      } catch (error) {
+        if (!(error instanceof LivePrerequisiteError)) throw error;
+        last = error;
+        await stopEngineRecord(this.record, this.deps).catch(() => undefined);
+      }
+    }
+    throw last ?? new LivePrerequisiteError(REASON_ENGINE_START);
+  }
+
+  private async startEngineOnce(binary: string, natsUrl: string): Promise<void> {
     const port = await freePort();
     const httpAddr = `127.0.0.1:${port}`;
     this.record.http_addr = httpAddr;
     this.record.engine_pid = null;
     await this.writeRecord();
     const logPath = `${this.recordPath}.engine.log`;
+    const logOffset = existsSync(logPath) ? statSync(logPath).size : 0;
     const fd = openSync(logPath, "a");
     let child: ChildProcess;
     try {
@@ -968,7 +1004,7 @@ export class LiveHarness {
           `${REASON_ENGINE_START}: exit status ${child.exitCode ?? child.signalCode}`,
         );
       }
-      if (await portOpen(port)) return;
+      if (await engineLoggedReady(logPath, logOffset)) return;
       await this.deps.sleep(50);
     }
     throw new LivePrerequisiteError(`${REASON_ENGINE_START}: HTTP listener did not open`);

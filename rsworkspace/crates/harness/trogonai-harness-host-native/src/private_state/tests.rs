@@ -1,4 +1,5 @@
 use futures_executor::block_on;
+use trogonai_harness_host::private_state::counting::CountingPrivateDir;
 
 use super::*;
 use crate::scratch::TempTree;
@@ -581,6 +582,27 @@ fn a_staged_directory_is_moved_whole_into_the_place_it_belongs() {
             .expect("the staging directory is readable")
             .is_none()
     );
+    assert!(
+        block_on(root.stat_child(&leaf("record.json")))
+            .expect("the scratch tree is readable")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_move_from_an_unwrapped_directory_into_a_wrapped_one_reaches_the_host() {
+    let tree = TempTree::new("promote-wrapped");
+    let root = open(&tree);
+    let staging = block_on(root.open_or_create_child_dir(&leaf("staging"), Mode::PRIVATE_DIR))
+        .expect("the scratch tree is writable")
+        .into_handle();
+    block_on(staging.open_or_create_child_file(&leaf("record.json"), Mode::PRIVATE_FILE))
+        .expect("the staging directory is writable");
+    let wrapped = CountingPrivateDir::wrap(Arc::clone(&root));
+
+    block_on(staging.rename_child_into(&leaf("record.json"), wrapped.as_ref(), &leaf("record.json")))
+        .expect("both directories are on this filesystem");
+
     assert!(
         block_on(root.stat_child(&leaf("record.json")))
             .expect("the scratch tree is readable")

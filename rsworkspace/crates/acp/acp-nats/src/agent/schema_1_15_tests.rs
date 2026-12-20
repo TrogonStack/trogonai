@@ -3,7 +3,8 @@ use super::test_support::{MockJs, mock_bridge, reply_when_published, set_js_resp
 use crate::AgentHandler;
 use crate::nats::SessionAgentMethod;
 use agent_client_protocol::v1::schema::{
-    ArchiveSessionRequest, AuthStatusRequest, SessionStatusRequest, SetSessionTitleRequest, UnarchiveSessionRequest,
+    ArchiveSessionRequest, AuthStatusRequest, QuotaStatusRequest, SessionStatusRequest, SetSessionTitleRequest,
+    UnarchiveSessionRequest,
 };
 use agent_client_protocol::{Error, ErrorCode, Result};
 use jsonrpc_nats::{Message, ResponseId};
@@ -137,6 +138,46 @@ async fn auth_status_preserves_structured_runner_errors() {
     .unwrap();
     nats.set_response_wire("acp.v1.global.agent.auth.status", encoded.headers, encoded.body);
     let error = bridge.auth_status(AuthStatusRequest::new()).await.unwrap_err();
+    assert_eq!(i32::from(error.code), -32042);
+    assert_eq!(error.message, "backend refusal");
+    assert_eq!(error.data, Some(json!({"retryable":false})));
+}
+
+#[tokio::test]
+async fn quota_status_preserves_global_request_and_response() {
+    let (nats, _js, bridge) = mock_bridge();
+    let expected = json!({
+        "pools": [{
+            "poolId": "plan", "state": "available", "url": "https://provider.example/usage",
+            "meters": [{ "meterId": "weekly", "usedPercent": 64.5 }]
+        }],
+        "_meta": { "result": true }
+    });
+    set_json_response(&nats, "acp.v1.global.agent.quota.status", &expected);
+    let request = QuotaStatusRequest::new().meta(json!({"request":true}).as_object().unwrap().clone());
+    let response = bridge.quota_status(request.clone()).await.unwrap();
+    assert_eq!(serde_json::to_value(response).unwrap(), expected);
+    let params: Value = crate::wire::decode_request_params(
+        "quota/status",
+        &nats.requested_headers()[0],
+        &nats.requested_payloads()[0],
+    )
+    .unwrap();
+    assert_eq!(params, serde_json::to_value(request).unwrap());
+}
+
+#[tokio::test]
+async fn quota_status_preserves_structured_runner_errors() {
+    let (nats, _js, bridge) = mock_bridge();
+    let encoded = jsonrpc_nats::encode(&Message::Error {
+        id: ResponseId::Number(1),
+        code: -32042,
+        message: "backend refusal".to_owned(),
+        data: Some(json!({"retryable":false})),
+    })
+    .unwrap();
+    nats.set_response_wire("acp.v1.global.agent.quota.status", encoded.headers, encoded.body);
+    let error = bridge.quota_status(QuotaStatusRequest::new()).await.unwrap_err();
     assert_eq!(i32::from(error.code), -32042);
     assert_eq!(error.message, "backend refusal");
     assert_eq!(error.data, Some(json!({"retryable":false})));
