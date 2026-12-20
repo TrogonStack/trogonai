@@ -84,8 +84,8 @@ mise exec -- cargo build --locked \
 Set `ATLAS_INSPECTOR` to that executable and add `--analyze` to the origin
 command above. The feature is disabled by default, and a feature-enabled
 executable still runs no model analysis unless you pass `--analyze`.
-The wrapper requires response schema `3` and a complete `native_analysis`
-record for an opted-in invocation. A missing, unsolicited or incompatible
+Analysis-only inspection requires response schema `3` and a complete
+`native_analysis` record for an opted-in invocation. A missing, unsolicited or incompatible
 analysis record prevents a report.
 
 The authenticated bundle must contain the exact EventModel named by its
@@ -109,6 +109,45 @@ live namespace type libraries or reproduce every server validation RPC.
 The native analyzer accepts at most 512 exported entities, 256 model
 members and 1,024 examined scenarios. An unsupported or oversized scope
 produces a refusal with no partial analysis report.
+
+## Check canonical storage keys explicitly
+
+Build an inspector with the optional native storage feature:
+
+```sh
+mise exec -- cargo build --locked \
+  --manifest-path projects/verification-platform/native-atlas-inspector/Cargo.toml \
+  --features native-storage \
+  --bin trogon-atlas-inspect
+```
+
+Set `ATLAS_INSPECTOR` to that executable and add `--check-storage-keys` to
+the origin command. This mode uses response schema `4` and requires a
+complete `storage_keys` record. The inspector parses each exported entry
+key with the pinned owner's storage codec, checks its exact entity kind
+and identity against the SnapshotEntry, and requires the original key to
+match the owner's canonical renderer exactly. An alias that parses to the
+same identity is insufficient when its spelling is not canonical.
+
+`storage_keys.input_scope: exported-entries-only` limits the result to the
+entries in the authenticated bundle. The record retains each examined
+entry's source role, source index, parsed identity, supplied key and
+canonical key. `decision_storage_key` and `command_slice_storage_key`
+retain the selected subjects. Python validates their correspondence to the
+native entry mappings; it does not implement a separate key grammar.
+
+Key checking supports restricted bundle lenses. It does not widen the
+bundle's scope or run model analysis. To request both operations, build
+with `--features native-storage,native-analysis` and pass both
+`--check-storage-keys` and `--analyze`. The response remains schema `4` and
+must include both requested records. The analysis operation retains its
+unrestricted model-scope and exact scenario-coverage requirements.
+
+The storage feature is disabled by default. A feature-enabled executable
+still accepts opaque keys in default inspection and does not check them
+unless requested. Missing or unsolicited evidence prevents a report.
+Checking canonical exported keys does not reconstruct the full stored
+snapshot or establish database/runtime correspondence.
 
 ## Try the public synthetic fixture
 
@@ -136,7 +175,8 @@ Set `REQUIREMENT_ID` to an existing committed requirement before running
 the inspection command above. The fixture supplies public synthetic
 manifest text, snapshot fields and validation records. It is not an actual
 Atlas server export or evidence that native model analysis ran. It lacks
-the native EventModel required by `--analyze`; use it for default origin
+the native EventModel required by `--analyze`, and its synthetic opaque
+keys are not a canonical storage-key example. Use it for default origin
 inspection. A successful fixture inspection establishes no semantic match to your
 requirement.
 
@@ -190,6 +230,36 @@ and run the origin command with `--analyze`. An existing committed
 requirement is still required; neither fixture establishes its semantic
 applicability.
 
+To generate a canonical-key fixture through the real native inspector,
+run the storage exporter:
+
+```sh
+ATLAS_STORAGE_FIXTURE_DIR="$(mktemp -d)"
+TROGON_NATIVE_ATLAS_STORAGE_FIXTURE_DIR="$ATLAS_STORAGE_FIXTURE_DIR" \
+  mise exec -- cargo test --locked \
+  --manifest-path projects/verification-platform/native-atlas-inspector/Cargo.toml \
+  --features native-storage \
+  --test atlas_storage \
+  exports_actual_native_storage_fixture \
+  -- --exact
+
+ATLAS_BUNDLE="$ATLAS_STORAGE_FIXTURE_DIR/bundle.json"
+ATLAS_ISSUER="$ATLAS_STORAGE_FIXTURE_DIR/issuer.pem"
+MODEL_ID=checkout/checkout-model@1
+DECISION_ID=checkout/cancelled-payment@2
+SLICE_ID=checkout/pay@3
+SCENARIO_ID=refused
+```
+
+Recompute the local fixture issuer digest and pass `--check-storage-keys`
+to the origin command. The exporter retains the actual schema `4` result
+as `storage-inspection.json` and writes no private key file. To export a
+combined fixture, enable `native-storage,native-analysis`; select its
+`combined/` directory with Decision `checkout/cancelled-payment@1` and
+slice `checkout/pay@1`, then pass both flags. Its native verdict is checked
+by the real fixture test, without granting local approval or proof of the
+selected requirement.
+
 ## Read the report
 
 The report identifies the repository commit, tree, configuration and
@@ -233,11 +303,14 @@ bundle's parsed entities. The owner's semantic content hash excludes
 server-owned `system` metadata; it does not establish byte equality between
 entity encodings. Signed manifest text remains authenticated separately.
 
-Snapshot entry keys are retained as opaque owner data. The inspection does
-not validate the storage key codec or recompute `state.snapshotId` from a
-complete stored snapshot. The report records
-`storage_key_correspondence: not-checked` and
-`snapshot_identity_correspondence: not-checked`. It therefore does not establish whole-snapshot
+By default, snapshot entry keys are retained as opaque owner data and
+`storage_key_correspondence` remains `not-checked`. An explicit
+`--check-storage-keys` invocation validates the exported keys with the
+owner codec and records `storage_key_correspondence: checked`.
+
+Neither mode recomputes `state.snapshotId` from a complete stored snapshot;
+`snapshot_identity_correspondence` remains `not-checked`. Canonical
+exported keys and closure content hashes do not establish whole-snapshot
 or database correspondence.
 
 The requirement association remains `declared-only`, approval remains

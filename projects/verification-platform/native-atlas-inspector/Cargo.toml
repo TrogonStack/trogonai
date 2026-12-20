@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [features]
 default = []
+native-storage = ["dep:trogon-atlas-store", "dep:trogon-atlas-proto"]
 native-analysis = ["dep:trogon-atlas-server", "dep:trogon-atlas-store", "dep:trogon-atlas-proto"]
 
 [dependencies]

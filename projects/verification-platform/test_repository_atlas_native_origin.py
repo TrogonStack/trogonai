@@ -124,6 +124,25 @@ def analysis_response(*, findings=True):
     return checked
 
 
+def storage_response(*, analyze=False):
+    checked = analysis_response() if analyze else response()
+    checked["schema"] = 4
+    checked["storage_key_correspondence"] = "checked"
+    checked["storage_keys"] = {
+        "execution": "executed", "input_scope": "exported-entries-only",
+        "entries_examined": len(checked["snapshot_entries"]),
+        "subjects": [
+            {
+                "source_role": row["source_role"], "entity_index": row["entity_index"],
+                "key": row["entry"]["key"], "canonical_key": row["entry"]["key"],
+                "entity": row["entry"]["entity"],
+            }
+            for row in checked["snapshot_entries"]
+        ],
+    }
+    return checked
+
+
 class NativeOriginCase(RepositoryCase):
     def setUp(self):
         super().setUp()
@@ -492,6 +511,110 @@ class NativeOriginTests(NativeOriginCase):
         self.assertEqual(report["requirement"], {"id": self.rule["id"], "status": "unproved"})
         self.assertEqual(report["approval"], "not-established")
 
+    def test_native_opt_in_options_reject_truthy_nonbooleans_before_execution(self):
+        with patch.object(origin, "_run", side_effect=AssertionError("native execution")):
+            for options in ({"analyze": "false"}, {"check_storage_keys": 1}, {"check_storage_keys": "yes"}):
+                with self.subTest(options=options), self.assertRaisesRegex(ValueError, "explicit boolean"):
+                    origin._inspect(self.inspector, self.bundle, self.issuer, **options)
+
+    def test_storage_key_checks_are_explicit_and_retain_selected_owner_evidence(self):
+        default = self.command()
+        self.assertNotIn("--check-storage-keys", self.native_arguments[-1])
+        self.assertNotIn("storage_keys", default["origin"])
+        self.checked = storage_response()
+        self.state.rmdir()
+        with (
+            patch.object(cli, "private", side_effect=AssertionError("created state")),
+            patch.object(cli, "lock", side_effect=AssertionError("created lock")),
+            patch.object(cli.service, "start_service", side_effect=AssertionError("started service")),
+        ):
+            report = self.command(**{"check-storage-keys": True})
+        self.assertFalse(self.state.exists())
+        self.assertEqual(self.native_arguments[-1][-1], "--check-storage-keys")
+        self.assertEqual(report["schema"], 4)
+        self.assertEqual(report["origin"]["storage_keys"], self.checked["storage_keys"])
+        self.assertEqual(report["origin"]["decision_storage_key"], self.checked["storage_keys"]["subjects"][1])
+        self.assertEqual(report["origin"]["command_slice_storage_key"], self.checked["storage_keys"]["subjects"][0])
+        self.assertEqual(report["origin"]["storage_key_correspondence"], "checked")
+        self.assertEqual(report["origin"]["snapshot_identity_correspondence"], "not-checked")
+        self.assertEqual(report["origin"]["native_model_analysis"], "not-executed")
+        self.assertEqual(report["approval"], "not-established")
+        self.assertEqual(report["requirement_binding"], "declared-only")
+        self.assertEqual(report["source_correspondence"], "unproved")
+        self.assertFalse(report["mathematical_verification"])
+        self.assertIn("canonical storage codec", report["scope"])
+        self.assertIn("whole stored snapshot ID was not recomputed", report["scope"])
+        self.assertNotIn("Entry keys remain opaque", report["scope"])
+
+    def test_storage_keys_combine_with_analysis_without_implicit_execution_or_scope_widening(self):
+        self.checked = storage_response(analyze=True)
+        report = self.command(analyze=True, **{"check-storage-keys": True})
+        self.assertEqual(report["schema"], 4)
+        self.assertEqual(self.native_arguments[-1][-2:], ["--analyze", "--check-storage-keys"])
+        self.assertEqual(report["origin"]["native_analysis"], self.checked["native_analysis"])
+        self.assertEqual(report["origin"]["native_model_analysis"], "executed")
+        self.assertEqual(report["origin"]["storage_keys"], self.checked["storage_keys"])
+        self.assertFalse(report["mathematical_verification"])
+        self.checked = storage_response()
+        self.checked["scope"]["lens"] = {"namespaces": ["checkout"]}
+        report = self.command(**{"check-storage-keys": True})
+        self.assertEqual(report["origin"]["scope"], self.checked["scope"])
+        self.assertNotIn("native_analysis", report["origin"])
+        self.assertEqual(report["origin"]["storage_key_correspondence"], "checked")
+        self.checked = storage_response(analyze=True)
+        self.checked["scope"]["lens"] = {"namespaces": ["checkout"]}
+        with self.assertRaisesRegex(ValueError, "unrestricted"):
+            self.command(analyze=True, **{"check-storage-keys": True})
+
+    def test_storage_schema_and_evidence_must_match_requested_flags(self):
+        cases = [
+            ({}, storage_response()),
+            ({}, dict(response(), storage_keys=storage_response()["storage_keys"])),
+            ({"check-storage-keys": True}, response()),
+            ({"analyze": True, "check-storage-keys": True}, analysis_response()),
+            ({"analyze": True}, storage_response(analyze=True)),
+            ({"analyze": True, "check-storage-keys": True}, storage_response()),
+            ({"check-storage-keys": True}, storage_response(analyze=True)),
+        ]
+        missing = storage_response()
+        del missing["storage_keys"]
+        cases.append(({"check-storage-keys": True}, missing))
+        for flags, checked in cases:
+            self.checked = checked
+            with self.subTest(flags=flags, schema=checked["schema"]), self.assertRaises(ValueError):
+                self.command(**flags)
+        for key, value in (("storage_key_correspondence", "not-checked"),
+                           ("snapshot_identity_correspondence", "checked")):
+            self.checked = storage_response()
+            self.checked[key] = value
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                self.command(**{"check-storage-keys": True})
+
+    def test_storage_key_evidence_requires_complete_ordered_exact_owner_correspondence(self):
+        edits = [
+            lambda record: record.update(execution="retained"),
+            lambda record: record.update(input_scope="whole-snapshot"),
+            lambda record: record.update(entries_examined=True),
+            lambda record: record.update(entries_examined=0),
+            lambda record: record["subjects"].pop(),
+            lambda record: record["subjects"].append(copy.deepcopy(record["subjects"][0])),
+            lambda record: record["subjects"].reverse(),
+            lambda record: record["subjects"][0].update(source_role="external"),
+            lambda record: record["subjects"][0].update(entity_index=True),
+            lambda record: record["subjects"][0].update(entity_index=1),
+            lambda record: record["subjects"][0].update(key="another-entry"),
+            lambda record: record["subjects"][0].update(canonical_key="another-canonical-entry"),
+            lambda record: record["subjects"][0].update(canonical_key=17),
+            lambda record: record["subjects"][0].update(entity={}),
+            lambda record: record["subjects"][0].update(entity={"kind": "ENTITY_KIND_EVENT", "id": native_id("pay", "3")}),
+            lambda record: record["subjects"][0].update(extra="unrecognized"),
+        ]
+        for index, edit in enumerate(edits):
+            checked = storage_response()
+            edit(checked["storage_keys"])
+            with self.subTest(edit=index), self.assertRaises(ValueError):
+                origin._storage_keys(checked)
+
     def test_wrong_pin_and_unselected_invalid_requirement_fail_before_native_execution(self):
         with patch.object(origin, "_inspect", side_effect=AssertionError("native execution")):
             with self.assertRaisesRegex(ValueError, "does not match"):
@@ -639,3 +762,67 @@ class NativeAnalysisPublicFixtureTests(NativeOriginCase):
         default = origin._inspect(self.inspector, folder / "bundle.json", folder / "issuer.pem")
         self.assertEqual(default["schema"], 2)
         self.assertNotIn("native_analysis", default)
+
+
+@unittest.skipUnless(
+    os.environ.get("VERIFY_NATIVE_ATLAS_STORAGE_INSPECTOR") and os.environ.get("VERIFY_NATIVE_ATLAS_STORAGE_FIXTURE_DIR"),
+    "Real canonical key exercise requires the native-storage inspector and exported public fixture",
+)
+class NativeStoragePublicFixtureTests(NativeOriginCase):
+    def test_real_canonical_keys_through_public_cli_and_unchanged_default(self):
+        folder = Path(os.environ["VERIFY_NATIVE_ATLAS_STORAGE_FIXTURE_DIR"])
+        self.inspector = Path(os.environ["VERIFY_NATIVE_ATLAS_STORAGE_INSPECTOR"])
+        self.bundle, self.issuer = folder / "bundle.json", folder / "issuer.pem"
+        der = origin._run(["openssl", "pkey", "-pubin", "-in", str(self.issuer), "-outform", "DER"], 10)
+        self.pin = project.digest(der)
+        arguments = self.arguments(**{"check-storage-keys": True})
+        with patch("sys.argv", ["trogon", str(self.root), "verify", "atlas-native-origin", *arguments, "--json"]):
+            report = cli.dispatch(cli.parse())
+        native = json.loads((folder / "storage-inspection.json").read_bytes())
+        self.assertEqual(report["schema"], 4)
+        self.assertEqual(report["origin"]["storage_keys"], native["storage_keys"])
+        for field, kind, expected_id in (
+            ("decision_storage_key", "ENTITY_KIND_DECISION", native_id("cancelled-payment", "2")),
+            ("command_slice_storage_key", "ENTITY_KIND_COMMAND_SLICE", native_id("pay", "3")),
+        ):
+            subject = report["origin"][field]
+            self.assertEqual(subject["entity"], {"kind": kind, "id": expected_id})
+            self.assertEqual(subject["key"], subject["canonical_key"])
+            self.assertIn(subject, native["storage_keys"]["subjects"])
+        self.assertEqual(report["origin"]["storage_key_correspondence"], "checked")
+        self.assertEqual(report["origin"]["snapshot_identity_correspondence"], "not-checked")
+        self.assertFalse(report["mathematical_verification"])
+        self.assertEqual(report["approval"], "not-established")
+        default = origin._inspect(self.inspector, self.bundle, self.issuer)
+        self.assertEqual(default["schema"], 2)
+        self.assertNotIn("storage_keys", default)
+        self.assertEqual(default["storage_key_correspondence"], "not-checked")
+
+
+@unittest.skipUnless(
+    os.environ.get("VERIFY_NATIVE_ATLAS_STORAGE_ANALYSIS_INSPECTOR")
+    and os.environ.get("VERIFY_NATIVE_ATLAS_STORAGE_ANALYSIS_FIXTURE_DIR"),
+    "Combined real analysis and key exercise requires both native features and the combined fixture",
+)
+class NativeStorageAnalysisPublicFixtureTests(NativeOriginCase):
+    def test_real_canonical_keys_and_native_analysis_share_exact_origin(self):
+        folder = Path(os.environ["VERIFY_NATIVE_ATLAS_STORAGE_ANALYSIS_FIXTURE_DIR"])
+        self.inspector = Path(os.environ["VERIFY_NATIVE_ATLAS_STORAGE_ANALYSIS_INSPECTOR"])
+        self.bundle, self.issuer = folder / "bundle.json", folder / "issuer.pem"
+        der = origin._run(["openssl", "pkey", "-pubin", "-in", str(self.issuer), "-outform", "DER"], 10)
+        self.pin = project.digest(der)
+        arguments = self.arguments(
+            analyze=True, decision="checkout/cancelled-payment@1", **{"slice": "checkout/pay@1", "check-storage-keys": True},
+        )
+        with patch("sys.argv", ["trogon", str(self.root), "verify", "atlas-native-origin", *arguments, "--json"]):
+            report = cli.dispatch(cli.parse())
+        native = json.loads((folder / "storage-inspection.json").read_bytes())
+        self.assertEqual(report["schema"], 4)
+        self.assertEqual(report["origin"]["storage_keys"], native["storage_keys"])
+        self.assertEqual(report["origin"]["native_analysis"], native["native_analysis"])
+        self.assertEqual(report["origin"]["native_analysis"]["verdict"], "no-findings")
+        self.assertEqual(report["origin"]["command_slice"], native_id("pay"))
+        self.assertEqual(report["origin"]["scenario"]["id"], "refused")
+        self.assertEqual(report["origin"]["snapshot_identity_correspondence"], "not-checked")
+        self.assertEqual(report["requirement_binding"], "declared-only")
+        self.assertFalse(report["mathematical_verification"])

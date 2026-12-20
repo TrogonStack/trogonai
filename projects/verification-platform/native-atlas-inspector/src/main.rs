@@ -13,6 +13,8 @@ use trogon_atlas_client::manifest;
 #[cfg(feature = "native-analysis")]
 mod analysis;
 mod bundle;
+#[cfg(feature = "native-storage")]
+mod storage;
 
 const MAX_PATHS: usize = 32;
 const MAX_PATH_BYTES: usize = 4096;
@@ -56,6 +58,10 @@ enum Failure {
     AnalysisResponse,
     #[cfg(not(feature = "native-analysis"))]
     AnalysisUnavailable,
+    #[cfg(feature = "native-storage")]
+    StorageKey,
+    #[cfg(not(feature = "native-storage"))]
+    StorageUnavailable,
     Arguments,
     OutputSize,
     OutputUnavailable,
@@ -78,6 +84,10 @@ impl Failure {
             Self::AnalysisResponse => "native-analysis-response-unavailable",
             #[cfg(not(feature = "native-analysis"))]
             Self::AnalysisUnavailable => "native-analysis-feature-unavailable",
+            #[cfg(feature = "native-storage")]
+            Self::StorageKey => "native-storage-key-mismatch",
+            #[cfg(not(feature = "native-storage"))]
+            Self::StorageUnavailable => "native-storage-feature-unavailable",
             Self::Arguments => "invalid-arguments",
             Self::OutputSize => "output-size",
             Self::OutputUnavailable => "output-unavailable",
@@ -165,7 +175,7 @@ fn main() -> ExitCode {
         .map(PathBuf::from)
         .collect::<Vec<_>>();
     if paths.len() == 1 && paths[0].as_os_str() == "--help" {
-        return match io::stdout().write_all(b"Usage: trogon-atlas-inspect PATH [PATH ...]\n       trogon-atlas-inspect --bundle PATH --trusted-key PATH [--analyze]\nInspect native Atlas manifests offline. Raw inputs are unattested; bundle mode requires a trusted public key. The optional native-analysis build feature enables --analyze for scoped offline model and scenario checks. Neither mode grants approval or implementation proof.\n") {
+        return match io::stdout().write_all(b"Usage: trogon-atlas-inspect PATH [PATH ...]\n       trogon-atlas-inspect --bundle PATH --trusted-key PATH [--analyze] [--check-storage-keys]\nInspect native Atlas manifests offline. Raw inputs are unattested; bundle mode requires a trusted public key. Optional native-analysis enables --analyze for scoped model and scenario checks. Optional native-storage enables --check-storage-keys for canonical exported entry keys. Neither mode grants approval or implementation proof.\n") {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         };
@@ -174,17 +184,26 @@ fn main() -> ExitCode {
         .first()
         .is_some_and(|path| path.as_os_str() == "--bundle")
     {
-        if paths.len() == 4 && paths[2].as_os_str() == "--trusted-key" {
-            bundle::inspect(&paths[1], &paths[3], false)
-        } else if paths.len() == 5
+        let options = paths.get(4..).unwrap_or_default();
+        let analyze = options.iter().any(|path| path.as_os_str() == "--analyze");
+        let check_storage_keys = options
+            .iter()
+            .any(|path| path.as_os_str() == "--check-storage-keys");
+        if (4..=6).contains(&paths.len())
             && paths[2].as_os_str() == "--trusted-key"
-            && paths[4].as_os_str() == "--analyze"
+            && options.len() == usize::from(analyze) + usize::from(check_storage_keys)
+            && options.iter().all(|path| {
+                path.as_os_str() == "--analyze" || path.as_os_str() == "--check-storage-keys"
+            })
         {
-            bundle::inspect(&paths[1], &paths[3], true)
+            bundle::inspect(&paths[1], &paths[3], analyze, check_storage_keys)
         } else {
             Err(Failure::Arguments)
         }
-    } else if paths.iter().any(|path| path.as_os_str() == "--analyze") {
+    } else if paths
+        .iter()
+        .any(|path| path.as_os_str() == "--analyze" || path.as_os_str() == "--check-storage-keys")
+    {
         Err(Failure::Arguments)
     } else {
         inspect(paths)

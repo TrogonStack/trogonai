@@ -11,6 +11,7 @@ on:
       - '.config/mise/tasks/check/verification-platform'
       - '.config/mise/tasks/check/native-atlas-inspection'
       - '.config/mise/tasks/check/native-atlas-analysis'
+      - '.config/mise/tasks/check/native-atlas-storage'
       - 'proto/trogonai/verification/**'
       - 'proto/trogonai/scheduler/schedules/**'
       - 'proto/buf.yaml'
@@ -77,6 +78,9 @@ jobs:
 
       - name: Check explicit native Atlas analysis through the real binary
         run: mise run --skip-tools github:workflows:ci-verification-platform:native-analysis
+
+      - name: Check native Atlas storage keys and combined analysis through real binaries
+        run: mise run --skip-tools github:workflows:ci-verification-platform:native-storage
 
       - name: Build the Scheduler Wasm component
         run: mise run --skip-tools github:workflows:ci-verification-platform:component

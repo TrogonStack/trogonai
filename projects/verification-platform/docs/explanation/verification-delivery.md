@@ -75,8 +75,11 @@ a declared requirement. Signed-text membership is issuer-attested. The
 trusted native inspector checks entity kind, exact identity and
 owner-computed content hash against the SnapshotEntry records; Python
 validates the returned mapping's consistency and retains the selected
-entries. Storage key encoding and the whole snapshot ID remain unchecked.
-Native Decision states do not grant local approval or a verification opt-out.
+entries. An explicit `--check-storage-keys` invocation also checks the
+exported entries against the owner's canonical storage key codec and
+retains the selected key subjects. Default imports preserve opaque keys.
+The whole stored snapshot ID remains unchecked in both modes; neither
+operation establishes database correspondence. Native Decision states do not grant local approval or a verification opt-out.
 The native owner's bundle-authentication and consistency verification
 runs during inspection. By default, model-analysis results remain retained
 input. An explicit `--analyze` invocation with a feature-enabled inspector

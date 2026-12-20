@@ -37,6 +37,8 @@ struct BundleInspection {
     snapshot_entries: Vec<SnapshotCorrespondence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     native_analysis: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    storage_keys: Option<Value>,
 }
 
 #[derive(Serialize)]
@@ -58,6 +60,7 @@ pub(super) fn inspect(
     bundle_path: &Path,
     key_path: &Path,
     analyze: bool,
+    check_storage_keys: bool,
 ) -> Result<Vec<u8>, Failure> {
     let bundle_bytes = read_input(bundle_path, MAX_BUNDLE_BYTES)?;
     let public_bytes = read_input(key_path, MAX_PUBLIC_KEY_BYTES)?;
@@ -95,6 +98,8 @@ pub(super) fn inspect(
     }
     #[cfg(feature = "native-analysis")]
     let mut analysis_entities = Vec::new();
+    #[cfg(feature = "native-storage")]
+    let mut checked_storage_keys = crate::storage::StorageKeys::new();
     let mut sources = Vec::new();
     let mut snapshot_entries = Vec::new();
     let mut identities = BTreeSet::new();
@@ -136,6 +141,10 @@ pub(super) fn inspect(
                     .clone(),
                 entity_content_hash: hash.to_hex(),
             });
+            #[cfg(feature = "native-storage")]
+            if check_storage_keys {
+                checked_storage_keys.check(role, entity_index, entry)?;
+            }
             #[cfg(feature = "native-analysis")]
             if analyze {
                 analysis_entities.push(document.entity.clone());
@@ -153,6 +162,21 @@ pub(super) fn inspect(
     if used_entries.len() != bundle.entries.len() {
         return Err(Failure::SnapshotCorrespondence);
     }
+    let storage_keys = if check_storage_keys {
+        #[cfg(feature = "native-storage")]
+        {
+            Some(
+                serde_json::to_value(checked_storage_keys)
+                    .map_err(|_| Failure::OutputUnavailable)?,
+            )
+        }
+        #[cfg(not(feature = "native-storage"))]
+        {
+            return Err(Failure::StorageUnavailable);
+        }
+    } else {
+        None
+    };
     let native_analysis = if analyze {
         #[cfg(feature = "native-analysis")]
         {
@@ -170,7 +194,13 @@ pub(super) fn inspect(
         None
     };
     encode(&BundleInspection {
-        schema: if analyze { 3 } else { 2 },
+        schema: if check_storage_keys {
+            4
+        } else if analyze {
+            3
+        } else {
+            2
+        },
         owner_revision: OWNER_REVISION,
         input_kind: "trusted-native-bundle",
         authenticity: "authenticated",
@@ -179,12 +209,17 @@ pub(super) fn inspect(
         mathematical_verification: false,
         snapshot_entry_correspondence: "checked",
         snapshot_identity_correspondence: "not-checked",
-        storage_key_correspondence: "not-checked",
+        storage_key_correspondence: if check_storage_keys {
+            "checked"
+        } else {
+            "not-checked"
+        },
         owner_verification: attested::outcome_json(&bundle, &verified),
         scope: native.get("scope").ok_or(Failure::Bundle)?.clone(),
         state: native.get("state").ok_or(Failure::Bundle)?.clone(),
         sources,
         snapshot_entries,
         native_analysis,
+        storage_keys,
     })
 }
