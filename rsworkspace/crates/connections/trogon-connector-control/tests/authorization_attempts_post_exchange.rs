@@ -303,6 +303,7 @@ fn staged_facts(
     granted_authority: types::GrantedAuthority,
 ) -> StagedBundleFacts {
     StagedBundleFacts {
+        recorded_at: None,
         staged_bundle_ref: staged_bundle_ref.clone(),
         bundle: credentials_v1::TokenBundle {
             secret_version_ref: staged_bundle_ref.into(),
@@ -1528,6 +1529,7 @@ async fn production_custody_clients_recover_after_a_promotion_failure() {
     let staged = staged_ref();
     let facts = staged_facts(staged.clone(), live_ref(), 1, granted(&["read", "write"]));
     let stage = exchange_v1::StagedTokenBundle {
+        recorded_at: Default::default(),
         stage: stage_attempt_ref(ATTEMPT_ID, &staged).into(),
         bundle: facts.bundle.clone().into(),
         live_secret_ref: facts.live_secret_ref.clone().into(),
