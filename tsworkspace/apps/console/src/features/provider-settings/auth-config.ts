@@ -8,7 +8,9 @@ const sessionSchema = z
   .discriminatedUnion('kind', [
     z.object({
       kind: z.literal('gateway'),
-      spec: z.object({ maxAgeSeconds: z.number().int().positive(), idleTimeoutSeconds: z.number().int().positive() }).strict(),
+      spec: z
+        .object({ maxAgeSeconds: z.number().int().positive(), idleTimeoutSeconds: z.number().int().positive() })
+        .strict(),
     }),
     z.object({ kind: z.literal('external'), spec: z.object({}).strict() }),
   ])
@@ -22,6 +24,7 @@ const oidcSchema = z
         clientId: z.string().min(1),
         callbackPath: z.string().startsWith('/'),
         scopes: z.array(z.string().min(1)).min(1),
+        scopeSource: z.enum(['required', 'effective']).optional(),
       })
       .strict(),
   })

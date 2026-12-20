@@ -27,9 +27,11 @@ const config = {
 afterEach(() => vi.unstubAllGlobals());
 
 it('loads the public authentication configuration from the same origin', async () => {
-  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
-    new Response(JSON.stringify(config), { status: 200, headers: { 'content-type': 'application/json' } }),
-  );
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValue(
+      new Response(JSON.stringify(config), { status: 200, headers: { 'content-type': 'application/json' } }),
+    );
   vi.stubGlobal('fetch', fetch);
 
   await expect(loadPublicAuthConfig()).resolves.toEqual(config);
@@ -40,6 +42,15 @@ it('loads the public authentication configuration from the same origin', async (
     cache: 'no-store',
     signal: undefined,
   });
+});
+
+it.each(['required', 'effective'])('accepts %s scopes from the public contract', async (scopeSource) => {
+  const method = config.spec.methods[0];
+  const methods = [{ ...method, spec: { ...method.spec, scopeSource } }];
+  const document = { ...config, spec: { ...config.spec, methods } };
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(document)));
+
+  await expect(loadPublicAuthConfig()).resolves.toEqual(document);
 });
 
 it('rejects credential-bearing fields from the browser projection', async () => {

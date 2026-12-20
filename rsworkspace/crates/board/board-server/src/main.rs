@@ -11,7 +11,7 @@ use board_server::{
     Gateway, VercelBindings, VercelHttpWakeDelivery, VercelSlackSources, VercelWakeCredential,
     auth::{SpiceDbRoots, TenantAuthority},
     nats_connection::BoardNatsConnection,
-    sign_in::{BrowserAccess, BrowserRoutes, PreparedSignIn, mount_public_authentication},
+    sign_in::{BrowserAccess, BrowserRoutes, PreparedSignIn},
 };
 use serde::Deserialize;
 use trogon_std::env::{ReadEnv, SystemEnv, non_blank_var};
@@ -276,11 +276,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
             anyhow::bail!("BOARD_VERCEL_COMPAT_BOARD and BOARD_VERCEL_COMPAT_URL must both be set")
         }
     };
-    let router = match public_authentication {
-        Some(authentication) => mount_public_authentication(router, authentication),
-        None => router,
-    };
-    let router = browser_routes.mount(router);
+    let router = browser_routes.mount_with_public_authentication(router, public_authentication);
     let addr = env.var("BOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let worker = async {

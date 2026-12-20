@@ -98,7 +98,7 @@ fn console_oidc_configuration_projects_to_the_shared_dashboard_contract() {
     assert_eq!(json["spec"]["publicOrigin"], CONSOLE);
     assert_eq!(json["spec"]["session"]["kind"], "gateway");
     assert_eq!(json["spec"]["methods"][0]["kind"], "oidc");
-    assert_eq!(json["spec"]["methods"][0]["spec"]["clientSecretRef"], Value::Null);
+    assert!(json["spec"]["methods"][0]["spec"].get("clientSecretRef").is_none());
     assert_eq!(json["spec"]["methods"][0]["spec"]["scopes"], json!(["openid"]));
 }
 

@@ -234,6 +234,10 @@ async fn public_auth_config_returns_only_browser_safe_configuration() {
         assert_eq!(value["kind"], "DashboardAuthentication", "{path}");
         assert_eq!(value["spec"]["methods"][0]["kind"], "oidc", "{path}");
         assert_eq!(value["spec"]["methods"][0]["spec"]["clientId"], CLIENT, "{path}");
+        assert_eq!(
+            value["spec"]["methods"][0]["spec"]["scopeSource"], "effective",
+            "{path}"
+        );
         assert!(
             value["spec"]["methods"][0]["spec"].get("clientSecretRef").is_none(),
             "{path}"

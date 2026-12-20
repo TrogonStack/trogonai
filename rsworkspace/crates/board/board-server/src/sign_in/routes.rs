@@ -20,7 +20,8 @@ use http::{
 };
 use serde::{Deserialize, Serialize};
 use trogon_dashboard_auth::{
-    AUTHENTICATION_CONFIG_PATH, PublicDashboardAuthentication, WELL_KNOWN_AUTHENTICATION_PATH,
+    AUTHENTICATION_CONFIG_PATH, OidcScopeSource, PublicAuthenticationMechanism, PublicDashboardAuthentication,
+    WELL_KNOWN_AUTHENTICATION_PATH,
 };
 
 use super::config::{ClientId, ClientSecret, PublicUrl, SessionLifetime, TokenEntry};
@@ -73,14 +74,10 @@ pub struct SignInReadiness {
     ready: Arc<OnceLock<Arc<BrowserSignIn>>>,
 }
 
-/// Adds the public authentication discovery resource to a product router. The compatibility route remains available
-/// while browser clients migrate to the well-known path.
-pub fn mount_public_authentication(router: Router, authentication: PublicDashboardAuthentication) -> Router {
-    let routes = Router::new()
-        .route(WELL_KNOWN_AUTHENTICATION_PATH, get(public_authentication))
-        .route(AUTHENTICATION_CONFIG_PATH, get(public_authentication))
-        .with_state(authentication);
-    router.merge(routes)
+#[derive(Clone)]
+struct AuthenticationDiscovery {
+    authentication: PublicDashboardAuthentication,
+    readiness: SignInReadiness,
 }
 
 impl SignInReadiness {
@@ -135,6 +132,27 @@ pub enum BrowserRoutes {
 }
 
 impl BrowserRoutes {
+    /// Serve configuration even while sign-in is pending, using the same readiness as the login route.
+    pub fn mount_with_public_authentication(
+        self,
+        router: Router,
+        authentication: Option<PublicDashboardAuthentication>,
+    ) -> Router {
+        let router = if let (Self::SignIn(readiness), Some(authentication)) = (&self, authentication) {
+            let routes = Router::new()
+                .route(WELL_KNOWN_AUTHENTICATION_PATH, get(public_authentication))
+                .route(AUTHENTICATION_CONFIG_PATH, get(public_authentication))
+                .with_state(AuthenticationDiscovery {
+                    authentication,
+                    readiness: readiness.clone(),
+                });
+            router.merge(routes)
+        } else {
+            router
+        };
+        self.mount(router)
+    }
+
     pub fn mount(self, router: Router) -> Router {
         match self {
             Self::SignIn(sign_in) => sign_in.mount(router),
@@ -284,8 +302,23 @@ fn no_store(mut response: Response) -> Response {
     response
 }
 
-async fn public_authentication(State(authentication): State<PublicDashboardAuthentication>) -> Response {
-    no_store(Json(authentication).into_response())
+async fn public_authentication(State(mut discovery): State<AuthenticationDiscovery>) -> Response {
+    if let [method] = discovery.authentication.spec.methods.as_mut_slice()
+        && let PublicAuthenticationMechanism::Oidc(spec) = &mut method.mechanism
+    {
+        if let Some(sign_in) = discovery.readiness.get() {
+            spec.scopes = sign_in
+                .provider
+                .scope()
+                .split_ascii_whitespace()
+                .map(str::to_owned)
+                .collect();
+            spec.scope_source = OidcScopeSource::Effective;
+        } else {
+            spec.scope_source = OidcScopeSource::Required;
+        }
+    }
+    no_store(Json(discovery.authentication).into_response())
 }
 
 fn failure_page(status: StatusCode) -> Response {

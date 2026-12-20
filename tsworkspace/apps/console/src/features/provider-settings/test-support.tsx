@@ -9,8 +9,8 @@ import {
 } from '@trogonai/proto';
 import { vi } from 'vitest';
 
-import ProviderSettings from './provider-settings';
 import { PUBLIC_AUTHENTICATION_PATH } from './auth-config';
+import ProviderSettings from './provider-settings';
 
 export const first = 'A'.repeat(43);
 export const second = 'E'.repeat(43);
