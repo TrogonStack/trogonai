@@ -474,3 +474,38 @@ async fn a_stopped_forwarder_advises_connection_cleanup_instead_of_close_retry()
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn cloned_gateway_replays_across_listeners_but_isolates_distinct_gateways() -> TestResult {
+    use support::{connect_with_token, serve_router, session_token, test_state};
+    use trogon_sandbox_ws_gateway::TerminalGateway;
+
+    let mock = Arc::new(MockSandboxBackend::new());
+    let key = api_key("handoff");
+    let state = test_state(&key, "tenant-test", mock.clone()).await?;
+    let gateway = TerminalGateway::new(state.clone());
+    let first = serve_router(gateway.router(vec![])).await?;
+    let second = serve_router(gateway.clone().router(vec![])).await?;
+    let separate = serve_router(TerminalGateway::new(state).router(vec![])).await?;
+    let token = session_token(first, &key).await?;
+    let mut owner = connect_with_token(first, &token).await?;
+    let opened = call_ok(
+        &mut owner,
+        "sandbox_terminal_open",
+        json!({"lease_id":"lease-test","cols":80,"rows":24,"persistent":true}),
+    )
+    .await?;
+    let handle = json!({"terminal_id":opened["terminal_id"]});
+    let attach = json!({"lease_id":"lease-test","terminal_id":opened["terminal_id"]});
+    assert_eq!(read_event(&mut owner).await?["event"]["seq"], 0);
+    call_ok(&mut owner, "sandbox_terminal_detach", handle.clone()).await?;
+    drop(owner);
+    let mut outsider = connect_with_token(separate, &token).await?;
+    support::call_err(&mut outsider, "sandbox_terminal_attach", attach.clone()).await?;
+    let mut resumed = connect_with_token(second, &token).await?;
+    call_ok(&mut resumed, "sandbox_terminal_attach", attach).await?;
+    assert_eq!(read_event(&mut resumed).await?["event"]["seq"], 0);
+    call_ok(&mut resumed, "sandbox_terminal_close", handle).await?;
+    assert_eq!(mock.terminal_subscriptions().len(), 1);
+    Ok(())
+}

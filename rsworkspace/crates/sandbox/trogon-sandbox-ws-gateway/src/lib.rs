@@ -133,7 +133,7 @@ pub use preview_proxy::{preview_path, preview_root};
 pub use preview_state::PreviewState;
 pub use preview_token_error::PreviewTokenError;
 pub use provider_capability_entry::ProviderCapabilityEntry;
-pub use router::{parse_cors_origins, router};
+pub use router::{TerminalGateway, parse_cors_origins, router};
 pub use run::run;
 pub use run_command_outcome::RunCommandOutcome;
 pub use sandbox_backend::SandboxBackend;
