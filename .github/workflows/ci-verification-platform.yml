@@ -72,7 +72,7 @@ jobs:
         run: mise run --skip-tools github:workflows:ci-verification-platform:controls
 
       - name: Check the native Atlas inspector and real binary contract
-        run: mise run --skip-tools check:native-atlas-inspection
+        run: mise run --skip-tools github:workflows:ci-verification-platform:native-atlas
 
       - name: Build the Scheduler Wasm component
         run: mise run --skip-tools github:workflows:ci-verification-platform:component
