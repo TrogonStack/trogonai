@@ -24,6 +24,47 @@ def lean() -> tuple[dict, dict[Path, bytes]]:
     }
 
 
+def requirements(spec: dict) -> dict:
+    """Keep the known Lean starter rules beside its independently pinned propositions."""
+    rules = (
+        (
+            "deletion-forbids-resume",
+            "The modeled schedule is deleted",
+            "The model checks whether the schedule may resume",
+            "The model refuses resume",
+            "removalPreventsResume",
+        ),
+        (
+            "paused-permits-resume",
+            "The modeled schedule state s is paused",
+            "The model checks whether s may resume",
+            "The model permits resume",
+            "pausedAllowsResume",
+        ),
+    )
+    return {
+        "version": 3,
+        "requirements": [
+            {
+                "id": name,
+                "given": given,
+                "when": when,
+                "then": then,
+                "checks": [spec["id"]],
+                "implementation": [],
+                "assumptions": [],
+                "unknowns": ["Which production implementation should implement this model rule?"],
+                "decisions": [],
+                "obligations": [
+                    {"check": spec["id"], "theorem": theorem, "statement": spec["statements"][theorem]}
+                ],
+            }
+            for name, given, when, then, theorem in rules
+        ],
+        "decisions": [],
+    }
+
+
 def tlc() -> tuple[dict, dict[Path, bytes]]:
     source = Path(__file__).resolve().parent / "examples/repository/tlc"
     folder = Path("verification/tlc")

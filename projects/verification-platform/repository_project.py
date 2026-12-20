@@ -103,7 +103,7 @@ def validate_project(project):
     )
 
 
-def initialize(root, project, profile, example, github=False):
+def initialize(root, project, profile, example, github=False, *, requirements=False):
     validate_project(project)
     config = root / CONFIG
     require(not config.exists(), "This checkout already has a verification configuration")
@@ -112,6 +112,10 @@ def initialize(root, project, profile, example, github=False):
     examples = [example] if isinstance(example, str) else example or []
     require(not examples or profile == "checks", "The example is for the checks profile")
     require(len(set(examples)) == len(examples), "Duplicate example. Select each method once")
+    require(
+        not requirements or profile == "checks" and "lean" in examples,
+        "Requirements starter needs the checks profile and a Lean example",
+    )
     inputs = {"version": 1, "project": project, "profile": profile}
     if profile == "checks":
         inputs["checks"] = []
@@ -147,6 +151,14 @@ def initialize(root, project, profile, example, github=False):
             for path, data in model.items():
                 require(root / path not in files, "Conflicting verification examples")
                 files[root / path] = data
+    if requirements:
+        spec = next(check for check in inputs["checks"] if check["method"] == "lean")
+        manifest = repository_starter.requirements(spec)
+        files[root / CONFIG.with_name("requirements.json")] = (json.dumps(manifest, indent=2) + "\n").encode()
+        next_step = (
+            "Commit your inputs, then run trogon verify requirements, "
+            "trogon verify plan and trogon verify check"
+        )
     files[config] = (json.dumps(inputs, indent=2) + "\n").encode()
     for path in files:
         require(

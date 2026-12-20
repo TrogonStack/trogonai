@@ -76,7 +76,24 @@ Older configurations without `statements` still check names, axiom reports and t
 
 ### Keep the requirement behind a check
 
-[Add a committed requirements manifest](trace-requirements.md) and use `trogon verify requirements` to inspect its Given/When/Then rules, declared implementation references, assumptions and unanswered questions. This read-only view validates current retained evidence when present and never turns a passing model into an implementation guarantee.
+When creating a fresh Lean checks project, add `--requirements` to generate
+version 3 Given/When/Then rules bound to the starter's exact pinned Lean
+statements:
+
+```sh
+"$TROGON" verify init --project orders --example lean --requirements
+```
+
+Review and commit `.config/trogon/requirements.json` with the generated check
+configuration and model before running `check`. The rules leave production
+implementation links empty and record that discovery as unknown. Other
+selected examples remain independent checks; the option generates bindings
+only for the known Lean rules. It requires a Lean example and the checks
+profile. Follow the [statement binding guide](bind-formal-statements.md) to
+inspect the requirements and remaining work.
+
+[Add a committed requirements manifest](trace-requirements.md) to an existing
+checks project and use `trogon verify requirements` to inspect its Given/When/Then rules, declared implementation references, assumptions and unanswered questions. This read-only view validates current retained evidence when present and never turns a passing model into an implementation guarantee.
 
 ### Inspect a retained result
 
