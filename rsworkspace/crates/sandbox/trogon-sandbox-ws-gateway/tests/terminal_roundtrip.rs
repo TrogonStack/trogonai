@@ -297,6 +297,43 @@ async fn bad_dimensions_and_ids_are_refused_before_the_backend() -> TestResult {
 }
 
 #[tokio::test]
+async fn disconnect_skips_persistent_shells_including_natural_exits() -> TestResult {
+    let mock = Arc::new(MockSandboxBackend::new());
+    let mut socket = open_socket(mock.clone(), &api_key("term-drop"), "tenant-test").await?;
+    for exited in [false, true] {
+        let opened = call_ok(
+            &mut socket,
+            "sandbox_terminal_open",
+            json!({"lease_id":"lease-drop","cols":80,"rows":24,"persistent":true}),
+        )
+        .await?;
+        let id = opened["terminal_id"].as_str().ok_or("missing id")?;
+        assert_eq!(read_event(&mut socket).await?["stream_id"], id);
+        if exited {
+            let _ = mock.release_terminal_exit(id);
+            assert_eq!(read_event(&mut socket).await?["event"]["type"], "exit");
+        }
+    }
+    let ordinary = open_terminal(&mut socket, "lease-drop").await?;
+    let _ = read_event(&mut socket).await?;
+    drop(socket);
+    tokio::time::timeout(support::WAIT, async {
+        while !mock.terminal_ops().iter().any(|(_, _, op)| *op == TerminalOp::Close) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    let closed: Vec<_> = mock
+        .terminal_ops()
+        .into_iter()
+        .filter(|(_, _, op)| *op == TerminalOp::Close)
+        .map(|(_, id, _)| id.as_str().to_owned())
+        .collect();
+    assert_eq!(closed, [ordinary]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn dropping_the_socket_closes_its_open_terminals() -> TestResult {
     let mock = Arc::new(MockSandboxBackend::new());
     let mut ws = open_socket(mock.clone(), &api_key("term-5"), "tenant-test").await?;
