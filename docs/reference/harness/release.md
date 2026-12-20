@@ -225,8 +225,8 @@ Evidence, in `rsworkspace/crates/harness/trogonai-harness-wasmtime-host`:
   `a_core_component_that_shut_down_leaves_no_handle_on_the_store_it_was_given`.
 
 The tests that need a built component fail, naming `mise run harness:components`,
-when the artifact is missing. They skip only when
-`TROGONAI_AGENT_SKIP_COMPONENT_TESTS=1` is set, and a skip prints why.
+when the artifact is missing. Built with
+`TROGONAI_AGENT_SKIP_COMPONENT_TESTS=1`, they report as ignored instead.
 
 WIT worlds remain contracts only. Presence of a `.wit` file is not
 runtime integration.

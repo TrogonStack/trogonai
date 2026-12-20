@@ -43,7 +43,10 @@ pub(crate) const POLICY_FILE_NAME: &str = "policy.json";
 #[cfg(target_os = "linux")]
 pub(crate) const SOCKET_NAME: &str = "proxy.sock";
 pub(crate) const CA_FILE_NAME: &str = "ca.pem";
+/// How long a lease proxy may take to serve, not counting the time it waits for a CPU.
 pub(crate) const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// The most a lease proxy may take to serve, however long it waits for a CPU.
+pub(crate) const READY_CEILING: std::time::Duration = std::time::Duration::from_secs(60);
 pub(crate) const READY_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 pub(crate) const TOKEN_BYTES: usize = 16;
 

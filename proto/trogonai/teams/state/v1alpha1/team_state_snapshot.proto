@@ -1,0 +1,13 @@
+edition = "2024";
+
+package trogonai.teams.state.v1alpha1;
+
+import "trogonai/agents/agents/v1alpha1/identity.proto";
+import "trogonai/teams/v1alpha1/identity.proto";
+
+// A snapshot represents a prefix of a single team history.
+message TeamStateSnapshot {
+  trogonai.teams.v1alpha1.TeamScope scope = 1;
+  uint64 revision = 2;
+  repeated trogonai.agents.agents.v1alpha1.AgentId member_ids = 3;
+}

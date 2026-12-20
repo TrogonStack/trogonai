@@ -19,6 +19,7 @@ use trogon_sandbox_docker_worker::{CheckpointKey, CheckpointKeys, CheckpointPoli
 use trogon_sandbox_oci::{OciClient, OciClientConfig, RegistryHost};
 use trogon_sandbox_providers::{ContainerRunSpec, DockerEngine, LocalDockerProvider};
 use trogon_sandbox_volumes::VolumeRegion;
+use trogon_std::ContainerFixtureError;
 
 use crate::docker_support::{ALPINE_IMAGE, Rig, TestResult, fresh_id};
 
@@ -39,7 +40,6 @@ impl Zot {
         Self::start_within(START_LIMIT).await
     }
 
-    /// `rust:fix-proof` tells a failed fixture from a failed test by how these errors begin.
     pub async fn start_within(limit: Duration) -> TestResult<Self> {
         let image = match std::env::consts::ARCH {
             "x86_64" => "ghcr.io/project-zot/zot-linux-amd64",
@@ -50,10 +50,14 @@ impl Zot {
         // removes it.
         let container = tokio::select! {
             started = start_tied(|| GenericImage::new(image, "latest").with_exposed_port(REGISTRY_PORT.tcp()).into()) => {
-                started.map_err(|error| format!("the Zot registry did not start: {error}"))?
+                started.map_err(|error| ContainerFixtureError::new(format_args!("the Zot registry did not start: {error}")))?
             }
             () = tokio::time::sleep(limit) => {
-                return Err(format!("the Zot registry did not start within {limit:?}: the container engine is still pulling, creating or starting {image}").into());
+                return Err(ContainerFixtureError::new(format_args!(
+                    "the Zot registry did not start within {limit:?}: the container engine is still pulling, creating or \
+                     starting {image}"
+                ))
+                .into());
             }
         };
         let port = published_port(&container, REGISTRY_PORT).await;
@@ -76,7 +80,7 @@ impl Zot {
     }
 }
 
-async fn wait_ready(port: u16) -> TestResult {
+async fn wait_ready(port: u16) -> Result<(), ContainerFixtureError> {
     let client = reqwest::Client::new();
     let ready = async {
         loop {
@@ -88,9 +92,11 @@ async fn wait_ready(port: u16) -> TestResult {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
     };
-    tokio::time::timeout(READY_LIMIT, ready)
-        .await
-        .map_err(|_| format!("zot did not become ready on port {port} within {READY_LIMIT:?}").into())
+    tokio::time::timeout(READY_LIMIT, ready).await.map_err(|_| {
+        ContainerFixtureError::new(format_args!(
+            "zot did not become ready on port {port} within {READY_LIMIT:?}"
+        ))
+    })
 }
 
 pub fn sleeper_spec(name: &str, env: Vec<String>) -> ContainerRunSpec {
