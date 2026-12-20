@@ -182,6 +182,8 @@ class FixProofVerdictTests(unittest.TestCase):
         errors = {
             "docker run": '"docker run failed: docker: Error response from daemon: driver failed programming external connectivity\\n"',
             "podman run": '"docker run failed: Error: netavark: unable to append rule\\n"',
+            "Zot not started": '"the Zot registry did not start: start test container (attempts made: 1): busy"',
+            "Zot start timed out": '"the Zot registry did not start within 600s: the container engine is still pulling"',
             "zot not ready": '"zot did not become ready on port 41000"',
             "registry not ready": '"the registry did not become ready at 127.0.0.1:41000"',
             "S3 store not ready": '"the S3 store did not become ready on port 41000"',
@@ -248,7 +250,11 @@ class FixProofVerdictTests(unittest.TestCase):
         crates = ROOT / "rsworkspace/crates"
         sandbox = "sandbox/trogon-sandbox"
         helpers = {
-            f"{sandbox}-docker-worker/tests/zot_support/mod.rs": ['"docker run failed: ', '"zot did not become ready '],
+            f"{sandbox}-docker-worker/tests/zot_support/mod.rs": [
+                '"the Zot registry did not start: ',
+                '"the Zot registry did not start within ',
+                '"zot did not become ready ',
+            ],
             f"{sandbox}-snapshot-builder/src/security/attach/tests.rs": ['"docker run failed: ', '"the registry did not become ready '],
             f"{sandbox}-snapshot-builder/tests/end_to_end.rs": ['"docker run failed: ', '"the registry did not become ready '],
             f"{sandbox}-snapshot-builder/tests/cosign_sign.rs": ['"docker run failed: ', '"the registry did not become ready '],

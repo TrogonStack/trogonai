@@ -13957,6 +13957,7 @@ dependencies = [
  "sha2 0.11.3",
  "tar",
  "tempfile",
+ "testcontainers-modules",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",

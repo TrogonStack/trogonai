@@ -84,11 +84,6 @@ pub fn fresh_lease_id() -> LeaseId {
     LeaseId::new(fresh_id())
 }
 
-pub fn free_port() -> TestResult<u16> {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-    Ok(listener.local_addr()?.port())
-}
-
 /// A lease request on the plain alpine image with the given
 /// boot mode.
 pub fn lease_request(tenant: &str, boot_mode: BootMode) -> TestResult<LeaseRequest> {
