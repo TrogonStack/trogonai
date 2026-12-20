@@ -53,8 +53,8 @@ function enrollmentForm() {
   return { input, submit, enter };
 }
 
-function statusForm() {
-  const context = setup();
+async function statusForm() {
+  const context = await setup();
   const input = screen.getByRole('textbox', { name: 'Connection ID' });
   const submit = screen.getByRole('button', { name: 'Check connection' });
   const enter = (value: string) => fireEvent.change(input, { target: { value } });
@@ -64,7 +64,7 @@ function statusForm() {
 }
 
 async function beginRevocation(lifecycle = ProviderConnectionLifecycle.ACTIVE) {
-  const context = statusForm();
+  const context = await statusForm();
   context.request.mockResolvedValueOnce(statusReply({ lifecycle, revision: checkedRevision }));
   await context.user.click(context.submit);
   await context.user.click(await screen.findByRole('button', { name: 'Revoke connection' }));
@@ -78,15 +78,15 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-it('keeps CLI setup out of personal OAuth and project credentials', () => {
-  const { request } = setup('bedrock');
+it('keeps CLI setup out of personal OAuth and project credentials', async () => {
+  const { request } = await setup('bedrock');
   expect(screen.queryByText(/serve-claude|claude auth|ANTHROPIC_BASE_URL/)).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Connect or manage accounts' })).toBeEnabled();
   expect(request).not.toHaveBeenCalled();
 });
 
 it('renders the backend-owned public authentication configuration', async () => {
-  setup('bedrock');
+  await setup('bedrock');
   expect(await screen.findByText('OpenID Connect')).toBeVisible();
   expect(screen.getByText('https://identity.example')).toBeVisible();
   expect(screen.getByText('Gateway session')).toBeVisible();
@@ -94,7 +94,7 @@ it('renders the backend-owned public authentication configuration', async () => 
 
 describe('connection revocation', () => {
   it('does not offer revocation until status is checked or on a revoked connection', async () => {
-    const { user, request, submit } = statusForm();
+    const { user, request, submit } = await statusForm();
     expect(screen.queryByRole('button', { name: 'Revoke connection' })).not.toBeInTheDocument();
     request.mockResolvedValueOnce(statusReply({ lifecycle: ProviderConnectionLifecycle.REVOKED }));
     await user.click(submit);
@@ -273,7 +273,7 @@ describe('connection status', () => {
     [ProviderConnectionLifecycle.PENDING, 'Pending'],
     [ProviderConnectionLifecycle.REVOKED, 'Revoked'],
   ] as const)('checks lifecycle %s with exact uint64 revision and project scope', async (lifecycle, label) => {
-    const { request, submit, user, enter } = statusForm();
+    const { request, submit, user, enter } = await statusForm();
     request.mockResolvedValueOnce(statusReply({ lifecycle }));
     expect(request).not.toHaveBeenCalled();
     await user.click(submit);
@@ -300,8 +300,8 @@ describe('connection status', () => {
     expect(screen.queryByText(label)).not.toBeInTheDocument();
   });
 
-  it('requires a concrete connection ID and limits both identifiers by UTF-8 bytes', () => {
-    const { request, project, input, enter, submit } = statusForm();
+  it('requires a concrete connection ID and limits both identifiers by UTF-8 bytes', async () => {
+    const { request, project, input, enter, submit } = await statusForm();
     for (const value of ['', 'a.b', 'a*', 'a>', ' a', 'a ', 'a\nb', 'a\t', 'a\u0001', 'a\u0085', 'é'.repeat(129)]) {
       enter(value);
       expect(submit).toBeDisabled();
@@ -325,7 +325,7 @@ describe('connection status', () => {
     { lifecycle: ProviderConnectionLifecycle.UNSPECIFIED },
     { lifecycle: 99 as ProviderConnectionLifecycle },
   ])('rejects malformed or mismatched status %o', async (fields) => {
-    const { request, submit, user } = statusForm();
+    const { request, submit, user } = await statusForm();
     request.mockResolvedValueOnce(statusReply(fields));
     await user.click(submit);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not check the connection');
@@ -338,7 +338,7 @@ describe('connection status', () => {
     [404, 'not_found'],
     [503, 'unavailable'],
   ] as const)('clears the previous status and hides upstream details after %s', async (code, reason) => {
-    const { request, submit, user } = statusForm();
+    const { request, submit, user } = await statusForm();
     request.mockResolvedValueOnce(statusReply()).mockResolvedValueOnce(failure(code, reason));
     await user.click(submit);
     await screen.findByText('Active');
@@ -351,7 +351,7 @@ describe('connection status', () => {
   });
 
   it('clears connection and enrollment inputs when a status check detects session expiry', async () => {
-    const { request, submit, user, search } = statusForm();
+    const { request, submit, user, search } = await statusForm();
     enrollmentForm().enter(first);
     request.mockResolvedValueOnce(failure(401, 'unauthenticated')).mockResolvedValueOnce(success());
     await user.click(submit);
@@ -366,7 +366,7 @@ describe('connection status', () => {
   it.each(['connection', 'project', 'logout', 'pagehide', 'account'])(
     'drops in-flight status on %s change',
     async (change) => {
-      const { request, user, submit, enter, project } = statusForm();
+      const { request, user, submit, enter, project } = await statusForm();
       const previous = pending();
       request.mockReturnValueOnce(previous.response);
       await user.click(submit);
@@ -400,7 +400,7 @@ describe('connection status', () => {
 
 describe('authenticated provider settings', () => {
   it('only enrolls on explicit submission, sending the project and exact reference through Connect', async () => {
-    const { user, request, search } = setup();
+    const { user, request, search } = await setup();
     request
       .mockResolvedValueOnce(success(second))
       .mockResolvedValueOnce(confirmed(first))
@@ -437,7 +437,7 @@ describe('authenticated provider settings', () => {
   });
 
   it('rejects malformed references without trimming or truncating and enforces the project byte limit', async () => {
-    const { request, project, user } = setup();
+    const { request, project, user } = await setup();
     await user.type(project, 'project-a');
     const { input, enter, submit } = enrollmentForm();
     for (const value of [' ' + first, first + '\n', first + 'a', first.slice(1), '!' + first.slice(1)]) {
@@ -456,7 +456,7 @@ describe('authenticated provider settings', () => {
   it.each(['mismatch', 'network', 'timeout'])(
     'requires manual retry after %s with the same project and reference',
     async (reason) => {
-      const { request, project, user } = setup();
+      const { request, project, user } = await setup();
       if (reason === 'network') request.mockRejectedValueOnce(new Error('private upstream detail'));
       else request.mockResolvedValueOnce(reason === 'timeout' ? failure(504, 'deadline_exceeded') : confirmed(second));
       request.mockResolvedValueOnce(confirmed(first));
@@ -476,7 +476,7 @@ describe('authenticated provider settings', () => {
   );
 
   it('distinguishes denied enrollment from expired authentication and clears the form on expiry', async () => {
-    const { request, project, user, search } = setup();
+    const { request, project, user, search } = await setup();
     request
       .mockResolvedValueOnce(success())
       .mockResolvedValueOnce(failure(403, 'permission_denied'))
@@ -496,7 +496,7 @@ describe('authenticated provider settings', () => {
   });
 
   it('checks write permission independently of read permission and clears a rejected plan on edit', async () => {
-    const { request, user, search } = setup();
+    const { request, user, search } = await setup();
     request
       .mockResolvedValueOnce(failure(403, 'permission_denied'))
       .mockResolvedValueOnce(failure(400, 'failed_precondition'))
@@ -516,7 +516,7 @@ describe('authenticated provider settings', () => {
   it.each(['project', 'pagehide', 'account', 'logout'])(
     'ignores delayed enrollment after %s changes',
     async (change) => {
-      const { request, project, user } = setup();
+      const { request, project, user } = await setup();
       const previous = pending();
       request.mockReturnValueOnce(previous.response).mockResolvedValueOnce(new Response(null, { status: 204 }));
       await user.type(project, 'project-a');
@@ -541,7 +541,7 @@ describe('authenticated provider settings', () => {
 
   it('uses only the entered project and fixed OpenAI scope in a same-origin binary Connect call', async () => {
     window.history.replaceState(null, '', '/provider-settings?project=other&baseUrl=https://other.test&tenant=other');
-    const { request, project, user, search } = setup();
+    const { request, project, user, search } = await setup();
     expect(request).not.toHaveBeenCalled();
     expect(project).toHaveValue('');
     const login = screen.getByRole('button', { name: 'Sign in' }).closest('form');
@@ -580,7 +580,7 @@ describe('authenticated provider settings', () => {
   });
 
   it('clears the directory before the browser submits an empty account-switch POST', async () => {
-    const { request, search, project } = setup();
+    const { request, search, project } = await setup();
     request.mockResolvedValueOnce(success(first));
     await search();
     await screen.findByText(first);
@@ -595,7 +595,7 @@ describe('authenticated provider settings', () => {
   });
 
   it('ignores a superseded project reply even if the transport finishes after cancellation', async () => {
-    const { request, search } = setup();
+    const { request, search } = await setup();
     const previous = pending();
     request.mockReturnValueOnce(previous.response).mockResolvedValueOnce(success(second));
     await search();
@@ -608,7 +608,7 @@ describe('authenticated provider settings', () => {
   });
 
   it('clears results for access denial, expired sessions and empty directories', async () => {
-    const { request, search, user } = setup();
+    const { request, search, user } = await setup();
     request
       .mockResolvedValueOnce(success(first))
       .mockResolvedValueOnce(failure(403, 'permission_denied'))
@@ -630,7 +630,7 @@ describe('authenticated provider settings', () => {
     [first, 'invalid'],
     [first, first],
   ])('rejects the complete response if an entry is invalid or duplicated', async (a, b) => {
-    const { request, search } = setup();
+    const { request, search } = await setup();
     request.mockResolvedValueOnce(success(a, b));
     await search();
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load credentials');
@@ -639,7 +639,7 @@ describe('authenticated provider settings', () => {
 
   it('clears references on session change, page hide and back/forward restoration', async () => {
     const invalidate = mockSessionChange();
-    const { request, search, project } = setup();
+    const { request, search, project } = await setup();
     request.mockImplementation(async () => success(first));
     for (const reset of [
       invalidate,
@@ -657,7 +657,7 @@ describe('authenticated provider settings', () => {
   });
 
   it('discards a delayed lookup on logout and reports sign-out only after HTTP 204', async () => {
-    const { request, user, project, search } = setup();
+    const { request, user, project, search } = await setup();
     const previous = pending();
     request.mockReturnValueOnce(previous.response).mockResolvedValueOnce(new Response(null, { status: 204 }));
     await search();
@@ -673,7 +673,7 @@ describe('authenticated provider settings', () => {
   });
 
   it('removes loaded references even on failed sign-out', async () => {
-    const { request, user, search } = setup();
+    const { request, user, search } = await setup();
     request.mockResolvedValueOnce(success(first)).mockResolvedValueOnce(new Response(null, { status: 200 }));
     await search();
     await screen.findByText(first);
@@ -683,7 +683,7 @@ describe('authenticated provider settings', () => {
   });
 
   it('rejects project identifiers exceeding the protocol byte limit', async () => {
-    const { request, project } = setup();
+    const { request, project } = await setup();
     fireEvent.change(project, { target: { value: 'é'.repeat(129) } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Find credentials' })).toBeDisabled());
     expect(request).not.toHaveBeenCalled();
