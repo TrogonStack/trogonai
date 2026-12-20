@@ -38,7 +38,7 @@ tracing = { workspace = true }
 trogon-sandbox-contract = { workspace = true }
 trogon-sandbox-protocol = { workspace = true }
 trogon-sandbox-volumes = { workspace = true, optional = true, features = ["volume-cache"] }
-trogon-std = { workspace = true }
+trogon-std = { workspace = true, features = ["docker"] }
 uuid = { workspace = true }
 
 [dev-dependencies]

@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 
 use terminal_acceptance_tests::private_modes;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 use terminal_acceptance_tests::Profile;
@@ -126,7 +128,7 @@ fn ask_usage(read: Option<u64>, write: Option<u64>) -> Value {
         .to_string(),
     )
     .unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    let mut child = Command::new(agent_binary::path())
         .args(["ask", "--json", "--timeout", "8000", "Answer once."])
         .env_clear()
         .env("HOME", profile.home())

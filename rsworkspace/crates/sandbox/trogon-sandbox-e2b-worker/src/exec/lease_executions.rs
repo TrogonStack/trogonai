@@ -14,6 +14,10 @@ use super::failure::invalid_spec;
 use crate::LeaseSandbox;
 use crate::snapshots::{CapturedExecution, MAX_EXECUTIONS, ProcessIdentity};
 
+fn ambiguous_adoption() -> LeaseError {
+    invalid_spec("captured process identity is unavailable; refusing ambiguous adoption")
+}
+
 impl E2bExec {
     /// Forgets every detached command of a lease; called when the lease is released.
     pub async fn forget_lease(&self, lease_id: &str) {
@@ -79,6 +83,17 @@ impl E2bExec {
         sandbox: &LeaseSandbox,
         execution: &Execution,
     ) -> Result<ProcessState, LeaseError> {
+        self.proven_state(sandbox, execution)
+            .await?
+            .ok_or_else(ambiguous_adoption)
+    }
+
+    /// The state of a captured process, or nothing when its whole group is proven gone and left no exit status.
+    pub(super) async fn proven_state(
+        &self,
+        sandbox: &LeaseSandbox,
+        execution: &Execution,
+    ) -> Result<Option<ProcessState>, LeaseError> {
         let output = self
             .script_result(
                 sandbox,
@@ -94,16 +109,13 @@ impl E2bExec {
             if actual != execution.identity {
                 return Err(invalid_spec("process start identity does not match its host capture"));
             }
-            return Ok(ProcessState::Running);
+            return Ok(Some(ProcessState::Running));
         }
-        if output.exit_code == PROCESS_ABSENT_EXIT_CODE
-            && let Some(exit_code) = self.exit_status(sandbox, execution).await?
-        {
-            return Ok(ProcessState::Exited { exit_code });
+        if output.exit_code != PROCESS_ABSENT_EXIT_CODE {
+            return Err(ambiguous_adoption());
         }
-        Err(invalid_spec(
-            "captured process identity is unavailable; refusing ambiguous adoption",
-        ))
+        let exit_code = self.exit_status(sandbox, execution).await?;
+        Ok(exit_code.map(|exit_code| ProcessState::Exited { exit_code }))
     }
 
     /// Adopts the commands a snapshot captured, once each one's native process is confirmed.

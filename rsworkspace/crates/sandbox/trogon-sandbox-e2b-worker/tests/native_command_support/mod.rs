@@ -146,18 +146,21 @@ impl Guest {
                     kill(&member.to_string())?;
                 }
             }
+            let mut launchers = 0;
             for process in processes()? {
                 let command = std::fs::read(format!("/proc/{}/cmdline", process.pid)).unwrap_or_default();
                 let command = String::from_utf8_lossy(&command);
                 if process.state != 'Z' && directories.iter().any(|directory| command.contains(directory.as_str())) {
                     kill(&process.pid.to_string())?;
+                    launchers += 1;
                 }
             }
             let remaining = bindings
                 .iter()
                 .map(|binding| self.group_members(*binding).map(|members| members.len()))
                 .sum::<Result<usize, _>>()?;
-            if remaining == 0 {
+            // A launcher process still running could write into its directory while it is removed.
+            if remaining == 0 && launchers == 0 {
                 break;
             }
             if Instant::now() >= deadline {
@@ -165,9 +168,44 @@ impl Guest {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        for directory in &directories {
-            let _ = std::fs::remove_dir_all(directory);
+        for path in self.execution_paths()? {
+            let removed = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            match removed {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+                _ => {}
+            }
         }
+        Ok(())
+    }
+
+    /// What is left in `/tmp` of the execution directories this guest saw, including anything named after one.
+    pub fn execution_paths(&self) -> Result<Vec<PathBuf>, Boxed> {
+        let directories = self
+            .execution_directories
+            .lock()
+            .map_err(|_| "the directory record is poisoned")?
+            .clone();
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir("/tmp")? {
+            let path = entry?.path();
+            let name = path.to_string_lossy();
+            if directories.iter().any(|directory| name.starts_with(directory.as_str())) {
+                found.push(path);
+            }
+        }
+        Ok(found)
+    }
+
+    /// Records the execution directories a process request names, so [`Guest::cleanup`] removes them.
+    pub fn record_execution_directories(&self, args: &[String]) -> Result<(), Boxed> {
+        self.execution_directories
+            .lock()
+            .map_err(|_| "the directory record is poisoned")?
+            .extend(args.iter().filter(|arg| arg.starts_with(EXEC_PREFIX)).cloned());
         Ok(())
     }
 
@@ -175,22 +213,10 @@ impl Guest {
         let frame = request.frame();
         let process = &frame["process"];
         let args = request.args();
-        if args
-            .iter()
-            .any(|script| script.contains("runner-ready") && script.contains("nohup setsid"))
-        {
+        if is_launch(request) {
             self.bootstrap_calls.fetch_add(1, Ordering::SeqCst);
         }
-        let mut directories = self
-            .execution_directories
-            .lock()
-            .map_err(|_| "the directory record is poisoned")?;
-        directories.extend(
-            args.iter()
-                .filter(|arg| arg.starts_with(EXEC_PREFIX))
-                .map(|arg| arg.to_owned()),
-        );
-        drop(directories);
+        self.record_execution_directories(&args)?;
         let mut command = Command::new(process["cmd"].as_str().ok_or("process has no command")?);
         command.args(&args).env_clear();
         if let Some(path) = SystemEnv.var_os("PATH") {
@@ -219,11 +245,21 @@ impl Guest {
     }
 }
 
-fn start(guest: &Guest, request: &Request) -> Result<Reply, Boxed> {
+/// Whether a process start is the worker launching a command, and not one of its helper scripts.
+pub fn is_launch(request: &Request) -> bool {
+    request
+        .args()
+        .iter()
+        .any(|script| script.contains("runner-ready") && script.contains("nohup setsid"))
+}
+
+/// Runs a process start in the guest and returns envd's complete reply.
+pub fn start(guest: &Guest, request: &Request) -> Result<Reply, Boxed> {
     let output = guest.run(request)?;
     guest.record_binding(&output)?;
-    Ok(Reply::process(
-        &[output.stdout, output.stderr].concat(),
+    Ok(Reply::output(
+        &output.stdout,
+        &output.stderr,
         output.status.code().unwrap_or(-1),
     ))
 }
@@ -245,9 +281,19 @@ pub struct NativeEnvd {
 
 impl NativeEnvd {
     pub async fn start(guest: std::sync::Arc<Guest>) -> Result<Self, Boxed> {
+        Self::start_with(guest, |_, _| Ok(None)).await
+    }
+
+    /// Like [`NativeEnvd::start`], with a process start answered by `fault` whenever it returns a reply.
+    pub async fn start_with(
+        guest: std::sync::Arc<Guest>,
+        fault: impl Fn(&std::sync::Arc<Guest>, &Request) -> Result<Option<Reply>, Boxed> + Send + Sync + 'static,
+    ) -> Result<Self, Boxed> {
         let server = Server::start(move |request| {
             let result: Result<Reply, Boxed> = match (request.method.as_str(), request.path.as_str()) {
-                ("POST", "/process.Process/Start") => start(&guest, &request),
+                ("POST", "/process.Process/Start") => {
+                    fault(&guest, &request).and_then(|reply| reply.map_or_else(|| start(&guest, &request), Ok))
+                }
                 ("GET", path) if path.starts_with("/files?") => read_file(&guest, &request),
                 _ => Ok(Reply::json(404, json!({"message": "unknown native fixture operation"}))),
             };

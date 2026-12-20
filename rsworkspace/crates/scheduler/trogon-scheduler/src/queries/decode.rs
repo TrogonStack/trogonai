@@ -93,6 +93,7 @@ fn schedule_from_proto(schedule: &projections_v1::Schedule) -> Result<ScheduleEv
         }),
         Some(ScheduleKind::Every(inner)) => Ok(ScheduleEventSchedule::Every {
             every: inner.every.as_option().map(duration_from_proto).unwrap_or_default(),
+            starts_at: inner.starts_at.as_option().map(timestamp_to_datetime),
         }),
         Some(ScheduleKind::Cron(inner)) => Ok(ScheduleEventSchedule::Cron {
             expr: inner.expr.clone(),

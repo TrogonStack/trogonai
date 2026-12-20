@@ -10,15 +10,15 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use futures_util::task::noop_waker_ref;
 use trogonai::provider::{
-    EventStream, FinishReason, Message, ProviderCompletion, ProviderError, ProviderRequest,
-    StreamEvent, StreamProvider, ToolCall, ToolCallId, ToolName, ToolStatus,
+    EventStream, FinishReason, Message, ProviderCompletion, ProviderError, ProviderRequest, StreamEvent,
+    StreamProvider, ToolCall, ToolCallId, ToolName, ToolStatus,
 };
 use trogonai::{
-    CommandDisposition, Error, EventEnvelope, ModelId, PermissionAction, PermissionAnswer,
-    PermissionMode, PermissionOption, PermissionRequestId, PermissionResponseError, PermissionRule,
-    PermissionRuleSet, Prompt, RequestId, Run, Session, SessionEvent, StopReason, System,
-    TurnOutcome, TurnPresentationOutcome,
+    CommandDisposition, Error, EventEnvelope, ModelId, PermissionAction, PermissionAnswer, PermissionMode,
+    PermissionOption, PermissionRequestId, PermissionResponseError, PermissionRule, PermissionRuleSet, Prompt,
+    RequestId, Run, Session, SessionEvent, StopReason, System, TurnOutcome, TurnPresentationOutcome,
 };
+use trogonai_harness_sdk_external_consumer_acceptance::typed_prompt;
 use trogonai_native::LocalHost;
 
 const BEFORE: &str = "permission-read-before-question";
@@ -49,10 +49,7 @@ impl Workspace {
     }
 
     fn assert_bytes(&self, expected: &str) {
-        assert_eq!(
-            std::fs::read_to_string(self.0.join("proof.txt")).unwrap(),
-            expected
-        );
+        assert_eq!(std::fs::read_to_string(self.0.join("proof.txt")).unwrap(), expected);
         assert_eq!(std::fs::read_dir(&self.0).unwrap().count(), 1);
     }
 }
@@ -104,33 +101,27 @@ fn complete(text: &str) -> EventStream {
 impl StreamProvider for Provider {
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
         assert_eq!(request.model.as_str(), "gpt-4");
+        assert!(request.tools.iter().any(|tool| tool.name.as_str() == "read_file"));
         assert!(
-            request
+            !request
                 .tools
                 .iter()
-                .any(|tool| tool.name.as_str() == "read_file")
+                .any(|tool| matches!(tool.name.as_str(), "write_file" | "edit_file" | "shell" | "run_command"))
         );
-        assert!(!request.tools.iter().any(|tool| matches!(
-            tool.name.as_str(),
-            "write_file" | "edit_file" | "shell" | "run_command"
-        )));
         let index = self.calls.fetch_add(1, Ordering::SeqCst);
         let last_user = request
             .messages
             .iter()
             .rev()
             .find_map(|message| match message {
-                Message::User { content, .. } => Some(content.as_str()),
+                Message::User { content, .. } => Some(typed_prompt(content)),
                 _ => None,
             })
             .unwrap();
         if last_user == "after drop" {
             assert!(matches!(self.expected, Expected::NeverContinue));
-            assert_eq!(
-                index, 1,
-                "the abandoned tool cannot activate another model request"
-            );
-            assert!(!request.messages.iter().any(|message|matches!(message,
+            assert_eq!(index, 1, "the abandoned tool cannot activate another model request");
+            assert!(!request.messages.iter().any(|message| matches!(message,
                 Message::ToolResult{content,..} if content.contains(BEFORE)||content.contains(AFTER))));
             return Ok(complete("fresh-after-drop"));
         }
@@ -169,19 +160,13 @@ impl StreamProvider for Provider {
                             content,
                             status,
                             ..
-                        } if tool_call_id.as_str() == "permission-read"
-                            && tool_name.as_str() == "read_file" =>
-                        {
+                        } if tool_call_id.as_str() == "permission-read" && tool_name.as_str() == "read_file" => {
                             Some((content, *status))
                         }
                         _ => None,
                     })
                     .collect();
-                assert_eq!(
-                    results.len(),
-                    1,
-                    "the correlated real tool has one logical result"
-                );
+                assert_eq!(results.len(), 1, "the correlated real tool has one logical result");
                 match self.expected {
                     Expected::AllowedAfterQuestion => {
                         assert_eq!(results[0].1, ToolStatus::Success);
@@ -212,10 +197,7 @@ impl StreamProvider for Provider {
 }
 
 fn configured(workspace: &Workspace, provider: Arc<Provider>, ask: bool) -> System {
-    let profile = LocalHost::read_only(&workspace.0)
-        .unwrap()
-        .profile()
-        .unwrap();
+    let profile = LocalHost::read_only(&workspace.0).unwrap().profile().unwrap();
     let profile = if ask {
         let rules = PermissionRuleSet::new(vec![PermissionRule::new(
             "read_file",
@@ -303,11 +285,7 @@ fn question(
         };
         events.push(envelope);
         if let Some(answer) = answer {
-            assert_eq!(
-                provider.calls(),
-                1,
-                "no model continuation before permission"
-            );
+            assert_eq!(provider.calls(), 1, "no model continuation before permission");
             return answer;
         }
     }
@@ -345,15 +323,12 @@ fn finish(mut run: Run<'_>, events: &mut Vec<EventEnvelope>) -> TurnOutcome {
     bounded(run.finish()).expect("real terminal receipt and outcome")
 }
 
-fn response_error(
-    result: Result<trogonai::CommandReceipt, Error>,
-    expected: PermissionResponseError,
-) {
+fn response_error(result: Result<trogonai::CommandReceipt, Error>, expected: PermissionResponseError) {
     assert!(matches!(result,Err(Error::PermissionResponse(actual)) if actual==expected));
 }
 
 fn no_read_result(events: &[EventEnvelope]) {
-    assert!(!events.iter().any(|event|matches!(&event.event,
+    assert!(!events.iter().any(|event| matches!(&event.event,
         SessionEvent::ToolFinished{result:Some(result),..} if result.contains(BEFORE)||result.contains(AFTER))));
 }
 
@@ -375,9 +350,7 @@ fn an_exact_observed_permission_answer_executes_the_admitted_native_read_once() 
     assert_eq!(receipt.request_id, command);
     assert_eq!(receipt.disposition, CommandDisposition::Accepted);
     assert_eq!(
-        session
-            .respond_permission(command.clone(), answer.clone())
-            .unwrap(),
+        session.respond_permission(command.clone(), answer.clone()).unwrap(),
         receipt
     );
     let mut changed = answer.clone();
@@ -461,10 +434,7 @@ fn wrong_session_id_call_tool_and_arguments_cannot_answer_a_pending_read() {
     };
     assert_eq!(
         session
-            .respond_permission(
-                RequestId::new("reject-after-wrong-answers").unwrap(),
-                rejected
-            )
+            .respond_permission(RequestId::new("reject-after-wrong-answers").unwrap(), rejected)
             .unwrap()
             .disposition,
         CommandDisposition::Accepted
@@ -509,10 +479,7 @@ fn rejecting_the_actual_read_question_returns_denial_without_file_content() {
     answer.choice = PermissionOption::RejectOnce;
     assert_eq!(
         session
-            .respond_permission(
-                RequestId::new("reject-exact-question").unwrap(),
-                answer.clone()
-            )
+            .respond_permission(RequestId::new("reject-exact-question").unwrap(), answer.clone())
             .unwrap()
             .disposition,
         CommandDisposition::Accepted
@@ -540,9 +507,7 @@ fn independent_cancellation_releases_a_live_permission_wait_and_rejects_late_app
     let provider = Provider::new(Expected::NeverContinue);
     let system = configured(&workspace, provider.clone(), true);
     let session = bounded(system.open()).unwrap();
-    let cancellation = session
-        .cancellation_handle()
-        .expect("scoped cancellation capability");
+    let cancellation = session.cancellation_handle().expect("scoped cancellation capability");
     let mut run = start(&session, "cancel-read");
     let mut events = Vec::new();
     let answer = question(&mut run, &session, &provider, &mut events);

@@ -35,6 +35,14 @@ Always release the lease in a `finally`. Native Node 22 does not parse `await us
 - `SandboxWsClient.connectWithToken({ gatewayWsUrl, token })` for browsers. Mint the token on your backend with `POST {gatewayHttpUrl}/v1/sessions` and header `X-Sandbox-API-Key`; the response is `{ token, expires_at }`. Tokens do not refresh: reconnect with a new one.
 - `client.close()` ends the session.
 
+## Interactive terminals
+
+- `await sandbox.terminal()` opens a shell that closes when its socket disconnects.
+- `await sandbox.terminal({ persistent: true })` requests a shell that survives a socket disconnect on the same gateway instance. Keep the lease active and reconnect within five minutes of losing the writer. A gateway restart loses the attachment record. The SDK requires the gateway to confirm persistence. Save the lease ID and `terminal.terminalId` before disconnecting. Use `await terminal.close()` to end the shell. A successful detach permanently retires that handle. To end the shell later, call `const resumed = await sandbox.attachTerminal(terminalId)` and then `await resumed.close()`.
+- Use `await terminal.detach()` to drop the attachment without ending the process. Reconnect to the original sandbox and call `await sandbox.attachTerminal(terminalId, { resumeFrom: lastDisplayedSeq })`. Omit `resumeFrom` on a fresh screen. Iterate the returned terminal for replay and live output. Clear stale screen state on `resync` and indicate an output gap.
+- Reconnect to the same gateway instance under the same tenant and service account. Only one connection may write, resize or close the shell. To watch alongside that writer use `await sandbox.attachTerminal(terminalId, { readOnly: true })` and call `detach()` when finished.
+- The gateway requests closure after five minutes without a writer, even while viewers remain connected. Replay retains up to 64 frames within an 8 KiB encoded budget, always keeping the latest frame.
+
 ## Lease
 
 - Failed multi-server restoration rolls back only its new unnamed executions, confirms termination, and preserves adopted/potentially reused processes and the primary failure. Extensible errors carry `restoreCleanup` with stopped/incomplete execution IDs. Inspect incomplete or unknown cleanup before retrying.

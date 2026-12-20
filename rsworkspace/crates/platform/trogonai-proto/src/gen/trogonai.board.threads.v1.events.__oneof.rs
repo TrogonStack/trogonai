@@ -335,6 +335,21 @@ pub mod task_event {
         SessionRecorded(
             ::buffa::alloc::boxed::Box<super::super::super::TaskSessionRecordedEvent>,
         ),
+        PermissionRequested(
+            ::buffa::alloc::boxed::Box<super::super::super::TaskPermissionRequestedEvent>,
+        ),
+        PermissionAnswered(
+            ::buffa::alloc::boxed::Box<super::super::super::TaskPermissionAnsweredEvent>,
+        ),
+        PermissionCleared(
+            ::buffa::alloc::boxed::Box<super::super::super::TaskPermissionClearedEvent>,
+        ),
+        LiveRunRecorded(
+            ::buffa::alloc::boxed::Box<super::super::super::TaskLiveRunRecordedEvent>,
+        ),
+        LiveRunCleared(
+            ::buffa::alloc::boxed::Box<super::super::super::TaskLiveRunClearedEvent>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::TaskReadyEvent> for Event {
@@ -492,6 +507,61 @@ pub mod task_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::TaskPermissionRequestedEvent> for Event {
+        fn from(v: super::super::super::TaskPermissionRequestedEvent) -> Self {
+            Self::PermissionRequested(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TaskPermissionRequestedEvent>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TaskPermissionRequestedEvent) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::TaskPermissionAnsweredEvent> for Event {
+        fn from(v: super::super::super::TaskPermissionAnsweredEvent) -> Self {
+            Self::PermissionAnswered(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TaskPermissionAnsweredEvent>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TaskPermissionAnsweredEvent) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::TaskPermissionClearedEvent> for Event {
+        fn from(v: super::super::super::TaskPermissionClearedEvent) -> Self {
+            Self::PermissionCleared(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TaskPermissionClearedEvent>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TaskPermissionClearedEvent) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::TaskLiveRunRecordedEvent> for Event {
+        fn from(v: super::super::super::TaskLiveRunRecordedEvent) -> Self {
+            Self::LiveRunRecorded(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TaskLiveRunRecordedEvent>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TaskLiveRunRecordedEvent) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::TaskLiveRunClearedEvent> for Event {
+        fn from(v: super::super::super::TaskLiveRunClearedEvent) -> Self {
+            Self::LiveRunCleared(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TaskLiveRunClearedEvent>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TaskLiveRunClearedEvent) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -544,6 +614,21 @@ pub mod task_event {
                 }
                 Self::SessionRecorded(v) => {
                     map.serialize_entry("sessionRecorded", &**v)?;
+                }
+                Self::PermissionRequested(v) => {
+                    map.serialize_entry("permissionRequested", &**v)?;
+                }
+                Self::PermissionAnswered(v) => {
+                    map.serialize_entry("permissionAnswered", &**v)?;
+                }
+                Self::PermissionCleared(v) => {
+                    map.serialize_entry("permissionCleared", &**v)?;
+                }
+                Self::LiveRunRecorded(v) => {
+                    map.serialize_entry("liveRunRecorded", &**v)?;
+                }
+                Self::LiveRunCleared(v) => {
+                    map.serialize_entry("liveRunCleared", &**v)?;
                 }
             }
             map.end()

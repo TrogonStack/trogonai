@@ -41,12 +41,13 @@ use tracing::{info, warn};
 use trogon_sandbox_contract::{
     CancelIntent, CapabilitySupport, CheckpointRunningRequest, CommandDeadline, CommandExecution, CommandOutputChunk,
     CreateSandboxGroupRequest, CreateSandboxGroupResponse, CreateSandboxUserRequest, CreateSandboxUserResponse,
-    ExecutionId, FileOpRequest, GetSandboxDomainRequest, KillCommandRequest, KillCommandResponse, LeaseError, LeaseId,
-    LifecycleEvent, ModifyGroupMembershipRequest, ModifyGroupMembershipResponse, NetworkPolicyUpdateRequest,
-    NetworkPolicyUpdateResponse, PollCommandRequest, PollCommandResponse, ProviderDispatchPayload,
-    ProviderDispatchReply, ProviderKind, ProviderLease, PurgeNamedRequest, PurgeNamedResponse, RunCommandRequest,
-    RunCommandResponse, SandboxId, SnapshotExportError, SnapshotExportOutcome, WorkerCapabilities, WorkerCapacity,
-    WorkerDispatchProtocol, WorkerHeartbeat, WorkerId, WriteStdinRequest, WriteStdinResponse,
+    ExecutionId, FileOpRequest, GetSandboxDomainRequest, GuestArchitecture, GuestRuntime, KillCommandRequest,
+    KillCommandResponse, LeaseError, LeaseId, LifecycleEvent, ModifyGroupMembershipRequest,
+    ModifyGroupMembershipResponse, NetworkPolicyUpdateRequest, NetworkPolicyUpdateResponse, PollCommandRequest,
+    PollCommandResponse, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind, ProviderLease,
+    PurgeNamedRequest, PurgeNamedResponse, RunCommandRequest, RunCommandResponse, SandboxId, SnapshotExportError,
+    SnapshotExportOutcome, WorkerCapabilities, WorkerCapacity, WorkerDispatchProtocol, WorkerHeartbeat, WorkerId,
+    WriteStdinRequest, WriteStdinResponse,
 };
 use trogon_sandbox_protocol::{
     AuthorityConfig, AuthorityGuard, AuthorityMode, DEFAULT_HEARTBEAT_INTERVAL, DETACHED_EXIT_POLL_FAILURES,
@@ -383,6 +384,7 @@ pub fn spawn_heartbeat_task(client: Client, provider: Arc<SubstrateProvider>, ca
                         &worker_id,
                         provider.config().max_concurrent_leases,
                         provider.current_lease_count().await,
+                        provider.config().guest_architecture,
                         protocol,
                     )
                 }
@@ -395,9 +397,11 @@ pub(crate) fn build_heartbeat(
     worker_id: &WorkerId,
     max_concurrent_leases: u32,
     current_leases: u32,
+    guest_architecture: Option<GuestArchitecture>,
     dispatch_protocol: WorkerDispatchProtocol,
 ) -> WorkerHeartbeat {
-    let profile = crate::profile::PROFILE.clone();
+    let mut profile = crate::profile::PROFILE.clone();
+    profile.placement.guest = guest_architecture.map(GuestRuntime::native_linux);
     WorkerHeartbeat {
         supports_lease_epoch: CapabilitySupport::Unsupported,
         worker_id: worker_id.clone(),

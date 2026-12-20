@@ -109,10 +109,9 @@ impl ProcessAttach for NativeProcessAttach {
         os.stderr(Stdio::piped());
         own_group(&mut os);
         #[cfg(unix)]
-        crate::exit_reaper::prepare();
+        let mut child = crate::exit_reaper::watched(os, |os| started(os, &command))?;
+        #[cfg(not(unix))]
         let mut child = started(os, &command)?;
-        #[cfg(unix)]
-        crate::exit_reaper::started(child.id());
 
         let input = child
             .stdin
