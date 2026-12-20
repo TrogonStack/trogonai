@@ -102,6 +102,21 @@ commit. The report validates the retained full check and its evidence digests
 before displaying the observations. It launches no producer and starts no
 journal or review service.
 
+If you went straight to `submit`, select its separate report explicitly.
+
+```sh
+"$TROGON" verify requirements --submission
+"$TROGON" verify requirements --submission --only removed-stays-removed --json
+"$TROGON" verify plan --submission
+```
+
+The JSON field `source` identifies `check` or `submit`. Without the flag,
+it is `null` and linked checks show `not-run` until a full local check succeeds.
+With the flag, a missing or damaged submission stops the command even if a
+local check passed. Both views work with the dashboard stopped. Use
+`verify confirm` with an exported receipt and the running service to check
+current publication.
+
 A new commit needs its own report. Damaged evidence for the current commit
 causes an error. It is not silently replaced by an older successful run.
 The report includes the commit, tree, configuration and manifest digests and

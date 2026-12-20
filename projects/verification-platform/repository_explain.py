@@ -1,5 +1,8 @@
 """Read locally retained check observations without opening a service or signing a decision."""
 
+from dataclasses import dataclass
+from pathlib import Path
+
 from repository_project import Project, require
 
 _LIMIT = {
@@ -82,20 +85,36 @@ def _summarize(spec, observed):
             return "Scenarios passed " + runs("tests"), "Control assertions passed " + runs("controls")
 
 
+@dataclass(frozen=True)
+class RetainedEvidence:
+    source: str | None
+    folder: Path
+    checks: dict
+    packets: dict
+
+
+def retained(repo: Project, submission: bool, *, allow_missing_check=False) -> RetainedEvidence:
+    folder = repo.session / "submission" if submission else repo.state / "checks" / repo.commit
+    action = "submit" if submission else "check"
+    path = folder / "report.json"
+    if not path.exists() and not path.is_symlink():
+        require(allow_missing_check and not submission, f"No retained {action} report for this commit")
+        return RetainedEvidence(None, folder, {}, {})
+    evidence = folder / "evidence"
+    require(evidence.resolve() == evidence, "Use the original worktree's private evidence directory")
+    report, packets = repo.evidence(folder)
+    return RetainedEvidence(action, folder, {row["id"]: row for row in report["checks"]}, packets)
+
+
 def explain(repo: Project, only: str | None, submission: bool) -> dict:
     require(repo.profile == "checks", "Use status or release for the Scheduler profile")
     require(only is None or only in repo.graph.checks, "Select an existing repository check ID")
-    folder = repo.session / "submission" if submission else repo.state / "checks" / repo.commit
-    action = "submit" if submission else "check"
-    require((folder / "report.json").is_file(), f"No retained {action} report for this commit")
-    require(folder.resolve() == folder, "Use the original worktree's private evidence directory")
-    report, packets = repo.evidence(folder)
+    evidence = retained(repo, submission)
     facts = []
-    for row in report["checks"]:
-        name = row["id"]
+    for name, row in evidence.checks.items():
         if only is not None and only != name:
             continue
-        packet = packets[name]
+        packet = evidence.packets[name]
         result, control = _summarize(packet["check"], packet["observation"])
         facts.append(
             {
@@ -108,13 +127,13 @@ def explain(repo: Project, only: str | None, submission: bool) -> dict:
                 "target": target(packet["check"]),
                 "inputs": packet["inputs"],
                 "observation": packet["observation"],
-                "artifact": str((folder / "evidence" / row["digest"]).relative_to(repo.state.parent)),
+                "artifact": str((evidence.folder / "evidence" / row["digest"]).relative_to(repo.state.parent)),
                 "reproduce": ["trogon", "verify", "check", "--only", name],
             }
         )
     return {
         "stage": "evidence",
-        "source": action,
+        "source": evidence.source,
         "project": repo.name,
         "commit": repo.commit,
         "tree": repo.tree,

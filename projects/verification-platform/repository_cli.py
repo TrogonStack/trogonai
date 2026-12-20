@@ -13,8 +13,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import dashboard
-import repository_atlas_origin
 import repository_atlas_native_origin
+import repository_atlas_origin
 import repository_explain
 import repository_gap_plan
 import repository_impact
@@ -92,15 +92,16 @@ def parse():
         "explain", "Inspect retained check results and their limits without launching a producer"
     )
     explain.add_argument("--only", metavar="ID", help="Show one configured check")
-    explain.add_argument(
-        "--submission", action="store_true", help="Read the submission's evidence for this commit"
-    )
     requirements = command(
         "requirements", "Trace agreed behavior to source, checks, assumptions and unknowns without running checks"
     )
     requirements.add_argument("--only", metavar="ID", help="Show one declared requirement")
     plan = command("plan", "Preview unresolved questions and engineering work without running checks")
     plan.add_argument("--only", metavar="ID", help="Plan work for one declared requirement")
+    for view in (explain, requirements, plan):
+        view.add_argument(
+            "--submission", action="store_true", help="Read the submission's evidence for this commit"
+        )
     origin = command("atlas-origin", "Inspect an authenticated supported Atlas scenario origin without approval")
     origin.add_argument("--design", type=Path, required=True, help="Retained supported Atlas design directory")
     origin.add_argument("--issuer-digest", required=True, help="Independent issuer public-key DER SHA-256")
@@ -330,10 +331,10 @@ def dispatch(args):
         return result
     if args.action == "explain":
         return repository_explain.explain(Project.load(root, state), args.only, args.submission)
-    if args.action == "requirements":
-        return repository_requirements.describe(Project.load(root, state, allow_empty_checks=True), args.only)
-    if args.action == "plan":
-        return repository_gap_plan.describe(Project.load(root, state, allow_empty_checks=True), args.only)
+    if args.action in ("requirements", "plan"):
+        repo = Project.load(root, state, allow_empty_checks=not args.submission)
+        view = repository_requirements if args.action == "requirements" else repository_gap_plan
+        return view.describe(repo, args.only, submission=args.submission)
     if args.action == "atlas-origin":
         return repository_atlas_origin.describe(
             Project.load(root, state, allow_empty_checks=True),
