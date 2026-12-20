@@ -3,6 +3,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
 import { createFakeBackend } from './fake-backend';
+import { AgentVaultClientProvider } from './features/agent-vault/context';
 import { TenantCustodyClientProvider } from './features/custody/context';
 import { EnvironmentsClientProvider } from './features/environments/context';
 import { SourcesClientProvider } from './features/gateway-sources/context';
@@ -35,13 +36,15 @@ export default function Demo() {
           <ProjectsClientProvider client={backend.projects}>
             <EnvironmentsClientProvider clients={backend.environments}>
               <SecretsClientProvider clients={backend.secrets}>
-                <SourcesClientProvider clients={backend.gatewaySources}>
-                  <SchedulesClientProvider clients={backend.schedules}>
-                    <TenantCustodyClientProvider client={backend.keyCustody}>
-                      <RouterProvider router={router} />
-                    </TenantCustodyClientProvider>
-                  </SchedulesClientProvider>
-                </SourcesClientProvider>
+                <AgentVaultClientProvider clients={backend.agentVault}>
+                  <SourcesClientProvider clients={backend.gatewaySources}>
+                    <SchedulesClientProvider clients={backend.schedules}>
+                      <TenantCustodyClientProvider client={backend.keyCustody}>
+                        <RouterProvider router={router} />
+                      </TenantCustodyClientProvider>
+                    </SchedulesClientProvider>
+                  </SourcesClientProvider>
+                </AgentVaultClientProvider>
               </SecretsClientProvider>
             </EnvironmentsClientProvider>
           </ProjectsClientProvider>

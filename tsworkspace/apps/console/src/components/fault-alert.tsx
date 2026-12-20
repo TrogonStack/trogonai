@@ -1,5 +1,6 @@
 import { TriangleAlertIcon } from 'lucide-react';
 
+import { AgentVaultFault } from '@/features/agent-vault/domain/faults';
 import { KeyFault } from '@/features/custody/domain/faults';
 import { EnvironmentFault } from '@/features/environments/domain/faults';
 import { SourceFault } from '@/features/gateway-sources/domain/faults';
@@ -16,6 +17,7 @@ export function FaultAlert({ error, title = 'The command was rejected' }: { erro
     error instanceof KeyFault ||
     error instanceof ConcurrencyFault ||
     error instanceof SecretFault ||
+    error instanceof AgentVaultFault ||
     error instanceof SourceFault ||
     error instanceof EnvironmentFault ||
     error instanceof ProjectFault ||
