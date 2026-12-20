@@ -291,8 +291,9 @@ where
     Q: IdentityReceiptReader,
 {
     async fn probe(&self, request: IdentityProbeRequest) -> Result<ProbedIdentity, IdentityError> {
-        let now = self.now();
+        let mut now = self.now();
         let authorized = self.authority.authorize(&request).await?;
+        now = now.max(self.now());
         let (connector_release, profile) = self.validate_authorization(&request, &authorized, now)?;
 
         let audit_request = self.audit_request(&authorized, connector_release, now);
