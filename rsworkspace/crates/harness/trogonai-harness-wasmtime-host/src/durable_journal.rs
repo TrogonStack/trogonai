@@ -7,18 +7,22 @@ use std::sync::Arc;
 
 use trogonai_harness_acp::worker_handoff::WorkerAuthority;
 use trogonai_harness_agent::external_work::DispatchState;
-use trogonai_harness_agent::portable_journal::{Journal, JournalEvent, MAX_EVENT_BYTES};
+use trogonai_harness_agent::portable_journal::{Journal, JournalError, JournalEvent, MAX_EVENT_BYTES};
 use trogonai_harness_host::handoff::{ClaimAccess, HandoffError, HandoffStore, Settlement, WorkerClaim};
 use trogonai_harness_host::journal::{
     JournalCursor, JournalEpoch, JournalId, JournalSequence, JournalStoreError, LoadBounds, MAX_LOAD_BYTES,
 };
-use trogonai_harness_types::{ContentHash, SessionId};
+use trogonai_harness_types::{ContentHash, SessionId, UnixMillis};
 use wasmtime::component::{Accessor, HasSelf, Resource};
 
 use crate::core::trogonstack::trogonai::host_tools::ToolError;
 use crate::durable_embed::trogonstack::trogonai::durable_journal_v1 as wit;
 use crate::{HostPolicy, HostState, StoreScope};
 use trogonai_harness_host::claim_guard::{ClaimWait, GuardError, retain_current};
+
+mod constants;
+
+use constants::CLAIM_SAMPLE;
 
 /// A host-selected store, namespace and current claim. Wire names confer no authority.
 #[derive(Clone)]
@@ -43,7 +47,7 @@ impl JournalGrant {
         if claim.journal_id() != &journal || !claim.can_execute() {
             return Err(wit::BindingError::Denied);
         }
-        store.check(&claim).map_err(|_| wit::BindingError::Stale)?;
+        store.check(&claim).map_err(binding_error)?;
         Ok(Self {
             store,
             scope,
@@ -65,12 +69,24 @@ impl JournalGrant {
         self
     }
 
-    fn check(&self, state: &HostState) -> Result<(), wit::BindingError> {
+    /// Whether the admitted clock has reached the claim's deadline, which no store has to announce.
+    fn expired(&self) -> bool {
+        self.wait_context.as_ref().is_some_and(|timing| {
+            UnixMillis::from_system_time(timing.clock.now()).is_none_or(|now| now >= self.claim.deadline())
+        })
+    }
+
+    /// Refuses a grant outside this host's scope or policy, without asking the store.
+    fn admit(&self, state: &HostState) -> Result<(), wit::BindingError> {
         if self.scope != state.store_scope || self.journal != *self.claim.journal_id() {
             return Err(wit::BindingError::Denied);
         }
-        state.policy.session_access().map_err(|_| wit::BindingError::Denied)?;
-        self.store.check(&self.claim).map_err(|_| wit::BindingError::Stale)
+        state.policy.session_access().map_err(|_| wit::BindingError::Denied)
+    }
+
+    fn check(&self, state: &HostState) -> Result<(), wit::BindingError> {
+        self.admit(state)?;
+        self.store.check(&self.claim).map_err(binding_error)
     }
 }
 
@@ -203,6 +219,14 @@ fn admission_scope(grant: &JournalGrant, state: &HostState) -> Result<(), wit::A
         return Err(wit::AdmissionError::Denied);
     }
     state.policy.session_access().map_err(|_| wit::AdmissionError::Denied)
+}
+
+/// A store that could not decide says nothing about the claim, so it is never reported as stale.
+fn binding_error(error: HandoffError) -> wit::BindingError {
+    match error {
+        HandoffError::Storage(JournalStoreError::Unavailable) => wit::BindingError::Unavailable,
+        _ => wit::BindingError::Stale,
+    }
 }
 
 fn admission_error(error: HandoffError) -> wit::AdmissionError {
@@ -369,25 +393,35 @@ struct Admitted {
 }
 
 impl Admitted {
-    fn check(&self) -> Result<(), wit::BindingError> {
-        self.policy.session_access().map_err(|_| wit::BindingError::Denied)?;
-        self.grant
-            .store
-            .check(&self.grant.claim)
-            .map_err(|_| wit::BindingError::Stale)
+    fn allowed(&self) -> Result<(), wit::BindingError> {
+        self.policy.session_access().map_err(|_| wit::BindingError::Denied)
     }
 
-    fn storage_check(&self) -> Result<(), wit::JournalError> {
-        self.check().map_err(|_| wit::JournalError::Fenced)
+    /// Waits for the store to decide the claim, where `check` gives up at once on a busy lock.
+    async fn confirm(&self) -> Result<(), wit::BindingError> {
+        self.allowed()?;
+        self.grant
+            .store
+            .confirm_claim(&self.grant.claim, ClaimAccess::Execution)
+            .await
+            .map_err(binding_error)
+    }
+
+    async fn confirm_storage(&self) -> Result<(), wit::JournalError> {
+        self.confirm().await.map_err(bound_error)
     }
 
     async fn journal(&self) -> Result<Journal, wit::BindingError> {
-        self.check()?;
-        let authority = WorkerAuthority::new(self.grant.store.clone(), self.grant.claim.clone())
-            .map_err(|_| wit::BindingError::Stale)?;
+        self.allowed()?;
+        let authority = WorkerAuthority::confirmed(self.grant.store.clone(), self.grant.claim.clone())
+            .await
+            .map_err(binding_error)?;
         Journal::open(Arc::new(authority), self.grant.journal.clone())
             .await
-            .map_err(|_| wit::BindingError::Unsupported)
+            .map_err(|error| match error {
+                JournalError::Store(JournalStoreError::Unavailable) => wit::BindingError::Unavailable,
+                _ => wit::BindingError::Unsupported,
+            })
     }
 }
 
@@ -403,7 +437,7 @@ fn admitted(
             .get(&resource.rep())
             .ok_or(wit::BindingError::Denied)?
             .clone();
-        grant.check(state)?;
+        grant.admit(state)?;
         Ok(Admitted {
             grant,
             policy: state.policy.clone(),
@@ -433,8 +467,13 @@ fn storage_error(error: JournalStoreError) -> wit::JournalError {
         JournalStoreError::BlobsUnsupported => wit::JournalError::BlobsUnsupported,
     }
 }
-fn bound_error(_: wit::BindingError) -> wit::JournalError {
-    wit::JournalError::Fenced
+fn bound_error(error: wit::BindingError) -> wit::JournalError {
+    match error {
+        wit::BindingError::Unavailable => wit::JournalError::Unavailable,
+        wit::BindingError::Denied | wit::BindingError::Stale | wit::BindingError::Unsupported => {
+            wit::JournalError::Fenced
+        }
+    }
 }
 
 impl wit::HostBindingWithStore<HostState> for HasSelf<HostState> {
@@ -452,6 +491,22 @@ impl wit::HostBindingWithStore<HostState> for HasSelf<HostState> {
                 .await
                 .map_err(current_error)?;
             accessor.with(|mut access| current_scope(&grant, access.get()))
+        }
+    }
+
+    fn revoked(
+        accessor: &Accessor<HostState, Self>,
+        resource: Resource<wit::Binding>,
+    ) -> impl Future<Output = ()> + Send {
+        let grant = current_grant(accessor, resource);
+        async move {
+            let Ok(grant) = grant else { return };
+            let ended = async {
+                while accessor.with(|mut access| current_scope(&grant, access.get())).is_ok() && !grant.expired() {
+                    tokio::time::sleep(CLAIM_SAMPLE).await;
+                }
+            };
+            futures_util::future::select(grant.store.revoked(&grant.claim), Box::pin(ended)).await;
         }
     }
 
@@ -500,7 +555,7 @@ impl wit::HostBindingWithStore<HostState> for HasSelf<HostState> {
                 .load(&admitted.grant.journal, bounds)
                 .await
                 .map_err(storage_error)?;
-            admitted.storage_check()?;
+            admitted.confirm_storage().await?;
             if value.cursor.epoch != admitted.grant.claim.epoch() {
                 return Err(wit::JournalError::Fenced);
             }
@@ -540,7 +595,8 @@ impl wit::HostBindingWithStore<HostState> for HasSelf<HostState> {
                 .append_claimed(&admitted.grant.claim, cursor(expected)?, &event)
                 .await
                 .map_err(storage_error)?;
-            admitted.storage_check()?;
+            // The append decided the claim itself. Asking again could leave a stored event unacknowledged.
+            admitted.allowed().map_err(bound_error)?;
             Ok(wire_cursor(value))
         }
     }
@@ -563,7 +619,7 @@ impl wit::HostBindingWithStore<HostState> for HasSelf<HostState> {
                 .checkpoint_claimed(&admitted.grant.claim, cursor(expected)?, &snapshot)
                 .await
                 .map_err(storage_error)?;
-            admitted.storage_check()
+            admitted.allowed().map_err(bound_error)
         }
     }
 
@@ -576,7 +632,7 @@ impl wit::HostBindingWithStore<HostState> for HasSelf<HostState> {
         let admitted = admitted(accessor, resource);
         async move {
             let admitted = admitted.map_err(bound_error)?;
-            admitted.storage_check()?;
+            admitted.confirm_storage().await?;
             if bytes.len() > MAX_LOAD_BYTES {
                 return Err(wit::JournalError::TooLarge);
             }
@@ -590,7 +646,7 @@ impl wit::HostBindingWithStore<HostState> for HasSelf<HostState> {
                 .put_blob(&admitted.grant.journal, &digest, &bytes)
                 .await
                 .map_err(storage_error)?;
-            admitted.storage_check()
+            admitted.confirm_storage().await
         }
     }
 
@@ -602,7 +658,7 @@ impl wit::HostBindingWithStore<HostState> for HasSelf<HostState> {
         let admitted = admitted(accessor, resource);
         async move {
             let admitted = admitted.map_err(bound_error)?;
-            admitted.storage_check()?;
+            admitted.confirm_storage().await?;
             let digest = ContentHash::parse(&digest).ok_or(wit::JournalError::Invalid)?;
             let bytes = admitted
                 .grant
@@ -610,7 +666,7 @@ impl wit::HostBindingWithStore<HostState> for HasSelf<HostState> {
                 .get_blob(&admitted.grant.journal, &digest)
                 .await
                 .map_err(storage_error)?;
-            admitted.storage_check()?;
+            admitted.confirm_storage().await?;
             if let Some(value) = &bytes {
                 if value.len() > MAX_LOAD_BYTES {
                     return Err(wit::JournalError::TooLarge);
@@ -630,14 +686,15 @@ impl wit::HostBindingWithStore<HostState> for HasSelf<HostState> {
         let admitted = admitted(accessor, resource);
         async move {
             let admitted = admitted?;
-            admitted.check()?;
+            admitted.allowed()?;
+            // The start decides the claim itself. Asking again could report a started claim as undecided.
             admitted
                 .grant
                 .store
                 .start(&admitted.grant.claim)
                 .await
-                .map_err(|_| wit::BindingError::Stale)?;
-            admitted.check()
+                .map_err(binding_error)?;
+            admitted.allowed()
         }
     }
 
@@ -683,7 +740,8 @@ impl wit::HostBindingWithStore<HostState> for HasSelf<HostState> {
                 .append_merging_inputs(JournalEvent::TurnYielded)
                 .await
                 .map_err(|_| wit::BindingError::Unsupported)?;
-            admitted.check()?;
+            // The settlement decides the claim itself. `unavailable` would promise that nothing was yielded.
+            admitted.allowed()?;
             admitted
                 .grant
                 .store

@@ -736,15 +736,16 @@ async fn live_limit_survives_engine_restart() -> anyhow::Result<()> {
     use testcontainers::core::{IntoContainerPort, WaitFor};
     use testcontainers::{GenericImage, ImageExt};
     use tokio::sync::watch;
-    use trogon_nats::test_support::StartTied;
+    use trogon_nats::test_support::{published_port, start_tied};
 
-    let container = GenericImage::new("nats", "2.14.6")
-        .with_exposed_port(4222.tcp())
-        .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
-        .with_cmd(["-js"])
-        .start_tied()
-        .await?;
-    let port = container.get_host_port_ipv4(4222).await?;
+    let container = start_tied(|| {
+        GenericImage::new("nats", "2.14.6")
+            .with_exposed_port(4222.tcp())
+            .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+            .with_cmd(["-js"])
+    })
+    .await?;
+    let port = published_port(&container, 4222).await;
     let nats_url = format!("nats://127.0.0.1:{port}");
     let nc = async_nats::connect(&nats_url).await?;
     let js = async_nats::jetstream::new(nc.clone());

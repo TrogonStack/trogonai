@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use terminal_acceptance_tests::Reply;
 use trogonai_harness_host::Entropy as _;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -19,11 +21,11 @@ fn local_command(profile: &terminal_acceptance_tests::Profile, args: &[&str]) ->
     let mut command = {
         let mut command = Command::new("/usr/bin/sandbox-exec");
         command.args(["-p", &terminal_acceptance_tests::sandbox_policy(profile.home())]);
-        command.arg(env!("CARGO_BIN_EXE_trogonai-agent"));
+        command.arg(agent_binary::path());
         command
     };
     #[cfg(not(target_os = "macos"))]
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .args(args)
         .env_clear()

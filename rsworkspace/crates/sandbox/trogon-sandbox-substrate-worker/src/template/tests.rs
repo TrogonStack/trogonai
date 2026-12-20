@@ -38,6 +38,7 @@ pub(super) fn config() -> Result<SubstrateConfig, Box<dyn Error>> {
         template_build_timeout: Duration::from_secs(600),
         resume_timeout: Duration::from_secs(60),
         max_concurrent_leases: 64,
+        guest_architecture: None,
         router_tls: None,
         actor_cpu_millicores: 1000,
         min_agent_protocol_version: SubstrateConfig::DEFAULT_MIN_AGENT_PROTOCOL_VERSION,

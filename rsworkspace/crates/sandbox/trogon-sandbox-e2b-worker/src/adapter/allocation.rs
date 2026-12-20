@@ -4,7 +4,7 @@ use trogon_sandbox_contract::{
     SandboxImage,
 };
 use trogon_sandbox_protocol::{
-    optional_bool, options_for, reject_unknown_keys, reject_unsupported_privileged, subjects,
+    optional_bool, options_for, reject_unknown_keys, reject_unsupported_guest, reject_unsupported_privileged, subjects,
 };
 
 use super::attempt_metadata::create_metadata;
@@ -39,6 +39,7 @@ impl E2bWorkerProvider {
             return Err(E2bProviderError::AlreadyHeld);
         }
         reject_unsupported_privileged(&req.spec, &PROFILE)?;
+        reject_unsupported_guest(&req.spec, self.api.config().guest())?;
         if !req.spec.mounts().is_empty() {
             return Err(E2bProviderError::MountsUnsupported);
         }

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::{Context, ensure};
 use bollard::models::ContainerInspectResponse;
 use trogon_sandbox_contract::{Digest, LeaseId};
+use trogon_sandbox_providers::BoundedDocker;
 use trogon_sandbox_providers::is_missing_container;
 
 use super::{ActiveDockerLease, DockerWorkerProvider};
@@ -180,7 +181,7 @@ impl DockerWorkerProvider {
             );
             retained.allocation.clone()
         };
-        let actual = self.docker.inspect_container(container_id, None).await?;
+        let actual = self.docker.bounded_inspect_container(container_id, None).await?;
         let birth = Birth::inspect(&known, &actual)?;
         let mut registry = self.native_custody.lock().await;
         let retained = registry
@@ -214,7 +215,7 @@ impl DockerWorkerProvider {
                 retained.birth.clone().context("trusted native birth is unavailable")?,
             )
         };
-        let actual = self.docker.inspect_container(container_id, None).await?;
+        let actual = self.docker.bounded_inspect_container(container_id, None).await?;
         ensure!(
             Birth::inspect(&known, &actual)? == expected,
             "native immutable image or init birth changed"
@@ -396,7 +397,7 @@ impl DockerWorkerProvider {
                     .context("pool disposal has no trusted birth proof")?,
             )
         };
-        let actual = match self.docker.inspect_container(container_id, None).await {
+        let actual = match self.docker.bounded_inspect_container(container_id, None).await {
             Err(error) if is_missing_container(&error, container_id) => {
                 self.native_custody.lock().await.remove(container_id);
                 return Ok(());

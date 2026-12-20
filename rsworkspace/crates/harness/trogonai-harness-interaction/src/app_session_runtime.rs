@@ -635,7 +635,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
             &mut self.degraded_warning_emitted,
         )
         .await;
-        writable.publish_listing_if_behind(options, host).await;
         if settlement.is_ok() && intent != ResumeHandoffIntent::None {
             settlement = writable
                 .validate_resume_boundary(options, host)

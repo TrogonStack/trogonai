@@ -41,7 +41,7 @@ use trogonai_harness_host::{
 use trogonai_harness_mcp::runtime::{Access, DirectorySearch, DirectoryTool, DynamicToolAdmission};
 use trogonai_harness_text::prefix_by_bytes;
 use trogonai_harness_tooling::command_admission::{HumanApprovalProvenance, PermissionOutcome, ToolExecutionAuthority};
-use trogonai_harness_tooling::mcp_registry::DynamicMcpTool;
+use trogonai_harness_tooling::mcp_registry::{CallOperation, DynamicMcpTool};
 use trogonai_harness_tools::mcp_run_script::program;
 use trogonai_harness_types::hash::{ContentHash, ContentHasher};
 use trogonai_harness_types::{ToolCall, ToolCallId, ToolName, TurnId};
@@ -101,7 +101,42 @@ struct HeldCall {
     deferred: Deferred,
     request: ToolRequest,
     digest: ContentHash,
-    call_ordinal: usize,
+    place: CallPlace,
+}
+
+/// Where a call stands among the calls its program asked for.
+#[derive(Clone, Copy)]
+struct CallPlace {
+    /// How many calls the program had asked for, this one included.
+    ordinal: usize,
+    /// A digest of every call asked for so far, in order, this one included.
+    ///
+    /// It names the call in its MCP idempotency key. A rerun of the program that asks for the
+    /// same calls gets the same keys, and from the first call that differs on it gets new ones,
+    /// so a server never sees one key for two actions. The ordinal alone would not tell them
+    /// apart.
+    path: ContentHash,
+}
+
+impl CallPlace {
+    /// Before the program asked for anything.
+    fn start() -> Self {
+        Self {
+            ordinal: 0,
+            path: ContentHash::of(b"trogonai.script.calls\0"),
+        }
+    }
+
+    /// The place of the call asked for next, whose request digest is `request`.
+    fn next(self, request: ContentHash) -> Self {
+        let mut hasher = ContentHasher::new();
+        hasher.update(self.path.as_bytes());
+        hasher.update(request.as_bytes());
+        Self {
+            ordinal: self.ordinal + 1,
+            path: hasher.finish(),
+        }
+    }
 }
 
 /// Where a code-mode program's run is recorded, so a rerun of its call after a
@@ -114,6 +149,12 @@ struct HeldCall {
 pub trait ScriptReplayJournal {
     /// What an earlier run under `call` recorded, while the call has no result.
     async fn recorded(&self, call: &ToolCallId) -> Option<ScriptRecord>;
+    /// When the run under `call` started, once `call` was answered as
+    /// interrupted. A new call that repeats it reads the same time.
+    async fn interrupted(&self, call: &ToolCallId) -> Option<ScriptStart> {
+        let _ = call;
+        None
+    }
     /// Records that a program started under a call, reading a time.
     async fn started(&self, start: ScriptStart);
     /// Records one answer a program was given, in the order it was given.
@@ -252,6 +293,10 @@ fn unix_millis(time: std::time::SystemTime) -> u64 {
         .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
 }
 
+fn from_unix_millis(millis: u64) -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + Duration::from_millis(millis)
+}
+
 /// `mcp_run_script` bound to the turn that runs it.
 ///
 /// The registered tool cannot run a program because a [`ToolContext`] carries
@@ -265,6 +310,8 @@ pub struct ScriptRunTool<'m, 'a> {
     access: Access<'m>,
     /// The turn the program runs in, which its MCP calls' idempotency keys name.
     turn: Option<TurnId>,
+    /// The interrupted script call this one repeats, or itself; `None` when its id is enough.
+    operation: Option<ToolCallId>,
     /// Held while the turn's approver judges one of the program's calls.
     /// Calls run side by side, but a person is asked one question at a time.
     approving: Mutex<()>,
@@ -281,6 +328,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             machine,
             access,
             turn: None,
+            operation: None,
             approving: Mutex::new(()),
             refusals: RefCell::new(Vec::new()),
         }
@@ -295,6 +343,23 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
     pub const fn in_turn(mut self, turn: Option<TurnId>) -> Self {
         self.turn = turn;
         self
+    }
+
+    /// The same tool, running a program that asks for `operation`.
+    ///
+    /// A script repeated after an interruption then draws the interrupted run's random values,
+    /// reads its start time where the journal kept it, and gives its MCP calls the interrupted
+    /// run's keys, for as long as it asks for the same calls. `None` is a call that is its own
+    /// operation.
+    #[must_use]
+    pub fn for_operation(mut self, operation: Option<CallOperation>) -> Self {
+        self.operation = operation.map(|operation| operation.call);
+        self
+    }
+
+    /// The call that first asked for what this one runs.
+    fn operation<'c>(&'c self, context: &'c ToolContext) -> &'c ToolCallId {
+        self.operation.as_ref().unwrap_or(&context.call_id)
     }
 
     /// The program's calls refused for what they asked, for the turn to count
@@ -341,26 +406,29 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             Some(recorder) => recorder.recorded(&context.call_id).await,
             None => None,
         };
-        // A rerun reads the time the first run read. A first run reads the
-        // host's time now and records it before the program can read it.
-        let started_at = match &recorded {
-            Some(record) => std::time::UNIX_EPOCH + Duration::from_millis(record.start.started_at_ms),
-            None => {
-                let now = context.host.clock().now();
-                if let Some(recorder) = recorder {
-                    recorder
-                        .started(ScriptStart {
-                            call: context.call_id.clone(),
-                            started_at_ms: unix_millis(now),
-                        })
-                        .await;
-                }
-                now
+        // A rerun reads the time the first run read, under the same call or a
+        // new one. A first run reads the host's time now. Either is recorded
+        // before the program can read it.
+        let started_at = match (&recorded, recorder) {
+            (Some(record), _) => from_unix_millis(record.start.started_at_ms),
+            (None, Some(recorder)) => {
+                let started_at = recorder.interrupted(self.operation(context)).await.map_or_else(
+                    || context.host.clock().now(),
+                    |start| from_unix_millis(start.started_at_ms),
+                );
+                recorder
+                    .started(ScriptStart {
+                        call: context.call_id.clone(),
+                        started_at_ms: unix_millis(started_at),
+                    })
+                    .await;
+                started_at
             }
+            (None, None) => context.host.clock().now(),
         };
-        // The seed comes from the call's id, which a rerun keeps, so it needs
-        // no record of its own.
-        let inputs = ScriptInputs::derived(started_at, context.call_id.as_ref());
+        // The seed comes from the operation's call id, which a rerun keeps, so it
+        // needs no record of its own.
+        let inputs = ScriptInputs::derived(started_at, self.operation(context).as_ref());
         let mut replay = Replay::from(recorded);
         let mut step = sandbox
             .start(code, ScriptLimits::default(), inputs, context.cancel.clone())
@@ -370,7 +438,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         let mut running: FuturesUnordered<RunningCall<'_>> = FuturesUnordered::new();
         // Deferred calls the record answers, held until their recorded turn.
         let mut held: HashMap<u32, HeldCall> = HashMap::new();
-        let mut asked = 0;
+        let mut asked = CallPlace::start();
         let mut next_ordinal: u32 = 0;
         loop {
             step = match step {
@@ -442,7 +510,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                     }
                     match pending.request() {
                         ScriptRequest::CallTool(request) => {
-                            let stop = (asked >= DEFAULT_CALL_BUDGET)
+                            let stop = (asked.ordinal >= DEFAULT_CALL_BUDGET)
                                 .then(|| {
                                     format!(
                                         "the script made more than {DEFAULT_CALL_BUDGET} tool calls and was stopped"
@@ -455,8 +523,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                                 ledger.abandoned = running.len() + held.len();
                                 return Ok(ToolOutcome::text(ledger.after(&message)).as_error());
                             }
-                            asked += 1;
-                            let call_ordinal = asked;
+                            asked = asked.next(digest);
                             let request = request.clone();
                             match pending.defer().await {
                                 Ok((deferred, next)) => {
@@ -464,7 +531,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                                         deferred,
                                         request,
                                         digest,
-                                        call_ordinal,
+                                        place: asked,
                                     };
                                     if answered_by_record {
                                         held.insert(ordinal, call);
@@ -490,7 +557,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                                         }
                                     }
                                     self.starting(context, ordinal, request.name()).await;
-                                    let answer = self.inner_call(&request, context, call_ordinal).await;
+                                    let answer = self.inner_call(&request, context, asked).await;
                                     ledger.record_live(&request, &answer);
                                     record(recorder, context, ordinal, digest, &answer.answer).await;
                                     step = pending.answer(answer.answer).await;
@@ -542,7 +609,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
     fn live<'r>(&'r self, call: HeldCall, ordinal: u32, context: &'r ToolContext) -> RunningCall<'r> {
         Box::pin(async move {
             self.starting(context, ordinal, call.request.name()).await;
-            let answer = self.inner_call(&call.request, context, call.call_ordinal).await;
+            let answer = self.inner_call(&call.request, context, call.place).await;
             Finished {
                 deferred: call.deferred,
                 ordinal,
@@ -636,7 +703,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
     }
 
     /// Admits and runs one call the program asked for.
-    async fn inner_call(&self, request: &ToolRequest, context: &ToolContext, ordinal: usize) -> InnerAnswer {
+    async fn inner_call(&self, request: &ToolRequest, context: &ToolContext, place: CallPlace) -> InnerAnswer {
         let name = request.name();
         let Ok(tool_name) = ToolName::new(name.to_owned()) else {
             return InnerAnswer::invalid(self.unknown_tool(name).await);
@@ -647,7 +714,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                     "{name} is a built-in tool a script cannot call; a script can call MCP tools and lsp."
                 ));
             }
-            return self.builtin_call(tool_name, request, context, ordinal).await;
+            return self.builtin_call(tool_name, request, context, place.ordinal).await;
         }
         if name == LSP {
             return ToolAnswer::Refused(
@@ -658,7 +725,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         let Some(caller) = self.machine.dynamic_tools else {
             return ToolAnswer::Refused(NO_MCP_RUNTIME.to_owned()).into();
         };
-        let Ok(call_id) = ToolCallId::new(format!("{}:script:{ordinal}", context.call_id)) else {
+        let Ok(call_id) = ToolCallId::new(format!("{}:script:{}", context.call_id, place.ordinal)) else {
             return ToolAnswer::Refused("the call could not be given an id.".to_owned()).into();
         };
         let call = ToolCall::local(call_id.clone(), tool_name, request.arguments_json().to_owned());
@@ -688,9 +755,17 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         };
         let approved = answered.then(|| self.machine.dispatcher.admitting(&context.session_id, &call));
         let dispatcher = approved.as_ref().unwrap_or(self.machine.dispatcher);
+        let Ok(operation) = ToolCallId::new(format!("{}:script:{}", self.operation(context), place.path)) else {
+            return ToolAnswer::Refused("the call could not be given an id.".to_owned()).into();
+        };
         let tool = self
             .machine
-            .scope_mcp_call(DynamicMcpTool::new(call.name.clone(), Arc::clone(caller)), self.turn);
+            .scope_mcp_call(DynamicMcpTool::new(call.name.clone(), Arc::clone(caller)), self.turn)
+            .for_operation(Some(CallOperation {
+                call: operation,
+                // The program parses its answers, so none carries the note a repeat's does.
+                repeats: false,
+            }));
         let Some(outcome) = dispatch_dynamic(dispatcher, &call, &inner_context, tool, self.access, None).await else {
             return ToolAnswer::Refused(format!("{name} could not be dispatched.")).into();
         };
