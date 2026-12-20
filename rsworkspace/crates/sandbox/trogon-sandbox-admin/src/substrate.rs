@@ -55,6 +55,7 @@ pub async fn prebuild(
         template_build_timeout: request.timeout,
         resume_timeout: request.timeout,
         max_concurrent_leases: 0,
+        guest_architecture: None,
         router_tls: None,
         actor_cpu_millicores: resources.cpu_millicores(),
         min_agent_protocol_version: SubstrateConfig::DEFAULT_MIN_AGENT_PROTOCOL_VERSION,

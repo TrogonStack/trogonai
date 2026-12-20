@@ -176,6 +176,7 @@ oxlint_bin.oxlint_test(
     data = [
         ":app_config",
         ":sources",
+        "//tsworkspace:oxlint_config",
     ],
 )
 

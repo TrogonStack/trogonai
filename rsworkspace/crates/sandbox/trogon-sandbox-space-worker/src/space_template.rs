@@ -28,6 +28,11 @@ impl SpaceTemplate {
         &self.text
     }
 
+    /// The image reference a lease names this template by.
+    pub(crate) fn reference(&self) -> &str {
+        &self.reference
+    }
+
     /// Whether a lease asking for `image` is asking for this template.
     pub fn serves(&self, image: &SandboxImage) -> bool {
         matches!(

@@ -109,14 +109,17 @@ impl Fixture {
         self
     }
 
-    /// The registry serving `tool`, or `None` when the components are not built.
-    pub fn registry(&self, tool: &str) -> Option<Registry> {
+    /// The registry serving `tool`.
+    pub fn registry(&self, tool: &str) -> Registry {
         self.registry_of(&[tool])
     }
 
-    /// One registry serving every tool in `tools`, or `None` when the
-    /// components are not built.
-    pub fn registry_of(&self, tools: &[&str]) -> Option<Registry> {
+    /// One registry serving every tool in `tools`.
+    ///
+    /// # Panics
+    ///
+    /// When the components are not built: a claim nothing checked must not pass.
+    pub fn registry_of(&self, tools: &[&str]) -> Registry {
         let files = Arc::new(self.files.clone());
         let (tree, files): (Arc<dyn DirectoryTree>, Arc<dyn FileSystem>) = match &self.hook {
             Some(hook) => (
@@ -132,7 +135,11 @@ impl Fixture {
             None => (files.clone(), files),
         };
         let mut registry = Registry::new();
-        register_file_tools(&mut registry, tools, Path::new(WORKSPACE), tree, files).then_some(registry)
+        assert!(
+            register_file_tools(&mut registry, tools, Path::new(WORKSPACE), tree, files),
+            "the file tools are components; run mise run harness:components"
+        );
+        registry
     }
 
     /// The context a call runs under.
@@ -151,11 +158,11 @@ impl Fixture {
     }
 
     /// Runs one call of `tool` with `arguments`, admitted as the production
-    /// turn admits it, or `None` when the components are not built.
-    pub fn run(&self, tool: &str, arguments: serde_json::Value) -> Option<DispatchOutcome> {
-        let registry = self.registry(tool)?;
+    /// turn admits it.
+    pub fn run(&self, tool: &str, arguments: serde_json::Value) -> DispatchOutcome {
+        let registry = self.registry(tool);
         let dispatcher = Dispatcher::new(registry, Arc::clone(&self.gate));
-        Some(self.dispatch(&dispatcher, tool, arguments))
+        self.dispatch(&dispatcher, tool, arguments)
     }
 
     /// Runs one call through `dispatcher`.

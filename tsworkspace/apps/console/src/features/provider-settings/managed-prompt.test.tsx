@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import ProviderSettings from './provider-settings';
-import { pending } from './test-support';
+import { pending, stubProviderFetch } from './test-support';
 
 const profiles = [
   { slot: 'default', label: 'Personal' },
@@ -31,7 +31,7 @@ const prompt = 'A prompt with + & ? and 日本語';
 function open(status = account) {
   window.history.replaceState(null, '', '/provider-settings?oauth=returned&slot=work');
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(status));
-  vi.stubGlobal('fetch', request);
+  stubProviderFetch(request);
   render(<ProviderSettings />);
   return request;
 }
@@ -170,7 +170,7 @@ it('reloads the managed connection after Console login and only requests consent
   window.history.replaceState(null, '', '/provider-settings?view=personal');
   const active = { ...account, ...profiles[0], connectionId: 'account-personal' };
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 401 }));
-  vi.stubGlobal('fetch', request);
+  stubProviderFetch(request);
   const signedOut = render(<ProviderSettings />);
   await screen.findByText(/sign in to view your personal accounts/i);
   const login = screen.getByRole('button', { name: 'Sign in' }).closest('form')!;

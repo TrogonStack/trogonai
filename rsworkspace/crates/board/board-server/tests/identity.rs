@@ -1395,8 +1395,9 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
             })
             .await?;
     }
-    let link: api::ChangeIssueRelationshipsRequest =
-        serde_json::from_value(json!({"boardId":partner,"issueId":"1","setParent":{"parent":format!("{board}/1")}}))?;
+    let link: api::ChangeIssueRelationshipsRequest = serde_json::from_value(
+        json!({"boardId":partner,"issueId":"1","setParent":{"parentIssueId":format!("{board}/1")}}),
+    )?;
     let tenant_field: api::SaveTenantIssueDefinitionRequest = serde_json::from_value(
         json!({"id":"internal-notes","definition":{"name":"Internal notes","field":{"visibility":"restricted","text":{}}}}),
     )?;

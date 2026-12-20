@@ -1,7 +1,8 @@
 use reqwest::header::HeaderValue;
+use trogon_sandbox_contract::{GuestArchitecture, GuestRuntime};
 use url::Url;
 
-use super::E2bConfigError;
+use super::{DEFAULT_API_URL, E2bConfigError};
 
 /// Where the worker reaches E2B. The API key is not part of `Debug`.
 #[derive(Clone)]
@@ -77,6 +78,13 @@ impl E2bConfig {
         validate_endpoint(&url)?;
         self.envd_url = Some(url);
         Ok(self)
+    }
+
+    /// The guest every sandbox gets, when the API is E2B's own. E2B runs templates built "for the `linux/amd64`
+    /// platform" (<https://docs.e2b.dev/migration/template-v2>). A self-hosted API does not say what its nodes are.
+    pub fn guest(&self) -> Option<GuestRuntime> {
+        let hosted = self.api_url.as_str().trim_end_matches('/') == DEFAULT_API_URL;
+        hosted.then_some(GuestRuntime::native_linux(GuestArchitecture::Amd64))
     }
 
     pub(crate) fn api_key_header(&self) -> HeaderValue {

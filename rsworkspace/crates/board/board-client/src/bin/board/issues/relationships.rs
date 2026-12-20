@@ -89,7 +89,7 @@ impl Operation {
             Self::SetParent { issue, parent, before } => (
                 issue,
                 Action::SetParent(Box::new(api::SetParent {
-                    parent,
+                    parent_issue_id: parent,
                     before,
                     ..Default::default()
                 })),

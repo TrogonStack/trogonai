@@ -1,6 +1,7 @@
 //! What the running host holds. The modules that use these types give them
 //! behaviour; this one stays below all of them.
 use super::*;
+use tokio_util::task::TaskTracker;
 
 pub(super) struct Host {
     pub(super) origin: String,
@@ -15,6 +16,8 @@ pub(super) struct Host {
     pub(super) sessions: Mutex<HashMap<Binding, Arc<Mutex<Session>>>>,
     pub(super) storage: Option<storage::Storage>,
     pub(super) plans: [Mutex<Plan>; 2],
+    /// Disposable containers still being removed. `Host::shutdown` waits for them.
+    pub(super) removals: TaskTracker,
     pub(super) _bus: Option<TlsTestServer>,
 }
 
@@ -77,7 +80,35 @@ pub(super) struct Connection {
     pub(super) ledger: ledger::Ledger,
     pub(super) until: Instant,
     pub(super) link: Option<Link>,
-    pub(super) _bus: Option<TlsTestServer>,
+    /// The containers of an isolated connection.
+    pub(super) servers: Option<Servers>,
+}
+
+/// The servers of an isolated connection. Dropping a server blocks until Docker has
+/// removed its container. No caller has a reason to wait for that, so dropping this,
+/// in a panic too, leaves it to `removals`.
+pub(super) struct Servers {
+    pub(super) running: Vec<TlsTestServer>,
+    removals: TaskTracker,
+}
+
+impl Servers {
+    pub fn new(removals: TaskTracker) -> Self {
+        Self {
+            running: Vec::new(),
+            removals,
+        }
+    }
+}
+
+impl Drop for Servers {
+    fn drop(&mut self) {
+        let servers = std::mem::take(&mut self.running);
+        // Outside a runtime there is nothing to hand them to, and they are removed here.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            self.removals.spawn_blocking_on(move || drop(servers), &runtime);
+        }
+    }
 }
 
 #[derive(Default)]

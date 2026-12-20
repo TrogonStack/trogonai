@@ -13,8 +13,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use trogon_std::env::{ReadEnv, SystemEnv};
 use trogonai_harness_text::base64;
 use trogonai_harness_types::ContentHash;
+
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 const GIT: &str = "/usr/bin/git";
@@ -97,10 +101,11 @@ impl Fixture {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+        let mut command = Command::new(agent_binary::path());
         command
             .args(args)
             .env_clear()
+            .envs(coverage_profile())
             .env("HOME", &self.root)
             .env("TROGONAI_AGENT_HOME", &self.profile)
             .env("PATH", "/usr/bin:/bin")
@@ -237,6 +242,13 @@ fn git(root: &Path, args: &[&str]) -> Vec<u8> {
     output.stdout
 }
 
+/// Where a coverage run wants each child to write its profile. Without the name
+/// a child writes it into the checkout these tests compare.
+fn coverage_profile() -> Option<(String, String)> {
+    let name = "LLVM_PROFILE_FILE";
+    SystemEnv.var(name).ok().map(|path| (name.to_owned(), path))
+}
+
 fn text(path: &Path) -> &str {
     path.to_str().expect("fixture paths are UTF-8")
 }
@@ -338,7 +350,8 @@ impl OperatorPty {
         ] {
             environment.insert(key.to_owned(), value.to_owned());
         }
-        let command = trogonai_harness_host::Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+        environment.extend(coverage_profile());
+        let command = trogonai_harness_host::Command::new(agent_binary::path())
             .arg("child-output")
             .arg("apply")
             .arg("--registry")

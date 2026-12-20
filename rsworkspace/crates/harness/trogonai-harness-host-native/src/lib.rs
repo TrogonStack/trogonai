@@ -8,7 +8,8 @@
 
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 // Unsafe code is allowed only where an `#[allow(unsafe_code)]` names why:
-// loading precompiled Wasmtime code and the pty's `pre_exec` hook.
+// loading precompiled Wasmtime code, and the `pre_exec` hooks of the pty and of
+// the exit reaper.
 #![deny(unsafe_code)]
 
 pub mod abnormal_exit;

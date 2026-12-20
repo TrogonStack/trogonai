@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Check native journal codec behavior and compiled mutation controls"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+rm -f projects/scheduler-journal-native-checks/.evidence/native-tests.json projects/scheduler-journal-native-checks/.evidence/native-tests.tmp
+python3 -m unittest discover -s projects/scheduler-journal-native-checks -p 'test_*.py'
+exec python3 projects/scheduler-journal-native-checks/run.py "$@"

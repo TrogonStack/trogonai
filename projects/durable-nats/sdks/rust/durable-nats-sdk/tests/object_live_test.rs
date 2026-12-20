@@ -343,7 +343,8 @@ async fn actor_checkpoint_survives_worker_loss_and_engine_restart() -> anyhow::R
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires Docker and a pre-built durable-nats binary"]
-async fn actor_message_intent_delivers_once_across_nats_connect_and_restart() -> anyhow::Result<()> {
+async fn actor_message_intent_delivers_once_across_nats_connect_and_restart() -> anyhow::Result<()>
+{
     use durable_nats_sdk::ActorMessage;
 
     let Some(mut live) = LiveHarness::start_or_skip(HarnessOptions::from_env()).await else {
@@ -362,8 +363,7 @@ async fn actor_message_intent_delivers_once_across_nats_connect_and_restart() ->
     let source = sender.actor("sender", "one")?;
     eprintln!("marker submit");
     source.submit("produce", "source-1", json!(())).await?;
-    let mut producer = sender
-        .actor_worker(&ObjectDefinition::new("sender", 0_i64)?)?;
+    let mut producer = sender.actor_worker(&ObjectDefinition::new("sender", 0_i64)?)?;
     producer.register("produce", |ctx, (): ()| {
         Box::pin(async move {
             ctx.checkpoint_with_messages(
@@ -387,8 +387,7 @@ async fn actor_message_intent_delivers_once_across_nats_connect_and_restart() ->
     // replaced. A recovery pass must not create a second invocation.
     live.restart_engine().await?;
     let receiver = Client::try_with_network(config, connect.clone())?;
-    let mut worker = receiver
-        .actor_worker(&ObjectDefinition::new("receiver", 0_i64)?)?;
+    let mut worker = receiver.actor_worker(&ObjectDefinition::new("receiver", 0_i64)?)?;
     worker.register("message", |ctx, payload: serde_json::Value| {
         Box::pin(async move {
             assert_eq!(payload, json!({"amount": 7}));
@@ -413,7 +412,10 @@ async fn actor_message_intent_delivers_once_across_nats_connect_and_restart() ->
         )
         .await?;
     assert_eq!(duplicate.data["invocationId"], "source-1");
-    assert!(worker.run_once().await?.is_none(), "duplicate message delivered");
+    assert!(
+        worker.run_once().await?.is_none(),
+        "duplicate message delivered"
+    );
 
     live.close().await?;
     Ok(())

@@ -418,6 +418,7 @@ fn stream_assignments() {
     assert_eq!(commands::StatusSubject::STREAM, Some(AcpStream::Commands));
     assert_eq!(commands::SetTitleSubject::STREAM, Some(AcpStream::Commands));
     assert_eq!(global::AuthStatusSubject::STREAM, None);
+    assert_eq!(global::QuotaStatusSubject::STREAM, None);
     assert_eq!(commands::ForkSubject::STREAM, Some(AcpStream::Commands));
     assert_eq!(commands::ResumeSubject::STREAM, Some(AcpStream::Commands));
     assert_eq!(commands::SetModeSubject::STREAM, Some(AcpStream::Commands));
@@ -758,6 +759,10 @@ fn global_agent_method_subjects_match_the_global_subjects() {
         (
             GlobalAgentMethod::AuthStatus,
             global::AuthStatusSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::QuotaStatus,
+            global::QuotaStatusSubject::new(&prefix).to_string(),
         ),
         (
             GlobalAgentMethod::Logout,
