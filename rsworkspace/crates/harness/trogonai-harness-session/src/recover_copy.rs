@@ -34,12 +34,12 @@ use crate::child_store::{ChildStoreError, ManagedChildKind, ManagedFile, Managed
 use crate::conversation_recovery::classify_conversation_recovery;
 use crate::conversation_storage::{load_conversation_recovery_state, read_conversation_metadata};
 use crate::durable_state::{DurableHistory, DurableSessionState};
-use crate::event_log::ReplacementReason;
 use crate::latest_publish::{HeldCommitWait, publish_recovered_latest_pointer};
 use crate::layout::{self, generate_session_id, recovered_session_id};
+use crate::loaded_writable::LoadedWritableSession;
 use crate::log::{
-    Boundary, BoundaryRecoveryError, FailedTailDisposition, MarkerError, Options, SessionOpenError,
-    durable_states_equal, open_session_dir, recover_manifest_boundary, session_leaf,
+    Boundary, BoundaryRecoveryError, MarkerError, Options, SessionOpenError, durable_states_equal, open_session_dir,
+    recover_manifest_boundary, session_leaf,
 };
 use crate::log_markers::{MANIFEST_FILE, OpenMode};
 use crate::own_names::fixed_leaf;
@@ -51,7 +51,7 @@ use crate::start::StartError;
 use crate::store::{IMAGE_DIR, SessionStore, resolve_snapshot_locators};
 use crate::store_types::{ResumeOptions, SessionRecoveryResult, SessionRecoveryStatus};
 use crate::stored_session::SessionFormatError;
-use crate::writable::{ChildCapabilityUnavailableError, SessionHost, SessionResumeError, WritableSession};
+use crate::writable::{ChildCapabilityUnavailableError, SessionHost, SessionResumeError};
 
 /// Separates damaged recovery artifacts from operational read failures.
 fn recovery_artifact_read_error(error: ChildStoreError) -> SessionRecoveryError {
@@ -436,10 +436,7 @@ impl SessionStore {
             }
         };
 
-        match self
-            .settle_recovered_session(&mut target, recovered, options, host)
-            .await
-        {
+        match self.settle_recovered_session(&mut target, recovered, host).await {
             Ok(true) => {}
             Ok(false) => {
                 discard_staged(staging, target, host).await;
@@ -570,46 +567,26 @@ impl SessionStore {
     /// Here a `false` answer means the same thing every time: throw the staged session away.
     async fn settle_recovered_session(
         &self,
-        target: &mut WritableSession,
+        target: &mut LoadedWritableSession,
         recovered: &DurableSessionState,
-        options: &Options,
         host: &SessionHost<'_>,
     ) -> Result<bool, SessionRecoveryError> {
         if let Err(error) = target
-            .commit_state_replacement(
-                recovered.clone(),
-                ReplacementReason::Recovery,
-                FailedTailDisposition::RollbackBeforeAdapterContinue,
-                options,
-                host,
-            )
+            .commit_durable_state_replacement(recovered.clone(), recovered.updated_at.as_millis())
             .await
         {
-            let error = error.name();
             trace_log!(
                 host.tracer,
                 TRACE_SCOPE,
                 "event=session_recovery_target_indeterminate stage=commit err={error}"
             );
-            target.require_namespace_confirmation();
-            if target.validate_resume_boundary(options, host).await.is_err() {
-                return Ok(false);
-            }
+            return Ok(false);
         }
         if !durable_states_equal(target.state(), recovered)? {
             trace_log!(
                 host.tracer,
                 TRACE_SCOPE,
                 "event=session_recovery_target_indeterminate stage=compare"
-            );
-            return Ok(false);
-        }
-        if let Err(error) = target.validate_resume_boundary(options, host).await {
-            let error = error.name();
-            trace_log!(
-                host.tracer,
-                TRACE_SCOPE,
-                "event=session_recovery_target_indeterminate stage=validate err={error}"
             );
             return Ok(false);
         }
@@ -723,7 +700,7 @@ struct Recovering<'a> {
 }
 
 /// Throws away a staged session, saying so when it would not go.
-async fn discard_staged(staging: &RecoveryStaging, target: WritableSession, host: &SessionHost<'_>) {
+async fn discard_staged(staging: &RecoveryStaging, target: LoadedWritableSession, host: &SessionHost<'_>) {
     let disposition = staging.discard(target, host.tracer).await;
     if disposition != PristineDiscardDisposition::Discarded {
         let disposition = disposition.label();

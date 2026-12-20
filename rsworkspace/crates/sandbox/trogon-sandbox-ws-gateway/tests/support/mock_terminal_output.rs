@@ -12,15 +12,15 @@ impl MockSandboxBackend {
     pub fn terminal_queue_capacity(&self, terminal_id: &str) -> Option<usize> {
         locked(&self.terminal_outputs)
             .get(terminal_id)
-            .map(|(tx, _, _)| tx.max_capacity())
+            .map(|(tx, _, _, _)| tx.max_capacity())
     }
 
     pub(super) fn release_terminal_exit_after_burst(&self, terminal_id: &str) -> bool {
-        let Some((tx, stop, completed)) = locked(&self.terminal_outputs).remove(terminal_id) else {
+        let Some((tx, stop, completed, next_seq)) = locked(&self.terminal_outputs).remove(terminal_id) else {
             return false;
         };
-        let count = tx.max_capacity();
-        for sequence in 1..=count {
+        let count = tx.max_capacity() as u64;
+        for sequence in next_seq..next_seq + count {
             if tx
                 .try_send((
                     terminal_id.to_owned(),
@@ -35,13 +35,26 @@ impl MockSandboxBackend {
         tokio::spawn(async move {
             if !stop.is_cancelled()
                 && tx
-                    .send((id, json!({"type":"exit","seq":count + 1,"exit_code":0})))
+                    .send((id, json!({"type":"exit","seq":next_seq + count,"exit_code":0})))
                     .await
                     .is_ok()
             {
                 let _ = completed.send(());
             }
         });
+        true
+    }
+
+    pub fn emit_terminal_data(&self, terminal_id: &str) -> bool {
+        let mut outputs = locked(&self.terminal_outputs);
+        let Some((tx, stop, _, next_seq)) = outputs.get_mut(terminal_id) else {
+            return false;
+        };
+        let event = json!({"type":"data","seq":*next_seq,"data":"eA=="});
+        if stop.is_cancelled() || tx.try_send((terminal_id.to_owned(), event)).is_err() {
+            return false;
+        }
+        *next_seq += 1;
         true
     }
 
@@ -54,12 +67,15 @@ impl MockSandboxBackend {
     }
 
     pub fn release_terminal_exit(&self, terminal_id: &str) -> bool {
-        let Some((tx, stop, completed)) = locked(&self.terminal_outputs).remove(terminal_id) else {
+        let Some((tx, stop, completed, next_seq)) = locked(&self.terminal_outputs).remove(terminal_id) else {
             return false;
         };
         if stop.is_cancelled()
             || tx
-                .try_send((terminal_id.to_string(), json!({"type":"exit","seq":1,"exit_code":0})))
+                .try_send((
+                    terminal_id.to_string(),
+                    json!({"type":"exit","seq":next_seq,"exit_code":0}),
+                ))
                 .is_err()
         {
             return false;

@@ -1,0 +1,16 @@
+[package]
+name = "durable-nats-tracing"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+otlp = ["dep:opentelemetry-otlp"]
+
+[dependencies]
+futures-util = "0.3"
+opentelemetry = { version = "=0.33.1", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "=0.33.1", optional = true, default-features = false, features = ["http-proto", "reqwest-blocking-client", "reqwest-rustls"] }
+
+[workspace]

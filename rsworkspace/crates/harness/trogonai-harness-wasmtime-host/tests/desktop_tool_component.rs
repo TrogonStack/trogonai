@@ -72,7 +72,7 @@ impl Drop for Workspace {
 }
 
 fn desktop_artifact() -> PathBuf {
-    required_component("trogonai-desktop-tool.wasm").expect("component required")
+    required_component("trogonai-desktop-tool.wasm")
 }
 
 async fn roles(workspace: &Workspace, opener: &Arc<Recorder>) -> anyhow::Result<NativeToolRoles> {

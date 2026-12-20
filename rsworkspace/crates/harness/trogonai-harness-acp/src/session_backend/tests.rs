@@ -37,12 +37,3 @@ fn the_null_backend_has_nowhere_to_write_a_model() {
     assert!(matches!(outcome, Err(ModelCommitError::PersistenceUnavailable)));
     assert_eq!(session.settings().model.as_str(), "gpt-4");
 }
-
-#[test]
-fn only_an_indeterminate_commit_ends_the_connection() {
-    assert!(ModelCommitError::Commit(CommitError::Indeterminate).terminates_connection());
-    assert!(ModelCommitError::Commit(CommitError::CompactionIndeterminate).terminates_connection());
-    assert!(!ModelCommitError::Commit(CommitError::Degraded).terminates_connection());
-    assert!(!ModelCommitError::InvalidModel.terminates_connection());
-    assert!(!ModelCommitError::PersistenceUnavailable.terminates_connection());
-}

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { verifyTerminal } from "./inspector-terminal.mjs";
 import { signIn, loadPlaywright } from "./session.mjs";
 
 const { chromium } = await loadPlaywright();
@@ -166,6 +167,9 @@ async function verify() {
       assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
     }
     assert.equal(await metadata.getByRole("link").count(), 2);
+
+    phase = "sandbox terminal detach, resume and task invalidation";
+    await verifyTerminal(owner, recordRun);
 
     phase = "supervised permission approval and stale response";
     await request(":mutate", {grant: {
