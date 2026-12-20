@@ -3,7 +3,7 @@
 //! The gateway, not the client, picks the terminal id, and only after it has subscribed to that id's output. A client
 //! therefore cannot name another tenant's terminal to listen in on it, and never misses the first prompt. Input,
 //! resize and close are accepted only for terminals this socket opened; the broker authenticates every frame again
-//! against the lease's tenant. Terminals still open when the socket drops are closed.
+//! against the lease's tenant. Disconnect closes terminals unless the opener opts into persistence.
 
 use std::collections::BTreeMap;
 
@@ -29,6 +29,8 @@ use crate::{DispatchError, TerminalSessions, ToolContext};
 #[derive(Deserialize)]
 struct OpenPayload {
     lease_id: LeaseId,
+    #[serde(default)]
+    persistent: bool,
     cols: TerminalDimension,
     rows: TerminalDimension,
     #[serde(default)]
@@ -60,6 +62,8 @@ struct ClosePayload {
 #[derive(Debug, serde::Serialize)]
 struct OpenedBody {
     outcome: &'static str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    persistent: bool,
     terminal_id: TerminalId,
 }
 
@@ -137,6 +141,7 @@ async fn open(ctx: &ToolContext, terminals: &mut TerminalSessions, open: OpenPay
             terminal_id.clone(),
             OpenTerminal {
                 lease_id: open.lease_id,
+                persistent: open.persistent,
                 stop,
                 output,
                 close_state: TerminalCloseState::Open,
@@ -144,6 +149,7 @@ async fn open(ctx: &ToolContext, terminals: &mut TerminalSessions, open: OpenPay
         );
         return encode(OpenedBody {
             outcome: "opened",
+            persistent: open.persistent,
             terminal_id,
         });
     }

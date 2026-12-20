@@ -1403,6 +1403,7 @@ export class Sandbox {
    */
   async terminal(opts: TerminalOptions = {}): Promise<Terminal> {
     const opened = await this.client.openTerminal({
+      ...(opts.persistent ? { persistent: true } : {}),
       lease_id: this.sandboxId,
       cols: opts.cols ?? 80,
       rows: opts.rows ?? 24,
@@ -1410,7 +1411,7 @@ export class Sandbox {
       ...(opts.env !== undefined ? { env: opts.env } : {}),
       ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
     });
-    return new Terminal(this.client, opened.terminalId, opened.events);
+    return new Terminal(this.client, opened.terminalId, opened.events, opened.persistent);
   }
 
   get fs(): FileSystem {
@@ -3301,6 +3302,8 @@ export class Drive {
 }
 
 export interface TerminalOptions {
+  /** Keep the shell running after this connection ends. Defaults to false. */
+  persistent?: boolean;
   /** Terminal width in columns. Defaults to 80. */
   cols?: number;
   /** Terminal height in rows. Defaults to 24. */
@@ -3340,6 +3343,7 @@ export class Terminal implements AsyncIterable<TerminalChunk> {
     private readonly client: SandboxClientApi,
     readonly terminalId: string,
     private readonly events: AsyncIterable<TerminalOutputEvent>,
+    readonly persistent = false,
   ) {}
 
   async write(data: string | Uint8Array): Promise<void> {
