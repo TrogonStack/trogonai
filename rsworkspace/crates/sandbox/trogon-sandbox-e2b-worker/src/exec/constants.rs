@@ -151,6 +151,10 @@ exit 1
 /// Settles a launch whose reply was lost. Prints nothing once the command is stopped, or can never start, and its
 /// directory is gone; prints the runner's identity when its group could not be proven gone. Safe to repeat.
 ///
+/// A runner that may have been released is stopped only once it can never be: a link to a place that does not exist
+/// takes the name the runner waits for, so [`RELEASE_SCRIPT`] can no longer write it. A released one is left running.
+/// Once that runner's directory is gone nothing shows whether it was released, so the script then fails.
+///
 /// While the launcher may still arrive, an empty file takes the directory's place so that its `mkdir` fails.
 /// The directory is renamed before it is removed, so nothing still running can write into it meanwhile.
 pub(crate) const SETTLE_LOST_LAUNCH_SCRIPT: &str = r#"d=$1; launcher=$2; stop=$3; probe=$4
@@ -158,6 +162,11 @@ umask 077
 rm -rf -- "$d".gone.*
 if [ "$launcher" = ended ]; then
   [ -d "$d" ] || exit 0
+elif [ "$launcher" = releasing ]; then
+  if ! ln -s withheld/release "$d/ready" 2>/dev/null && [ ! -L "$d/ready" ]; then
+    [ -e "$d/ready" ] && readlink -- "$d/launched"
+    exit
+  fi
 elif (set -C; : >"$d") 2>/dev/null || [ -f "$d" ]; then
   exit 0
 fi

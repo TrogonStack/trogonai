@@ -708,3 +708,73 @@ async fn an_unbound_launch_that_is_not_proven_gone_or_recorded_stays_pending() -
     }
     Ok(())
 }
+
+/// Nothing is released until the record says that the command runs.
+#[tokio::test]
+async fn a_bound_launch_that_could_not_be_released_ends_as_failed() -> TestResult {
+    // The running record was stored, and only its reply was lost.
+    let stored = Fault::Rewrite(|record| record.phase = CommandPhase::Running);
+    for refused in [Fault::Fail, Fault::Conflict, stored] {
+        let c = controlled().await?;
+        c.unbound_guest(exited(0)?).await?;
+        c.store.script(Op::Replace, [Fault::Pass, Fault::Pass, refused]);
+        c.launch_failed().await?;
+        assert_eq!(c.failed_phase()?, CommandPhase::Failed);
+        assert_eq!(
+            c.cancel_failed().await?,
+            CancelCommandLaunchResponse::Canceled { execution_id: None }
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_launch_whose_release_failed_ends_as_failed_only_once_it_is_proven_withheld() -> TestResult {
+    // The settling script stopped the runner, found the command released, or could not finish its work.
+    for (settled, phase) in [
+        (exited(0)?, CommandPhase::Failed),
+        (pid_and_exit()?, CommandPhase::Running),
+        (exited(1)?, CommandPhase::Running),
+    ] {
+        let c = controlled().await?;
+        c.unbound_guest(settled).await?;
+        mount_script(&c.server, RELEASE_SCRIPT, exited(1)?).await;
+        c.launch_failed().await?;
+        assert_eq!(c.failed_phase()?, phase);
+    }
+    Ok(())
+}
+
+/// The cancellation ended the record on its own, after it found the process gone.
+#[tokio::test]
+async fn a_failed_launch_leaves_a_canceled_record_alone() -> TestResult {
+    let c = controlled().await?;
+    c.unbound_guest(exited(0)?).await?;
+    let canceled = Fault::Rewrite(|record| {
+        record.phase = CommandPhase::Canceled;
+        record.cancel_requested = true;
+    });
+    c.store.script(Op::Replace, [Fault::Pass, Fault::Pass, canceled]);
+    c.launch_failed().await?;
+    let record = c
+        .store
+        .record(&c.owner, &LaunchKey::new(FAILED_KEY)?)
+        .ok_or("the record must exist")?;
+    assert_eq!(record.phase, CommandPhase::Canceled);
+    assert!(record.execution.is_some(), "the canceled record was written again");
+    Ok(())
+}
+
+/// A withdrawn runner is gone with its directory, so there is no exit status to find.
+#[tokio::test]
+async fn cancellation_settles_a_process_proven_gone_without_an_exit_status() -> TestResult {
+    for phase in [CommandPhase::Bound, CommandPhase::Running] {
+        let c = controlled().await?;
+        mount_script(&c.server, PROCESS_IDENTITY, exited(44)?).await;
+        mount_file(&c.server, "/exit", None).await;
+        c.seed(FAILED_KEY, phase, false, true)?;
+        assert!(canceled_with_execution(&c.cancel_failed().await?));
+        assert_eq!(c.failed_phase()?, CommandPhase::Canceled);
+    }
+    Ok(())
+}
