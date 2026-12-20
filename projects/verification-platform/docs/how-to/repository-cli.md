@@ -391,7 +391,9 @@ mise run --skip-tools verification:prepare-dashboard "$ATLAS_CHECKOUT" --signed
 
 Use absolute paths for the Atlas checkout, Aeneas installation and local GGUF model file. For the optional [local provider checks](report-live.md), prepare with `--signed --providers` and set `VERIFY_DASHBOARD_PROVIDERS=1` before preflight. Use disposable local providers only.
 
-Preflight checks the local model header, Atlas and proof executables, Board and Harness tools, and any selected provider tools. It never starts the model or a provider. Use [release diagnostics](diagnostics.md) to inspect proof receipts and tool versions.
+Run `verify preflight` without `--only` for Scheduler. The signed workflow uses `trogon-atlas` to verify the supplied export. The separate [local export procedure](connect-products.md#inspect-the-rule-before-work-starts) also starts `trogon-atlas-server`. The preparation command builds both binaries.
+
+Preflight checks the local model header, proof executables, Board, Harness and any selected provider tools. Harness loads the complete file tool directory before restricting this assignment to reading and editing. If a component is missing, run `mise run --skip-tools harness:file-tool-components` and repeat preflight. Preflight never starts the model or a provider. Use [release diagnostics](diagnostics.md) to inspect proof receipts and tool versions.
 
 A first submission requires the latest `scheduler-journal` receipt to match the current inputs. If preflight reports missing or stale evidence, repeat the preparation command. Submission rechecks the prerequisites before saving the review policy. When resuming a release, restore the original journal, its pinned receipt and the matching inputs. A newer receipt cannot replace the one selected for that release.
 

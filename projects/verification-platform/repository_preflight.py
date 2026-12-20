@@ -153,7 +153,19 @@ def scheduler_tools(root, session, project):
         "rustup",
     ]
     binaries = ["trogon-verification", "board-dev", "trogonai-agent"]
-    components = ["trogonai-edit-tool.wasm", "trogonai-workspace-read-tool.wasm"]
+    # Harness validates the whole directory before applying the assignment's --tools filter.
+    components = [
+        "trogonai-workspace-read-tool.wasm",
+        "trogonai-list-files-tool.wasm",
+        "trogonai-grep-tool.wasm",
+        "trogonai-glob-tool.wasm",
+        "trogonai-write-tool.wasm",
+        "trogonai-edit-tool.wasm",
+        "trogonai-create-folder-tool.wasm",
+        "trogonai-delete-tool.wasm",
+        "trogonai-rename-tool.wasm",
+        "trogonai-copy-tool.wasm",
+    ]
     if providers:
         commands.extend(["docker", "jq", "node", "python3", "curl", "wash", "kind", "kubectl"])
         binaries.extend(
