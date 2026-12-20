@@ -1,9 +1,15 @@
 import { createFileRoute } from '@tanstack/react-router';
 
-import { PageHeader } from '@/components/page-header';
+import { AutomationScreen } from '@/features/board/automation/automation-screen';
 
 export const Route = createFileRoute('/boards/$boardId/automation')({
-  component: () => (
-    <PageHeader eyebrow="Board" title="Automation" description="This part of the Board is moving into the Console." />
-  ),
+  validateSearch: (search: Record<string, unknown>): { issue?: string } =>
+    typeof search.issue === 'string' && search.issue !== '' ? { issue: search.issue } : {},
+  component: AutomationRoute,
 });
+
+function AutomationRoute() {
+  const { boardId } = Route.useParams();
+  const { issue } = Route.useSearch();
+  return <AutomationScreen boardId={boardId} issueId={issue} />;
+}
