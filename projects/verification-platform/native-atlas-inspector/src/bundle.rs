@@ -17,6 +17,8 @@ use crate::{Failure, OWNER_REVISION, encode, read_input};
 
 const MAX_BUNDLE_BYTES: usize = 4 << 20;
 const MAX_PUBLIC_KEY_BYTES: usize = 4 << 10;
+#[cfg(feature = "native-storage")]
+const MAX_AGGREGATE_BYTES: usize = 8 << 20;
 
 #[derive(Serialize)]
 struct BundleInspection {
@@ -39,6 +41,8 @@ struct BundleInspection {
     native_analysis: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     storage_keys: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snapshot_verification: Option<Value>,
 }
 
 #[derive(Serialize)]
@@ -61,9 +65,28 @@ pub(super) fn inspect(
     key_path: &Path,
     analyze: bool,
     check_storage_keys: bool,
+    snapshot_paths: Option<(&Path, &Path)>,
 ) -> Result<Vec<u8>, Failure> {
     let bundle_bytes = read_input(bundle_path, MAX_BUNDLE_BYTES)?;
     let public_bytes = read_input(key_path, MAX_PUBLIC_KEY_BYTES)?;
+    if snapshot_paths.is_some() && !check_storage_keys {
+        return Err(Failure::Arguments);
+    }
+    #[cfg(not(feature = "native-storage"))]
+    if snapshot_paths.is_some() {
+        return Err(Failure::StorageUnavailable);
+    }
+    #[cfg(feature = "native-storage")]
+    let snapshot_inputs = if let Some((response_path, manifests_path)) = snapshot_paths {
+        let response = read_input(response_path, MAX_BUNDLE_BYTES)?;
+        let manifests = read_input(manifests_path, MAX_BUNDLE_BYTES)?;
+        if bundle_bytes.len() + response.len() + manifests.len() > MAX_AGGREGATE_BYTES {
+            return Err(Failure::InputSize);
+        }
+        Some((response, manifests))
+    } else {
+        None
+    };
     let public_text = std::str::from_utf8(&public_bytes).map_err(|_| Failure::TrustedKey)?;
     let key = TrustedKey::from_public_key_pem(public_text).map_err(|_| Failure::TrustedKey)?;
     let trusted = TrustedKeys::new([key]).map_err(|_| Failure::TrustedKey)?;
@@ -177,6 +200,19 @@ pub(super) fn inspect(
     } else {
         None
     };
+    #[cfg(feature = "native-storage")]
+    let snapshot_verification = if let Some((response, manifests)) = snapshot_inputs {
+        Some(
+            serde_json::to_value(crate::snapshot::verify(
+                &bundle, &verified, &response, &manifests,
+            )?)
+            .map_err(|_| Failure::FullSnapshot)?,
+        )
+    } else {
+        None
+    };
+    #[cfg(not(feature = "native-storage"))]
+    let snapshot_verification: Option<Value> = None;
     let native_analysis = if analyze {
         #[cfg(feature = "native-analysis")]
         {
@@ -208,7 +244,11 @@ pub(super) fn inspect(
         source_correspondence: "unproved",
         mathematical_verification: false,
         snapshot_entry_correspondence: "checked",
-        snapshot_identity_correspondence: "not-checked",
+        snapshot_identity_correspondence: if snapshot_verification.is_some() {
+            "checked"
+        } else {
+            "not-checked"
+        },
         storage_key_correspondence: if check_storage_keys {
             "checked"
         } else {
@@ -221,5 +261,6 @@ pub(super) fn inspect(
         snapshot_entries,
         native_analysis,
         storage_keys,
+        snapshot_verification,
     })
 }

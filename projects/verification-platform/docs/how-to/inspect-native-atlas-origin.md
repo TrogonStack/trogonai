@@ -72,10 +72,14 @@ rebuild the inspector and wrapper together.
 
 ## Run native model analysis explicitly
 
-Build an inspector with the optional native analysis feature:
+Build an inspector with the optional native analysis feature. The native
+feature build and fixture examples use the CI dev/test profile with debug
+information disabled. The wrapper accepts inspector executables up to
+512 MiB.
 
 ```sh
-mise exec -- cargo build --locked \
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
+  mise exec -- cargo build --locked \
   --manifest-path projects/verification-platform/native-atlas-inspector/Cargo.toml \
   --features native-analysis \
   --bin trogon-atlas-inspect
@@ -115,7 +119,8 @@ produces a refusal with no partial analysis report.
 Build an inspector with the optional native storage feature:
 
 ```sh
-mise exec -- cargo build --locked \
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
+  mise exec -- cargo build --locked \
   --manifest-path projects/verification-platform/native-atlas-inspector/Cargo.toml \
   --features native-storage \
   --bin trogon-atlas-inspect
@@ -148,6 +153,76 @@ still accepts opaque keys in default inspection and does not check them
 unless requested. Missing or unsolicited evidence prevents a report.
 Checking canonical exported keys does not reconstruct the full stored
 snapshot or establish database/runtime correspondence.
+
+## Match a supplied full catalog-entity view to the signed state
+
+Supply both `--snapshot` and `--snapshot-manifests`, together with the
+explicit `--check-storage-keys` option. Use the same origin command and
+selectors above, adding:
+
+```sh
+  --check-storage-keys \
+  --snapshot "$ATLAS_SNAPSHOT" \
+  --snapshot-manifests "$ATLAS_SNAPSHOT_MANIFESTS"
+```
+
+`ATLAS_SNAPSHOT` must contain the owner's native proto JSON
+`trogonatlas.api.v1alpha1.GetSnapshotIdResponse`, saved with entries
+included. `ATLAS_SNAPSHOT_MANIFESTS` must contain owner-native manifests
+for every catalog entity in that complete response, including entities
+outside the exported model closure. They are separate supplied artifacts;
+the tool does not fetch a live database snapshot or infer the full
+catalog-entity view from the bundle's exported entities.
+
+`input_scope: supplied-current-full-view` means the supplied full
+catalog-entity view covered by the owner's `GetSnapshotId` API. It does
+not mean every physical JetStream or KV row. Operational and revision
+rows, etags, transport and durability are outside this match.
+
+This mode supports a complete CURRENT bundle with an unrestricted global
+lens. The supplied response must use owner identity version `2`, be
+untruncated and have no owner boundary or namespace filter. Its branch
+metadata must match the signed bundle's branch. Historical or narrower
+views are refused. Branch metadata is checked separately; the owner does
+not include the branch label in the snapshot identity itself.
+
+The trusted native inspector parses the response through the owner's
+message codec, validates every canonical key, recomputes every supplied
+entity's semantic content hash, and requires a complete one-to-one body
+mapping. The exported closure must be an exact subset of the supplied full
+catalog-entity view. The owner snapshot hasher then reconstructs its
+identity, which must match both the response and signed `state.snapshotId`;
+the complete count
+must also match signed `state.snapshotEntityCount`.
+
+The schema `4` report adds `snapshot_verification`, with the canonical
+owner response, exact input byte hashes and `body_subjects` receipts. Each
+receipt retains the full-manifest entity index, matching entry, canonical
+key and computed semantic hash. Selected Decision and CommandSlice
+receipts are retained under `decision_full_snapshot_body` and
+`command_slice_full_snapshot_body`. Other full-view entity bodies are not
+dumped into the report. Python checks receipt/count/scope/root consistency;
+the trusted native inspector performs owner parsing and hashing.
+
+`snapshot_identity_correspondence: checked` and
+`signed_root_correspondence: matched` mean that this supplied full
+catalog-entity view matches the issuer-attested CURRENT catalog root. The
+input files themselves remain `input_provenance: supplied-not-attested`; the tool does not claim
+a live database observation. `live_database` and `history` remain
+`not-checked`. Owner semantic hashing excludes server-owned system
+metadata and establishes no byte equality or original Rust/database
+implementation proof.
+
+The response and full-manifest file are each limited to 4 MiB. Their
+combined size with the signed bundle is limited to 8 MiB, and the full
+view is limited to 1,024 entities. Both files are copied and hashed before
+native execution and checked for changes afterward. Supplying only one
+file or omitting `--check-storage-keys` causes a refusal before the inputs
+are read. Without these options, no full snapshot is inspected.
+
+`--analyze` remains independent. If requested alongside the paired inputs,
+it analyzes the exported model closure with its existing builtin-type
+scope; the extra catalog entities do not widen that analysis.
 
 ## Try the public synthetic fixture
 
@@ -186,6 +261,7 @@ It generates an ephemeral signer and writes no private key file:
 
 ```sh
 ATLAS_FIXTURE_DIR="$(mktemp -d)"
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
 TROGON_NATIVE_ATLAS_PUBLIC_FIXTURE_DIR="$ATLAS_FIXTURE_DIR" \
   mise exec -- cargo test --locked \
   --manifest-path projects/verification-platform/native-atlas-inspector/Cargo.toml \
@@ -205,6 +281,7 @@ fixtures with the feature-enabled native test:
 
 ```sh
 ATLAS_ANALYSIS_FIXTURE_DIR="$(mktemp -d)"
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
 TROGON_NATIVE_ATLAS_ANALYSIS_FIXTURE_DIR="$ATLAS_ANALYSIS_FIXTURE_DIR" \
   mise exec -- cargo test --locked \
   --manifest-path projects/verification-platform/native-atlas-inspector/Cargo.toml \
@@ -235,6 +312,7 @@ run the storage exporter:
 
 ```sh
 ATLAS_STORAGE_FIXTURE_DIR="$(mktemp -d)"
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
 TROGON_NATIVE_ATLAS_STORAGE_FIXTURE_DIR="$ATLAS_STORAGE_FIXTURE_DIR" \
   mise exec -- cargo test --locked \
   --manifest-path projects/verification-platform/native-atlas-inspector/Cargo.toml \
@@ -259,6 +337,38 @@ combined fixture, enable `native-storage,native-analysis`; select its
 slice `checkout/pay@1`, then pass both flags. Its native verdict is checked
 by the real fixture test, without granting local approval or proof of the
 selected requirement.
+
+To generate a full catalog-entity view fixture with an extra entity outside
+the exported closure, run the real native exporter:
+
+```sh
+ATLAS_SNAPSHOT_FIXTURE_DIR="$(mktemp -d)"
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
+TROGON_NATIVE_ATLAS_SNAPSHOT_FIXTURE_DIR="$ATLAS_SNAPSHOT_FIXTURE_DIR" \
+  mise exec -- cargo test --locked \
+  --manifest-path projects/verification-platform/native-atlas-inspector/Cargo.toml \
+  --features native-storage \
+  --test atlas_snapshot \
+  enabled::exports_actual_native_snapshot_fixture \
+  -- --exact
+
+ATLAS_BUNDLE="$ATLAS_SNAPSHOT_FIXTURE_DIR/bundle.json"
+ATLAS_ISSUER="$ATLAS_SNAPSHOT_FIXTURE_DIR/issuer.pem"
+ATLAS_SNAPSHOT="$ATLAS_SNAPSHOT_FIXTURE_DIR/snapshot.json"
+ATLAS_SNAPSHOT_MANIFESTS="$ATLAS_SNAPSHOT_FIXTURE_DIR/snapshot-manifests.yaml"
+MODEL_ID=checkout/checkout-model@1
+DECISION_ID=checkout/cancelled-payment@1
+SLICE_ID=checkout/pay@1
+SCENARIO_ID=refused
+```
+
+Recompute the local issuer digest and pass the paired inputs plus
+`--check-storage-keys` to the origin command. The exporter retains the
+actual `snapshot-inspection.json` and writes no private key file. Enabling
+`native-storage,native-analysis` also exports `combined/` for the same
+selectors with `--analyze`. The extra catalog entity demonstrates why
+exported closure correspondence alone cannot establish the full catalog
+snapshot.
 
 ## Read the report
 
@@ -308,10 +418,14 @@ By default, snapshot entry keys are retained as opaque owner data and
 `--check-storage-keys` invocation validates the exported keys with the
 owner codec and records `storage_key_correspondence: checked`.
 
-Neither mode recomputes `state.snapshotId` from a complete stored snapshot;
-`snapshot_identity_correspondence` remains `not-checked`. Canonical
-exported keys and closure content hashes do not establish whole-snapshot
-or database correspondence.
+Default inspection and key-only checks do not reconstruct
+`state.snapshotId`; `snapshot_identity_correspondence` remains `not-checked`
+in those modes. The paired full-view mode checks the supplied full
+catalog-entity view against the signed CURRENT identity. Canonical exported
+keys and closure content hashes alone do not establish this correspondence.
+Operational and revision rows, etags, transport and durability remain
+outside the match. No mode proves live database state, history or the
+original implementation.
 
 The requirement association remains `declared-only`, approval remains
 `not-established`, source correspondence remains `unproved` and

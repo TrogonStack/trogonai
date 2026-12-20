@@ -124,6 +124,8 @@ def parse():
         "--check-storage-keys", action="store_true",
         help="Check exported entry keys with the native owner's canonical storage codec",
     )
+    native.add_argument("--snapshot", type=Path, help="Owner GetSnapshotIdResponse for the supplied full view")
+    native.add_argument("--snapshot-manifests", type=Path, help="Owner-native manifests for every full snapshot entry")
     graph = command("graph", "List dependencies, consumer checks and missing implications")
     graph.add_argument("--only", metavar="ID", help="Start from one configured check")
     selection = check.add_mutually_exclusive_group()
@@ -342,6 +344,7 @@ def dispatch(args):
             Project.load(root, state, allow_empty_checks=True), args.inspector, args.bundle, args.issuer,
             args.issuer_digest, args.requirement, args.model, args.decision, args.command_slice, args.scenario,
             analyze=args.analyze, check_storage_keys=args.check_storage_keys,
+            snapshot=args.snapshot, snapshot_manifests=args.snapshot_manifests,
         )
     if args.action == "graph":
         repo = Project.load(root, state)

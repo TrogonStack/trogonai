@@ -78,8 +78,19 @@ validates the returned mapping's consistency and retains the selected
 entries. An explicit `--check-storage-keys` invocation also checks the
 exported entries against the owner's canonical storage key codec and
 retains the selected key subjects. Default imports preserve opaque keys.
-The whole stored snapshot ID remains unchecked in both modes; neither
-operation establishes database correspondence. Native Decision states do not grant local approval or a verification opt-out.
+The whole stored snapshot ID remains unchecked in default and key-only
+modes. A separately supplied complete GetSnapshotIdResponse and full native
+catalog-entity manifest view can be checked with paired `--snapshot` and
+`--snapshot-manifests` inputs: owner-derived semantic hashes and canonical
+keys reconstruct the signed CURRENT root and count, while the exported
+closure must be an exact subset. This matches the supplied full
+catalog-entity view covered by the owner API, rather than every physical
+JetStream or KV row. Operational and revision rows, etags, transport and
+durability are outside the match. The report retains body receipts rather
+than dumping unrelated catalog bodies. This binds supplied artifacts; it
+does not observe a live database, verify history or prove the original
+implementation. Native Decision states do not grant local approval or a
+verification opt-out.
 The native owner's bundle-authentication and consistency verification
 runs during inspection. By default, model-analysis results remain retained
 input. An explicit `--analyze` invocation with a feature-enabled inspector

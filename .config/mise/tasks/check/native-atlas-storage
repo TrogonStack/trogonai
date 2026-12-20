@@ -5,7 +5,7 @@ set -euo pipefail
 cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 manifest=projects/verification-platform/native-atlas-inspector/Cargo.toml
 cargo fmt --manifest-path "$manifest" --check
-cargo test --locked --manifest-path "$manifest" --no-default-features --test atlas_storage_unavailable --test atlas_analysis_unavailable
+cargo test --locked --manifest-path "$manifest" --no-default-features --test atlas_storage_unavailable --test atlas_analysis_unavailable --test atlas_snapshot
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 
@@ -37,24 +37,33 @@ ARTIFACT
 
 unset VERIFY_NATIVE_ATLAS_ANALYSIS_INSPECTOR VERIFY_NATIVE_ATLAS_ANALYSIS_FIXTURE_DIR
 unset VERIFY_NATIVE_ATLAS_STORAGE_ANALYSIS_INSPECTOR VERIFY_NATIVE_ATLAS_STORAGE_ANALYSIS_FIXTURE_DIR
+unset VERIFY_NATIVE_ATLAS_SNAPSHOT_ANALYSIS_INSPECTOR VERIFY_NATIVE_ATLAS_SNAPSHOT_ANALYSIS_FIXTURE_DIR
 unset TROGON_NATIVE_ATLAS_ANALYSIS_FIXTURE_DIR
 export TROGON_NATIVE_ATLAS_STORAGE_FIXTURE_DIR="$scratch/storage-only"
+export TROGON_NATIVE_ATLAS_SNAPSHOT_FIXTURE_DIR="$scratch/snapshot-storage-only"
 cargo clippy --locked --manifest-path "$manifest" --no-default-features --features native-storage --all-targets
 cargo test --locked --manifest-path "$manifest" --no-default-features --features native-storage --all-targets
 VERIFY_NATIVE_ATLAS_STORAGE_INSPECTOR="$(build_inspector native-storage "$scratch/storage-only-build.json")"
 export VERIFY_NATIVE_ATLAS_STORAGE_INSPECTOR
 export VERIFY_NATIVE_ATLAS_STORAGE_FIXTURE_DIR="$TROGON_NATIVE_ATLAS_STORAGE_FIXTURE_DIR"
+export VERIFY_NATIVE_ATLAS_SNAPSHOT_INSPECTOR="$VERIFY_NATIVE_ATLAS_STORAGE_INSPECTOR"
+export VERIFY_NATIVE_ATLAS_SNAPSHOT_FIXTURE_DIR="$TROGON_NATIVE_ATLAS_SNAPSHOT_FIXTURE_DIR"
 export VERIFY_NATIVE_ATLAS_INSPECTOR="$VERIFY_NATIVE_ATLAS_STORAGE_INSPECTOR"
 export VERIFY_NATIVE_ATLAS_FIXTURE_DIR="$PWD/projects/verification-platform/fixtures/atlas-native-origin"
 python3 -B -m unittest discover -s projects/verification-platform -p test_repository_atlas_native_origin.py
 
 export TROGON_NATIVE_ATLAS_STORAGE_FIXTURE_DIR="$scratch/storage-combined"
+export TROGON_NATIVE_ATLAS_SNAPSHOT_FIXTURE_DIR="$scratch/snapshot-combined"
 export TROGON_NATIVE_ATLAS_ANALYSIS_FIXTURE_DIR="$scratch/analysis"
 cargo clippy --locked --manifest-path "$manifest" --no-default-features --features native-storage,native-analysis --all-targets
 cargo test --locked --manifest-path "$manifest" --no-default-features --features native-storage,native-analysis --all-targets
 VERIFY_NATIVE_ATLAS_STORAGE_INSPECTOR="$(build_inspector native-storage,native-analysis "$scratch/storage-combined-build.json")"
 export VERIFY_NATIVE_ATLAS_STORAGE_INSPECTOR
 export VERIFY_NATIVE_ATLAS_STORAGE_FIXTURE_DIR="$TROGON_NATIVE_ATLAS_STORAGE_FIXTURE_DIR"
+export VERIFY_NATIVE_ATLAS_SNAPSHOT_INSPECTOR="$VERIFY_NATIVE_ATLAS_STORAGE_INSPECTOR"
+export VERIFY_NATIVE_ATLAS_SNAPSHOT_FIXTURE_DIR="$TROGON_NATIVE_ATLAS_SNAPSHOT_FIXTURE_DIR"
+export VERIFY_NATIVE_ATLAS_SNAPSHOT_ANALYSIS_INSPECTOR="$VERIFY_NATIVE_ATLAS_STORAGE_INSPECTOR"
+export VERIFY_NATIVE_ATLAS_SNAPSHOT_ANALYSIS_FIXTURE_DIR="$TROGON_NATIVE_ATLAS_SNAPSHOT_FIXTURE_DIR/combined"
 export VERIFY_NATIVE_ATLAS_STORAGE_ANALYSIS_INSPECTOR="$VERIFY_NATIVE_ATLAS_STORAGE_INSPECTOR"
 export VERIFY_NATIVE_ATLAS_STORAGE_ANALYSIS_FIXTURE_DIR="$TROGON_NATIVE_ATLAS_STORAGE_FIXTURE_DIR/combined"
 export VERIFY_NATIVE_ATLAS_ANALYSIS_INSPECTOR="$VERIFY_NATIVE_ATLAS_STORAGE_INSPECTOR"

@@ -16,6 +16,8 @@ from repository_project import Project, digest, require, unique
 OWNER_REVISION = "1b65d3f694d4d68b4152a72921da60752d1e6aed"
 MAX_BUNDLE = 4 << 20
 MAX_INSPECTOR = 512 << 20
+MAX_SNAPSHOT_INPUT = 4 << 20
+MAX_SNAPSHOT_TOTAL = 8 << 20
 ENTITY_KINDS = frozenset("""
 EVENT COMMAND READ_MODEL PROCESSOR UI PERSONA SWIMLANE COMMAND_SLICE READ_MODEL_SLICE
 AUTOMATION_SLICE STORYBOARD EVENT_MODEL COMPONENT EXTERNAL_SYSTEM TRACKER BOUNDED_CONTEXT
@@ -26,13 +28,20 @@ SYSTEM_GROUP ENUMERATION
 """.split())
 
 
-def _scope(analyze, check_storage_keys):
+def _scope(analyze, check_storage_keys, full_snapshot=False):
     key_scope = (
         "Exported entry keys match the owner's canonical storage codec. "
         "The whole stored snapshot ID was not recomputed. "
         if check_storage_keys else
         "Entry keys remain opaque and the whole snapshot ID was not recomputed. "
     )
+    if full_snapshot:
+        key_scope = (
+            "Exported and supplied full catalog-entity view entry keys match the owner's canonical storage codec. "
+            "The supplied full catalog-entity view's semantic body hashes reconstruct the issuer-attested CURRENT snapshot ID. "
+            "Operational and revision rows, etags, transport and durability are outside this match. "
+            "Live database state and history were not verified. "
+        )
     analysis_scope = (
         "Native model and scenario analysis ran on the exported closure with builtin types only. "
         "It does not establish full server RPC parity or prove the original Rust implementation. "
@@ -107,16 +116,34 @@ def _run(argv, timeout=120):
         raise ValueError("Native Atlas inspection failed or exceeded its execution bounds") from None
 
 
-def _inspect(inspector, bundle, issuer, *, analyze=False, check_storage_keys=False):
+def _snapshot_requested(check_storage_keys, snapshot, snapshot_manifests):
+    require(
+        (snapshot is None) == (snapshot_manifests is None),
+        "Supply both --snapshot and --snapshot-manifests or neither",
+    )
+    if snapshot is not None:
+        require(check_storage_keys is True, "Full snapshot inputs require explicit --check-storage-keys")
+        require(
+            isinstance(snapshot, Path) and isinstance(snapshot_manifests, Path),
+            "Supply explicit full snapshot input paths",
+        )
+    return snapshot is not None
+
+
+def _inspect(inspector, bundle, issuer, *, analyze=False, check_storage_keys=False,
+             snapshot=None, snapshot_manifests=None):
     require(
         type(analyze) is bool and type(check_storage_keys) is bool,
         "Native analysis and storage-key checks require explicit boolean selections",
     )
+    full_snapshot = _snapshot_requested(check_storage_keys, snapshot, snapshot_manifests)
     arguments = [str(inspector), "--bundle", str(bundle), "--trusted-key", str(issuer)]
     if analyze:
         arguments.append("--analyze")
     if check_storage_keys:
         arguments.append("--check-storage-keys")
+    if full_snapshot:
+        arguments.extend(("--snapshot", str(snapshot), "--snapshot-manifests", str(snapshot_manifests)))
     try:
         result = json.loads(
             _run(arguments),
@@ -128,7 +155,7 @@ def _inspect(inspector, bundle, issuer, *, analyze=False, check_storage_keys=Fal
         "schema": 4 if check_storage_keys else 3 if analyze else 2, "owner_revision": OWNER_REVISION, "input_kind": "trusted-native-bundle",
         "authenticity": "authenticated", "approval": "none", "source_correspondence": "unproved",
         "mathematical_verification": False, "snapshot_entry_correspondence": "checked",
-        "snapshot_identity_correspondence": "not-checked",
+        "snapshot_identity_correspondence": "checked" if full_snapshot else "not-checked",
         "storage_key_correspondence": "checked" if check_storage_keys else "not-checked",
     }
     fields = {*expected, "owner_verification", "scope", "state", "sources", "snapshot_entries"}
@@ -136,6 +163,8 @@ def _inspect(inspector, bundle, issuer, *, analyze=False, check_storage_keys=Fal
         fields.add("native_analysis")
     if check_storage_keys:
         fields.add("storage_keys")
+    if full_snapshot:
+        fields.add("snapshot_verification")
     require(
         isinstance(result, dict) and result.keys() == fields,
         "Invalid native Atlas inspection response",
@@ -180,6 +209,8 @@ def _inspect(inspector, bundle, issuer, *, analyze=False, check_storage_keys=Fal
     _snapshot_entries(result)
     if check_storage_keys:
         _storage_keys(result)
+    if full_snapshot:
+        _snapshot_verification(result)
     if analyze:
         _analysis(result)
     return result
@@ -294,6 +325,121 @@ def _selected_storage_key(checked, kind, native_id):
     return matches[0]
 
 
+def _snapshot_reference(reference):
+    require(
+        isinstance(reference, dict) and reference.keys() == {"kind", "id"}
+        and isinstance(reference["kind"], str) and reference["kind"].startswith("ENTITY_KIND_"),
+        "Invalid full snapshot entity reference",
+    )
+    parts = reference["kind"].removeprefix("ENTITY_KIND_").lower().split("_")
+    name = parts[0] + "".join(part.capitalize() for part in parts[1:])
+    require(
+        reference == _entity_reference({name: {"id": reference["id"]}}),
+        "Invalid full snapshot entity reference",
+    )
+
+
+def _snapshot_verification(checked):
+    record = checked["snapshot_verification"]
+    expected = {
+        "execution": "executed", "input_scope": "supplied-current-full-view",
+        "full_body_correspondence": "checked", "closure_subset_correspondence": "checked",
+        "signed_root_correspondence": "matched", "input_provenance": "supplied-not-attested",
+        "live_database": "not-checked", "history": "not-checked", "system_metadata": "excluded-by-owner",
+    }
+    require(
+        isinstance(record, dict)
+        and record.keys() == {*expected, "response", "response_sha256", "manifests_sha256", "body_subjects"}
+        and all(record[key] == value for key, value in expected.items())
+        and all(isinstance(record[key], str) and re.fullmatch(r"[0-9a-f]{64}", record[key])
+                for key in ("response_sha256", "manifests_sha256")),
+        "Invalid full snapshot verification response",
+    )
+    response = record["response"]
+    require(
+        isinstance(response, dict)
+        and {"snapshotId", "scope", "identityVersion"} <= response.keys()
+        and response.keys() <= {"snapshotId", "entityCount", "truncated", "entries", "scope", "identityVersion"}
+        and type(response["identityVersion"]) is int and response["identityVersion"] == 2
+        and response.get("truncated", False) is False,
+        "Invalid or incomplete owner full snapshot response",
+    )
+    state, scope = checked["state"], checked["scope"]
+    lens, reader = scope.get("lens"), response["scope"]
+    require(
+        state.get("mode") == "MODE_CURRENT"
+        and isinstance(lens, dict) and lens.get("unrestricted") is True and lens.get("namespaces", []) == []
+        and isinstance(reader, dict) and reader.keys() <= {"owner", "namespaces", "branch"}
+        and reader.get("owner", "") == "" and reader.get("namespaces", []) == []
+        and isinstance(reader.get("branch", ""), str) and isinstance(scope.get("branch", ""), str)
+        and reader.get("branch", "") == scope.get("branch", ""),
+        "Full snapshot verification requires a matching CURRENT unrestricted global scope",
+    )
+    require(
+        isinstance(response["snapshotId"], str) and re.fullmatch(r"[0-9a-f]{64}", response["snapshotId"])
+        and response["snapshotId"] == state.get("snapshotId"),
+        "Full snapshot identity does not match the signed state",
+    )
+    entries, subjects = response.get("entries", []), record["body_subjects"]
+    count = response.get("entityCount", 0)
+    require(
+        type(count) is int and 0 <= count <= 1024
+        and type(state.get("snapshotEntityCount", 0)) is int and state.get("snapshotEntityCount", 0) == count
+        and isinstance(entries, list) and isinstance(subjects, list) and count == len(entries) == len(subjects),
+        "Full snapshot counts do not match the supplied bodies and signed state",
+    )
+    indexed, identities, previous = {}, set(), None
+    for entry in entries:
+        require(
+            isinstance(entry, dict) and entry.keys() in ({"entity", "contentHash"}, {"key", "entity", "contentHash"})
+            and isinstance(entry.get("key", ""), str)
+            and isinstance(entry["contentHash"], str) and re.fullmatch(r"[0-9a-f]{64}", entry["contentHash"]),
+            "Invalid full snapshot entry",
+        )
+        _snapshot_reference(entry["entity"])
+        key, reference = entry.get("key", ""), entry["entity"]
+        native_id = reference["id"]
+        native_identity = (reference["kind"], native_id["namespace"], native_id["slug"], native_id["version"])
+        require(
+            (previous is None or previous < key) and native_identity not in identities,
+            "Full snapshot entries must have unique sorted keys and identities",
+        )
+        previous = key
+        identities.add(native_identity)
+        indexed[key] = entry
+    used = set()
+    for index, subject in enumerate(subjects):
+        require(
+            isinstance(subject, dict) and subject.keys() == {"entity_index", "entry", "canonical_key", "entity_content_hash"}
+            and type(subject["entity_index"]) is int and subject["entity_index"] == index
+            and isinstance(subject["entry"], dict) and isinstance(subject["entry"].get("key", ""), str),
+            "Invalid full snapshot body correspondence position",
+        )
+        key = subject["entry"].get("key", "")
+        require(
+            key not in used and key in indexed and subject["entry"] == indexed[key]
+            and isinstance(subject["canonical_key"], str) and subject["canonical_key"] == key
+            and subject["entity_content_hash"] == indexed[key]["contentHash"],
+            "Full snapshot body receipts do not match the owner entries",
+        )
+        used.add(key)
+    require(used == indexed.keys(), "Full snapshot bodies do not cover every owner entry")
+    for row in checked["snapshot_entries"]:
+        entry = row["entry"]
+        require(
+            indexed.get(entry.get("key", "")) == entry,
+            "The exported closure is not an exact subset of the full snapshot",
+        )
+
+
+def _selected_snapshot_body(checked, kind, native_id):
+    reference = _entity_reference({kind: {"id": native_id}})
+    matches = [subject for subject in checked["snapshot_verification"]["body_subjects"]
+               if subject["entry"]["entity"] == reference]
+    require(len(matches) == 1, "Select exactly one full snapshot body subject")
+    return matches[0]
+
+
 def _select(sources, kind, expected):
     found = []
     for source in sources:
@@ -387,11 +533,12 @@ def _names_slice(subject, slice_id):
 
 def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_digest: str,
              requirement: str, model: str, decision: str, command_slice: str, scenario: str, *,
-             analyze=False, check_storage_keys=False) -> dict:
+             analyze=False, check_storage_keys=False, snapshot=None, snapshot_manifests=None) -> dict:
     require(
         type(analyze) is bool and type(check_storage_keys) is bool,
         "Native analysis and storage-key checks require explicit boolean selections",
     )
+    full_snapshot = _snapshot_requested(check_storage_keys, snapshot, snapshot_manifests)
     require(
         isinstance(issuer_digest, str) and re.fullmatch(r"[0-9a-f]{64}", issuer_digest),
         "Supply the independently obtained lowercase issuer digest",
@@ -406,6 +553,13 @@ def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_
     executable, executable_digest = _file(inspector, MAX_INSPECTOR, "native inspector", executable=True)
     _, bundle_bytes = _file(bundle, MAX_BUNDLE, "native bundle")
     _, issuer_bytes = _file(issuer, 4096, "issuer public key")
+    if full_snapshot:
+        _, response_bytes = _file(snapshot, MAX_SNAPSHOT_INPUT, "full snapshot response")
+        _, manifests_bytes = _file(snapshot_manifests, MAX_SNAPSHOT_INPUT, "full snapshot manifests")
+        require(
+            len(bundle_bytes) + len(response_bytes) + len(manifests_bytes) <= MAX_SNAPSHOT_TOTAL,
+            "Bundle and full snapshot inputs exceed the combined size limit",
+        )
     require(
         re.fullmatch(
             rb"-----BEGIN PUBLIC KEY-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n)+-----END PUBLIC KEY-----\r?\n?",
@@ -414,10 +568,15 @@ def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_
         "Supply only the issuer's SPKI public key",
     )
     with tempfile.TemporaryDirectory(prefix="atlas-native-origin-") as temporary:
-        snapshot = Path(temporary).resolve()
-        retained_bundle, retained_issuer = snapshot / "bundle.json", snapshot / "issuer.pem"
+        retained = Path(temporary).resolve()
+        retained_bundle, retained_issuer = retained / "bundle.json", retained / "issuer.pem"
         retained_bundle.write_bytes(bundle_bytes)
         retained_issuer.write_bytes(issuer_bytes)
+        retained_response = retained / "snapshot.json" if full_snapshot else None
+        retained_manifests = retained / "snapshot-manifests.yaml" if full_snapshot else None
+        if full_snapshot:
+            retained_response.write_bytes(response_bytes)
+            retained_manifests.write_bytes(manifests_bytes)
         public_der = _run(["openssl", "pkey", "-pubin", "-in", str(retained_issuer), "-outform", "DER"], 10)
         require(digest(public_der) == issuer_digest, "Atlas issuer does not match the supplied digest")
         openssl_version = _run(["openssl", "version"], 10).decode().strip()
@@ -428,7 +587,19 @@ def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_
         checked = _inspect(
             executable, retained_bundle, retained_issuer,
             analyze=analyze, check_storage_keys=check_storage_keys,
+            snapshot=retained_response, snapshot_manifests=retained_manifests,
         )
+        if full_snapshot:
+            require(
+                checked["snapshot_verification"]["response_sha256"] == digest(response_bytes)
+                and checked["snapshot_verification"]["manifests_sha256"] == digest(manifests_bytes),
+                "Full snapshot verification does not match the supplied input bytes",
+            )
+            require(
+                _file(retained_response, MAX_SNAPSHOT_INPUT, "full snapshot response")[1] == response_bytes
+                and _file(retained_manifests, MAX_SNAPSHOT_INPUT, "full snapshot manifests")[1] == manifests_bytes,
+                "Full snapshot inspection inputs changed",
+            )
         require(
             _file(retained_bundle, MAX_BUNDLE, "native bundle")[1] == bundle_bytes
             and _file(retained_issuer, 4096, "issuer public key")[1] == issuer_bytes,
@@ -443,6 +614,12 @@ def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_
         and _file(issuer, 4096, "issuer public key")[1] == issuer_bytes,
         "Native Atlas input changed during inspection",
     )
+    if full_snapshot:
+        require(
+            _file(snapshot, MAX_SNAPSHOT_INPUT, "full snapshot response")[1] == response_bytes
+            and _file(snapshot_manifests, MAX_SNAPSHOT_INPUT, "full snapshot manifests")[1] == manifests_bytes,
+            "Full snapshot input changed during inspection",
+        )
     require(
         checked["scope"].get("eventModelId") == model_id,
         "Expected model does not match the authenticated native scope",
@@ -488,7 +665,7 @@ def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_
             "scenario": matches[0], "decision_source": decision_source, "scenario_source": slice_source,
             "sources": [{key: source[key] for key in ("role", "sha256")} for source in checked["sources"]],
             "text_membership": "issuer-attested", "snapshot_entry_correspondence": "checked",
-            "snapshot_identity_correspondence": "not-checked",
+            "snapshot_identity_correspondence": "checked" if full_snapshot else "not-checked",
             "storage_key_correspondence": "checked" if check_storage_keys else "not-checked",
             "decision_snapshot_entry": _selected_snapshot_entry(checked, "decision", decision_id),
             "command_slice_snapshot_entry": _selected_snapshot_entry(checked, "commandSlice", slice_id),
@@ -496,7 +673,7 @@ def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_
         },
         "approval": "not-established", "requirement_binding": "declared-only",
         "source_correspondence": "unproved", "mathematical_verification": False,
-        "scope": _scope(analyze, check_storage_keys),
+        "scope": _scope(analyze, check_storage_keys, full_snapshot),
     }
     if analyze:
         report["origin"]["native_analysis"] = checked["native_analysis"]
@@ -504,6 +681,10 @@ def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_
         report["origin"]["storage_keys"] = checked["storage_keys"]
         report["origin"]["decision_storage_key"] = _selected_storage_key(checked, "decision", decision_id)
         report["origin"]["command_slice_storage_key"] = _selected_storage_key(checked, "commandSlice", slice_id)
+    if full_snapshot:
+        report["origin"]["snapshot_verification"] = checked["snapshot_verification"]
+        report["origin"]["decision_full_snapshot_body"] = _selected_snapshot_body(checked, "decision", decision_id)
+        report["origin"]["command_slice_full_snapshot_body"] = _selected_snapshot_body(checked, "commandSlice", slice_id)
     return report
 
 
