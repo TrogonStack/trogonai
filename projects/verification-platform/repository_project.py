@@ -195,7 +195,11 @@ class Project:
         require(path.is_file() and path.resolve() == path, "Run trogon verify init in this repository first")
         raw = read(path, 128 << 10)
         require(git(root, "show", f"{head}:{CONFIG}") == raw, "Commit the verification configuration first")
-        return cls.from_config(root, state, head, raw, allow_empty_checks=allow_empty_checks)
+        repo = cls.from_config(root, state, head, raw, allow_empty_checks=allow_empty_checks)
+        from repository_requirements import enforce_bindings
+
+        enforce_bindings(repo)
+        return repo
 
     @classmethod
     def from_config(cls, root, state, head, raw, *, allow_empty_checks=False):
@@ -295,8 +299,10 @@ class Project:
 
     def collect(self, directory):
         import repository_checks
+        from repository_requirements import enforce_bindings
 
         self.clean()
+        enforce_bindings(self)
         with TemporaryDirectory(dir=self.state) as temp:
             root = Path(temp)
             self.snapshot(root)

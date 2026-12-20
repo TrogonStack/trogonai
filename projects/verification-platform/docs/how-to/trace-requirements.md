@@ -77,6 +77,15 @@ unselected rule cannot disappear behind `--only`.
 
 Use [manifest version 2](record-domain-decisions.md) to give a question a stable ID, name its responsible expert and retain an answer with its rationale. An unanswered question stays visible and does not close a proof obligation. Version 1 remains supported.
 
+## Bind the exact formal statement
+
+Use [manifest version 3](bind-formal-statements.md) to associate a requirement
+with an already linked Lean theorem and its complete configured proposition.
+Check and submit enforce each declared match, including hypotheses, before
+execution or review. Empty bindings remain explicit gaps. Versions 1 and 2
+remain supported; matching text does not establish requirement equivalence
+or implementation correspondence.
+
 ## Find the next work
 
 Use [`trogon verify plan`](plan-verification-work.md) to separate questions for a domain expert from proposed checks, assumption work and implementation bindings. It preserves missing work without executing or assigning it.

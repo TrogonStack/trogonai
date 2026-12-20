@@ -94,25 +94,83 @@ def _decision_records(records):
     return decisions
 
 
-def _requirements(repo, raw):
+def _manifest(raw):
     manifest = json.loads(raw, object_pairs_hook=unique)
     require(
         isinstance(manifest, dict)
         and type(manifest.get("version")) is int
-        and manifest["version"] in (1, 2),
-        "Expected requirements manifest version 1 or 2",
+        and manifest["version"] in (1, 2, 3),
+        "Expected requirements manifest version 1, 2 or 3",
     )
     version = manifest["version"]
-    fields = {"version", "requirements"} | ({"decisions"} if version == 2 else set())
+    fields = {"version", "requirements"} | ({"decisions"} if version >= 2 else set())
     require(manifest.keys() == fields, f"Expected exact fields for requirements manifest version {version}")
-    decisions = _decision_records(manifest["decisions"]) if version == 2 else {}
+    return manifest
+
+
+def _obligations(repo, name, row):
+    bindings = row["obligations"]
+    require(isinstance(bindings, list) and len(bindings) <= 64, f"{name}: define at most 64 formal obligations")
+    seen = set()
+    result = []
+    for binding in bindings:
+        require(
+            isinstance(binding, dict)
+            and binding.keys() == {"check", "theorem", "statement"}
+            and _text(binding["check"], 64)
+            and _text(binding["theorem"], 256)
+            and _text(binding["statement"]),
+            f"{name}: invalid formal obligation fields",
+        )
+        check, theorem = binding["check"], binding["theorem"]
+        require(check in row["checks"] and check in repo.graph.checks, f"{name}: obligation check must be linked")
+        spec = repo.graph.checks[check]
+        require(spec["method"] == "lean", f"{name}: formal obligations currently require a Lean check")
+        require(theorem in spec["theorems"], f"{name}: obligation theorem is not in the configured inventory")
+        require((check, theorem) not in seen, f"{name}: repeated formal obligation")
+        seen.add((check, theorem))
+        require(theorem in spec.get("statements", {}), f"{name}: pin the configured Lean statement for {theorem}")
+        require(
+            binding["statement"] == spec["statements"][theorem],
+            f"{name}: obligation statement differs from configured Lean proposition for {check}/{theorem}",
+        )
+        result.append({**binding, "configuration_binding": "matched", "authority": "declared-only"})
+    return result
+
+
+def enforce_bindings(repo: Project):
+    """Validate committed contracts without reading prior evidence or changing state."""
+    if repo.profile != "checks":
+        return
+    entry = git(repo.root, "ls-tree", "-z", repo.commit, "--", str(MANIFEST))
+    committed = _blob(repo, str(MANIFEST), 128 << 10) if entry else None
+    path = repo.root / MANIFEST
+    current = None
+    if path.exists() or path.is_symlink():
+        require(path.resolve() == path, "Use the original, unlinked requirements manifest")
+        current = read(path, 128 << 10)
+    documents = [(raw, _manifest(raw)) for raw in (committed, current) if raw is not None]
+    if not documents:
+        return
+    if any(manifest["version"] == 3 for _, manifest in documents):
+        require(
+            committed is not None and current == committed,
+            "Commit the exact version 3 requirements manifest before verification",
+        )
+        _requirements(repo, committed)
+
+
+def _requirements(repo, raw):
+    manifest = _manifest(raw)
+    version = manifest["version"]
+    decisions = _decision_records(manifest["decisions"]) if version >= 2 else {}
     rows = manifest["requirements"]
     require(isinstance(rows, list) and 1 <= len(rows) <= 64, "Define 1 to 64 requirements")
     ids = set()
     sources = {}
     facts = []
     for row in rows:
-        expected = FIELDS | ({"decisions"} if version == 2 else set())
+        expected = FIELDS | ({"decisions"} if version >= 2 else set()) | ({"obligations"} if version == 3 else set())
         require(isinstance(row, dict) and row.keys() == expected, "Invalid requirement fields")
         name = row["id"]
         require(
@@ -130,7 +188,7 @@ def _requirements(repo, raw):
             all(check in repo.graph.checks for check in row["checks"]),
             f"{name}: reference configured check IDs",
         )
-        if version == 2:
+        if version >= 2:
             _list(row["decisions"], f"{name}.decisions", empty=True)
             require(
                 all(decision in decisions for decision in row["decisions"]),
@@ -157,8 +215,10 @@ def _requirements(repo, raw):
                 {**link, "sha256": sources[link["path"]], "correspondence": CORRESPONDENCE}
             )
         fact = {**row, "implementation": implementation}
-        if version == 2:
+        if version >= 2:
             fact["decisions"] = [decisions[key] for key in row["decisions"]]
+        if version == 3:
+            fact["obligations"] = _obligations(repo, name, row)
         facts.append(fact)
     return version, facts, list(decisions.values())
 
@@ -225,9 +285,9 @@ def describe(repo: Project, only: str | None) -> dict:
                     if not fact[key]
                 ] + (
                     ["open-decisions"]
-                    if version == 2 and any(record["state"] == "open" for record in fact["decisions"])
+                    if version >= 2 and any(record["state"] == "open" for record in fact["decisions"])
                     else []
-                ),
+                ) + (["missing-formal-obligations"] if version == 3 and not fact["obligations"] else []),
                 "status": "unproved",
                 "mathematical_verification": False,
                 "source_correspondence": CORRESPONDENCE,
@@ -248,7 +308,7 @@ def describe(repo: Project, only: str | None) -> dict:
         "source_correspondence": CORRESPONDENCE,
         "scope": SCOPE,
     }
-    if version == 2:
+    if version >= 2:
         result.update(
             {
                 "decision_records": decisions,
@@ -263,7 +323,7 @@ def show(report: dict):
     print("Tree", report["tree"])
     print("Configuration", report["config"])
     print("Manifest", report["manifest"]["path"], report["manifest"]["sha256"])
-    if report["schema"] == 2:
+    if report["schema"] >= 2:
         print("Decision authority", report["decision_authority"])
         print(report["decision_scope"])
         for record in report["decision_records"]:
@@ -293,9 +353,15 @@ def show(report: dict):
         for source in row["implementation"]:
             print("  Implementation", source["path"], source["symbol"], source["sha256"])
             print("    Source correspondence", source["correspondence"])
-        if report["schema"] == 2:
+        if report["schema"] >= 2:
             for decision in row["decisions"]:
                 print("  Linked decision", decision["id"], decision["state"])
+        if report["schema"] == 3:
+            for obligation in row["obligations"]:
+                print("  Formal obligation", obligation["check"], obligation["theorem"])
+                print("    Expected statement", obligation["statement"])
+                print("    Configuration binding", obligation["configuration_binding"])
+                print("    Obligation authority", obligation["authority"])
         for gap in row["gaps"]:
             print("  Gap", gap)
         for assumption in row["assumptions"]:
