@@ -88,7 +88,8 @@ FIXTURE_ERROR = re.compile(r"\b(?:ContainerStartError|ConfiguredFixtureStartupEr
 # failed", but its text is inside another error. Left out on purpose: "SpiceDB schema was not provisioned", because the
 # schema itself can be what the fix changes.
 DOCKER_CLI_ERROR = re.compile(
-    r'"docker run failed: '  # the Zot, registry and S3 store helpers of the sandbox tests
+    r'"docker run failed: '  # the registry and S3 store helpers of the sandbox tests
+    r'|"the Zot registry did not start(?:: | within )'  # trogon-sandbox-docker-worker zot_support
     r'|"(?:zot|the registry|the S3 store) did not become ready '
     r'|"start the stub server"'  # trogon-sandbox-docker-worker egress_sidecar
     r'|"the probe kept no container id'  # trogon-sandbox-conformance owned_runtime
