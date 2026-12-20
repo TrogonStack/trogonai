@@ -57,6 +57,10 @@ fn opening_the_mcp_menu_adopts_external_profile_changes() {
     assert!(String::from_utf8_lossy(&output).contains("outside-profile"));
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn no_login_add_saves_without_contacting_the_endpoint() {
     let profile = terminal_acceptance::Profile::new("mcp-add-no-login", None, false);
@@ -108,6 +112,10 @@ fn headless_add(endpoint: &str) -> (String, Vec<serde_json::Value>) {
     )
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn headless_http_add_probes_and_preserves_manual_sign_in_without_a_grant() {
     let (output, wire) = headless_add("/probe");
@@ -120,6 +128,10 @@ fn headless_http_add_probes_and_preserves_manual_sign_in_without_a_grant() {
     );
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn auth_free_http_add_probes_without_requesting_sign_in() {
     let (output, wire) = headless_add("/old");

@@ -47,6 +47,10 @@ fn help(no_color: Option<&str>) -> Vec<u8> {
     }
     output
 }
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn empty_no_color_does_not_disable_help_color_but_nonempty_zero_does() {
     for (value, colored) in [(None, true), (Some(""), true), (Some("0"), false), (Some("1"), false)] {
@@ -60,6 +64,10 @@ fn empty_no_color_does_not_disable_help_color_but_nonempty_zero_does() {
         );
     }
 }
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn dumb_terminal_refuses_interactive_entry_before_terminal_output() {
     let profile = terminal_acceptance::Profile::new("native-dumb-terminal", None, false);

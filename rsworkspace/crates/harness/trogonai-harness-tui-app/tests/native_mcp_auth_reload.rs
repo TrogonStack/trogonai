@@ -409,21 +409,37 @@ fn native_authentication_preserves_the_manual_link_when_the_browser_fails() {
     pty.finish();
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn fresh_process_mcp_auth_probes_the_resource_and_skips_non_json_issuer_metadata() {
     headless_auth(false, false, false);
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn headless_auth_open_launches_the_printed_url_once() {
     headless_auth(true, false, false);
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn headless_auth_environment_suppresses_explicit_open() {
     headless_auth(true, true, false);
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn headless_auth_error_callback_fails_without_exchanging_a_token() {
     headless_auth(false, false, true);
@@ -824,6 +840,10 @@ fn adding_a_native_http_server_starts_one_owned_sign_in_when_challenged() {
     pty.finish();
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn top_level_http_add_completes_one_owned_oauth_exchange() {
     let profile = terminal_acceptance::Profile::new("mcp-cli-add-sign-in", None, false);
