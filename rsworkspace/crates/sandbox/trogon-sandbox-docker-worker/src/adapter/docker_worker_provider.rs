@@ -14,8 +14,9 @@ pub struct DockerWorkerProvider {
     pub(crate) terminals: Arc<crate::terminal::DockerTerminals>,
     pub inner: LocalDockerProvider,
     pub default_image: String,
-    /// Whether the live checkpoint probe has passed. The probe runs after the worker starts serving.
-    pub(super) live_checkpoint: AtomicBool,
+    /// Whether the live checkpoint probe has passed. The probe runs after the worker starts serving, and the heartbeat
+    /// task watches this so it advertises a change at once rather than on its next tick.
+    pub(super) live_checkpoint: tokio::sync::watch::Sender<bool>,
     pub(super) checkpoint_images: crate::checkpoint::images::ImageLoads,
     pub(super) checkpoint_keys: Arc<crate::checkpoint::encryption::CheckpointKeys>,
     pub(super) browser_support: Option<crate::browser::BrowserSupport>,
@@ -122,7 +123,7 @@ impl DockerWorkerProvider {
             default_image,
             browser_support: None,
             profile: crate::profile::PROFILE.clone(),
-            live_checkpoint: AtomicBool::new(false),
+            live_checkpoint: tokio::sync::watch::Sender::new(false),
             checkpoint_images: Default::default(),
             checkpoint_keys: Default::default(),
             js,
@@ -205,13 +206,24 @@ impl DockerWorkerProvider {
 
     /// Advertises `resources` and refuses any lease sized outside them.
     pub fn with_resources(mut self, resources: trogon_sandbox_contract::ResourceCapability) -> Self {
-        self.profile = crate::profile::profile_with_resources(resources);
+        self.profile.resources = resources;
         self
     }
 
     /// The machine sizes this worker advertises.
     pub fn resources(&self) -> trogon_sandbox_contract::ResourceCapability {
         self.profile.resources
+    }
+
+    /// Advertises the guest platform the container engine runs, if it is known.
+    pub fn with_guest(mut self, guest: Option<trogon_sandbox_contract::GuestRuntime>) -> Self {
+        self.profile.placement.guest = guest;
+        self
+    }
+
+    /// The guest platform this worker advertises.
+    pub fn guest(&self) -> Option<trogon_sandbox_contract::GuestRuntime> {
+        self.profile.placement.guest
     }
 
     pub fn with_command_runtime(mut self, runtime: command_runtime::CommandRuntime) -> Self {

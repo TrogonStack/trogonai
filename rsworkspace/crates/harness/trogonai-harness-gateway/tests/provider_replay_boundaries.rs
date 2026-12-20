@@ -13,7 +13,8 @@ use trogonai_harness_gateway::request_body::{MalformedRequestError, request_body
 use trogonai_harness_gateway::{CodexStreamProvider, project_empty_history_replay, project_replay_for_route};
 use trogonai_harness_host::memory::ScriptedTransport;
 use trogonai_harness_types::{
-    Credential, CredentialSource, Message, ModelId, ProviderId, ProviderReplay, ProviderSelection,
+    Credential, CredentialSource, IssuedCallId, Message, ModelId, ProviderId, ProviderReplay, ProviderSelection,
+    ToolCall, ToolCallId, ToolName, ToolStatus, project_provider_replay,
 };
 
 fn replay_message(provider: ProviderId, content: &str, parts: Value) -> Message {
@@ -185,4 +186,51 @@ fn configured_reasoning_survives_empty_history_projection_for_compaction() {
         project_replay_for_route(Some(&replay), &[], false, true).expect("configured reasoning projection"),
         Some(replay)
     );
+}
+
+/// Two steps of a provider that numbers its calls per response. The second was renamed, and its
+/// replay part still names the id the provider gave it.
+#[test]
+fn a_renamed_calls_history_is_sent_under_the_providers_own_ids() {
+    let source = ProviderSelection {
+        provider: ProviderId::Gateway,
+        model: ModelId::new("rust-fixture-model").expect("a model"),
+    };
+    let id = |value: &str| ToolCallId::new(value).expect("a call id");
+    let name = ToolName::new("read_file").expect("a tool name");
+    let mut messages = Vec::new();
+    for harness_id in ["call_0", "call_0-r2"] {
+        let mut call = ToolCall::local(id(harness_id), name.clone(), "{}".to_owned());
+        if harness_id != "call_0" {
+            call.issued_as = Some(IssuedCallId {
+                id: id("call_0"),
+                source: source.clone(),
+            });
+        }
+        let replay = ProviderReplay {
+            source: source.clone(),
+            parts_json: json!([{"type":"tool-call","toolCallId":"call_0","providerOptions":{"p":{"s":"signed"}}}])
+                .to_string(),
+        };
+        let kept = project_replay_for_route(Some(&replay), std::slice::from_ref(&call), true, true);
+        assert_eq!(kept, Ok(Some(replay.clone())));
+        messages.push(Message::Assistant {
+            content: None,
+            tool_calls: vec![call],
+            provider_replay: Some(replay),
+            standalone_response: false,
+        });
+        messages.push(Message::tool_result(
+            id(harness_id),
+            name.clone(),
+            "ok",
+            ToolStatus::Success,
+        ));
+    }
+
+    let sent = project_provider_replay(&messages, &source).expect("ids to restore");
+    let body = request_body(&request(sent)).expect("the replay parts name the calls beside them");
+    assert_eq!(body.matches(r#""toolCallId":"call_0""#).count(), 4, "{body}");
+    assert_eq!(body.matches("signed").count(), 2, "{body}");
+    assert!(!body.contains("call_0-r2"), "{body}");
 }

@@ -1,7 +1,7 @@
 use super::*;
-use bollard::query_parameters::StatsOptionsBuilder;
 use trogon_sandbox_contract::{LeaseError, ResourceUsageResponse, SandboxFreezeResponse};
 use trogon_sandbox_protocol::{AuthorityResourceId, HeldLease};
+use trogon_sandbox_providers::BoundedDocker;
 
 /// Joins a relative `cwd` onto the absolute `base` directory.
 pub(super) fn join_relative_cwd(base: &str, cwd: &str) -> String {
@@ -149,7 +149,7 @@ impl DockerWorkerProvider {
             Some(home) => home,
             None => self
                 .docker
-                .inspect_container(container_id, None)
+                .bounded_inspect_container(container_id, None)
                 .await?
                 .config
                 .and_then(|config| config.working_dir)
@@ -194,7 +194,7 @@ impl DockerWorkerProvider {
 
     /// Whether the Docker daemon reports the container as paused.
     pub(super) async fn container_is_paused(&self, container_id: &str) -> anyhow::Result<bool> {
-        let inspected = self.docker.inspect_container(container_id, None).await?;
+        let inspected = self.docker.bounded_inspect_container(container_id, None).await?;
         Ok(inspected.state.and_then(|state| state.paused).unwrap_or(false))
     }
 
@@ -234,9 +234,9 @@ impl DockerWorkerProvider {
                 return Ok(());
             }
             if pause {
-                self.docker.pause_container(&container_id).await
+                self.docker.bounded_pause_container(&container_id).await
             } else {
-                self.docker.unpause_container(&container_id).await
+                self.docker.bounded_unpause_container(&container_id).await
             }
             .map_err(anyhow::Error::from)
         }
@@ -262,15 +262,13 @@ impl DockerWorkerProvider {
                 });
             }
         };
-        let options = StatsOptionsBuilder::default().stream(false).one_shot(true).build();
-        let mut stats = self.docker.stats(&container_id, Some(options));
-        match stats.next().await {
-            Some(Ok(sample)) => ResourceUsageResponse::Gauges(gauges_from_stats(&sample)),
-            Some(Err(e)) => {
+        match self.docker.bounded_one_shot_stats(&container_id).await {
+            Ok(Some(sample)) => ResourceUsageResponse::Gauges(gauges_from_stats(&sample)),
+            Err(e) => {
                 warn!(lease_id = %lease_id, error = %e, "docker stats failed");
                 ResourceUsageResponse::Denied(LeaseError::Backend { message: e.to_string() })
             }
-            None => ResourceUsageResponse::Denied(LeaseError::Backend {
+            Ok(None) => ResourceUsageResponse::Denied(LeaseError::Backend {
                 message: "docker returned no stats sample".to_string(),
             }),
         }

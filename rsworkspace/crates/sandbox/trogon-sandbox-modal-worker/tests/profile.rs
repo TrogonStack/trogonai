@@ -1,7 +1,7 @@
 mod support;
 
 use support::*;
-use trogon_sandbox_contract::{EgressCapability, IsolationTier};
+use trogon_sandbox_contract::{EgressCapability, GuestArchitecture, GuestRuntime, IsolationTier};
 
 #[test]
 fn the_profile_advertises_what_modal_offers() -> TestResult {
@@ -25,5 +25,9 @@ fn the_profile_advertises_what_modal_offers() -> TestResult {
     assert!(profile.snapshot.can_restore.is_supported());
     assert!(profile.snapshot.supports_native_snapshots.is_supported());
     assert!(profile.snapshot.supported_artifact_types.is_empty());
+    assert_eq!(
+        profile.placement.guest,
+        Some(GuestRuntime::native_linux(GuestArchitecture::Amd64))
+    );
     Ok(())
 }

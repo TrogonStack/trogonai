@@ -1,0 +1,11 @@
+--- a/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
++++ b/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
+@@ -143,7 +143,7 @@
+             .into_iter()
+             .map(|event| {
+                 let mut names = HashSet::new();
+-                if event.headers.iter().any(|(name, _)| !names.insert(name)) {
++                if event.headers.iter().filter(|(name, _)| !names.insert(name)).count() > 1 {
+                     return Err(WakeupJournalError::InvalidRecord);
+                 }
+                 let headers = Headers::from_entries(event.headers).map_err(|_| WakeupJournalError::InvalidRecord)?;

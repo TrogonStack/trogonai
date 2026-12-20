@@ -6,6 +6,7 @@ use std::sync::mpsc::channel;
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 use super::*;
+use crate::test_liveness::{describe, ended_or_awaiting_another_reaper};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[test]
@@ -138,35 +139,58 @@ fn a_write_to_a_server_that_never_reads_can_be_given_up_on() {
 
 const ORPHAN_HOST: &str = "TROGONAI_AGENT_TEST_ORPHAN_HOST_PIDFILE";
 
-fn server_alive(pid: i32) -> bool {
-    rustix::process::Pid::from_raw(pid).is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
+#[test]
+fn orphan_host_that_attaches_a_server_and_waits() {
+    if let Some(pidfile) = SystemEnv.var_os(ORPHAN_HOST) {
+        attach_a_stubborn_server_and_wait(&pidfile);
+    }
 }
 
 #[test]
-fn orphan_host_that_attaches_a_server_and_waits() {
-    let Some(pidfile) = SystemEnv.var_os(ORPHAN_HOST) else {
-        return;
-    };
+fn orphan_host_that_is_held_before_it_confirms_its_server() {
+    if let Some(pidfile) = SystemEnv.var_os(ORPHAN_HOST) {
+        crate::exit_reaper::BEFORE_CONFIRMING.set(Some(Box::new(wait_to_be_killed)));
+        attach_a_stubborn_server_and_wait(&pidfile);
+    }
+}
+
+/// Ends by itself only if the test that was to kill this process is gone.
+fn wait_to_be_killed() {
+    let _ = std::io::stdin().read(&mut [0_u8; 1]);
+    std::process::exit(0);
+}
+
+fn attach_a_stubborn_server_and_wait(pidfile: &std::ffi::OsStr) {
     let script = format!(
         "trap '' TERM; echo $$ > {}; while :; do sleep 1; done",
         pidfile.to_str().expect("a temp path is text")
     );
     let Attached { process, .. } = block_on(NativeProcessAttach.attach(shell(&script))).expect("sh is on the machine");
     std::mem::forget(process);
-    std::thread::sleep(std::time::Duration::from_secs(120));
+    wait_to_be_killed();
 }
 
 #[test]
 fn a_server_does_not_outlive_a_host_that_is_killed() {
-    let pidfile = std::env::temp_dir().join(format!("trogonai-orphan-{}", std::process::id()));
-    let _ = std::fs::remove_file(&pidfile);
+    assert_a_killed_host_leaves_no_server("orphan_host_that_attaches_a_server_and_waits");
+}
+
+#[test]
+fn a_server_does_not_outlive_a_host_killed_before_it_confirms_the_server() {
+    assert_a_killed_host_leaves_no_server("orphan_host_that_is_held_before_it_confirms_its_server");
+}
+
+fn assert_a_killed_host_leaves_no_server(host_test: &str) {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let pidfile = scratch.path().join("server.pid");
     let mut host = std::process::Command::new(std::env::current_exe().expect("a test binary"))
         .args([
             "--exact",
-            "attached_process::tests::orphan_host_that_attaches_a_server_and_waits",
+            &format!("attached_process::tests::{host_test}"),
             "--nocapture",
         ])
         .env(ORPHAN_HOST, &pidfile)
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -188,16 +212,17 @@ fn a_server_does_not_outlive_a_host_that_is_killed() {
     let _ = host.wait();
 
     let deadline = Instant::now() + std::time::Duration::from_secs(8);
-    while server_alive(server) && Instant::now() < deadline {
+    while !ended_or_awaiting_another_reaper(server) && Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    let survived = server_alive(server);
-    if survived && let Some(pid) = rustix::process::Pid::from_raw(server) {
+    let survivor = (!ended_or_awaiting_another_reaper(server)).then(|| describe(server));
+    if survivor.is_some()
+        && let Some(pid) = rustix::process::Pid::from_raw(server)
+    {
         let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
     }
-    let _ = std::fs::remove_file(&pidfile);
 
-    assert!(!survived, "the server outlived the host that started it");
+    assert_eq!(survivor, None, "the server outlived the host that started it");
 }
 
 #[test]

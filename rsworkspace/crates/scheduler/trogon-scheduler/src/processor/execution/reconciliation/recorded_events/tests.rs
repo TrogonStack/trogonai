@@ -194,6 +194,7 @@ fn schedule_every_missing_duration_is_rejected() {
         catchup_window: Default::default(),
         kind: Some(v1::schedule::Kind::Every(Box::new(schedule::Every {
             every: MessageField::none(),
+            starts_at: MessageField::none(),
         }))),
     };
     let error = schedule_from_proto(&schedule).unwrap_err();

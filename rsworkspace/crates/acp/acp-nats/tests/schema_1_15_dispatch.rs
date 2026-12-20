@@ -7,9 +7,9 @@ use agent_client_protocol::v1::schema::{
     ArchiveSessionRequest, ArchiveSessionResponse, AuthStatusRequest, AuthStatusResponse, AuthenticateRequest,
     AuthenticateResponse, CancelNotification, DisableProviderRequest, DisableProviderResponse, InitializeRequest,
     InitializeResponse, ListProvidersRequest, ListProvidersResponse, NewSessionRequest, NewSessionResponse,
-    PromptRequest, PromptResponse, SessionOptionsRequest, SessionOptionsResponse, SessionStatusRequest,
-    SessionStatusResponse, SetProviderRequest, SetProviderResponse, SetSessionTitleRequest, SetSessionTitleResponse,
-    StopReason, UnarchiveSessionRequest, UnarchiveSessionResponse,
+    PromptRequest, PromptResponse, QuotaStatusRequest, QuotaStatusResponse, SessionOptionsRequest,
+    SessionOptionsResponse, SessionStatusRequest, SessionStatusResponse, SetProviderRequest, SetProviderResponse,
+    SetSessionTitleRequest, SetSessionTitleResponse, StopReason, UnarchiveSessionRequest, UnarchiveSessionResponse,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -72,6 +72,10 @@ impl AgentHandler for RecordingAgent {
         self.respond("auth/status", args)
     }
 
+    async fn quota_status(&self, args: QuotaStatusRequest) -> Result<QuotaStatusResponse> {
+        self.respond("quota/status", args)
+    }
+
     async fn session_status(&self, args: SessionStatusRequest) -> Result<SessionStatusResponse> {
         self.respond("session/status", args)
     }
@@ -111,6 +115,9 @@ fn response_fixture(method: &str) -> Value {
             "state": "authenticated",
             "accounts": [{ "label": "Test account", "active": true }]
         }),
+        "quota/status" => json!({
+            "pools": [{ "poolId": "plan", "meters": [{ "meterId": "weekly", "usedPercent": 64.5 }] }]
+        }),
         "session/status" => json!({ "status": "open" }),
         "session/set_title" => json!({ "title": "Normalized title" }),
         "session/options" => json!({
@@ -138,6 +145,10 @@ fn method_fixtures() -> Vec<Call> {
         Call {
             method: "auth/status",
             params: json!({ "_meta": { "request": "auth-status" } }),
+        },
+        Call {
+            method: "quota/status",
+            params: json!({ "_meta": { "request": "quota-status" } }),
         },
         Call {
             method: "session/status",

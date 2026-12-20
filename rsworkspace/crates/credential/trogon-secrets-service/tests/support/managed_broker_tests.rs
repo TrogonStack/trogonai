@@ -234,7 +234,14 @@ async fn openrouter_key_reopens_from_custody_and_disconnect_removes_storage() {
     let tenant = KeyPair::new_account().public_key();
     let connection = "C".repeat(43);
     let key = SecretString::new(uuid::Uuid::new_v4().to_string()).unwrap();
-    let mut fixture = Box::pin(NativeBrokerFixture::start_openrouter(&tenant, &connection, key.clone())).await;
+    let mut servers = Vec::new();
+    let mut fixture = Box::pin(NativeBrokerFixture::start_openrouter(
+        &mut servers,
+        &tenant,
+        &connection,
+        key.clone(),
+    ))
+    .await;
     let storage = fixture.isolated.as_ref().unwrap().1.path().to_owned();
     assert!(storage.join("data").read_dir().unwrap().next().is_some());
     #[cfg(unix)]

@@ -112,11 +112,10 @@ impl Harness {
     /// An event-log session, the format only an older runtime still leaves.
     fn start_event_log(&self, mut state: DurableSessionState) -> SessionId {
         let checkpoint = state.recovery_checkpoint.take();
-        let mut session = block_on(crate::start::start_event_log_session(
+        let mut session = block_on(crate::start::start_legacy_event_log_session(
             &self.store,
             state,
             &Options::default(),
-            self.wait(),
             &self.host(),
         ))
         .unwrap();

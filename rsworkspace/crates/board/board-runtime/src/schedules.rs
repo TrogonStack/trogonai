@@ -19,6 +19,7 @@ use board_domain::{
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use trogon_decider_runtime::{
     CommandError, CommandExecution, ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamRead,
@@ -40,8 +41,8 @@ struct ScheduleTimerPayload<'a> {
 pub struct Schedules {
     store: Store,
     reactor: ProcessManager,
-    timers: trogon_scheduler::Store,
-    repaired: std::sync::Arc<tokio::sync::Mutex<u64>>,
+    timers: Arc<trogon_scheduler::Store>,
+    repaired: Arc<tokio::sync::Mutex<u64>>,
     attempt_lease: Duration,
 }
 
@@ -91,7 +92,7 @@ impl Schedules {
             store: store.clone(),
             reactor: ProcessManager::open(store, ReactorKind::Schedules).await?,
             repaired: Default::default(),
-            timers: Box::pin(trogon_scheduler::connect_store(store.js.client())).await?,
+            timers: Arc::new(Box::pin(trogon_scheduler::connect_store(store.js.client())).await?),
             attempt_lease: ATTEMPT_LEASE,
         })
     }

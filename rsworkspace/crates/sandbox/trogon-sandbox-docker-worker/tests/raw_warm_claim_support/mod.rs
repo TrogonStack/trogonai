@@ -1,7 +1,8 @@
-use crate::targeted_process_support::{fresh_id, kill_then_remove};
+use crate::targeted_process_support::fresh_id;
 use std::collections::HashMap;
 use std::io::Read;
 use std::time::Duration;
+use trogon_nats::test_support::kill_then_remove;
 
 use anyhow::{Context, ensure};
 use bollard::Docker;

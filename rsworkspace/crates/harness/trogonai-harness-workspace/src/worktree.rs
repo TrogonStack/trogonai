@@ -26,7 +26,10 @@ use trogonai_harness_types::{hex, path::is_absolute, path::resolve_against};
 use crate::safe_git::{GitSubcommand, SafeGit, SafeGitRefusalError};
 
 mod constants;
-use constants::{ADD_ATTEMPTS, CHECKOUT_TIMEOUT, GIT_TIMEOUT, MAX_CHILD_ID_BYTES, MAX_PROJECT_NAME_BYTES};
+use constants::{
+    ADD_ATTEMPTS, CHECKOUT_TIMEOUT, GIT_TIMEOUT, MAX_CHILD_ID_BYTES, MAX_PROJECT_NAME_BYTES, OLD_GIT_NEWLINE_PATH,
+    OLD_GIT_UNREADABLE_LIST,
+};
 pub use constants::{BRANCH_PREFIX, MAX_GIT_STDERR_BYTES, MAX_REPORTED_PATHS};
 
 /// A child id that cannot name a worktree directory and branch.
@@ -853,6 +856,11 @@ async fn run(
     // A prompt for credentials or an editor would wait for a keyboard no
     // one is at.
     command.env.insert("GIT_TERMINAL_PROMPT".to_owned(), "0".to_owned());
+    if subcommand == GitSubcommand::WorktreeList {
+        // An older git's refusal of `-z` is told apart by its words, which
+        // git translates in any other locale.
+        command.env.insert("LC_ALL".to_owned(), "C".to_owned());
+    }
     process
         .run(command)
         .await
@@ -955,16 +963,50 @@ async fn listed_worktree(
     branch: &WorktreeBranch,
     path: &Path,
 ) -> Result<Option<Listed>, StepFailed> {
+    let tail = worktree_tail(path);
+    let listed = run(process, git, GitSubcommand::WorktreeList, &[], cwd, GIT_TIMEOUT)
+        .await
+        .map_err(StepFailed::at(GitStep::ListWorktrees))?;
+    if !refused_nul_switch(&listed) {
+        let listed = succeeded(listed, GitStep::ListWorktrees)?;
+        return Ok(find_worktree(&listed.stdout, branch, &tail));
+    }
+    // A git older than 2.36 has no `-z` for this listing, and prints each
+    // path raw, one field per line. A path of ours holding a newline could
+    // not be told apart from the fields after it, so it is refused rather
+    // than looked for.
+    if path.as_os_str().as_encoded_bytes().contains(&b'\n') {
+        return Err(StepFailed {
+            step: GitStep::ListWorktrees,
+            stderr: GitStderr::from_bytes(OLD_GIT_NEWLINE_PATH.as_bytes()),
+        });
+    }
     let listed = checked(
         process,
         git,
-        GitSubcommand::WorktreeList,
+        GitSubcommand::WorktreeListLines,
         &[],
         cwd,
         GitStep::ListWorktrees,
     )
     .await?;
-    Ok(find_worktree(&listed.stdout, branch, &worktree_tail(path)))
+    let records = worktree_lines_as_records(&listed.stdout).ok_or_else(|| StepFailed {
+        step: GitStep::ListWorktrees,
+        stderr: GitStderr::from_bytes(OLD_GIT_UNREADABLE_LIST.as_bytes()),
+    })?;
+    // Matched by the same two trailing components as a NUL listing, since
+    // git prints the path with symbolic links resolved. A path crafted to
+    // hold whole records is not guarded against here: making one takes
+    // write access to the repository's `.git`, which can already point any
+    // worktree entry anywhere, NUL listing or not.
+    Ok(find_worktree(&records, branch, &tail))
+}
+
+/// Whether git refused `worktree list -z` as a switch it does not know,
+/// as every git before 2.36 does.
+fn refused_nul_switch(output: &ProcessOutput) -> bool {
+    // 129 is the exit of git's option parser on a usage error.
+    output.status == ExitStatus::Code(129) && String::from_utf8_lossy(&output.stderr).contains("unknown switch `z'")
 }
 
 /// Where the child's worktree is, when git lists it and its directory is
@@ -1245,6 +1287,79 @@ fn find_worktree(stdout: &[u8], branch: &WorktreeBranch, tail: &Path) -> Option<
     }
     path.filter(|found| on_branch && found.ends_with(tail))
         .map(|path| Listed { path, prunable })
+}
+
+/// The newline-separated `worktree list --porcelain` of a git older than
+/// 2.36, rewritten as the NUL-separated records [`find_worktree`] reads, or
+/// `None` when any record is not exactly what git writes for one worktree.
+///
+/// Such a git prints a path raw, so a newline in any worktree's path makes
+/// its tail a line of its own, read as a field or as a record of its own.
+/// Git writes each record's fields in one order: `worktree`, then `bare`, or
+/// `HEAD` and then `branch` or `detached`; then `locked` and `prunable`, each
+/// at most once. A worktree whose own `HEAD` git cannot read has an all-zero
+/// `HEAD` and neither `branch` nor `detached`. A record holding anything else,
+/// or these out of order or twice, is refused whole instead of read: a spilled
+/// tail that happens to look like a field would otherwise be taken for one.
+fn worktree_lines_as_records(stdout: &[u8]) -> Option<Vec<u8>> {
+    let body = stdout.strip_suffix(b"\n")?;
+    let mut records = Vec::with_capacity(stdout.len());
+    let lines: Vec<&[u8]> = body.split(|byte| *byte == b'\n').collect();
+    // Every record ends with a blank line, the last one included.
+    let (last, lines) = lines.split_last()?;
+    if !last.is_empty() {
+        return None;
+    }
+    if lines.is_empty() {
+        return Some(records);
+    }
+    for record in lines.split(|line| line.is_empty()) {
+        if !is_one_worktree_record(record) {
+            return None;
+        }
+        for line in record {
+            records.extend_from_slice(line);
+            records.push(0);
+        }
+        records.push(0);
+    }
+    Some(records)
+}
+
+/// Whether `lines` are, in order, the fields git writes for one worktree.
+fn is_one_worktree_record(lines: &[&[u8]]) -> bool {
+    let mut lines = lines.iter().copied().peekable();
+    let Some(path) = lines.next().and_then(|line| line.strip_prefix(b"worktree ")) else {
+        return false;
+    };
+    if path.is_empty() {
+        return false;
+    }
+    if lines.next_if(|line| *line == b"bare").is_none() {
+        let Some(head) = lines
+            .next()
+            .and_then(|line| line.strip_prefix(b"HEAD "))
+            .filter(|head| !head.is_empty())
+        else {
+            return false;
+        };
+        let has_checkout = lines
+            .next_if(|line| *line == b"detached" || line.strip_prefix(b"branch ").is_some_and(|name| !name.is_empty()))
+            .is_some();
+        let unreadable_head = head.iter().all(|digit| *digit == b'0');
+        if !has_checkout && !unreadable_head {
+            return false;
+        }
+    }
+    lines.next_if(|line| is_field(line, b"locked"));
+    lines.next_if(|line| is_field(line, b"prunable"));
+    lines.next().is_none()
+}
+
+/// Whether `line` is the field `name`, alone or with a reason after a space.
+fn is_field(line: &[u8], name: &[u8]) -> bool {
+    line.strip_prefix(name)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(b" "))
 }
 
 /// The last two components of `path`, which name a worktree's project key
