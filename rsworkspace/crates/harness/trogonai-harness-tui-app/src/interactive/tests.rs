@@ -8708,7 +8708,10 @@ fn a_response_continues_once_when_a_later_resume_brings_its_own_key() {
         let mut startup = StartupState::clone(&runtime.startup().expect("the runtime started"));
         startup.credential = late_key().credential;
         *runtime.startup.lock().unwrap() = Some(Arc::new(startup));
-        block_on(AppRuntimeComposition::finish_live_session_resume(runtime)).expect("the session resumes");
+        let state = runtime
+            .with_live_session(|writable| writable.state().clone())
+            .expect("the runtime holds a writable session");
+        runtime.continue_paused_recovery(&state);
         runtime.collect_loop_facts().expect("the loop facts collect");
 
         assert!(runtime.credential_resolution_pending(), "the first read still runs");
