@@ -76,7 +76,7 @@ async fn forward(mut worker: TcpStream, server: &str, decide: &Decide) -> std::i
                 }
                 server.write_all(bytes).await?;
                 if delivery == Delivery::LoseReply {
-                    server.read(&mut received).await?;
+                    let _reply_bytes = server.read(&mut received).await?;
                     return Ok(());
                 }
             }
