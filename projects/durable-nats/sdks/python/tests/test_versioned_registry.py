@@ -19,6 +19,7 @@ from durable_nats_sdk.context import Context
 from durable_nats_sdk.local_network import LocalNetwork
 from durable_nats_sdk.worker import Worker, _parse_func_ref
 from durable_nats_sdk.retry import ExponentialRetry, NeverRetry
+from tests._timeouts import HANG_DEADLINE
 
 pytestmark = pytest.mark.asyncio
 
@@ -190,7 +191,7 @@ class _ReadyNetwork(LocalNetwork):
 async def _running_worker(client: Client, worker: Worker, network: _ReadyNetwork):
     worker_task = asyncio.create_task(worker.start())
     try:
-        await asyncio.wait_for(network.ready.wait(), timeout=2)
+        await asyncio.wait_for(network.ready.wait(), timeout=HANG_DEADLINE)
         yield
     finally:
         worker_task.cancel()
@@ -218,11 +219,11 @@ async def test_versioned_task_keeps_its_interruption_policy(registration_order, 
     async with _running_worker(client, worker, network):
         handle = await client.workflows.start("payment", fn_ref)
         if fn_ref in ("charge", "charge@2"):
-            assert await asyncio.wait_for(handle.result(), timeout=2) == "charged"
+            assert await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE) == "charged"
             assert calls == ["payment"]
         else:
             with pytest.raises(ValueError, match="interrupted"):
-                await asyncio.wait_for(handle.result(), timeout=2)
+                await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE)
             assert calls == []
 
 
@@ -254,11 +255,11 @@ async def test_versioned_child_keeps_its_interruption_policy(registration_order,
     async with _running_worker(client, worker, network):
         handle = await client.workflows.start("payment", "workflow")
         if fn_ref in ("charge", "charge@2"):
-            assert await asyncio.wait_for(handle.result(), timeout=2) == "charged"
+            assert await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE) == "charged"
             assert calls == ["payment/0"]
         else:
             with pytest.raises(ValueError, match="interrupted"):
-                await asyncio.wait_for(handle.result(), timeout=2)
+                await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE)
             assert calls == []
 
 
@@ -286,5 +287,5 @@ async def test_versioned_task_keeps_its_retry_policy(registration_order):
         ]:
             handle = await client.workflows.start(task_id, fn_ref)
             with pytest.raises(ValueError, match="declined"):
-                await asyncio.wait_for(handle.result(), timeout=2)
+                await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE)
             assert calls.count(task_id) == attempts

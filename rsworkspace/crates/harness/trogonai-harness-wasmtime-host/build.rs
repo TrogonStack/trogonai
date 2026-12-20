@@ -1,12 +1,11 @@
 //! Mirrors `TROGONAI_AGENT_SKIP_COMPONENT_TESTS` into a `--cfg` flag at build time.
 //!
-//! `tests/support/mod.rs`'s `required_component()` already fails loudly by
-//! default when a `.wasm` artifact is missing. Its opt-out is a runtime-only
-//! check: a test that sees the variable set prints why and returns early
-//! without panicking, which libtest counts as **passed**, indistinguishable
-//! in a `test result:` summary line from that same test having genuinely run
-//! against a real component. A floor of N passed tests was satisfiable by N
-//! skips just as well as by N real runs.
+//! `tests/support/mod.rs`'s `required_component()` fails loudly when a `.wasm`
+//! artifact is missing. The opt-out must not be a runtime check: a test that
+//! sees the variable set and returns early counts as **passed** in libtest,
+//! indistinguishable in a `test result:` summary line from that same test
+//! having genuinely run against a real component. A floor of N passed tests
+//! would be satisfied by N skips just as well as by N real runs.
 //!
 //! `#[ignore]` cannot be made conditional on a runtime env var in stable
 //! Rust's built-in test harness, so this crate mirrors the variable into

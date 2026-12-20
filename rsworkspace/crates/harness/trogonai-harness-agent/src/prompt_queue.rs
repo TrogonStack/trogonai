@@ -7,7 +7,6 @@ use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_contracts::provider::ToolChoice;
 use trogonai_harness_images::ImageCatalog;
 use trogonai_harness_input::PastedBlock;
-use trogonai_harness_output::compaction_activity::OperationId;
 use trogonai_harness_permissions::RootUserContext;
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_session::durable_state::RecoveryCheckpoint;
@@ -19,7 +18,6 @@ use trogonai_harness_types::chat::ImageAttachment;
 use trogonai_harness_types::config::{CredentialSource, ReasoningEffort};
 use trogonai_harness_types::execution::UserTurn;
 use trogonai_harness_types::history::{HistoryTurn, SnapshotFileHold};
-use trogonai_harness_types::provider::ProviderId;
 use trogonai_harness_types::span::ImageToken;
 use trogonai_harness_types::{ModelId, ProviderAuthorization, ProviderRouting, Span, ToolLifecycleId, TurnId};
 
@@ -331,37 +329,6 @@ pub enum SteeringBoundaryResult {
     Handoff,
     /// The active turn should stop.
     Interrupt,
-}
-
-/// Context compaction waiting behind ordinary prompts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContextCompactionTask {
-    /// The turn the compaction becomes.
-    pub turn_id: TurnId,
-    /// Which compaction operation this is, when the activity layer named one.
-    pub operation_id: Option<OperationId>,
-    /// Which model runs the compaction.
-    pub model: ModelId,
-    /// Which provider route answers.
-    pub provider: ProviderId,
-    /// What authorizes the call.
-    pub authorization: ProviderAuthorization,
-    /// Where the credential came from, when that is known.
-    pub credential_source: Option<CredentialSource>,
-    /// The conversation being summarized.
-    pub history: Vec<HistoryTurn>,
-    /// How much leading history lacks corrected result provenance.
-    pub unversioned_history_count: usize,
-}
-
-/// What the worker takes next from its queue.
-#[derive(Debug, Clone)]
-#[allow(clippy::large_enum_variant)]
-pub enum WorkItem {
-    /// A prompt waiting for the model.
-    Prompt(QueuedPrompt),
-    /// Context compaction waiting its turn.
-    CompactContext(ContextCompactionTask),
 }
 
 /// A durable turn being picked up where it stopped.

@@ -66,7 +66,7 @@ fn role_artifact(role: &str) -> PathBuf {
         support::verify_provenance_at(&path, &name, root);
         path
     } else {
-        support::required_component(&name).expect("role component required")
+        support::required_component(&name)
     }
 }
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -490,7 +490,7 @@ async fn an_unadvertised_lifecycle_event_is_refused_before_the_guest_runs() -> a
 async fn herdr_hook(grant: Option<MultiplexerGrant>) -> anyhow::Result<HookComponent> {
     HookComponent::load(
         &engine()?,
-        support::required_component("trogonai-herdr-hook.wasm").expect("built Herdr hook component"),
+        support::required_component("trogonai-herdr-hook.wasm"),
         RoleLimits::default(),
         CancelToken::new(),
         grant,
