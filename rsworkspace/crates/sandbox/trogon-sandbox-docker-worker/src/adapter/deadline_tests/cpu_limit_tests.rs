@@ -7,8 +7,8 @@ use crate::support_tests::{lease_request_with, spec_parts};
 /// A daemon that says it can set a CPU limit, and counts every container it is asked to create. A lease is refused by
 /// the sizes the worker advertises, never by asking the daemon again.
 #[derive(Default)]
-struct CountingEngine {
-    creates: AtomicUsize,
+pub(super) struct CountingEngine {
+    pub(super) creates: AtomicUsize,
 }
 
 #[async_trait::async_trait]

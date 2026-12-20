@@ -50,7 +50,7 @@ fn shutdown_does_not_wait_for_an_admitted_durable_queue_save() {
             joined: joined_rx,
         };
         runtime.queue_prompt_text("durable held save").unwrap();
-        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        draw_until(runtime, "the runner entered", || entered_rx.try_recv().is_ok());
         let gate = faults.hold_file_sync();
         cleanup.gate = Some(gate.clone());
         {
@@ -152,7 +152,7 @@ fn exercise_cancelled_shutdown_completion(
             joined: joined_rx,
         };
         runtime.queue_prompt_text("cancelled during shutdown").unwrap();
-        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        draw_until(runtime, "the runner entered", || entered_rx.try_recv().is_ok());
         if replace_epoch {
             runtime.revoke_turn_publication();
         }
@@ -287,7 +287,7 @@ fn shutdown_reports_a_failed_durable_completion_acknowledgment() {
         runtime
             .queue_prompt_text("cancel with failed queue acknowledgment")
             .unwrap();
-        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        draw_until(runtime, "the runner entered", || entered_rx.try_recv().is_ok());
         faults.fail_writes_on_payload(b"\"records\":[]");
         AppRuntimeComposition::shutdown(runtime, false);
         drop(cleanup);

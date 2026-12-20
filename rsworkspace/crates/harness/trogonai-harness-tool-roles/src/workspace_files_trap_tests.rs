@@ -150,11 +150,13 @@ impl Drop for TempRoot {
         std::fs::remove_dir_all(&self.0).unwrap();
     }
 }
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-workspace-read-tool.wasm"
+)]
 #[tokio::test]
 async fn built_in_call_trap_releases_files_and_allows_same_engine_recovery() {
-    let Some(normal_artifact) = support::required_component("trogonai-workspace-read-tool.wasm") else {
-        return;
-    };
+    let normal_artifact = support::required_component("trogonai-workspace-read-tool.wasm");
     let root = TempRoot(std::env::temp_dir().join(format!(
             "trogonai-trap-{}-{}",
             std::process::id(),

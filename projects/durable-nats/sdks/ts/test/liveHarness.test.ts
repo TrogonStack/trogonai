@@ -1,6 +1,7 @@
 import { spawn as spawnProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -337,6 +338,49 @@ describe("live harness identity and records", () => {
       container_id: null,
       record_directory_owned: false,
     });
+  });
+
+  it("engine start recovers when its port is taken by another listener", async () => {
+    const directory = await temporaryDirectory();
+    const recordPath = join(directory, "run.json");
+    const attempts: string[] = [];
+    const thieves: ReturnType<typeof createServer>[] = [];
+    const deps = testDeps({
+      spawn: ((_command: string, args: string[]) => {
+        const address = args[args.indexOf("--http-addr") + 1]!;
+        attempts.push(address);
+        if (attempts.length === 1) {
+          // Another process holds the port, so the engine exits on its failed bind.
+          const thief = createServer();
+          thieves.push(thief);
+          thief.listen(Number(address.split(":")[1]), "127.0.0.1");
+          return fakeChild(222_222, 1);
+        }
+        appendFileSync(
+          `${recordPath}.engine.log`,
+          `Server started. NATS transport + Connect-RPC HTTP on ${address}.\n`,
+        );
+        return fakeChild(222_223);
+      }) as unknown as HarnessDeps["spawn"],
+    });
+    const harness = new LiveHarness({
+      runId: "stolen-port",
+      env: { [RECORD_ENV]: recordPath, [BINARY_ENV]: process.execPath },
+      deps,
+    });
+    try {
+      await (
+        harness as unknown as { startEngine(binary: string, url: string): Promise<void> }
+      ).startEngine(process.execPath, "nats://127.0.0.1:4222");
+    } finally {
+      await Promise.all(
+        thieves.map((thief) => new Promise((resolve) => thief.close(resolve))),
+      );
+    }
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]).not.toBe(attempts[0]);
+    expect(harness.currentRecord.http_addr).toBe(attempts[1]);
+    expect(harness.currentRecord.engine_pid).toBe(222_223);
   });
 
   it("record contents and update order", async () => {

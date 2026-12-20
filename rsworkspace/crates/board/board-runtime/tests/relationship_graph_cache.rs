@@ -245,7 +245,7 @@ async fn tenant_graph_cache_replays_when_parent_and_child_indexes_disagree() -> 
     let inconsistent = state_v1::IssueGraphSnapshot {
         parents: vec![state_v1::ParentEntry {
             child: qualified(FIRST, &fixture.first.id),
-            parent: qualified(SECOND, &fixture.second.id),
+            parent_issue_id: qualified(SECOND, &fixture.second.id),
         }],
         ..Default::default()
     };

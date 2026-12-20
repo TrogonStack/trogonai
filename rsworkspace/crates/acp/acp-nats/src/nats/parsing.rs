@@ -13,6 +13,7 @@ pub enum GlobalAgentMethod {
     Initialize,
     Authenticate,
     AuthStatus,
+    QuotaStatus,
     Logout,
     SessionNew,
     SessionList,
@@ -41,10 +42,11 @@ pub enum SessionAgentMethod {
 }
 
 impl GlobalAgentMethod {
-    const NAMED: [Self; 10] = [
+    const NAMED: [Self; 11] = [
         Self::Initialize,
         Self::Authenticate,
         Self::AuthStatus,
+        Self::QuotaStatus,
         Self::Logout,
         Self::SessionNew,
         Self::SessionList,
@@ -68,6 +70,7 @@ impl GlobalAgentMethod {
             Self::Initialize => "initialize",
             Self::Authenticate => "authenticate",
             Self::AuthStatus => "auth.status",
+            Self::QuotaStatus => "quota.status",
             Self::Logout => "logout",
             Self::SessionNew => "session.new",
             Self::SessionList => "session.list",
@@ -85,6 +88,7 @@ impl GlobalAgentMethod {
             Self::Initialize => "initialize",
             Self::Authenticate => "authenticate",
             Self::AuthStatus => "auth/status",
+            Self::QuotaStatus => "quota/status",
             Self::Logout => "logout",
             Self::SessionNew => "session/new",
             Self::SessionList => "session/list",
@@ -102,6 +106,7 @@ impl GlobalAgentMethod {
             Self::Initialize => global::InitializeSubject::new(prefix).to_string(),
             Self::Authenticate => global::AuthenticateSubject::new(prefix).to_string(),
             Self::AuthStatus => global::AuthStatusSubject::new(prefix).to_string(),
+            Self::QuotaStatus => global::QuotaStatusSubject::new(prefix).to_string(),
             Self::Logout => global::LogoutSubject::new(prefix).to_string(),
             Self::SessionNew => global::SessionNewSubject::new(prefix).to_string(),
             Self::SessionList => global::SessionListSubject::new(prefix).to_string(),

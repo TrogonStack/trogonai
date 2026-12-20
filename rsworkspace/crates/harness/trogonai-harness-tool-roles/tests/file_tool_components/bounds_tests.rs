@@ -31,36 +31,30 @@ fn repository_with_entries(entries: usize) -> MemoryFileSystem {
     })
 }
 
-fn glob_count(files: MemoryFileSystem) -> Option<DispatchOutcome> {
+fn glob_count(files: MemoryFileSystem) -> DispatchOutcome {
     Fixture::new(files).run("glob_files", json!({"pattern":"*.txt","mode":"count"}))
 }
 
-fn grep_absent(files: MemoryFileSystem) -> Option<DispatchOutcome> {
+fn grep_absent(files: MemoryFileSystem) -> DispatchOutcome {
     Fixture::new(files).run("grep_files", json!({"pattern":"ABSENT","mode":"count"}))
 }
 
 #[test]
 fn a_directory_of_exactly_the_per_directory_bound_is_walked_completely() {
-    let Some(glob) = glob_count(repository_with_entries(DIRECTORY_LIMIT)) else {
-        return;
-    };
+    let glob = glob_count(repository_with_entries(DIRECTORY_LIMIT));
     assert!(glob.is_success(), "{}", glob.content);
     assert_eq!(
         glob.content,
         format!("[glob] count {} matches for *.txt\n", DIRECTORY_LIMIT - 1)
     );
-    let Some(grep) = grep_absent(repository_with_entries(DIRECTORY_LIMIT)) else {
-        return;
-    };
+    let grep = grep_absent(repository_with_entries(DIRECTORY_LIMIT));
     assert!(grep.is_success(), "{}", grep.content);
     assert!(!grep.content.contains(RESULTS_INCOMPLETE), "{}", grep.content);
 }
 
 #[test]
 fn a_directory_past_the_per_directory_bound_is_walked_as_limited() {
-    let Some(glob) = glob_count(repository_with_entries(DIRECTORY_LIMIT + 1)) else {
-        return;
-    };
+    let glob = glob_count(repository_with_entries(DIRECTORY_LIMIT + 1));
     assert!(glob.is_success(), "{}", glob.content);
     assert!(
         glob.content.starts_with(&format!("... {DISCOVERY_INCOMPLETE}")),
@@ -68,9 +62,7 @@ fn a_directory_past_the_per_directory_bound_is_walked_as_limited() {
         glob.content
     );
     assert!(glob.content.contains("(acquired subset)"), "{}", glob.content);
-    let Some(grep) = grep_absent(repository_with_entries(DIRECTORY_LIMIT + 1)) else {
-        return;
-    };
+    let grep = grep_absent(repository_with_entries(DIRECTORY_LIMIT + 1));
     assert!(grep.content.contains(RESULTS_INCOMPLETE), "{}", grep.content);
 }
 
@@ -84,14 +76,10 @@ fn many_empty_directories_exhaust_the_aggregate_walk_bound() {
             files = files.with_directory(format!("/w/group-{parent:03}/empty-{child:03}"));
         }
     }
-    let Some(glob) = Fixture::new(files.clone()).run("glob_files", json!({"pattern":"**/*.absent"})) else {
-        return;
-    };
+    let glob = Fixture::new(files.clone()).run("glob_files", json!({"pattern":"**/*.absent"}));
     assert!(glob.is_success(), "{}", glob.content);
     assert!(glob.content.contains(DISCOVERY_INCOMPLETE), "{}", glob.content);
-    let Some(grep) = Fixture::new(files).run("grep_files", json!({"pattern":"ABSENT"})) else {
-        return;
-    };
+    let grep = Fixture::new(files).run("grep_files", json!({"pattern":"ABSENT"}));
     assert!(grep.is_success(), "{}", grep.content);
     assert!(grep.content.contains(RESULTS_INCOMPLETE), "{}", grep.content);
 }
@@ -107,9 +95,7 @@ fn a_tracked_file_under_an_ignore_rule_is_still_found_and_counted_exactly() {
             &["keep.tmp"],
         )
     };
-    let Some(glob) = Fixture::new(files()).run("glob_files", json!({"pattern":"*.tmp","mode":"count"})) else {
-        return;
-    };
+    let glob = Fixture::new(files()).run("glob_files", json!({"pattern":"*.tmp","mode":"count"}));
     assert_eq!(glob.content, "[glob] count 1 matches for *.tmp\n");
     for (mode, expected) in [
         (
@@ -122,12 +108,10 @@ fn a_tracked_file_under_an_ignore_rule_is_still_found_and_counted_exactly() {
         ),
         ("count", "[grep] count 1 matching lines in 1 files for literal[0-9]+\n"),
     ] {
-        let Some(grep) = Fixture::new(files()).run(
+        let grep = Fixture::new(files()).run(
             "grep_files",
             json!({"pattern":"literal[0-9]+","regex":false,"mode":mode}),
-        ) else {
-            return;
-        };
+        );
         assert_eq!(grep.content, expected, "{mode}");
     }
 }
@@ -137,9 +121,7 @@ fn a_grep_with_no_head_limit_returns_at_most_one_hundred_results() {
     let files = (0..150).fold(MemoryFileSystem::new(), |files, i| {
         files.with_file(format!("/w/f{i:03}.txt"), "alpha\n")
     });
-    let Some(result) = Fixture::new(files).run("grep_files", json!({"pattern":"alpha"})) else {
-        return;
-    };
+    let result = Fixture::new(files).run("grep_files", json!({"pattern":"alpha"}));
     assert!(result.is_success(), "{}", result.content);
     assert!(
         result
@@ -154,7 +136,7 @@ fn a_grep_with_no_head_limit_returns_at_most_one_hundred_results() {
     );
 }
 
-fn listing(entries: usize) -> Option<DispatchOutcome> {
+fn listing(entries: usize) -> DispatchOutcome {
     let files = (0..entries).fold(MemoryFileSystem::new(), |files, i| {
         files.with_file(format!("/w/f{i:03}.txt"), "x")
     });
@@ -163,9 +145,7 @@ fn listing(entries: usize) -> Option<DispatchOutcome> {
 
 #[test]
 fn a_listing_of_exactly_the_raw_bound_has_complete_scan_coverage() {
-    let Some(result) = listing(LISTING_LIMIT) else {
-        return;
-    };
+    let result = listing(LISTING_LIMIT);
     assert!(result.is_success(), "{}", result.content);
     assert!(!result.content.contains(SCAN_NOTICE), "{}", result.content);
     assert!(result.content.contains("showing first 100"), "{}", result.content);
@@ -173,14 +153,12 @@ fn a_listing_of_exactly_the_raw_bound_has_complete_scan_coverage() {
 
 #[test]
 fn a_listing_past_the_raw_bound_says_the_scan_was_limited_first() {
-    let Some(result) = listing(LISTING_LIMIT + 1) else {
-        return;
-    };
+    let result = listing(LISTING_LIMIT + 1);
     assert!(result.is_success(), "{}", result.content);
     assert!(result.content.starts_with(SCAN_NOTICE), "{}", result.content);
 }
 
-fn read(bytes: Vec<u8>, arguments: serde_json::Value) -> Option<DispatchOutcome> {
+fn read(bytes: Vec<u8>, arguments: serde_json::Value) -> DispatchOutcome {
     Fixture::new(MemoryFileSystem::new().with_bytes("/w/note.txt", bytes)).run("read_file", arguments)
 }
 
@@ -200,9 +178,7 @@ fn read_hash(result: &DispatchOutcome) -> Option<ContentHash> {
 fn a_file_of_exactly_the_snapshot_bound_is_hashed_as_complete() {
     let bytes = vec![b'a'; SNAPSHOT_LIMIT];
     let expected = ContentHash::of(&bytes);
-    let Some(result) = read(bytes, json!({"path":"note.txt"})) else {
-        return;
-    };
+    let result = read(bytes, json!({"path":"note.txt"}));
     assert!(result.is_success(), "{}", result.content);
     assert!(!result.content.contains(SNAPSHOT_NOTICE), "{}", result.content);
     assert_eq!(coverage(&result), Some(ReadCoverage::FileHashed));
@@ -215,9 +191,7 @@ fn a_file_of_exactly_the_snapshot_bound_is_hashed_as_complete() {
 fn a_character_cut_at_the_snapshot_edge_stays_text_with_partial_coverage() {
     let mut bytes = vec![b'a'; SNAPSHOT_LIMIT - 1];
     bytes.extend_from_slice("éé\nUNREAD_TAIL_MARKER\n".as_bytes());
-    let Some(result) = read(bytes, json!({"path":"note.txt"})) else {
-        return;
-    };
+    let result = read(bytes, json!({"path":"note.txt"}));
     assert!(result.is_success(), "{}", result.content);
     assert!(!result.content.contains("binary or non-utf8"), "{}", result.content);
     assert!(result.content.contains(SNAPSHOT_NOTICE), "{}", result.content);
@@ -237,9 +211,7 @@ fn a_capped_snapshot_clipped_to_the_result_limit_keeps_its_partial_coverage() {
     let line = format!("é{}\n", "x".repeat(1800));
     let mut bytes = line.repeat(SNAPSHOT_LIMIT / line.len() + 1).into_bytes();
     bytes.extend_from_slice(b"UNREAD_TAIL_MARKER\n");
-    let Some(result) = read(bytes, json!({"path":"note.txt", "line_count":u32::MAX})) else {
-        return;
-    };
+    let result = read(bytes, json!({"path":"note.txt", "line_count":u32::MAX}));
     assert!(result.is_success(), "{}", result.content);
     assert!(result.content.len() <= OutputLimit::DEFAULT.max_bytes);
     assert!(

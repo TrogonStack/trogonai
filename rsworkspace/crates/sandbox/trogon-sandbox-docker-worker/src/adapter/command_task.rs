@@ -90,13 +90,39 @@ impl DockerWorkerProvider {
         }
     }
 
+    /// Records why it is not known whether the command ended, unless its exit is already confirmed.
     pub(super) async fn record_uncertainty(
         executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
         execution_id: &ExecutionId,
         message: String,
     ) {
-        if let Some(ExecutionState::Running { uncertainty, .. }) = executions.lock().await.get_mut(execution_id) {
+        if let Some(ExecutionState::Running {
+            uncertainty,
+            exit: None,
+            ..
+        }) = executions.lock().await.get_mut(execution_id)
+        {
             *uncertainty = Some(message);
+        }
+    }
+
+    /// Records that the engine reported the exec exited. The collector still replaces the record with the real output.
+    pub(super) async fn record_confirmed_exit(
+        executions: &Mutex<HashMap<ExecutionId, ExecutionState>>,
+        execution_id: &ExecutionId,
+        exit_code: i32,
+    ) {
+        if let Some(ExecutionState::Running {
+            exit: exit @ None,
+            uncertainty,
+            ..
+        }) = executions.lock().await.get_mut(execution_id)
+        {
+            *exit = Some(ConfirmedExit {
+                exit_code,
+                settle_by: tokio::time::Instant::now() + OUTPUT_SETTLE_GRACE,
+            });
+            *uncertainty = None;
         }
     }
 
@@ -118,8 +144,8 @@ impl DockerWorkerProvider {
                 };
             }
             Err(error) => {
-                if let ExecutionState::Running { uncertainty, .. } = state {
-                    *uncertainty = Some(error.to_string());
+                if let ExecutionState::Running { collector_error, .. } = state {
+                    *collector_error = Some(error.to_string());
                 }
             }
         }

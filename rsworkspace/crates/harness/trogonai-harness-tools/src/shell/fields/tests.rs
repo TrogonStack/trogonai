@@ -20,7 +20,7 @@ fn shell_action_fields_are_closed_and_command_authority_covers_every_run() {
     );
     assert_eq!(
         contract(Action::Interact).allowed,
-        &["action", "session_id", "chars", "yield_time_ms"]
+        &["action", "session_id", "chars", "keys", "yield_time_ms"]
     );
     assert_eq!(contract(Action::Stop).allowed, &["action", "session_id", "force"]);
 }
@@ -49,6 +49,10 @@ fn the_one_action_a_calls_fields_fit_is_inferred() {
             Some(Action::Run),
         ),
         (json!({"session_id": "shell-r", "chars": "y\n"}), Some(Action::Interact)),
+        (
+            json!({"session_id": "shell-r", "keys": ["enter"]}),
+            Some(Action::Interact),
+        ),
         (
             json!({"session_id": "shell-r", "yield_time_ms": 5000}),
             Some(Action::Interact),

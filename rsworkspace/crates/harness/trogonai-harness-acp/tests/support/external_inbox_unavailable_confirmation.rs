@@ -1,6 +1,7 @@
 //! A store that could not decide a registration step is asked again, not obeyed.
 
 use super::*;
+use std::pin::Pin;
 use trogonai_harness_host::handoff::{ClaimAccess, HandoffError, RecoveryTarget, Settlement};
 use trogonai_harness_host::journal::{JournalCursor, JournalLoad, JournalStoreError};
 use trogonai_harness_host::scope_lifecycle::ScopeStatus;
@@ -8,12 +9,16 @@ use trogonai_harness_host::scope_lifecycle::ScopeStatus;
 /// Answers `Unavailable` a set number of times at one step, as a durable store
 /// does when its lock wait runs out under load. An undecided append is stored
 /// first, so only its acknowledgement is lost.
-struct UndecidedStore {
+pub(super) struct UndecidedStore {
     memory: Arc<MemoryJournalStore>,
+    /// Another writer that gets in between a claimed writer's read and its next append.
+    rival: Mutex<Option<Rival>>,
     step: Step,
     undecided: AtomicUsize,
     asked: AtomicUsize,
 }
+
+type Rival = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -23,6 +28,17 @@ enum Step {
 }
 
 impl UndecidedStore {
+    /// Decides everything, but lets `rival` finish before the next claimed append lands.
+    pub(super) fn overtaken(memory: Arc<MemoryJournalStore>, rival: Rival) -> Arc<Self> {
+        Arc::new(Self {
+            memory,
+            rival: Mutex::new(Some(rival)),
+            step: Step::Append,
+            undecided: AtomicUsize::new(0),
+            asked: AtomicUsize::new(0),
+        })
+    }
+
     /// Counts one request at `step` and reports whether it stays undecided.
     fn undecided_at(&self, step: Step) -> bool {
         if step != self.step {
@@ -138,6 +154,10 @@ impl HandoffStore for UndecidedStore {
         expected: JournalCursor,
         event: &[u8],
     ) -> Result<JournalCursor, JournalStoreError> {
+        let rival = self.rival.lock().expect("rival").take();
+        if let Some(rival) = rival {
+            rival.await;
+        }
         let cursor = self.memory.append_claimed(claim, expected, event).await?;
         if self.undecided_at(Step::Append) {
             return Err(JournalStoreError::Unavailable);
@@ -159,6 +179,7 @@ async fn undecided(step: Step, times: usize) -> (Arc<UndecidedStore>, WorkerClai
     let (memory, owner) = seeded().await;
     let store = Arc::new(UndecidedStore {
         memory,
+        rival: Mutex::new(None),
         step,
         undecided: AtomicUsize::new(times),
         asked: AtomicUsize::new(0),

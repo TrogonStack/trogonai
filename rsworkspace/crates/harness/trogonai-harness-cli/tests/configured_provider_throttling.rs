@@ -21,6 +21,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/private_modes.rs"]
 mod private_modes;
 
@@ -279,7 +281,7 @@ impl Profile {
         )
     )]
     fn ask(&self, prompt: &str) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+        Command::new(agent_binary::path())
             .args(["ask", "--json", "--no-save", "--timeout", "8000", prompt])
             .env_clear()
             .env("HOME", &self.0)

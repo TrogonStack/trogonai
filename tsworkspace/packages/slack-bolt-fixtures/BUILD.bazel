@@ -34,7 +34,10 @@ oxlint_bin.oxlint_test(
     name = "lint",
     args = ["."],
     chdir = package_name(),
-    data = [":sources"],
+    data = [
+        ":sources",
+        "//tsworkspace:oxlint_config",
+    ],
 )
 
 # Every file oxfmt formats, for the format check in //tsworkspace. A js_library

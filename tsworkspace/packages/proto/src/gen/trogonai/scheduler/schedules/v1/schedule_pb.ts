@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/scheduler/schedules/v1/schedule.proto.
  */
 export const file_trogonai_scheduler_schedules_v1_schedule: GenFile = /*@__PURE__*/
-  fileDesc("Ci50cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlLnByb3RvEh90cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxItwFCghTY2hlZHVsZRI6CgJhdBgBIAEoCzIsLnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEuU2NoZWR1bGUuQXRIABJACgVldmVyeRgCIAEoCzIvLnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEuU2NoZWR1bGUuRXZlcnlIABI+CgRjcm9uGAMgASgLMi4udHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MS5TY2hlZHVsZS5Dcm9uSAASQAoFcnJ1bGUYBCABKAsyLy50cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxLlNjaGVkdWxlLlJSdWxlSAASMQoOY2F0Y2h1cF93aW5kb3cYBSABKAsyGS5nb29nbGUucHJvdG9idWYuRHVyYXRpb24aMwoCQXQSLQoCYXQYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wQgWqAQIIAxo4CgVFdmVyeRIvCgVldmVyeRgBIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbkIFqgECCAMaSwoEQ3JvbhITCgRleHByGAEgASgJQgWqAQIIAxIuCgh0aW1lem9uZRgCIAEoCzIVLmdvb2dsZS50eXBlLlRpbWVab25lQgWqAQIIAxrYAQoFUlJ1bGUSMgoHZHRzdGFydBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCBaoBAggDEhQKBXJydWxlGAIgASgJQgWqAQIIAxIuCgh0aW1lem9uZRgDIAEoCzIVLmdvb2dsZS50eXBlLlRpbWVab25lQgWqAQIIAxIpCgVyZGF0ZRgEIAMoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKgoGZXhkYXRlGAUgAygLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIGCgRraW5kYghlZGl0aW9uc3DpBw", [file_google_protobuf_duration, file_google_protobuf_timestamp, file_google_type_datetime]);
+  fileDesc("Ci50cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3YxL3NjaGVkdWxlLnByb3RvEh90cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxIosGCghTY2hlZHVsZRI6CgJhdBgBIAEoCzIsLnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEuU2NoZWR1bGUuQXRIABJACgVldmVyeRgCIAEoCzIvLnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMudjEuU2NoZWR1bGUuRXZlcnlIABI+CgRjcm9uGAMgASgLMi4udHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MS5TY2hlZHVsZS5Dcm9uSAASQAoFcnJ1bGUYBCABKAsyLy50cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnYxLlNjaGVkdWxlLlJSdWxlSAASMQoOY2F0Y2h1cF93aW5kb3cYBSABKAsyGS5nb29nbGUucHJvdG9idWYuRHVyYXRpb24aMwoCQXQSLQoCYXQYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wQgWqAQIIAxpnCgVFdmVyeRIvCgVldmVyeRgBIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbkIFqgECCAMSLQoJc3RhcnRzX2F0GAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBpLCgRDcm9uEhMKBGV4cHIYASABKAlCBaoBAggDEi4KCHRpbWV6b25lGAIgASgLMhUuZ29vZ2xlLnR5cGUuVGltZVpvbmVCBaoBAggDGtgBCgVSUnVsZRIyCgdkdHN0YXJ0GAEgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIFqgECCAMSFAoFcnJ1bGUYAiABKAlCBaoBAggDEi4KCHRpbWV6b25lGAMgASgLMhUuZ29vZ2xlLnR5cGUuVGltZVpvbmVCBaoBAggDEikKBXJkYXRlGAQgAygLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIqCgZleGRhdGUYBSADKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wQgYKBGtpbmRiCGVkaXRpb25zcOkH", [file_google_protobuf_duration, file_google_protobuf_timestamp, file_google_type_datetime]);
 
 /**
  * Schedule chooses exactly one scheduling strategy for a schedule definition.
@@ -96,6 +96,21 @@ export type Schedule_Every = Message<"trogonai.scheduler.schedules.v1.Schedule.E
    * @generated from field: google.protobuf.Duration every = 1 [features.field_presence = LEGACY_REQUIRED];
    */
   every?: Duration | undefined;
+
+  /**
+   * Instant that fixes the phase of the cadence. When present, the intended
+   * occurrences are starts_at + k * every for integer k >= 0. The first
+   * planned occurrence is the earliest of them that is not before the moment
+   * the schedule is created; slots before that moment are never invented.
+   * A start far in the past only defines the phase, and a start in the
+   * future delays the first occurrence until starts_at. Must be within the
+   * protobuf Timestamp range (years 0001 to 9999). When absent, the cadence
+   * is anchored at the moment the schedule is created, so the first
+   * occurrence is one interval later.
+   *
+   * @generated from field: google.protobuf.Timestamp starts_at = 2;
+   */
+  startsAt?: Timestamp | undefined;
 };
 
 /**

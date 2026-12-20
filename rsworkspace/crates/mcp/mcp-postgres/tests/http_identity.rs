@@ -14,7 +14,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use testcontainers_modules::{postgres::Postgres, testcontainers::ImageExt};
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 #[derive(Default)]
 struct Permissions {
@@ -84,9 +84,11 @@ async fn denied(response: reqwest::Response) {
 
 #[tokio::test]
 async fn http_requests_keep_issuer_namespaces_and_current_actor_permissions_separate() {
-    let postgres = Postgres::default().with_tag("18.3-alpine").start_tied().await.unwrap();
+    let postgres = start_tied(|| Postgres::default().with_tag("18.3-alpine"))
+        .await
+        .unwrap();
     let host = postgres.get_host().await.unwrap();
-    let port = postgres.get_host_port_ipv4(5432).await.unwrap();
+    let port = published_port(&postgres, 5432).await;
     let admin = sqlx::PgPool::connect(&format!("postgres://postgres:postgres@{host}:{port}/postgres"))
         .await
         .unwrap();

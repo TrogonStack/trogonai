@@ -100,8 +100,17 @@ struct Args {
     /// `BollardEngine::with_test_lifeline`). It joins the lifeline's PID namespace, so the kernel kills it when the
     /// lifeline ends, unless the warm pool is on: recycling a container kills every process but its PID 1, which
     /// would end the lifeline. Not isolation; never set it in production.
-    #[arg(long, env = "SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER", hide = true)]
+    #[arg(long, env = trogon_sandbox_providers::TEST_LIFELINE_CONTAINER_ENV, hide = true)]
     test_lifeline_container: Option<String>,
+
+    /// Test harness only: label the containers with the lifeline and leave them PID namespaces of their own.
+    #[arg(
+        long,
+        env = trogon_sandbox_providers::TEST_LIFELINE_LABEL_ONLY_ENV,
+        requires = "test_lifeline_container",
+        hide = true
+    )]
+    test_lifeline_label_only: bool,
 
     #[arg(
         long,
@@ -304,7 +313,12 @@ async fn main() -> anyhow::Result<()> {
     let mut engine =
         trogon_sandbox_providers::BollardEngine::connect()?.with_checkpoint_mount_root(checkpoint_mount_root.clone());
     if let Some(lifeline) = args.test_lifeline_container.clone() {
-        engine = engine.with_test_lifeline(lifeline, !args.warm_pool_enabled);
+        let tie = if args.warm_pool_enabled || args.test_lifeline_label_only {
+            trogon_sandbox_providers::LifelineTie::LabelOnly
+        } else {
+            trogon_sandbox_providers::LifelineTie::SharedPidNamespace
+        };
+        engine = engine.with_test_lifeline(lifeline, tie);
     }
     let cpu_limit = engine
         .enforces_cpu_limit()
@@ -314,6 +328,13 @@ async fn main() -> anyhow::Result<()> {
         warn!(
             "the container engine cannot set a CPU limit (no CPU CFS scheduler or cgroup cpu controller): \
              containers run without one, vcpu_millis is not advertised, and leases that ask for it are refused"
+        );
+    }
+    let guest = engine.guest().await.context("read the container engine's platform")?;
+    if guest.is_none() {
+        warn!(
+            "the container engine does not report linux/arm64 or linux/amd64: no guest platform is advertised, and \
+             leases that name one are not placed here"
         );
     }
     let inner = trogon_sandbox_providers::LocalDockerProvider::new(Arc::new(engine), args.egress_proxy_image.clone())
@@ -448,7 +469,8 @@ async fn main() -> anyhow::Result<()> {
             .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get() as u32)),
         args.disk_quota_max_mib,
         cpu_limit,
-    ));
+    ))
+    .with_guest(guest);
     provider.scope_checkpoint_images(owner_digest.clone());
     let checkpoint_key = args
         .checkpoint_key_file

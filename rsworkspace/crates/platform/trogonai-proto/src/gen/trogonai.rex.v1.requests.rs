@@ -4597,8 +4597,6 @@ pub mod key_stroke {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::key_stroke::Key;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::key_stroke::Key as KeyView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

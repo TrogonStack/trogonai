@@ -8,9 +8,9 @@ use trogonai_harness_session::durable_state_codec::{parse_recovery_checkpoint, r
 use trogonai_harness_session::durable_turn::{durable_turn_json, parse_durable_tool_call, parse_durable_turn};
 use trogonai_harness_types::hash::ContentHash;
 use trogonai_harness_types::history::HistoryTurn;
-use trogonai_harness_types::{ModelId, Provenance, ToolCall, ToolCallId, ToolName};
+use trogonai_harness_types::{IssuedCallId, ModelId, Provenance, ToolCall, ToolCallId, ToolName};
 
-use super::state::validate_checkpoint;
+use super::state::{interrupted, validate_checkpoint};
 use super::{
     AcceptedInput, InputDisposition, InputKind, JournalError, JournalEvent, JournalInputId, JournalProgress,
     JournalState, JournalToolResult, JournalTurnId, MAX_EVENT_BYTES, MAX_INPUTS, OpenTurn,
@@ -524,6 +524,10 @@ struct OpenWire {
     /// there are none, so a snapshot without one reads as it always did.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     scripts: Vec<super::ScriptRecord>,
+    /// When the code-mode runs started whose calls were answered as
+    /// interrupted. Absent when there are none, like `scripts`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    interrupted_scripts: Vec<super::ScriptStart>,
     yielded: bool,
 }
 
@@ -554,6 +558,7 @@ fn snapshot_wire_from(state: &JournalState, from: usize) -> Result<SnapshotWire,
                 intents: calls_json(&open.intents)?,
                 results: open.results.iter().map(JournalToolResult::named).collect(),
                 scripts: open.scripts.clone(),
+                interrupted_scripts: open.interrupted_scripts.clone(),
                 yielded: open.yielded,
             })
         })
@@ -672,6 +677,7 @@ fn decode_wire(mut wire: SnapshotWire) -> Result<JournalState, JournalError> {
                 results: open.results,
                 images: open_images,
                 scripts: open.scripts,
+                interrupted_scripts: open.interrupted_scripts,
                 yielded: open.yielded,
             })
         })
@@ -776,6 +782,14 @@ pub(super) fn validate_state(state: &JournalState) -> Result<(), JournalError> {
                 return Err(JournalError::Invalid);
             }
         }
+        let mut starts = HashSet::new();
+        if !open
+            .interrupted_scripts
+            .iter()
+            .all(|start| starts.insert(&start.call) && interrupted(&open.progress.checkpoint, &start.call))
+        {
+            return Err(JournalError::Invalid);
+        }
         let mut validation = state.clone();
         let Some(reset) = validation.open.as_mut() else {
             return Err(JournalError::Invalid);
@@ -820,6 +834,8 @@ struct CallPayload<'a> {
     name: &'a ToolName,
     arguments_json: &'a str,
     provider_result: Option<&'a String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    issued_as: Option<&'a IssuedCallId>,
 }
 
 fn calls_json(calls: &[ToolCall]) -> Result<Value, JournalError> {
@@ -838,6 +854,7 @@ fn calls_json(calls: &[ToolCall]) -> Result<Value, JournalError> {
                 name: &call.name,
                 arguments_json: &call.arguments_json,
                 provider_result,
+                issued_as: call.issued_as.as_ref(),
             })
             .map_err(|_| JournalError::Invalid)
         })

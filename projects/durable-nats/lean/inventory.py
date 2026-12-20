@@ -1,16 +1,16 @@
 """Reviewed Rust snapshot and theorem groups. Every group is a hand translation."""
 
-REVISION = "ca1a0c962fdcdce9f31713ed65dad0b2c4e26f0b"
+REVISION = "6d00703e25e70d5a593b654b9496dfcf4b2e2653"
 
 SOURCES = {
-    "store": "ff57e9ad639670f8464cfcc4363ee601d6ed56161a729834010a34c755976a86",
-    "promises": "b69a103a3a078e4a89ec5955ceaeca5d9ea206e21fe009ed849236f1b23af96a",
-    "tasks": "d64de0334c99acdf95630dd2f8e5ad25e5bc0c8a1e54a4326cfdf3305f8f6331",
-    "handler": "0fecea2ef6bd9004a2c2bd54e99e5d4ad00e789c6bd8c10ca7236fd54113954e",
-    "protocol": "bead85a3e04c8195a64244328ff25e2476b768cc08a9cc19611387b9cf22fb3b",
+    "store": "570e8f8b3fe7ff26c8139fb64cc99a4ab1931e3556c81812eeb76250218ab94c",
+    "promises": "3e37a24af14a883c5293cba6fcd5dea73bda17f44880f6e207b7c53d508b733e",
+    "tasks": "046f1ae2c5dbf6ce418214e7dff67b4c14f8912933c101e6ac6f61362b378285",
+    "handler": "2270a11b2df135e085ea174d4eb45da067d1a1fa6d3fdb47cc066628c4e733a9",
+    "protocol": "de07b838f4fab1fb824eb7396e467c223d6de324ee0958df5c454c1d92ce7fa3",
     "clock": "05911a62b795b2622e1d498eb143cf789e53cab23571147c9866b781c12b26fc",
     "clock_sync": "a10e5951a6f8e15ba6ec7e0d3c9d8193cda75b1b713afcee7754f575196aedc9",
-    "pipeline": "b98795c1d0a409e5fb64376893d16520c8c0f4e0f789608178eefd94ed9dcec2",
+    "pipeline": "9b9e8c4c48cb24b9e9951f7518d1a36a5d8ca3ff95cd502001f7a6e25cc5ca35",
 }
 
 # Each key also names the assumptions in README.md.
@@ -33,13 +33,17 @@ GROUPS = {
     "revocation": (
         "Lease",
         "early obsolete wakeFirst",
-        "tasks.handle_task_timeout tasks.release_acquisition_to_pending tasks.handle_task_fulfill",
+        (
+            "tasks.handle_task_timeout tasks.release_acquisition_to_pending tasks.mark_pending "
+            "tasks.handle_task_fulfill"
+        ),
     ),
     "ownership": (
         "Lease",
         "takeover staleOwner staleVersion fulfillFirst expiredRoot",
         (
-            "tasks.handle_task_acquire tasks.handle_task_timeout tasks.handle_task_fulfill "
+            "tasks.handle_task_acquire tasks.acquire_task tasks.handle_task_timeout "
+            "tasks.release_acquisition_to_pending tasks.mark_pending tasks.handle_task_fulfill "
             "handler.decode_task_fulfill protocol.TaskFulfillData"
         ),
     ),
