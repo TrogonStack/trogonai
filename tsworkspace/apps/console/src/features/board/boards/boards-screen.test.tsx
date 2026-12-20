@@ -43,10 +43,15 @@ describe('boards index', () => {
 
   it('shows the slice navigation on a board', async () => {
     fake.client = {
-      listIssues: async () => create(board.IssuePageSchema, {}),
+      getBoardWorkflow: async () => create(board.BoardWorkflowSchema, {}),
+      listIssueViews: async () => create(board.IssueViewsSchema, {}),
+      getRepositoryBoard: async () => create(board.RepositoryBoardSchema, {}),
+      searchIssues: async () => create(board.IssuePageSchema, {}),
+      listTenantIssueDefinitions: async () => create(board.TenantIssueDefinitionsSchema, {}),
+      listIssueMetadata: async () => create(board.IssueMetadataListSchema, {}),
     } as unknown as Partial<BoardClient>;
     renderApp('/boards/brd-1/issues');
-    expect(await screen.findByText('No issues yet')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
     for (const name of [
       'Issues',
       'Inbox',
