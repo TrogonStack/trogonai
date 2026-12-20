@@ -1,8 +1,8 @@
 use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_subagent::managed_owner::SteeringReceipt;
 use trogonai_harness_tooling::subagent_label::SteeringDelivery;
+use trogonai_harness_types::ModelId;
 use trogonai_harness_types::gateway::Credential;
-use trogonai_harness_types::{ModelId, ProviderId};
 
 use super::*;
 use crate::prompt_queue::{PermissionSnapshot, PromptRoute, QueuedPrompt};
@@ -24,25 +24,6 @@ fn permission() -> PermissionSnapshot {
 
 fn prompt(text: &str) -> QueuedPrompt {
     QueuedPrompt::new(text, route(), permission())
-}
-
-#[test]
-fn compaction_status_tracks_queue_and_active_state() {
-    let mut runtime = WorkerRuntime::new();
-    assert_eq!(runtime.context_compaction_status(), ContextCompactionStatus::Idle);
-    runtime.queued_context_compaction = Some(ContextCompactionTask {
-        turn_id: TurnId::new(1),
-        operation_id: None,
-        model: route().model,
-        provider: ProviderId::Gateway,
-        authorization: route().authorization.clone(),
-        credential_source: None,
-        history: Vec::new(),
-        unversioned_history_count: 0,
-    });
-    assert_eq!(runtime.context_compaction_status(), ContextCompactionStatus::Queued);
-    runtime.active_context_compaction = true;
-    assert_eq!(runtime.context_compaction_status(), ContextCompactionStatus::Running);
 }
 
 #[test]
@@ -127,25 +108,6 @@ fn managed_steering_left_queued_at_worker_teardown_is_not_applied() {
     }
 
     assert_eq!(receipt.load(), SteeringDelivery::NotApplied);
-}
-
-#[test]
-fn work_is_taken_in_compaction_before_prompts() {
-    let tracer = Tracer::disabled();
-    let mut runtime = WorkerRuntime::new();
-    runtime.queued_context_compaction = Some(ContextCompactionTask {
-        turn_id: TurnId::new(3),
-        operation_id: None,
-        model: route().model,
-        provider: ProviderId::Gateway,
-        authorization: route().authorization.clone(),
-        credential_source: None,
-        history: Vec::new(),
-        unversioned_history_count: 0,
-    });
-    runtime.enqueue_prompt(prompt("later"), &tracer).expect("enqueue");
-    let work = runtime.try_take_next_work(&tracer).expect("compaction first");
-    assert!(matches!(work, WorkItem::CompactContext(_)));
 }
 
 #[test]

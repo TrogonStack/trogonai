@@ -925,10 +925,7 @@ fn archive_visible_files(dir: &MemoryPrivateDir) -> Vec<Option<Vec<u8>>> {
 }
 
 fn archive_loaded(session: &mut NativeWritableSession) -> &mut LoadedWritableSession {
-    match session {
-        NativeWritableSession::Conversation(loaded) => loaded,
-        NativeWritableSession::EventLog(_) => unreachable!("the fixture is a conversation"),
-    }
+    session.conversation_mut()
 }
 
 fn archive_failure_cannot_lose_a_later_acknowledged_write(

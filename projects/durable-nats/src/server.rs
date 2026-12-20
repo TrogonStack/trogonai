@@ -306,17 +306,27 @@ pub async fn serve_with_debug_flag_max_deliver_and_limit(
                 while let Some(msg_result) = messages.next().await {
                     match msg_result {
                         Ok(msg) => {
-                            process_message_with_limit(
-                                &nc_c,
-                                &js_c,
-                                &kv_c,
-                                &executor,
-                                debug,
-                                &dm,
-                                msg,
-                                &su,
-                                rt,
-                                task_execution_limit,
+                            let header = |name| {
+                                let mut values = msg.headers.as_ref()?.get_all(name);
+                                let value = values.next()?;
+                                values.next().is_none().then_some(value.as_str())
+                            };
+                            durable_nats_tracing::server(
+                                "nats",
+                                header("traceparent"),
+                                header("tracestate"),
+                                process_message_with_limit(
+                                    &nc_c,
+                                    &js_c,
+                                    &kv_c,
+                                    &executor,
+                                    debug,
+                                    &dm,
+                                    &msg,
+                                    &su,
+                                    rt,
+                                    task_execution_limit,
+                                ),
                             )
                             .await;
                         }
@@ -394,7 +404,7 @@ async fn process_message_with_limit(
     executor: &RequestExecutor,
     debug: bool,
     debug_mode: &DebugMode,
-    msg: async_nats::jetstream::Message,
+    msg: &async_nats::jetstream::Message,
     server_url: &str,
     retry_ttl: i64,
     task_execution_limit: Option<i64>,
@@ -418,6 +428,7 @@ async fn process_message_with_limit(
 
     if reply_to.is_empty() {
         if let Err(e) = msg.ack_with(async_nats::jetstream::AckKind::Term).await {
+            durable_nats_tracing::error();
             tracing::warn!(err = %e, "msg term");
         }
         return;
@@ -426,13 +437,14 @@ async fn process_message_with_limit(
     let req: RawRequest = match serde_json::from_slice(&msg.payload) {
         Ok(r) => r,
         Err(_) => {
-            let _ = nc
-                .publish(
-                    reply_to.clone(),
-                    crate::protocol::response("", "", 400, "bad request").into(),
-                )
-                .await;
+            publish_reply(
+                nc,
+                reply_to,
+                crate::protocol::response("", "", 400, "bad request"),
+            )
+            .await;
             if let Err(e) = msg.ack_with(async_nats::jetstream::AckKind::Term).await {
+                durable_nats_tracing::error();
                 tracing::warn!(err = %e, "msg term");
             }
             return;
@@ -443,38 +455,27 @@ async fn process_message_with_limit(
     if crate::validate::validate_nats_request_head(&origin, &req.head.corr_id, &req.head.version)
         .is_err()
     {
-        let _ = nc
-            .publish(
-                reply_to.clone(),
-                crate::protocol::response(&req.kind, &req.head.corr_id, 400, "bad request").into(),
-            )
-            .await;
+        publish_reply(
+            nc,
+            reply_to,
+            crate::protocol::response(&req.kind, &req.head.corr_id, 400, "bad request"),
+        )
+        .await;
         if let Err(e) = msg.ack_with(async_nats::jetstream::AckKind::Term).await {
+            durable_nats_tracing::error();
             tracing::warn!(err = %e, "msg term");
         }
         return;
     }
-
-    // Convert msg headers to HashMap for dispatch.
-    let headers: Option<HashMap<String, String>> = msg.headers.as_ref().map(|h| {
-        h.iter()
-            .map(|(k, vals)| {
-                let val = vals
-                    .first()
-                    .map(|v| v.as_str().to_owned())
-                    .unwrap_or_default();
-                (k.to_string(), val)
-            })
-            .collect()
-    });
 
     let is_debug_request = req.kind.starts_with("debug.");
     let debug_mode_active = debug_mode.is_active();
 
     if req.kind == crate::engine::ENGINE_INFO_KIND {
         let resp = crate::engine::info_response(&req.head);
-        let _ = nc.publish(reply_to.clone(), resp.into()).await;
+        publish_reply(nc, reply_to, resp).await;
         if let Err(e) = msg.ack().await {
+            durable_nats_tracing::error();
             tracing::warn!(err = %e, "msg ack");
         }
         return;
@@ -485,17 +486,19 @@ async fn process_message_with_limit(
         if !debug {
             let resp =
                 crate::protocol::response(&req.kind, &req.head.corr_id, 501, "not implemented");
-            let _ = nc.publish(reply_to.clone(), resp.into()).await;
+            publish_reply(nc, reply_to, resp).await;
             if let Err(e) = msg.ack().await {
+                durable_nats_tracing::error();
                 tracing::warn!(err = %e, "msg ack");
             }
             return;
         }
         let resp = handle_debug_request(js, kv, &req, debug_mode_active).await;
         if let Some(resp) = resp {
-            let _ = nc.publish(reply_to.clone(), resp.into()).await;
+            publish_reply(nc, reply_to, resp).await;
         }
         if let Err(e) = msg.ack().await {
+            durable_nats_tracing::error();
             tracing::warn!(err = %e, "msg ack");
         }
         return;
@@ -508,7 +511,8 @@ async fn process_message_with_limit(
             &req,
             crate::pipeline::ExecuteOptions {
                 now: 0,
-                headers,
+                // Transport headers belong to this delivery only.
+                headers: None,
                 debug: debug && debug_mode_active,
                 publish_outbox: !debug_mode_active,
                 server_url,
@@ -524,19 +528,20 @@ async fn process_message_with_limit(
         Ok(resp) => resp,
         Err(e @ crate::pipeline::ExecuteError::StateTooLarge { .. }) => {
             tracing::warn!(err = %e, origin = %origin, "request rejected");
-            let _ = nc
-                .publish(
-                    reply_to.clone(),
-                    crate::protocol::response(&req.kind, &req.head.corr_id, 400, e.to_string())
-                        .into(),
-                )
-                .await;
+            publish_reply(
+                nc,
+                reply_to,
+                crate::protocol::response(&req.kind, &req.head.corr_id, 400, e.to_string()),
+            )
+            .await;
             if let Err(e) = msg.ack_with(async_nats::jetstream::AckKind::Term).await {
+                durable_nats_tracing::error();
                 tracing::warn!(err = %e, "msg term");
             }
             return;
         }
         Err(e) => {
+            durable_nats_tracing::error();
             tracing::error!(err = %e, origin = %origin, "execute request");
             if let Err(e) = msg
                 .ack_with(async_nats::jetstream::AckKind::Nak(Some(
@@ -552,14 +557,21 @@ async fn process_message_with_limit(
 
     // Respond and ack.
     if let Some(resp_bytes) = resp {
-        if !reply_to.is_empty() {
-            if let Err(e) = nc.publish(reply_to.clone(), resp_bytes.into()).await {
-                tracing::error!(err = %e, "publish");
-            }
-        }
+        publish_reply(nc, reply_to, resp_bytes).await;
     }
     if let Err(e) = msg.ack().await {
+        durable_nats_tracing::error();
         tracing::warn!(err = %e, "msg ack");
+    }
+}
+
+async fn publish_reply(nc: &async_nats::Client, reply_to: String, response: Vec<u8>) {
+    if let Err(e) =
+        durable_nats_tracing::operation("publish reply", nc.publish(reply_to, response.into()))
+            .await
+    {
+        durable_nats_tracing::error();
+        tracing::error!(err = %e, "publish");
     }
 }
 
