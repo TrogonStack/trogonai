@@ -461,9 +461,11 @@ impl DockerWorkerProvider {
             .filters(&filters)
             .build();
         self.docker.events(Some(options)).map(|event| {
-            Ok(match event?.action.as_deref() {
-                // Docker reports a removal as `destroy`, Podman as `remove`.
-                Some("destroy" | "remove") => EngineEvent::Removed,
+            let event = event?;
+            Ok(match event.action.as_deref() {
+                // Docker reports a removal as `destroy`, Podman as `remove`. Only the exact actor ID can confirm a
+                // wait; an event without one still shows the engine is removing containers.
+                Some("destroy" | "remove") => EngineEvent::Removed(event.actor.and_then(|actor| actor.id)),
                 _ => EngineEvent::Other,
             })
         })
