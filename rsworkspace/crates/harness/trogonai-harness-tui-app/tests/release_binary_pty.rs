@@ -4126,18 +4126,26 @@ impl FakeHerdr {
 
 #[cfg(unix)]
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    all(trogonai_missing_herdr_hook, not(trogonai_skip_release_pty_tests)),
+    ignore = "needs trogonai-herdr-hook.wasm; run mise run harness:component-herdr-hook"
+)]
 #[test]
 fn native_herdr_hook_component_reports_the_session_to_its_pane() {
     const TEST: &str = "native_herdr_hook_component_reports_the_session_to_its_pane";
     if acceptance_child_or_skip(TEST) {
         return;
     }
-    let component = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../target/components/trogonai-herdr-hook.wasm");
-    if !component.is_file() {
-        eprintln!("skipping {TEST}: needs trogonai-herdr-hook.wasm; run mise run harness:component-herdr-hook");
-        return;
-    }
+    // The directory the build script checked, made absolute because the agent
+    // starts in its own workspace.
+    let component = option_env!("TROGONAI_HARNESS_COMPONENTS_DIR")
+        .filter(|directory| !directory.is_empty())
+        .map_or_else(
+            || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components"),
+            std::path::PathBuf::from,
+        )
+        .join("trogonai-herdr-hook.wasm");
+    let component = std::path::absolute(component).expect("the hook path resolves");
     let provider = terminal_acceptance::Provider::new(vec![Reply::Text("HERDR_RESULT")]);
     let profile = terminal_acceptance::Profile::new("herdr-hook", Some(provider.url()), false);
     provider.retain_requests(&profile);

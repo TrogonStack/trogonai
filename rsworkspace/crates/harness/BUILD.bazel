@@ -81,6 +81,7 @@ harness_component_directory(
     ],
     visibility = [
         "//rsworkspace/crates/harness/trogonai-harness-cli:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-sdk-native:__pkg__",
         "//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__",
     ],
 )
