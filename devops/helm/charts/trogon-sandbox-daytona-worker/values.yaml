@@ -1,6 +1,10 @@
 replicaCount: 1
 # Prometheus scrape port; the worker listens on it for the whole pod network.
 metricsPort: 9103
+# The architecture of every Daytona snapshot and region this worker uses, arm64 or amd64, advertised to the broker as
+# the guest platform. The Daytona API takes no architecture on create, so the worker cannot enforce it. Leave it unset
+# to advertise none. Sets SANDBOX_DAYTONA_GUEST_ARCHITECTURE.
+guestArchitecture: null
 # Secret holding the Daytona API key. Create it before installing; the worker refuses to start
 # without DAYTONA_API_KEY and the chart never holds the key.
 # Snapshot a sandbox starts from when a lease names no image. Empty uses the worker default.

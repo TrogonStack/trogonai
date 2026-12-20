@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use kube::Client;
-use trogon_sandbox_contract::IsolationTier;
+use trogon_sandbox_contract::{GuestRuntime, IsolationTier};
 use trogon_sandbox_protocol::LifecycleEmitter;
 
 use crate::k8s_ops::constants::{IMAGE_USER_CACHE_TTL, IMAGE_USER_LOOKUP_TIMEOUT};
@@ -116,6 +116,11 @@ impl K8sMicroVmProvider {
     /// Look up the runtime class for an optional tier hint without cloning.
     pub fn runtime_class_for(&self, tier: Option<IsolationTier>) -> &str {
         self.config.runtime_class_for(tier)
+    }
+
+    /// The guest platform every sandbox pod runs, when the config pins one.
+    pub fn guest(&self) -> Option<GuestRuntime> {
+        self.config.guest()
     }
 }
 

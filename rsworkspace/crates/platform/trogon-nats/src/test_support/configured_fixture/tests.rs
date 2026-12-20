@@ -1,7 +1,53 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use testcontainers_modules::testcontainers::ImageExt as _;
 use testcontainers_modules::testcontainers::core::{
+    IntoContainerPort as _,
     error::{TestcontainersError, WaitContainerError},
     logs::WaitLogError,
 };
+
+use crate::test_support::{
+    ConfiguredFixtureError, ConfiguredFixtureStartupError, ContainerStartError, NATS_CLIENT_PORT, READY_TIMEOUT,
+    failed_start::tests::taken_port, stalled_engine::stalled_engine,
+};
+
+fn startup_error(source: TestcontainersError) -> ConfiguredFixtureStartupError {
+    ContainerStartError { attempts: 1, source }.into()
+}
+
+#[tokio::test]
+async fn an_engine_that_never_answers_ends_the_ownership_check_at_its_budget() {
+    let docker = stalled_engine().await;
+    let started = tokio::time::Instant::now();
+    let result = super::inspect(&docker, "stalled").await;
+
+    assert!(matches!(result, Err(ConfiguredFixtureError::Ownership)));
+    let waited = started.elapsed();
+    assert!(
+        (READY_TIMEOUT..READY_TIMEOUT * 2).contains(&waited),
+        "waited {waited:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_configured_fixture_keeps_its_name_past_taken_ports() {
+    let held: Vec<_> = (0..5).map(|_| taken_port()).collect();
+    let attempts = AtomicUsize::new(0);
+    let name = format!("nats-role-fixture-{}", uuid::Uuid::now_v7().simple());
+
+    let _container = super::start_container(|| {
+        let request = super::request("port: 4222\n", &[], &name);
+        match held.get(attempts.fetch_add(1, Ordering::Relaxed)) {
+            Some((_, port)) => request.with_mapped_port(*port, NATS_CLIENT_PORT.tcp()),
+            None => request,
+        }
+    })
+    .await
+    .expect("start past the taken ports");
+
+    assert!(attempts.load(Ordering::Relaxed) > held.len());
+}
 
 #[test]
 fn password_environment_value_is_a_quoted_nats_string_and_preserves_raw_password()
@@ -46,9 +92,9 @@ fn password_environment_value_redacts_raw_and_encoded_startup_logs() -> Result<(
             value.password.as_str(),
             value.configuration.as_str()
         );
-        let error = super::ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(
-            WaitContainerError::WaitLog(WaitLogError::EndOfStream(vec![bytes::Bytes::from(raw)])),
-        ));
+        let error = startup_error(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
+            WaitLogError::EndOfStream(vec![bytes::Bytes::from(raw)]),
+        )));
         let sanitized = error.redacted_startup_logs(std::slice::from_ref(&value.password));
         if raw_password.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
             let sanitized = sanitized.ok_or("missing sanitized diagnostic")?;

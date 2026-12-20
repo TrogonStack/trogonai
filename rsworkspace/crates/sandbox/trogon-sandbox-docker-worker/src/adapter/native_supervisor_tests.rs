@@ -586,3 +586,5 @@ async fn configured_bare_warm_reset_preserves_default_init_and_exact_keepalive()
     }.await;
     fixture.finish(observed).await
 }
+
+mod failed_launch_tests;

@@ -33,6 +33,7 @@ use super::super::mutations::{
 };
 use super::super::registry::{RequireCloseCandidateError, require_close_candidate};
 use super::super::supported_registry::ActionFaultCode;
+use super::super::write_payload::CursorKeyMode;
 use super::output::ScreenActionError;
 use super::{ProcessIdentityUnavailable, Session, SessionCheckpointError, SessionLost};
 
@@ -276,7 +277,14 @@ impl Session {
             )
             .await?
         } else if let Some(handle) = self.native_handle.as_deref() {
-            dispatch_write(WriteTarget::Native(handle), &payload).await?
+            dispatch_write(
+                WriteTarget::Native {
+                    handle,
+                    cursor_keys: CursorKeyMode::from_application(self.engine.application_cursor_keys),
+                },
+                &payload,
+            )
+            .await?
         } else {
             return Err(WriteActionError::InvalidLifecycle);
         };

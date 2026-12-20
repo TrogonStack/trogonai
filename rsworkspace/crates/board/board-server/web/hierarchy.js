@@ -64,8 +64,8 @@ export async function mountHierarchy(container, boardId, issueId, request, navig
   }
 
   const result = await relationships({boardId, issueId});
-  if (!panel.isConnected || (!result.parent && !result.children?.length)) return;
-  if (result.parent) panel.append(issueLink(result.hierarchyIssues[result.parent], "Parent: "));
+  if (!panel.isConnected || (!result.parentIssueId && !result.children?.length)) return;
+  if (result.parentIssueId) panel.append(issueLink(result.hierarchyIssues[result.parentIssueId], "Parent: "));
   if (result.children?.length) {
     const heading = document.createElement("h3");
     heading.textContent = "Sub-issues";

@@ -440,7 +440,8 @@ pub trait HandoffStore: JournalStore {
         Err(HandoffError::Unsupported)
     }
 
-    /// Wakes when a successor or settlement revokes this claim.
+    /// Wakes when a successor or settlement revokes this claim, or sooner when the
+    /// claim may have ended another way. The caller checks the claim.
     async fn revoked(&self, claim: &WorkerClaim);
 
     /// Durably binds a repair target once and returns its original identity on retry.

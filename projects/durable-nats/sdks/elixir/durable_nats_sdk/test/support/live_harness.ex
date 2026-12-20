@@ -28,6 +28,9 @@ defmodule DurableNats.LiveHarness do
   alias DurableNats.LiveHarness.Runtime
   @default_image "nats:2.14.6"
   @engine_start_timeout_ms 30_000
+  @engine_start_attempts 3
+  @engine_ready_banner "Server started."
+  @engine_banner_window_bytes 4_096
   @engine_stop_timeout_ms 5_000
   @watchdog_exit_timeout_ms 5_000
   @watchdog_poll_ms 200
@@ -688,152 +691,164 @@ defmodule DurableNats.LiveHarness do
 
   defp start_engine_state(state) do
     runtime = state.runtime
-    binary = state.record["engine_binary"]
 
     if is_integer(state.record["engine_pid"]) and
          Runtime.pid_alive?(runtime, state.record["engine_pid"]) do
       state
     else
-      http_addr = state.record["http_addr"] || "127.0.0.1:#{free_port()}"
-      log_path = state.record_path <> ".engine.log"
+      # The engine binds its own port, so a port picked by free_port/0 can be
+      # taken before it does. Retry a failed start on a fresh port; a pinned
+      # address (an engine restart) is tried once because clients hold its URL.
+      pinned? = is_binary(state.record["http_addr"])
+      attempts = if pinned?, do: 1, else: @engine_start_attempts
 
-      state =
-        put_record(state, %{
-          "phase" => "starting-engine",
-          "http_addr" => http_addr,
-          "engine_pid" => nil,
-          "engine_pgid" => nil,
-          "engine_group_owned" => false,
-          "engine_running" => false
-        })
-
-      engine_nats_url =
-        if state.profile == :existing do
-          Broker.redact_url(state.nats_url)
-        else
-          state.nats_url
-        end
-
-      args =
-        [
-          "connect-serve",
-          "--nats-url",
-          engine_nats_url,
-          "--http-addr",
-          http_addr,
-          "--partitions",
-          "1"
-        ] ++ state.engine_args
-
-      log =
-        case File.open(log_path, [:append, :binary]) do
-          {:ok, io} ->
-            io
-
-          {:error, reason} ->
-            raise PrerequisiteError, reason: "engine log unavailable: #{inspect(reason)}"
-        end
-
-      port =
-        try do
-          Runtime.open_port(runtime, binary, args, [
-            :binary,
-            :exit_status,
-            :stderr_to_stdout,
-            {:cd, @project_root}
-          ])
-        rescue
-          _ ->
-            File.close(log)
-            raise PrerequisiteError, reason: "engine failed to start"
-        end
-
-      pid =
-        case Port.info(port, :os_pid) do
-          {:os_pid, os_pid} -> os_pid
-          _ -> nil
-        end
-
-      if is_nil(pid) do
-        close_port(port)
-        File.close(log)
-        raise PrerequisiteError, reason: "engine failed to start"
-      end
-
-      pgid = Runtime.process_group(runtime, pid)
-
-      state =
-        state
-        |> Map.put(:engine_port, port)
-        |> Map.put(:engine_log, log)
-        |> Map.put(:engine_exit_status, nil)
-        |> put_record(%{
-          "engine_pid" => pid,
-          "engine_pgid" => pgid,
-          "engine_group_owned" => pgid == pid,
-          "engine_running" => true,
-          "phase" => "engine-started"
-        })
-
-      wait_for_engine!(state, port, http_addr, log)
+      start_engine_attempts(state, attempts, pinned?)
     end
   end
 
-  defp wait_for_engine!(state, port, http_addr, log) do
+  defp start_engine_attempts(state, attempts_left, pinned?) do
+    case start_engine_once(state) do
+      {:ok, state} ->
+        state
+
+      {:error, _reason, state} when attempts_left > 1 ->
+        _ = stop_engine_state(state)
+        retry_state = if pinned?, do: state, else: put_record(state, %{"http_addr" => nil})
+        start_engine_attempts(retry_state, attempts_left - 1, pinned?)
+
+      {:error, reason, state} ->
+        _ = stop_engine_state(state)
+        raise PrerequisiteError, reason: reason
+    end
+  end
+
+  defp start_engine_once(state) do
+    runtime = state.runtime
+    binary = state.record["engine_binary"]
+
+    http_addr = state.record["http_addr"] || "127.0.0.1:#{free_port()}"
+    log_path = state.record_path <> ".engine.log"
+
+    state =
+      put_record(state, %{
+        "phase" => "starting-engine",
+        "http_addr" => http_addr,
+        "engine_pid" => nil,
+        "engine_pgid" => nil,
+        "engine_group_owned" => false,
+        "engine_running" => false
+      })
+
+    engine_nats_url =
+      if state.profile == :existing do
+        Broker.redact_url(state.nats_url)
+      else
+        state.nats_url
+      end
+
+    args =
+      [
+        "connect-serve",
+        "--nats-url",
+        engine_nats_url,
+        "--http-addr",
+        http_addr,
+        "--partitions",
+        "1"
+      ] ++ state.engine_args
+
+    log =
+      case File.open(log_path, [:append, :binary]) do
+        {:ok, io} ->
+          io
+
+        {:error, reason} ->
+          raise PrerequisiteError, reason: "engine log unavailable: #{inspect(reason)}"
+      end
+
+    port =
+      try do
+        Runtime.open_port(runtime, binary, args, [
+          :binary,
+          :exit_status,
+          :stderr_to_stdout,
+          {:cd, @project_root}
+        ])
+      rescue
+        _ ->
+          File.close(log)
+          raise PrerequisiteError, reason: "engine failed to start"
+      end
+
+    pid =
+      case Port.info(port, :os_pid) do
+        {:os_pid, os_pid} -> os_pid
+        _ -> nil
+      end
+
+    if is_nil(pid) do
+      close_port(port)
+      File.close(log)
+      raise PrerequisiteError, reason: "engine failed to start"
+    end
+
+    pgid = Runtime.process_group(runtime, pid)
+
+    state =
+      state
+      |> Map.put(:engine_port, port)
+      |> Map.put(:engine_log, log)
+      |> Map.put(:engine_exit_status, nil)
+      |> put_record(%{
+        "engine_pid" => pid,
+        "engine_pgid" => pgid,
+        "engine_group_owned" => pgid == pid,
+        "engine_running" => true,
+        "phase" => "engine-started"
+      })
+
+    wait_for_engine!(state, port, log)
+  end
+
+  # The engine prints its banner only after it has bound its own listeners, so
+  # unlike a TCP connect it cannot be satisfied by another process on the port.
+  defp wait_for_engine!(state, port, log) do
     runtime = state.runtime
     deadline = Runtime.monotonic_ms(runtime) + @engine_start_timeout_ms
 
-    wait_for_engine_loop(state, port, http_addr, log, deadline)
+    wait_for_engine_loop(state, port, log, deadline, "")
   end
 
-  defp wait_for_engine_loop(state, port, http_addr, log, deadline) do
+  defp wait_for_engine_loop(state, port, log, deadline, seen) do
     runtime = state.runtime
 
     receive do
       {^port, {:data, data}} ->
         IO.binwrite(log, data)
-        wait_for_engine_loop(state, port, http_addr, log, deadline)
+        seen = binary_part_tail(seen <> data, @engine_banner_window_bytes)
+
+        if String.contains?(seen, @engine_ready_banner) do
+          {:ok, state}
+        else
+          wait_for_engine_loop(state, port, log, deadline, seen)
+        end
 
       {^port, {:exit_status, status}} ->
-        raise PrerequisiteError, reason: "engine failed to start: exit status #{status}"
+        {:error, "engine failed to start: exit status #{status}", state}
     after
       50 ->
-        cond do
-          tcp_open?(http_addr) ->
-            state
-
-          Runtime.monotonic_ms(runtime) >= deadline ->
-            raise PrerequisiteError,
-              reason: "engine failed to start: HTTP listener did not open"
-
-          true ->
-            wait_for_engine_loop(state, port, http_addr, log, deadline)
+        if Runtime.monotonic_ms(runtime) >= deadline do
+          {:error, "engine failed to start: HTTP listener did not open", state}
+        else
+          wait_for_engine_loop(state, port, log, deadline, seen)
         end
     end
   end
 
-  defp tcp_open?(http_addr) do
-    case String.split(http_addr, ":") do
-      [host, port_text] ->
-        case Integer.parse(port_text) do
-          {port, ""} ->
-            case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false], 500) do
-              {:ok, socket} ->
-                :gen_tcp.close(socket)
-                true
+  defp binary_part_tail(binary, limit) when byte_size(binary) <= limit, do: binary
 
-              {:error, _} ->
-                false
-            end
-
-          _ ->
-            false
-        end
-
-      _ ->
-        false
-    end
-  end
+  defp binary_part_tail(binary, limit),
+    do: binary_part(binary, byte_size(binary) - limit, limit)
 
   defp stop_engine_state(state) do
     runtime = state.runtime

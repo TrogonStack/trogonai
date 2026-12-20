@@ -96,16 +96,19 @@ fn child_placed(
     relationship_event(RelationshipEventCase::ChildPlaced(Box::new(
         relationship_v1::ChildPlaced {
             child,
-            parent,
+            parent_issue_id: parent,
             before,
-            previous_parent,
+            previous_parent_issue_id: previous_parent,
         },
     )))
 }
 
 fn child_removed(child: String, parent: String) -> RelationshipEvent {
     relationship_event(RelationshipEventCase::ChildRemoved(Box::new(
-        relationship_v1::ChildRemoved { child, parent },
+        relationship_v1::ChildRemoved {
+            child,
+            parent_issue_id: parent,
+        },
     )))
 }
 
@@ -489,7 +492,7 @@ async fn execute_graph_step(
 impl TransferEdges {
     fn to_proto(&self) -> intent::Edges {
         intent::Edges {
-            parent: self.parent.clone(),
+            parent_issue_id: self.parent.clone(),
             parent_after: self.parent_after.clone(),
             children: self.children.clone(),
             blocked_by: self.blocked_by.iter().cloned().collect(),
@@ -499,7 +502,7 @@ impl TransferEdges {
     }
     fn from_proto(value: &intent::Edges) -> Self {
         Self {
-            parent: value.parent.clone(),
+            parent: value.parent_issue_id.clone(),
             parent_after: value.parent_after.clone(),
             children: value.children.clone(),
             blocked_by: value.blocked_by.iter().cloned().collect(),

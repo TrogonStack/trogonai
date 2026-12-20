@@ -10,6 +10,7 @@ use buffa::Message;
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
+use trogon_dashboard_auth::{AUTHENTICATION_CONFIG_PATH, WELL_KNOWN_AUTHENTICATION_PATH};
 use trogon_model_access::provider_connection::custody_inventory::{CustodyEntry, ProviderCustodyInventory};
 use trogon_nats::{Location, NKeySeed, NatsAuth, NatsConfig, NatsTls, test_support::TlsTestServer};
 use trogonai_proto::model_access::provider_management::v1alpha1::{
@@ -215,6 +216,32 @@ async fn browser_fixture() -> BrowserFixture {
         subject,
         sessions,
         app,
+    }
+}
+
+#[tokio::test]
+async fn public_auth_config_returns_only_browser_safe_configuration() {
+    let fixture = browser_fixture().await;
+    for path in [WELL_KNOWN_AUTHENTICATION_PATH, AUTHENTICATION_CONFIG_PATH] {
+        let response = send(
+            &fixture.app,
+            Request::get(path).body(Body::empty()).unwrap(),
+            StatusCode::OK,
+        )
+        .await;
+        let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        let value: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["kind"], "DashboardAuthentication", "{path}");
+        assert_eq!(value["spec"]["methods"][0]["kind"], "oidc", "{path}");
+        assert_eq!(value["spec"]["methods"][0]["spec"]["clientId"], CLIENT, "{path}");
+        assert_eq!(
+            value["spec"]["methods"][0]["spec"]["scopeSource"], "effective",
+            "{path}"
+        );
+        assert!(
+            value["spec"]["methods"][0]["spec"].get("clientSecretRef").is_none(),
+            "{path}"
+        );
     }
 }
 

@@ -12,7 +12,6 @@ pub(super) struct BrokerTransport {
     pub broker: Client,
     pub executor: Client,
     pub restore: Client,
-    pub servers: Option<(TlsTestServer, TlsTestServer)>,
 }
 
 pub(super) struct BrokerSetup {

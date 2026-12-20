@@ -314,6 +314,23 @@ fn a_transport_deadline_after_native_end_preserves_actual_status() -> TestResult
 }
 
 #[test]
+fn an_error_after_the_process_started_leaves_its_outcome_unknown() -> TestResult {
+    for code in ["internal", "unavailable", "not_found", "canceled"] {
+        let trailer = json!({"error": {"code": code, "message": "lost"}});
+        let started = test_stream(&[json!({"event": {"start": {"pid": 7}}})], Some(trailer))?;
+        let error = parse_process_stream(&started).err().ok_or("the stream must fail")?;
+        assert!(error.leaves_outcome_unknown(), "{code}: {error}");
+    }
+    let refused = test_stream(
+        &[],
+        Some(json!({"error": {"code": "invalid_argument", "message": "cwd missing"}})),
+    )?;
+    let error = parse_process_stream(&refused).err().ok_or("the stream must fail")?;
+    assert!(!error.leaves_outcome_unknown(), "{error}");
+    Ok(())
+}
+
+#[test]
 fn stream_errors_map_to_api_errors() -> TestResult {
     let denied = test_stream(
         &[],

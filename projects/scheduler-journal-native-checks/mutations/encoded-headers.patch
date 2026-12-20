@@ -1,0 +1,10 @@
+--- a/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
++++ b/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
+@@ -109,6 +109,7 @@
+                 headers: event
+                     .headers
+                     .iter()
++                    .take(0)
+                     .map(|(name, value)| (name.as_str().to_owned(), value.as_str().to_owned()))
+                     .collect(),
+             })

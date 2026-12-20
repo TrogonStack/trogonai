@@ -44,6 +44,7 @@ axum = { workspace = true, features = ["http2"] }
 board-domain = { workspace = true }
 board-runtime = { workspace = true, features = ["test-support"] }
 board-server = { workspace = true }
+buffa = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["signal", "test-support"] }
 

@@ -8,8 +8,9 @@ use agent_client_protocol::v1::schema::{
     ArchiveSessionResponse, AuthStatusResponse, AuthStatusUpdateNotification, CreateElicitationRequest,
     ForkSessionRequest, InitializeRequest, InitializeResponse, ListSessionsRequest, ListSessionsResponse,
     LoadSessionRequest, MessageMcpNotification, MessageMcpRequest, MessageMcpResponse, NewSessionRequest,
-    ResumeSessionRequest, SessionNotification, SessionStatusResponse, SetProviderRequest,
-    SetSessionConfigOptionRequest, SetSessionTitleResponse, UnarchiveSessionResponse,
+    QuotaStatusResponse, QuotaStatusUpdateNotification, ResumeSessionRequest, SessionNotification,
+    SessionStatusResponse, SetProviderRequest, SetSessionConfigOptionRequest, SetSessionTitleResponse,
+    UnarchiveSessionResponse,
 };
 use jsonrpc_nats::{RequestId, ResponseId};
 use serde::{Serialize, de::DeserializeOwned};
@@ -479,6 +480,51 @@ fn auth_status_accounts_survive_the_bridge() {
 #[test]
 fn auth_status_update_payloads_survive_the_wire_codec() {
     assert_notification_round_trip::<AuthStatusUpdateNotification>("auth/status_update", auth_status_fixture());
+}
+
+fn quota_fixture() -> Value {
+    json!({
+        "pools": [
+            {
+                "poolId": "plan", "label": "Plan usage", "description": "Resets every week",
+                "url": "https://provider.example/settings/usage", "state": "exhausted",
+                "meters": [{
+                    "meterId": "five_hour", "label": "5-hour limit", "usedPercent": 100.0,
+                    "window": "PT5H", "resetsAt": "2026-10-06T18:00:00Z", "status": "exceeded",
+                    "_meta": { "probe": "meter" }
+                }],
+                "_meta": { "probe": "pool" }
+            },
+            {
+                "poolId": "extra_usage", "state": "available",
+                "meters": [{
+                    "meterId": "monthly_cap", "used": 12.5, "limit": 50.0, "remaining": 37.5,
+                    "unit": "USD", "status": "ok"
+                }]
+            },
+            { "poolId": "credits", "state": "_provider_state", "meters": [] }
+        ],
+        "_meta": { "source": "agent" }
+    })
+}
+
+#[test]
+fn quota_capability_survives_the_bridge() {
+    assert_response_round_trip::<InitializeResponse>(json!({
+        "protocolVersion": 1,
+        "agentCapabilities": { "quota": { "_meta": { "probe": "quota" } } }
+    }));
+}
+
+#[test]
+fn quota_pools_survive_the_bridge() {
+    assert_response_round_trip::<QuotaStatusResponse>(quota_fixture());
+    assert_response_round_trip::<QuotaStatusResponse>(json!({ "pools": [] }));
+}
+
+#[test]
+fn quota_status_update_payloads_survive_the_wire_codec() {
+    assert_notification_round_trip::<QuotaStatusUpdateNotification>("quota/status_update", quota_fixture());
 }
 
 #[test]
