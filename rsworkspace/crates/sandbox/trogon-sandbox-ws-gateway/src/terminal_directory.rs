@@ -213,6 +213,7 @@ impl Entry {
             id.as_str().to_owned(),
             resume_from,
             ctx.events.clone(),
+            matches!(access, Access::Viewer),
             stop.clone(),
         );
         OpenTerminal {
@@ -230,6 +231,7 @@ fn relay(
     id: String,
     resume_from: Option<u64>,
     events: EventSender,
+    viewer: bool,
     stop: CancellationToken,
 ) -> TerminalSubscription {
     let mut cursor = history.borrow().start(resume_from);
@@ -249,6 +251,19 @@ fn relay(
                     }
                 }
                 if history.changed().await.is_err() {
+                    // Expiry can stop the worker subscription before its exit arrives.
+                    // Finish viewers only. Writers need a real exit to confirm close.
+                    if viewer {
+                        let exit = trogon_sandbox_contract::TerminalOutput::Exit {
+                            seq: cursor,
+                            exit_code: None,
+                        };
+                        if let Ok(frame) = serde_json::to_value(exit)
+                            && events.send((id, frame)).await.is_ok()
+                        {
+                            let _ = done.send(());
+                        }
+                    }
                     return;
                 }
             }

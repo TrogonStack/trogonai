@@ -1418,13 +1418,14 @@ export class Sandbox {
     if (!this.client.attachTerminal) {
       throw new SandboxWsError('unsupported', 'this client cannot attach to terminals');
     }
+    const readOnly = opts.readOnly === true;
     const opened = await this.client.attachTerminal({
       lease_id: this.sandboxId,
       terminal_id: terminalId,
       ...(opts.resumeFrom !== undefined ? { resume_from: opts.resumeFrom } : {}),
-      ...(opts.readOnly ? { read_only: true } : {}),
+      ...(readOnly ? { read_only: true } : {}),
     });
-    return new Terminal(this.client, opened.terminalId, opened.events, opened.persistent, opened.readOnly);
+    return new Terminal(this.client, opened.terminalId, opened.events, opened.persistent, readOnly || opened.readOnly);
   }
 
   get fs(): FileSystem {

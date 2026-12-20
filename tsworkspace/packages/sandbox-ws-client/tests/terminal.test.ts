@@ -305,6 +305,25 @@ describe('Sandbox.terminal', () => {
     client.close();
   });
 
+  it.each([
+    { requested: true, response: {} },
+    { requested: false, response: { readOnly: true } },
+  ])('keeps the viewer guard for a custom client with requested=$requested', async ({ requested, response }) => {
+    const events = { async *[Symbol.asyncIterator]() {} };
+    const client = Object.assign(new MemorySandboxClient(), {
+      attachTerminal: async () => ({ terminalId: 't1', events, persistent: true, ...response }),
+    });
+    const sandbox = await Sandbox.create(client, { tenant: tenantId('acme'), timeoutMs: 60_000 });
+    const opts = { readOnly: requested };
+    const attaching = sandbox.attachTerminal('t1', opts);
+    opts.readOnly = false;
+    const viewer = await attaching;
+    expect(viewer.readOnly).toBe(true);
+    await expect(viewer.write('exit')).rejects.toThrow('read-only');
+    await expect(viewer.resize(90, 30)).rejects.toThrow('read-only');
+    await expect(viewer.close()).rejects.toThrow('read-only');
+  });
+
   it('lets an observer read and detach while refusing changes to the terminal', async () => {
     onRequest(ctx, (frame, socket) => {
       requests.push(frame);
