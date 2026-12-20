@@ -1,5 +1,10 @@
 use std::time::Duration;
 
+pub(crate) const AUTH_MODE: &str = "BOARD_AUTH_MODE";
+pub(crate) const TRUSTED_PROXY: &str = "trusted-proxy";
+pub(crate) const OIDC: &str = "oidc";
+pub(crate) const ISSUER: &str = "BOARD_OIDC_ISSUER";
+pub(crate) const AUDIENCE: &str = "BOARD_OIDC_AUDIENCE";
 pub(crate) const PUBLIC_URL: &str = "BOARD_PUBLIC_URL";
 pub(crate) const CLIENT_ID: &str = "BOARD_OIDC_CLIENT_ID";
 pub(crate) const CLIENT_SECRET_FILE: &str = "BOARD_OIDC_CLIENT_SECRET_FILE";

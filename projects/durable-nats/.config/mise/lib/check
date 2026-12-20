@@ -51,7 +51,7 @@ case "$check" in
     rust_fmt)
         # Each crate is checked even after one fails, so a run reports them all.
         status=0
-        for dir in . runtimes/wasm-worker sdks/rust/durable-nats-sdk sdks/rust/durable-nats-macros runtimes/wasm-worker/examples/wit-guest; do
+        for dir in . telemetry runtimes/wasm-worker sdks/rust/durable-nats-sdk sdks/rust/durable-nats-macros runtimes/wasm-worker/examples/wit-guest; do
             echo "cargo fmt --check in $dir"
             (cd "$dir" && cargo fmt --check) || status=1
         done

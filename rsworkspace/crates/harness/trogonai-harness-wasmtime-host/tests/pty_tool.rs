@@ -122,23 +122,17 @@ fn call(input_json: &str) -> ToolRoleCall {
     }
 }
 
-fn built() -> anyhow::Result<Option<(Engine, Component)>> {
-    let Some(path) = required_component("trogonai-pty-tool.wasm") else {
-        return Ok(None);
-    };
+fn built() -> anyhow::Result<(Engine, Component)> {
+    let path = required_component("trogonai-pty-tool.wasm");
     let engine = engine()?;
     let component =
         load_tool_component(&engine, &path).map_err(|error| anyhow::anyhow!("tool component load refused: {error}"))?;
-    Ok(Some((engine, component)))
+    Ok((engine, component))
 }
 
-async fn run(state: ToolRoleState, command: &str) -> anyhow::Result<Option<ToolRoleRun>> {
-    let Some((engine, component)) = built()? else {
-        return Ok(None);
-    };
-    Ok(Some(
-        describe_and_call(&engine, &component, state, call(&input(command))).await?,
-    ))
+async fn run(state: ToolRoleState, command: &str) -> anyhow::Result<ToolRoleRun> {
+    let (engine, component) = built()?;
+    describe_and_call(&engine, &component, state, call(&input(command))).await
 }
 
 fn success(run: &ToolRoleRun) -> &str {
@@ -198,9 +192,7 @@ async fn started_within<F: Future>(future: F) -> F::Output {
 #[tokio::test]
 async fn the_pty_role_describes_the_terminal_run_contract() -> anyhow::Result<()> {
     let root = TempRoot::new("describe");
-    let Some(described) = run(root.approving(), "true").await? else {
-        return Ok(());
-    };
+    let described = run(root.approving(), "true").await?;
     let definition = described.definition;
     assert_eq!(definition.name, NAME);
     assert!(matches!(definition.risk, Risk::Irreversible));
@@ -221,9 +213,7 @@ async fn the_pty_role_describes_the_terminal_run_contract() -> anyhow::Result<()
 #[tokio::test]
 async fn terminal_output_and_the_exit_code_reach_the_caller() -> anyhow::Result<()> {
     let root = TempRoot::new("happy");
-    let Some(run) = run(root.approving(), "echo out; echo err >&2; exit 0").await? else {
-        return Ok(());
-    };
+    let run = run(root.approving(), "echo out; echo err >&2; exit 0").await?;
     assert_eq!(success(&run), "out\nerr\n\n[exit code: 0]");
     assert_eq!(run.state.terminals.held(), 0, "the guest released the session");
     Ok(())
@@ -233,12 +223,10 @@ async fn terminal_output_and_the_exit_code_reach_the_caller() -> anyhow::Result<
 #[tokio::test]
 async fn a_nonzero_exit_and_a_signal_are_reported_not_hidden() -> anyhow::Result<()> {
     let root = TempRoot::new("exit");
-    let Some(failed) = run(root.approving(), "echo before; exit 7").await? else {
-        return Ok(());
-    };
+    let failed = run(root.approving(), "echo before; exit 7").await?;
     assert_eq!(success(&failed), "before\n\n[exit code: 7]");
 
-    let signalled = run(root.approving(), "kill -9 $$").await?.expect("built above");
+    let signalled = run(root.approving(), "kill -9 $$").await?;
     assert!(
         success(&signalled).ends_with("[terminated by signal: 9]"),
         "{}",
@@ -256,9 +244,7 @@ async fn a_command_that_prints_forever_is_killed_at_the_output_cap() -> anyhow::
         ..PtyLimits::default()
     };
     let state = root.state_with(limits, shell_command);
-    let Some(run) = started_within(run(state, BACKGROUND_PRINTER)).await? else {
-        return Ok(());
-    };
+    let run = started_within(run(state, BACKGROUND_PRINTER)).await?;
     let outcome = run.outcome.as_ref().expect("the call reports");
     assert!(outcome.is_error, "{}", outcome.content);
     assert!(
@@ -277,9 +263,7 @@ async fn a_command_that_prints_forever_is_killed_at_the_output_cap() -> anyhow::
 #[tokio::test]
 async fn a_result_budget_bounds_what_the_guest_returns() -> anyhow::Result<()> {
     let root = TempRoot::new("budget-result");
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     let mut request = call(&input("head -c 4000 /dev/zero | tr '\\0' z"));
     request.max_result_bytes = 256;
     let run = describe_and_call(&engine, &component, root.approving(), request).await?;
@@ -293,9 +277,7 @@ async fn a_result_budget_bounds_what_the_guest_returns() -> anyhow::Result<()> {
 #[tokio::test]
 async fn a_command_past_its_timeout_is_killed_with_its_children() -> anyhow::Result<()> {
     let root = TempRoot::new("timeout");
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     let request = serde_json::json!({"command": BACKGROUND_CHILD, "timeoutMs": 500}).to_string();
     let run = started_within(describe_and_call(&engine, &component, root.approving(), call(&request))).await?;
     let outcome = run.outcome.as_ref().expect("the call reports");
@@ -318,9 +300,7 @@ async fn the_host_wall_time_caps_what_the_guest_asks_for() -> anyhow::Result<()>
         ..PtyLimits::default()
     };
     let state = root.state_with(limits, shell_command);
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     let request = serde_json::json!({"command": BACKGROUND_CHILD, "timeoutMs": 4_000_000}).to_string();
     let run = started_within(describe_and_call(&engine, &component, state, call(&request))).await?;
     let outcome = run.outcome.as_ref().expect("the call reports");
@@ -339,9 +319,7 @@ async fn cancelling_the_invocation_kills_the_child_and_its_group() -> anyhow::Re
     let root = TempRoot::new("cancel");
     let state = root.approving();
     let cancellation = state.cancellation();
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     let request = input(BACKGROUND_CHILD);
     let canceller = async {
         pid_of(&root.marker("child.pid")).await;
@@ -368,9 +346,7 @@ async fn a_cancellation_before_the_call_never_spawns() -> anyhow::Result<()> {
     let root = TempRoot::new("precancel");
     let state = root.approving();
     state.cancellation().cancel();
-    let Some(run) = run(state, "touch spawned").await? else {
-        return Ok(());
-    };
+    let run = run(state, "touch spawned").await?;
     assert!(matches!(failure(run), CallError::Cancelled));
     assert!(!root.marker("spawned").exists());
     Ok(())
@@ -382,9 +358,7 @@ async fn an_interrupted_store_kills_the_child_and_the_host_stays_usable() -> any
     let root = TempRoot::new("interrupt");
     let state = root.approving();
     let interruption = state.interruption();
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     let request = input(BACKGROUND_CHILD);
     let interrupter = async {
         pid_of(&root.marker("child.pid")).await;
@@ -411,9 +385,7 @@ async fn an_interrupted_store_kills_the_child_and_the_host_stays_usable() -> any
 #[tokio::test]
 async fn a_child_sees_only_the_allowlisted_host_environment() -> anyhow::Result<()> {
     let root = TempRoot::new("env");
-    let Some(run) = run(root.approving(), "env").await? else {
-        return Ok(());
-    };
+    let run = run(root.approving(), "env").await?;
     let content = success(&run);
     assert!(content.contains("HOME=/tmp/trogonai-pty-home"), "{content}");
     assert!(content.contains("PATH=/usr/bin:/bin"), "{content}");
@@ -428,9 +400,7 @@ async fn a_child_sees_only_the_allowlisted_host_environment() -> anyhow::Result<
 #[tokio::test]
 async fn a_child_starts_in_the_admitted_workspace_root() -> anyhow::Result<()> {
     let root = TempRoot::new("cwd");
-    let Some(run) = run(root.approving(), "pwd -P").await? else {
-        return Ok(());
-    };
+    let run = run(root.approving(), "pwd -P").await?;
     let expected = root.workspace().canonicalize()?;
     assert_eq!(success(&run), format!("{}\n\n[exit code: 0]", expected.display()));
     Ok(())
@@ -440,9 +410,7 @@ async fn a_child_starts_in_the_admitted_workspace_root() -> anyhow::Result<()> {
 #[tokio::test]
 async fn approved_input_reaches_the_command_and_later_writes_are_not_possible() -> anyhow::Result<()> {
     let root = TempRoot::new("input");
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     let request = serde_json::json!({
         "command": "read answer; echo got:$answer",
         "input": "yes\n",
@@ -469,14 +437,12 @@ async fn approved_input_reaches_the_command_and_later_writes_are_not_possible() 
 async fn a_command_the_host_does_not_authorize_never_spawns() -> anyhow::Result<()> {
     let root = TempRoot::new("denied");
     let denied = root.state_with(PtyLimits::default(), |_| false);
-    let Some(refused) = run(denied, "touch spawned").await? else {
-        return Ok(());
-    };
+    let refused = run(denied, "touch spawned").await?;
     assert!(matches!(failure(refused), CallError::Denied(_)));
     assert!(!root.marker("spawned").exists());
 
     let ungranted = ToolRoleState::new(WorkspaceFileLimits::default());
-    let refused = run(ungranted, "touch spawned").await?.expect("built above");
+    let refused = run(ungranted, "touch spawned").await?;
     assert!(matches!(failure(refused), CallError::Denied(_)));
     assert!(!root.marker("spawned").exists());
     Ok(())
@@ -490,9 +456,7 @@ async fn the_session_ceiling_refuses_a_further_terminal() -> anyhow::Result<()> 
         sessions: 0,
         ..PtyLimits::default()
     };
-    let Some(refused) = run(root.state_with(limits, shell_command), "touch spawned").await? else {
-        return Ok(());
-    };
+    let refused = run(root.state_with(limits, shell_command), "touch spawned").await?;
     assert!(matches!(failure(refused), CallError::Denied(_)));
     assert!(!root.marker("spawned").exists());
     Ok(())
@@ -502,9 +466,7 @@ async fn the_session_ceiling_refuses_a_further_terminal() -> anyhow::Result<()> 
 #[tokio::test]
 async fn malformed_arguments_and_foreign_tool_names_are_refused() -> anyhow::Result<()> {
     let root = TempRoot::new("arguments");
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     for bad in [
         "{",
         "{}",

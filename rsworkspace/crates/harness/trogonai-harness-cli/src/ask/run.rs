@@ -1560,12 +1560,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         self.tool_session_id.borrow().clone()
     }
 
-    /// Writes the session down whole when it still owes a replacement, then retires this run's
-    /// MCP runtime.
+    /// Retires this run's MCP runtime.
     pub async fn shutdown(&mut self) {
         self.clear_subagent_provider_binding();
         self.subagent_host = None;
-        self.flush_final_ask_state().await;
         let mcp = if self.owns_mcp {
             match self.deps.mcp_seams.as_ref() {
                 Some(seams) => seams.replace_runtime(&self.mcp, None),
@@ -1716,26 +1714,6 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         };
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
         trogonai_harness_images::store::cleanup_snapshot_dir(parent, name, &self.tracer).await;
-    }
-
-    /// Writes the whole session down once, when a replacement that never
-    /// landed says it has to be.
-    ///
-    /// `clear_recovery_checkpoint` is false there and stays false here: a run that is closing must not throw away the checkpoint a `--continue-recovery` would answer from.
-    async fn flush_final_ask_state(&self) {
-        let Some(owes_replacement) = self
-            .writable
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(NativeWritableSession::needs_final_state_replacement)
-        else {
-            return;
-        };
-        if owes_replacement && let Err(error) = self.commit_ask_state_replacement(false).await {
-            self.tracer
-                .log("session", &format!("failed to flush ask session state err={error}"));
-        }
     }
 
     /// Whether this run's cancellation flag has been set.

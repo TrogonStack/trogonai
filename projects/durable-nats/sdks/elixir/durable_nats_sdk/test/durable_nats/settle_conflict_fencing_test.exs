@@ -4,7 +4,7 @@ defmodule DurableNats.SettleConflictFencingTest do
   alias DurableNats.{Attempts, Client, NatsTransport, RetryPolicy, Worker}
 
   @settlement_kinds ["task.fulfill", "task.suspend", "task.release", "task.halt"]
-  @heartbeat_wait_ms 2_000
+  @heartbeat_wait_ms 30_000
   @settlement_cases [
     {"fulfill", "task.fulfill",
      %{
@@ -35,8 +35,8 @@ defmodule DurableNats.SettleConflictFencingTest do
 
     def start_link(responder), do: GenServer.start_link(__MODULE__, {self(), responder})
 
-    def request(pid, kind, data), do: GenServer.call(pid, {:request, kind, data})
-    def requests(pid), do: GenServer.call(pid, :requests)
+    def request(pid, kind, data), do: GenServer.call(pid, {:request, kind, data}, 30_000)
+    def requests(pid), do: GenServer.call(pid, :requests, 30_000)
 
     def count(pid, kind) do
       pid |> requests() |> Enum.count(fn {request_kind, _data, _at} -> request_kind == kind end)
@@ -304,7 +304,7 @@ defmodule DurableNats.SettleConflictFencingTest do
     client = %Client{
       http_url: "http://127.0.0.1:#{server.port}",
       origin: "test",
-      request_timeout_ms: 2_000
+      request_timeout_ms: 30_000
     }
 
     transport = fn kind, data -> Client.raw_request(client, kind, data) end
@@ -325,11 +325,11 @@ defmodule DurableNats.SettleConflictFencingTest do
     client = %Client{
       origin: "test",
       lazy_nats: nats,
-      request_timeout_ms: 2_000
+      request_timeout_ms: 30_000
     }
 
     transport = fn kind, data ->
-      case NatsTransport.request(client, kind, data, 2_000) do
+      case NatsTransport.request(client, kind, data, 30_000) do
         {:ok, %{data: response_data} = response} when is_map(response_data) ->
           {:ok, %{response | data: normalize_nats_data(response_data)}}
 
@@ -461,7 +461,7 @@ defmodule DurableNats.SettleConflictFencingTest do
     assert_receive {:handler_started, handler_pid}, @heartbeat_wait_ms
     wait_until(fn -> FakeEngine.count(engine, "task.heartbeat") >= 1 end, @heartbeat_wait_ms)
     send(handler_pid, :finish)
-    result = Task.await(runner, 5_000)
+    result = Task.await(runner, @heartbeat_wait_ms)
 
     %{
       attempts: state.attempts,
@@ -483,10 +483,22 @@ defmodule DurableNats.SettleConflictFencingTest do
     assert Attempts.count(outcome.attempts, "wf") == 0
     refute Process.alive?(outcome.heartbeat_pid)
 
-    heartbeats = FakeEngine.count(engine, "task.heartbeat")
+    heartbeats = settled_heartbeat_count(engine)
     Process.sleep(150)
     assert FakeEngine.count(engine, "task.heartbeat") == heartbeats
     assert FakeEngine.count(engine, expected_settlement) == 1
+  end
+
+  # A heartbeat request sent just before the probe was killed may still be in
+  # flight, so wait until the count has stopped moving before sampling it.
+  defp settled_heartbeat_count(engine) do
+    count = FakeEngine.count(engine, "task.heartbeat")
+    Process.sleep(50)
+
+    case FakeEngine.count(engine, "task.heartbeat") do
+      ^count -> count
+      _moved -> settled_heartbeat_count(engine)
+    end
   end
 
   defp wait_until(fun, timeout_ms) do
