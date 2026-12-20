@@ -136,6 +136,7 @@ use trogonai_harness_contracts::hook::{
     HandlerError, HandlerName, Hook, SessionEndHandler, SessionEndInput, SessionStartHandler, SessionStartInput,
 };
 use trogonai_harness_core::app_submission_composition::SubmissionCompositionApplication as _;
+use trogonai_harness_render::transcript_blocks::{TranscriptEntryClass, entry_class_for_entry};
 use trogonai_harness_session::interrupted_observation::InterruptedObservation;
 use trogonai_harness_tooling::command_artifact::CommandArtifacts as _;
 use trogonai_harness_tooling::command_replay::ReplaySpoolStore as _;
@@ -349,6 +350,20 @@ fn wait_for_processed_prompts(runtime: &NativeAppRuntimeComposition<'_>, count: 
         std::thread::sleep(Duration::from_millis(5));
     }
     ready(runtime)
+}
+
+/// Draws worker events, as the UI loop does, until `reached` holds. A turn
+/// starts only once its prompt card is drawn.
+fn draw_until(runtime: &NativeAppRuntimeComposition<'_>, what: &str, mut reached: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        native_worker::collect(runtime, &NoopNotifications).expect("the worker events are drawn");
+        if reached() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting until {what}");
+        std::thread::yield_now();
+    }
 }
 
 fn worker_drain_debug(runtime: &NativeAppRuntimeComposition<'_>) -> String {
@@ -2895,6 +2910,7 @@ fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
         runtime
             .collect_loop_facts()
             .expect("the UI collector admits the pending prompt");
+        native_worker::collect(&runtime, &NoopNotifications).expect("the prompt card is drawn");
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(
@@ -3212,6 +3228,7 @@ fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
         runtime
             .collect_loop_facts()
             .expect("the UI collector admits the holding prompt");
+        native_worker::collect(&runtime, &NoopNotifications).expect("the prompt card is drawn");
         std::thread::sleep(Duration::from_millis(1));
     }
 
@@ -5901,14 +5918,9 @@ fn exercise_blocking_worker_fixture(unwind: bool) {
         started.elapsed() < Duration::from_millis(200),
         "enqueue must not wait for the blocking turn runner"
     );
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < deadline && !turn_entered.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(
-        turn_entered.load(Ordering::SeqCst),
-        "the worker thread must enter the turn runner"
-    );
+    draw_until(&runtime, "the worker thread entered the turn runner", || {
+        turn_entered.load(Ordering::SeqCst)
+    });
     assert!(
         runtime.processed_prompts.lock().unwrap().is_empty(),
         "the blocking turn has not finished yet"
