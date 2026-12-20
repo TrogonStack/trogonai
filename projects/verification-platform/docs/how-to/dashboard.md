@@ -4,6 +4,12 @@ Follow one Scheduler change through design checks, implementation, source review
 
 For a Git checkout, [submit a commit with the CLI](repository-cli.md#open-the-dashboard-for-a-commit). Open the URL printed by `trogon verify status`. Repository checks show the commit and published guarantees. The signed Scheduler profile also shows the component and runtime.
 
+## Inspect open requirement work
+
+In a checks project with a [committed requirements manifest](trace-requirements.md), **Requirement work** shows the number of requirements, open questions and proposed tasks at submission. Compare the manifest digest with `trogon verify plan --submission` in the same checkout. That command gives you the questions and proposed work behind the counts.
+
+The dashboard shows counts only when the submitted report matches the journal registration and every current claim. They describe work to consider. Publishing a theorem or a model check leaves the link to the implementation unproved.
+
 ## Inspect a packaged Scheduler
 
 Use the [chart instructions](../../../../devops/helm/charts/trogon-verification/README.md) to enable the read-only sidecar and forward its loopback port. **Runtime** shows the signed destination, generation, merged revision, artifact, qualification digest and expiry. **Ready** requires the active journal grant, the matching verifier file and a readiness marker still locked by the Scheduler. An isolated grant with no matching runtime stays pending. The dashboard cannot sign a decision, reload a route or dispatch work. Actual delivery needs a separate occurrence receipt.

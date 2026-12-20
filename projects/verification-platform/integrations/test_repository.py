@@ -305,6 +305,16 @@ class MixedRepositoryTest(Checkout):
         plan = self.invoke("plan", "--submission")
         self.assertEqual(plan["source"], "submit")
         self.assertEqual(plan["manifest"], trace["manifest"])
+        report_file = self.repo / ".git/trogon-verification" / state["commit"] / "submission/report.json"
+        work_summary = {
+            "project": self.view()["project"],
+            "report": digest(report_file.read_bytes()),
+            "manifest": plan["manifest"]["sha256"],
+            "requirements": len(plan["requirements"]),
+            "questions": len(plan["human_questions"]),
+            "proposals": len(plan["engineering_work"]),
+        }
+        self.assertEqual(self.view()["repository_work"], work_summary)
         work = {item["kind"] for item in plan["engineering_work"]}
         self.assertIn("prove-correspondence", work)
         self.assertNotIn("run-check", work)
@@ -318,6 +328,7 @@ class MixedRepositoryTest(Checkout):
                 self.assertEqual(self.invoke("requirements", "--submission"), trace)
                 self.assertEqual(self.invoke("plan", "--submission"), plan)
                 self.assertEqual(self.invoke("submit", *options), state)
+                self.assertEqual(self.view()["repository_work"], work_summary)
             for stage in ("admission", "support", "acceptance", "publication"):
                 role = "verifier" if stage == "support" else "reviewer"
                 print(claim, stage, state["position"], flush=True)

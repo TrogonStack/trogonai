@@ -1,4 +1,4 @@
-use super::{App, Mode, error, schedule::RoutePin};
+use super::{App, Mode, error, schedule::RoutePin, work};
 use anyhow::{Result, ensure};
 use axum::{
     Json,
@@ -39,6 +39,7 @@ struct Entry {
 
 pub(super) struct Cache {
     project: Project,
+    repository_report: Option<String>,
     events: Vec<Entry>,
     claims: BTreeMap<String, ProposeClaim>,
 }
@@ -46,10 +47,14 @@ pub(super) struct Cache {
 impl Cache {
     fn replay(key: &str, records: &[Stored]) -> Result<Self> {
         let project = Project::replay(key, records)?;
+        let mut repository_report = None;
         let mut events = Vec::with_capacity(records.len());
         let mut claims = BTreeMap::new();
         for stored in records {
             let row = Decision::decode(stored.bytes.as_slice())?;
+            if events.is_empty() {
+                repository_report = work::registration_report(&row);
+            }
             if let Some(Outcome::Accepted(accepted)) = row.outcome
                 && let Some(Value::Proof(event)) = accepted.value
             {
@@ -76,6 +81,7 @@ impl Cache {
         ensure!(events.len() == project.receipts.len(), "incomplete decision history");
         Ok(Self {
             project,
+            repository_report,
             events,
             claims,
         })
@@ -189,6 +195,8 @@ struct DeliverySummary<'a> {
 #[derive(Serialize)]
 struct Snapshot<'a> {
     project: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repository_work: Option<&'a work::RepositoryWork>,
     incarnation: String,
     route_expired: bool,
     route_grant: Option<&'a AuthorizeRoute>,
@@ -334,6 +342,12 @@ async fn read(app: &App) -> Result<Response> {
     let sampled_at = now()?;
     let snapshot = Snapshot {
         project: inspection.project,
+        repository_work: app.options.repository_work.as_ref().filter(|work| {
+            app.options.mode.is_none()
+                && app.options.runtime_directory.is_none()
+                && app.options.test_archive.is_none()
+                && work.matches(inspection.project, view.repository_report.as_deref(), &view.claims)
+        }),
         incarnation: app.store.incarnation(),
         route_grant: view.project.route.as_ref(),
         runtime_status: runtime_status(app, &view.project, sampled_at).await,

@@ -412,6 +412,22 @@ function nextDecision() {
   );
 }
 
+function requirementWork() {
+  const work = view.repository_work;
+  if (!work) return "";
+  return panel(
+    "Requirement work",
+    `<div class="body">${fields([
+      ["Requirements", work.requirements],
+      ["Open questions", work.questions],
+      ["Proposed tasks", work.proposals],
+      ["Manifest SHA-256", work.manifest],
+    ])}
+    <p>Whether the code meets these requirements remains unproved even after publication.</p>
+    <code>trogon verify plan --submission</code></div>`,
+  );
+}
+
 function repositoryView() {
   const commit = view.project.slice(-40);
   const name = view.project.slice(0, -41);
@@ -436,7 +452,10 @@ function repositoryView() {
       ${panel("Repository checks", rows(proofRows("claims")), link("evidence", "Inspect evidence"))}
       ${panel("Recent decisions", activity(events.slice(0, 7)), link("journal", "View journal"))}
     </div>
-    ${panel("Git revision", `<div class="body"><p>${escape(message)}</p>${details}</div>`, badge(held ? "blocked" : published ? "published" : "submitted"))}
+    <div class="stack">
+      ${panel("Git revision", `<div class="body"><p>${escape(message)}</p>${details}</div>`, badge(held ? "blocked" : published ? "published" : "submitted"))}
+      ${requirementWork()}
+    </div>
     </div>`
   );
 }

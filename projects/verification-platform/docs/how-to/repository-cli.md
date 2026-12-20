@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-requirement-impact https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-dashboard-requirements https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:bytecodealliance/wasm-tools github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -282,6 +282,8 @@ Run `trogon verify plan` locally for those details. An invalid manifest stops
 the summary. Open work stays advisory and does not fail a successful check.
 
 ## Open the dashboard for a commit
+
+When the submitted commit includes a requirements manifest, the [dashboard](dashboard.md#inspect-open-requirement-work) shows its digest and the counts from `trogon verify plan --submission`. You can compare them with the GitHub job summary for the same commit. The dashboard keeps question text, decisions and proposed work descriptions out of this panel.
 
 Submission checks that the installed native service supports the dashboard and the selected workflow. A Cargo build without `scheduler-target` can replace the executable. If the CLI reports missing support, repeat the [native build](#set-up-the-cli-once) in the tool checkout. This check happens before the first submission collects evidence or saves a review policy.
 
