@@ -117,10 +117,7 @@ impl Guest {
             );
         }
         let engine = engine()?;
-        let component = Component::from_file(
-            &engine,
-            support::required_component("trogonai-embed.wasm").expect("embed component required"),
-        )?;
+        let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
         let mut store = store(&engine, state);
         let instance = embed::Embed::instantiate_async(&mut store, &component, &embed_linker(&engine)?).await?;
         let agent = instance.trogonstack_trogonai_agent();

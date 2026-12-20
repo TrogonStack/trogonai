@@ -175,21 +175,14 @@ struct Typed {
 impl Typed {
     async fn open(disk: &Disk, backend: Arc<dyn SessionBackend>, provider: Arc<Provider>) -> anyhow::Result<Self> {
         let engine = engine()?;
-        let component = Component::from_file(
-            &engine,
-            support::required_component("trogonai-embed.wasm").expect("embed component required"),
-        )?;
+        let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
         let capabilities = NativeCapabilityOptions::default()
             .with_workspace_info(disk.info())
             .with_tool_roles(Arc::new(
                 NativeToolRoles::load(
                     &[
-                        ToolComponentPath::new(
-                            support::required_component("trogonai-workspace-read-tool.wasm").expect("read role"),
-                        )?,
-                        ToolComponentPath::new(
-                            support::required_component("trogonai-write-tool.wasm").expect("write role"),
-                        )?,
+                        ToolComponentPath::new(support::required_component("trogonai-workspace-read-tool.wasm"))?,
+                        ToolComponentPath::new(support::required_component("trogonai-write-tool.wasm"))?,
                     ],
                     Some(&disk.workspace),
                 )

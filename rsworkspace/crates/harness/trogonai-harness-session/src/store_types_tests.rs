@@ -29,7 +29,7 @@ fn a_resume_and_a_migration_write_the_log_the_same_way_by_default() {
     let resuming = ResumeOptions::default();
     let migrating = MigrationOptions::default();
 
-    assert_eq!(resuming.log.checkpoint_interval, migrating.log.checkpoint_interval);
+    assert_eq!(resuming.log.commit_lock_deadline, migrating.log.commit_lock_deadline);
     assert_eq!(resuming.log.session_lock_deadline, migrating.log.session_lock_deadline);
     assert!(resuming.log.resolve_authority_intent);
 }
