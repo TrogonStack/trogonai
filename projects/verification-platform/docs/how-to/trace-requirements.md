@@ -3,7 +3,7 @@
 Use `trogon verify requirements` in a clean repository with the `checks`
 profile. The report joins an agreed Given/When/Then rule to its configured
 checks, declared implementation references, assumptions and unanswered
-questions. It works before a check has run.
+questions. It works before a check has run. The inspection bootstrap uses installed tooling without automatically installing missing tools.
 
 ## Start before formal checks exist
 

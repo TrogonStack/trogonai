@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -16,7 +17,10 @@ def main():
     state = Path(directory)
     if shutil.which("openssl") is None:
         return 4
-    version = design.run(["openssl", "version"]).decode().strip()
+    try:
+        version = design.run(["openssl", "version"]).decode().strip()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 4
     actual = design.issuer_digest(state / "issuer.pem")
     if actual != expected_issuer:
         return 3

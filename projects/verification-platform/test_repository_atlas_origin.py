@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import sys
 from unittest.mock import patch
@@ -230,17 +231,46 @@ class AtlasOriginTests(RepositoryCase):
             path.write_bytes(original)
         self.assertEqual(self.command()["origin"]["authenticity"], "authenticated")
 
+    def test_failed_openssl_version_probe_is_unavailable_before_packet_validation(self):
+        tools = self.home / "broken-tools"
+        tools.mkdir()
+        log = self.home / "probe-arguments"
+        program = tools / "openssl"
+        program.write_text(
+            "#!/bin/sh\n"
+            "printf '%s\\n' \"$1\" >> " + shlex.quote(str(log)) + "\n"
+            'if [ "$1" = version ]; then exit 17; fi\n'
+            "exit 18\n"
+        )
+        program.chmod(0o755)
+        with (
+            patch.dict(os.environ, {"PATH": str(tools) + os.pathsep + os.environ.get("PATH", "")}),
+            self.assertRaisesRegex(ValueError, "^Atlas inspection tool unavailable: openssl$"),
+        ):
+            self.command()
+        self.assertEqual(log.read_text().splitlines(), ["version"])
+
     def test_worker_receives_no_signing_or_credential_environment_and_never_exposes_child_logs(self):
         names = ("SSH_AUTH_SOCK", "NATS_CREDS", "GITHUB_TOKEN", "OPENSSL_CONF", "PYTHONPATH", "ATLAS_SIGNING_KEY")
         response = subprocess.CompletedProcess([], 1, b"child output", b"private child diagnostic")
         with (
-            patch.dict(os.environ, dict.fromkeys(names, "not-forwarded")),
+            patch.dict(os.environ, {
+                **dict.fromkeys(names, "not-forwarded"),
+                "MISE_AUTO_INSTALL": "1",
+                "MISE_EXEC_AUTO_INSTALL": "1",
+                "MISE_OFFLINE": "0",
+            }),
             patch.object(origin.subprocess, "run", return_value=response) as invoked,
             self.assertRaisesRegex(ValueError, "^Unsupported or invalid retained Atlas design packet$"),
         ):
             origin._inspect(self.design, "sample", self.issuer)
         self.assertTrue(set(names).isdisjoint(invoked.call_args.kwargs["env"]))
-        self.assertEqual(set(invoked.call_args.kwargs["env"]) - {"PATH", "TMPDIR"}, set())
+        readonly = {"MISE_AUTO_INSTALL": "0", "MISE_EXEC_AUTO_INSTALL": "0", "MISE_OFFLINE": "1"}
+        self.assertEqual(
+            {name: invoked.call_args.kwargs["env"].get(name) for name in readonly},
+            readonly,
+        )
+        self.assertEqual(set(invoked.call_args.kwargs["env"]) - {"PATH", "TMPDIR", *readonly}, set())
         self.assertEqual(invoked.call_args.args[0][:2], [sys.executable, "-IB"])
         with patch.dict(os.environ, {"PATH": str(self.home / "unavailable-tools")}):
             with self.assertRaisesRegex(ValueError, "^Atlas inspection tool unavailable: openssl$"):
