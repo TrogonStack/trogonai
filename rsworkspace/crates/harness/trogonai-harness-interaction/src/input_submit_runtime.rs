@@ -309,8 +309,6 @@ pub enum PendingSkillRefresh {
 pub struct State {
     /// Prompt waiting for frame commit, adoption, or queueing.
     pub pending: Option<PendingSubmission>,
-    /// Whether auth retry should re-offer the pending prompt.
-    pub retry_after_auth: bool,
 }
 
 /// Why [`build_pending_prompt_draft`] refused to construct a draft.

@@ -9,31 +9,6 @@ use trogonai_harness_types::lifecycle::{StreamState, ToolActivityKind};
 
 use crate::constants::{INPUT_TRACE_SCOPE, INTERRUPT_TRACE_SCOPE};
 
-use crate::worker_work::ContextCompactionStatus;
-
-/// What an interrupt would cancel when nothing else is active.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CancellationTarget {
-    /// Nothing is active enough to cancel.
-    None,
-    /// A model turn is streaming.
-    AgentTurn,
-    /// Manual context compaction is queued or running.
-    ContextCompaction,
-}
-
-/// Chooses what an interrupt would cancel, matching `cancellationTarget`.
-#[must_use]
-pub fn cancellation_target(stream_active: bool, compaction_status: ContextCompactionStatus) -> CancellationTarget {
-    if stream_active {
-        return CancellationTarget::AgentTurn;
-    }
-    match compaction_status {
-        ContextCompactionStatus::Idle => CancellationTarget::None,
-        ContextCompactionStatus::Queued | ContextCompactionStatus::Running => CancellationTarget::ContextCompaction,
-    }
-}
-
 /// Application behavior the interrupt coordinator needs.
 pub trait InterruptTarget {
     /// An error raised while writing a domain notice or opening queue review.

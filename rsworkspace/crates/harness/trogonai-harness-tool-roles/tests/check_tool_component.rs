@@ -145,6 +145,7 @@ async fn format(roles: &NativeToolRoles) -> Outcome {
     run(roles, r#"{"name":"format"}"#).await.expect("the check answers")
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn an_unchanged_pass_is_reused_without_running_the_check_again() {
     let fixture = Fixture::new();
@@ -169,6 +170,7 @@ async fn an_unchanged_pass_is_reused_without_running_the_check_again() {
     assert_eq!(fixture.runs(), 1, "a reused pass must not run the check");
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn any_change_to_an_input_the_program_or_the_declaration_runs_the_check_again() {
     let fixture = Fixture::new();
@@ -200,6 +202,7 @@ async fn any_change_to_an_input_the_program_or_the_declaration_runs_the_check_ag
     assert_eq!(fixture.runs(), 4);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_failure_is_reported_and_never_reused() {
     let fixture = Fixture::new();
@@ -220,6 +223,7 @@ async fn a_failure_is_reported_and_never_reused() {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_missing_program_is_reported_unknown_even_with_a_matching_receipt() {
     let fixture = Fixture::new();
@@ -235,6 +239,7 @@ async fn a_missing_program_is_reported_unknown_even_with_a_matching_receipt() {
     assert_eq!(fixture.runs(), 1);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_missing_input_runs_the_check_but_records_nothing() {
     let fixture = Fixture::new();
@@ -257,6 +262,7 @@ async fn a_missing_input_runs_the_check_but_records_nothing() {
     assert_eq!(receipts.find("format").expect("readable"), None);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn an_input_that_is_not_a_readable_file_is_named_with_the_reason() {
     let fixture = Fixture::new();
@@ -287,6 +293,7 @@ async fn an_input_that_is_not_a_readable_file_is_named_with_the_reason() {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn an_input_edited_and_restored_while_the_check_ran_records_nothing() {
     // Restored in place, and by a replacement that keeps the old write time.
@@ -310,6 +317,7 @@ async fn an_input_edited_and_restored_while_the_check_ran_records_nothing() {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_cancelled_check_answers_cancelled_not_the_signal_that_stopped_it() {
     let fixture = Fixture::new();
@@ -356,6 +364,7 @@ impl CheckReceiptStore for CancellingReceipts {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_call_cancelled_before_the_check_starts_neither_runs_nor_reuses_it() {
     let fixture = Fixture::new();
@@ -384,6 +393,7 @@ async fn a_call_cancelled_before_the_check_starts_neither_runs_nor_reuses_it() {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_receipt_on_disk_is_reused_by_a_new_host_and_a_damaged_one_is_not() {
     let fixture = Fixture::new();
@@ -413,6 +423,7 @@ async fn a_receipt_on_disk_is_reused_by_a_new_host_and_a_damaged_one_is_not() {
     assert_eq!(fixture.runs(), 2, "a damaged receipt costs one run, never a pass");
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_name_that_is_not_declared_is_refused_with_the_declared_names() {
     let fixture = Fixture::new();
@@ -433,6 +444,7 @@ async fn a_name_that_is_not_declared_is_refused_with_the_declared_names() {
     assert_eq!(fixture.runs(), 0);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-check-tool.wasm")]
 #[tokio::test]
 async fn a_check_role_without_declared_checks_is_unavailable() {
     let path = artifact();

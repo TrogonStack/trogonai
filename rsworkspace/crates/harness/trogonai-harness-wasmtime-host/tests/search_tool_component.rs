@@ -79,11 +79,11 @@ impl Drop for Workspace {
 }
 
 fn grep_artifact() -> PathBuf {
-    required_component("trogonai-grep-tool.wasm").expect("component required")
+    required_component("trogonai-grep-tool.wasm")
 }
 
 fn glob_artifact() -> PathBuf {
-    required_component("trogonai-glob-tool.wasm").expect("component required")
+    required_component("trogonai-glob-tool.wasm")
 }
 
 async fn roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> {
@@ -222,7 +222,7 @@ struct Turn {
 }
 
 async fn drive_turn(choice: PermissionChoice) -> anyhow::Result<Turn> {
-    let embed_path = required_component("trogonai-embed.wasm").expect("component required");
+    let embed_path = required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, embed_path)?;
     let workspace = Workspace::new();

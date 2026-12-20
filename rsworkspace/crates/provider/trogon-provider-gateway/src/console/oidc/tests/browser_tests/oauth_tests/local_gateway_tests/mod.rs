@@ -42,7 +42,7 @@ mod relay;
 mod release;
 
 #[allow(unused_imports)]
-pub(crate) use managed_tests::{Managed, Provider, disconnect_legacy, legacy};
+pub(crate) use managed_tests::{Managed, Provider, Removal, disconnect_removal, removal};
 
 pub(super) fn now() -> Result<i64, ()> {
     std::time::SystemTime::now()

@@ -39,6 +39,7 @@ fn grep_absent(files: MemoryFileSystem) -> DispatchOutcome {
     Fixture::new(files).run("grep_files", json!({"pattern":"ABSENT","mode":"count"}))
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_directory_of_exactly_the_per_directory_bound_is_walked_completely() {
     let glob = glob_count(repository_with_entries(DIRECTORY_LIMIT));
@@ -52,6 +53,7 @@ fn a_directory_of_exactly_the_per_directory_bound_is_walked_completely() {
     assert!(!grep.content.contains(RESULTS_INCOMPLETE), "{}", grep.content);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_directory_past_the_per_directory_bound_is_walked_as_limited() {
     let glob = glob_count(repository_with_entries(DIRECTORY_LIMIT + 1));
@@ -68,6 +70,7 @@ fn a_directory_past_the_per_directory_bound_is_walked_as_limited() {
 
 // 128 directories of 256 empty directories each: no directory is wide, but
 // walking them all costs more than the 65,536 units one search may spend.
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn many_empty_directories_exhaust_the_aggregate_walk_bound() {
     let mut files = repository(MemoryFileSystem::new(), &[]);
@@ -84,6 +87,7 @@ fn many_empty_directories_exhaust_the_aggregate_walk_bound() {
     assert!(grep.content.contains(RESULTS_INCOMPLETE), "{}", grep.content);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_tracked_file_under_an_ignore_rule_is_still_found_and_counted_exactly() {
     let files = || {
@@ -116,6 +120,7 @@ fn a_tracked_file_under_an_ignore_rule_is_still_found_and_counted_exactly() {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_grep_with_no_head_limit_returns_at_most_one_hundred_results() {
     let files = (0..150).fold(MemoryFileSystem::new(), |files, i| {
@@ -143,6 +148,7 @@ fn listing(entries: usize) -> DispatchOutcome {
     Fixture::new(files).run("list_files", json!({}))
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_listing_of_exactly_the_raw_bound_has_complete_scan_coverage() {
     let result = listing(LISTING_LIMIT);
@@ -151,6 +157,7 @@ fn a_listing_of_exactly_the_raw_bound_has_complete_scan_coverage() {
     assert!(result.content.contains("showing first 100"), "{}", result.content);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_listing_past_the_raw_bound_says_the_scan_was_limited_first() {
     let result = listing(LISTING_LIMIT + 1);
@@ -174,6 +181,7 @@ fn read_hash(result: &DispatchOutcome) -> Option<ContentHash> {
         .map(|read| read.content_hash)
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_file_of_exactly_the_snapshot_bound_is_hashed_as_complete() {
     let bytes = vec![b'a'; SNAPSHOT_LIMIT];
@@ -187,6 +195,7 @@ fn a_file_of_exactly_the_snapshot_bound_is_hashed_as_complete() {
 
 // The bound falls inside a two-byte character: the read keeps the text
 // before it rather than calling the file binary, and hashes what it kept.
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_character_cut_at_the_snapshot_edge_stays_text_with_partial_coverage() {
     let mut bytes = vec![b'a'; SNAPSHOT_LIMIT - 1];
@@ -206,6 +215,7 @@ fn a_character_cut_at_the_snapshot_edge_stays_text_with_partial_coverage() {
 // A capped snapshot whose shown text is also longer than the result limit:
 // the component shows only the lines that fit, says so, and still records
 // the read as partial.
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_capped_snapshot_clipped_to_the_result_limit_keeps_its_partial_coverage() {
     let line = format!("é{}\n", "x".repeat(1800));

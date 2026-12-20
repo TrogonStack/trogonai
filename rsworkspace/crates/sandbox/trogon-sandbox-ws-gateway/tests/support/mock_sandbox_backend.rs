@@ -43,7 +43,7 @@ use trogon_sandbox_ws_gateway::{
 };
 
 type FileStore = BTreeMap<(String, String), Vec<u8>>;
-type TerminalOutput = (EventSender, CancellationToken, tokio::sync::oneshot::Sender<()>);
+type TerminalOutput = (EventSender, CancellationToken, tokio::sync::oneshot::Sender<()>, u64);
 
 /// A failure the mock reports for every terminal operation.
 #[derive(Clone, Copy)]
@@ -717,7 +717,7 @@ impl SandboxBackend for MockSandboxBackend {
         }
         locked(&self.terminal_subscriptions).push(terminal_id.as_str().to_string());
         let (completed, completion) = tokio::sync::oneshot::channel();
-        locked(&self.terminal_outputs).insert(terminal_id.as_str().to_string(), (tx.clone(), stop, completed));
+        locked(&self.terminal_outputs).insert(terminal_id.as_str().to_string(), (tx.clone(), stop, completed, 1));
         let greeting = json!({"type": "data", "seq": 0, "data": "JCA="});
         let _ = tx.send((terminal_id.as_str().to_string(), greeting)).await;
         Ok(TerminalSubscription::new(completion))

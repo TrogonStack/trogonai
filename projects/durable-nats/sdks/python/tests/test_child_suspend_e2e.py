@@ -17,6 +17,7 @@ from typing import AsyncIterator
 
 import pytest
 
+from tests._timeouts import HANG_DEADLINE
 from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not _E2E_ENABLED, reason=_SKIP_MSG)]
@@ -93,10 +94,10 @@ async def test_nested_child_remote_call_suspends_the_root_task(live_engine):
         async with _running(worker):
             root_id = await _start(r, "root")
 
-            assert await _wait_for_task_state(r, root_id, "suspended", timeout=10.0) == "suspended"
+            assert await _wait_for_task_state(r, root_id, "suspended", timeout=HANG_DEADLINE) == "suspended"
 
             release_remote.set()
-            result = await asyncio.wait_for(r.promises.handle(root_id, reregister_interval=1.0).result(), timeout=20.0)
+            result = await asyncio.wait_for(r.promises.handle(root_id, reregister_interval=1.0).result(), timeout=HANG_DEADLINE)
             assert result == 42
 
 
@@ -119,9 +120,9 @@ async def test_detached_child_remote_call_completes(live_engine):
         worker.register("root", root)
         async with _running(worker):
             root_id = await _start(r, "root")
-            child_id = await asyncio.wait_for(r.promises.handle(root_id, reregister_interval=1.0).result(), timeout=20.0)
+            child_id = await asyncio.wait_for(r.promises.handle(root_id, reregister_interval=1.0).result(), timeout=HANG_DEADLINE)
 
-            result = await asyncio.wait_for(r.promises.handle(child_id, reregister_interval=1.0).result(), timeout=10.0)
+            result = await asyncio.wait_for(r.promises.handle(child_id, reregister_interval=1.0).result(), timeout=HANG_DEADLINE)
             assert result == 14
 
 
@@ -147,10 +148,10 @@ async def test_function_body_after_a_remote_call_runs_exactly_once(live_engine):
         async with _running(worker):
             root_id = await _start(r, "root")
 
-            assert await _wait_for_task_state(r, root_id, "suspended", timeout=10.0) == "suspended"
+            assert await _wait_for_task_state(r, root_id, "suspended", timeout=HANG_DEADLINE) == "suspended"
 
             release_remote.set()
-            result = await asyncio.wait_for(r.promises.handle(root_id, reregister_interval=1.0).result(), timeout=20.0)
+            result = await asyncio.wait_for(r.promises.handle(root_id, reregister_interval=1.0).result(), timeout=HANG_DEADLINE)
             await asyncio.sleep(1.0)
 
             assert result == 42

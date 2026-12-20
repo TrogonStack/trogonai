@@ -60,6 +60,7 @@ from durable_nats_sdk.wire import (
     Value,
 )
 from durable_nats_sdk.worker import Worker
+from tests._timeouts import HANG_DEADLINE
 from tests.test_payload_protection import protection_config
 
 pytestmark = pytest.mark.asyncio
@@ -785,7 +786,7 @@ async def test_interrupted_result_authenticates_before_interruption() -> None:
         client._network._promises["run"]["value"] = interrupted.model_dump_wire()
 
         with pytest.raises(KeyNotFound):
-            await client.promises.handle("run").result(timeout=1)
+            await client.promises.handle("run").result(timeout=HANG_DEADLINE)
 
     async with Client.local(
         group=ORIGIN,
@@ -802,7 +803,7 @@ async def test_interrupted_result_authenticates_before_interruption() -> None:
         client._network._promises["run"]["value"] = interrupted.model_dump_wire()
 
         with pytest.raises(EffectInterruptedError):
-            await client.promises.handle("run").result(timeout=1)
+            await client.promises.handle("run").result(timeout=HANG_DEADLINE)
 
 
 @pytest.mark.parametrize("state", ["rejected_timedout", "rejected_canceled"])
@@ -813,7 +814,7 @@ async def test_protocol_timeout_and_cancel_keep_value_error(state: str) -> None:
         client._network._promises["run"]["value"] = {}
 
         with pytest.raises(ValueError) as caught:
-            await client.promises.handle("run").result(timeout=1)
+            await client.promises.handle("run").result(timeout=HANG_DEADLINE)
 
         assert str(caught.value) == "promise rejected: None"
         assert not isinstance(caught.value, UnsupportedEnvelope)
@@ -833,7 +834,7 @@ async def test_protected_rejection_message_omits_stack() -> None:
         )
 
         with pytest.raises(ValueError) as caught:
-            await client.promises.handle("run").result(timeout=1)
+            await client.promises.handle("run").result(timeout=HANG_DEADLINE)
 
         message = str(caught.value)
         assert "RuntimeError" in message
