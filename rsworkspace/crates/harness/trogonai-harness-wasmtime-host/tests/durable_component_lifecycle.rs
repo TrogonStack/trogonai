@@ -1374,6 +1374,9 @@ async fn durable_reopen_keeps_canonical_preference_bytes_and_revision() {
 #[path = "support/durable_claim_contention.rs"]
 mod durable_claim_contention;
 
+#[path = "support/durable_busy_store_tests.rs"]
+mod durable_busy_store_tests;
+
 #[path = "support/transient_authority_tests.rs"]
 mod transient_authority_tests;
 
