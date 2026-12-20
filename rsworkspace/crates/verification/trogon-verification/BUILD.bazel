@@ -8,7 +8,10 @@ cargo_build_script(
     crate_root = "build.rs",
     data = ["//proto:verification_descriptor_set"],
     edition = "2024",
-    deps = ["@crates//:prost-build"],
+    deps = [
+        "@crates//:prost-build",
+        "@crates//:protox",
+    ],
 )
 
 workspace_crate(

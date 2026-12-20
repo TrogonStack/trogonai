@@ -46,3 +46,4 @@ testcontainers-modules = { workspace = true, features = ["watchdog"] }
 
 [build-dependencies]
 prost-build.workspace = true
+protox.workspace = true
