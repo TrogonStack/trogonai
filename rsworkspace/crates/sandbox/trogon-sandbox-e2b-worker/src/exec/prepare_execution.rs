@@ -1,12 +1,11 @@
 use trogon_sandbox_contract::{CommandDeadline, CommandExecution, ExecutionId, LeaseError, RunCommandRequest};
-use trogon_sandbox_protocol::{effective_max_output_bytes, resolve_exec_cwd};
+use trogon_sandbox_protocol::{LaunchFailure, effective_max_output_bytes, resolve_exec_cwd};
 
 use super::constants::{DEFAULT_USER, LAUNCH_SCRIPT, WATCHDOG_SCRIPT};
 use super::deadline::Deadline;
 use super::e2b_exec::E2bExec;
 use super::execution::Execution;
 use super::failure::denied;
-use super::launch_failure::LaunchFailure;
 use super::launch_release::LaunchRelease;
 use super::lost_launch::Launcher;
 use crate::LeaseSandbox;

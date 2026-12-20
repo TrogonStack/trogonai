@@ -74,6 +74,7 @@ mod exec_cwd;
 mod extract_error;
 mod extract_kind;
 mod extract_masking;
+mod failed_launch_records;
 mod file_not_found_error;
 mod file_op_class;
 mod file_op_reply;
@@ -105,6 +106,7 @@ mod jwt_mask;
 mod jwt_mask_error;
 mod jwt_structure;
 mod kv_key;
+mod launch_failure;
 mod lease_epoch_assignment;
 mod lease_error_subject;
 mod ledger_authority_host;
@@ -237,8 +239,8 @@ pub use constants::{
 pub use constants::{
     CELESTO_CLEANUP_REPLY_TIMEOUT, COMMAND_REPLY_MARKER_ROOM, CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE,
     DEFAULT_PARTITION_AFTER, DISPATCH_AUTH_REFUSAL, DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT, ENV_WORKER_AUTHORITY,
-    INVALID_CLEANUP_SCOPE, LEASE_DELETE_REPLY_TIMEOUT, MAX_LEASES_PER_REQUEST, MAX_LOST_PER_REQUEST, MIN_LEASE_AGE,
-    WORKER_CLEANUP_REPLY_TIMEOUT,
+    INVALID_CLEANUP_SCOPE, LEASE_DELETE_REPLY_TIMEOUT, MAX_CUSTODY_ATTEMPTS, MAX_LEASES_PER_REQUEST,
+    MAX_LOST_PER_REQUEST, MIN_LEASE_AGE, WORKER_CLEANUP_REPLY_TIMEOUT,
 };
 pub use context_verified_subscriber::ContextVerifiedSubscriber;
 pub use conventional_aws_pair::ConventionalAwsPair;
@@ -285,6 +287,7 @@ pub use exec_cwd::{join_relative_cwd, resolve_exec_cwd};
 pub use extract_error::ExtractError;
 pub use extract_kind::ExtractKind;
 pub use extract_masking::{mask_extract, plan_extract};
+pub use failed_launch_records::{FailedLaunchRecords, failed_launch_retry, settle_failed_launch};
 pub use file_not_found_error::FileNotFoundError;
 pub use file_op_class::FileOpClass;
 pub use file_op_reply::{encode_file_op_response_within, file_op_token, unsupported_file_op_response};
@@ -322,6 +325,7 @@ pub use kv_key::{
     legacy_tenant_kv_key, legacy_tenant_scoped_kv_key, legacy_tenant_scoped_kv_prefix, parse_tenant_scoped_kv_key,
     parse_tenant_scoped_kv_key_any, tenant_kv_key, tenant_scoped_kv_key, tenant_scoped_kv_prefix,
 };
+pub use launch_failure::LaunchFailure;
 pub use lease_epoch_assignment::lease_epoch_for_assignment;
 pub use lease_error_subject::LeaseErrorSubject;
 pub use ledger_authority_host::LedgerAuthorityHost;

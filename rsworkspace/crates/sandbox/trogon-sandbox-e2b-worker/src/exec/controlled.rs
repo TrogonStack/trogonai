@@ -4,17 +4,18 @@ use trogon_sandbox_contract::{
     CancelCommandLaunchRequest, CancelCommandLaunchResponse, ExecutionId, LaunchKey, LeaseError, ProcessState,
     ProviderKind, RunCommandRequest, SandboxUserName,
 };
-use trogon_sandbox_protocol::{VerifiedVerbScope, subjects};
+use trogon_sandbox_protocol::{
+    LaunchFailure, MAX_CUSTODY_ATTEMPTS, VerifiedVerbScope, failed_launch_retry, settle_failed_launch, subjects,
+};
 
 use super::command_owner::CommandOwner;
 use super::command_phase::CommandPhase;
 use super::command_record::CommandRecord;
-use super::constants::{KILL_SCRIPT, MAX_CUSTODY_ATTEMPTS, RELEASE_SCRIPT};
+use super::constants::{KILL_SCRIPT, RELEASE_SCRIPT};
 use super::deadline::Deadline;
 use super::e2b_exec::E2bExec;
 use super::execution::Execution;
 use super::failure::{custody_unavailable, invalid_spec};
-use super::launch_failure::LaunchFailure;
 use super::launch_fingerprint::LaunchFingerprint;
 use super::launch_release::LaunchRelease;
 use super::lost_launch::Launcher;
@@ -85,10 +86,7 @@ impl E2bExec {
                 return Ok(ExecutionId::new(execution.execution_id.clone()));
             }
             if candidate.record.phase == CommandPhase::Failed {
-                return Err(LeaseError::Backend {
-                    message: "the command launch failed before its command started; launch it under a new launch_key"
-                        .into(),
-                });
+                return Err(failed_launch_retry());
             }
             if candidate.record.phase != CommandPhase::Reserved {
                 return Err(LeaseError::Backend {
@@ -137,7 +135,7 @@ impl E2bExec {
                 // A record that cannot be written keeps its phase: cancellation then answers that a preparing launch is
                 // pending, and looks for the process of a bound one.
                 if matches!(failure, LaunchFailure::NothingLeft(_))
-                    && let Err(error) = self.settle_failed_launch(stored).await
+                    && let Err(error) = settle_failed_launch(&*self.command_custody, stored).await
                 {
                     tracing::warn!(%execution_id, %error, "could not record that a command launch failed");
                 }
@@ -215,33 +213,6 @@ impl E2bExec {
                 LaunchFailure::Unproven(failure)
             }
         }
-    }
-
-    /// Ends the record of a launch that left nothing behind, as canceled when a cancellation came first.
-    async fn settle_failed_launch(&self, mut stored: StoredCommand) -> Result<(), LeaseError> {
-        for _ in 0..MAX_CUSTODY_ATTEMPTS {
-            let mut next = stored.record.clone();
-            next.execution = None;
-            next.phase = if next.cancel_requested {
-                CommandPhase::Canceled
-            } else {
-                CommandPhase::Failed
-            };
-            if self.command_custody.replace(&stored, next).await?.is_some() {
-                return Ok(());
-            }
-            stored = self
-                .command_custody
-                .load(&stored.record.owner, &stored.record.launch_key)
-                .await?
-                .ok_or_else(custody_unavailable)?;
-            // The record may be bound or running by now, also when only the reply of that write was lost. This launch
-            // alone releases its command, so neither phase means that it ever started.
-            if stored.record.phase == CommandPhase::Canceled {
-                return Ok(());
-            }
-        }
-        Err(custody_unavailable())
     }
 
     /// Records the native process a preparing launch started, so cancellation can find exactly it.
