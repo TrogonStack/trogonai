@@ -1878,7 +1878,7 @@ pub async fn resolve_publication_intent(
     Ok(chosen)
 }
 
-/// What a commit is about to move a session to.
+/// What a start is about to bring a session to.
 ///
 /// Nothing ever picks one of them without the rest, so they travel together.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1893,7 +1893,7 @@ pub struct CommitPreparation {
     pub commit_lock_deadline: Duration,
 }
 
-/// Why something riding along with a commit could not be carried out.
+/// Why the latest pointer could not be moved around a session's start.
 ///
 /// The word is the whole of what a caller does with it, so the word is what this carries.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -1914,54 +1914,6 @@ impl CommitLifecycleError {
     pub fn name(&self) -> &str {
         &self.name
     }
-}
-
-/// Something kept in step with a session's commits.
-///
-/// A commit that has been prepared is either published or aborted, never both and never
-/// neither.
-#[async_trait::async_trait]
-pub trait CommitLifecycle: Send + Sync {
-    /// Readies whatever the commit is about to disturb.
-    ///
-    /// A commit whose preparation fails does not happen.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CommitLifecycleError`] when the side effect cannot be readied.
-    async fn prepare(&mut self, commit: &CommitPreparation) -> Result<(), CommitLifecycleError> {
-        let _ = commit;
-        Ok(())
-    }
-
-    /// Readies the side effect under this operation's cancellation domain.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CommitLifecycleError`] when the side effect cannot be readied.
-    async fn prepare_with_cancel(
-        &mut self,
-        commit: &CommitPreparation,
-        cancel: &CancelToken,
-    ) -> Result<(), CommitLifecycleError> {
-        let _ = cancel;
-        self.prepare(commit).await
-    }
-
-    /// Carries the landed commit through to whatever was readied for it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CommitLifecycleError`] when the side effect could not be
-    /// carried out. The commit has already landed by then, so the caller
-    /// records the failure and carries on.
-    async fn publish(&mut self, state: &DurableSessionState) -> Result<(), CommitLifecycleError> {
-        let _ = state;
-        Ok(())
-    }
-
-    /// Puts back whatever `prepare` disturbed, for a commit that did not land.
-    fn abort(&mut self) {}
 }
 
 /// Whether two sessions would be written down as exactly the same bytes.

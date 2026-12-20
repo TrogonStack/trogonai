@@ -5150,18 +5150,10 @@ fn stale_resume_views_are_written_for_current_and_parked_owners() {
                 cancel: &cancel,
                 tracer: &tracer,
             };
-            let wait = HeldCommitWait {
-                within: Duration::from_secs(5),
-                clock: Arc::clone(&runtime.clock_handle),
-                timer: Arc::clone(&runtime.timer),
-                cancel: cancel.clone(),
-            };
             *runtime.writable.lock().unwrap() = Some(trogonai_harness_session::NativeWritableSession::from_event_log(
-                block_on(trogonai_harness_session::start::start_event_log_session(
-                    &runtime.session_store,
+                block_on(runtime.session_store.root().start_writable_session(
                     state,
                     &SessionLogOptions::default(),
-                    wait,
                     &host,
                 ))
                 .unwrap(),
