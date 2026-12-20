@@ -304,3 +304,21 @@ async fn a_rotated_identity_is_presented_on_the_next_connection() -> TestResult 
     assert_eq!(presented.recv().await.flatten(), Some(der(&second)?));
     Ok(())
 }
+
+#[tokio::test]
+async fn a_router_connection_negotiates_post_quantum_key_exchange() -> TestResult {
+    let material = Material::new()?;
+    let ca = material.write("ca.pem", &material.cert_pem)?;
+    let bundle = material.write("bundle.pem", &material.bundle())?;
+    let config = RouterTlsConfig::new(&ca, &bundle, &bundle, SERVER_NAME)?;
+    let server = trogon_std::tls::test_support::KeyExchangeRecorder::start();
+
+    let error = config.connect(&server.address().to_string()).await.err();
+
+    assert!(matches!(error, Some(RouterTlsError::Handshake(_))));
+    assert_eq!(
+        server.next_group(),
+        Some(tokio_rustls::rustls::NamedGroup::X25519MLKEM768)
+    );
+    Ok(())
+}

@@ -50,6 +50,7 @@ pub fn config(namespace: &str) -> Boxed<KubeVirtConfig> {
         cosign_verifier: None,
         volume: None,
         warm_pool: WarmPoolConfig::default(),
+        guest_architecture: None,
     })
 }
 

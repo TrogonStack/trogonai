@@ -41,6 +41,7 @@ fn published(p: &AcpPrefix) -> Vec<(&'static str, String)> {
         ("AuthenticateSubject", global::AuthenticateSubject::new(p).to_string()),
         ("LogoutSubject", global::LogoutSubject::new(p).to_string()),
         ("AuthStatusSubject", global::AuthStatusSubject::new(p).to_string()),
+        ("QuotaStatusSubject", global::QuotaStatusSubject::new(p).to_string()),
         ("SessionNewSubject", global::SessionNewSubject::new(p).to_string()),
         ("SessionListSubject", global::SessionListSubject::new(p).to_string()),
         (

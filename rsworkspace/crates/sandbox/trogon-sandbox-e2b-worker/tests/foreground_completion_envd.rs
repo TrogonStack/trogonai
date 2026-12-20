@@ -4,6 +4,7 @@ mod launch_scope_support;
 mod native_command_support;
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -32,6 +33,7 @@ identity() {
   group=$3; session=$4; shift 19
   printf '%s %s %s %s\n' "$p" "$1" "$group" "$session"
 }
+readlink "/proc/$$/fd/1" >"$d/stdout"
 identity $$ >"$d/target.tmp"; mv "$d/target.tmp" "$d/target"
 printf 'native stdout\n'
 printf 'native stderr\n' >&2
@@ -217,6 +219,8 @@ impl Fixture {
 
     /// Starts the requested process in its own session and process group, as the sandbox would.
     fn invoke(&self, request: &Request, dir: &str) -> Result<(), Boxed> {
+        let args = request.args();
+        self.guest.record_execution_directories(&args)?;
         let frame = request.frame();
         let process = &frame["process"];
         let mut command = Command::new("bash");
@@ -227,7 +231,7 @@ impl Fixture {
             dir,
             process["cmd"].as_str().ok_or("process has no command")?,
         ]);
-        command.args(request.args()).env_clear();
+        command.args(args).env_clear();
         if let Some(path) = SystemEnv.var_os("PATH") {
             command.env("PATH", path);
         }
@@ -342,6 +346,13 @@ fn adopt(guest: &Guest, root: &str) -> TestResult {
     Ok(())
 }
 
+/// The worker's execution directory, read from where the target's own stdout went.
+fn execution_directory(root: &str) -> Result<PathBuf, Boxed> {
+    let stdout = String::from_utf8(read(&format!("{root}/stdout")).ok_or("the target recorded no stdout")?)?;
+    let directory = Path::new(stdout.trim_end()).parent();
+    Ok(directory.ok_or("the target's stdout is not a file")?.to_owned())
+}
+
 async fn foreground(scenario: Scenario) -> TestResult {
     let guest = plain(Guest::create())?;
     let root = guest.path("native-completion").to_string_lossy().into_owned();
@@ -392,8 +403,14 @@ async fn foreground(scenario: Scenario) -> TestResult {
     .await;
     server.shutdown().await;
     adopt(&guest, &root)?;
+    let directory = execution_directory(&root).map(|directory| (directory.exists(), directory));
     plain(guest.cleanup())?;
-    plain(observed)
+    plain(observed)?;
+    let (survived, directory) = plain(directory)?;
+    plain(require(
+        !survived,
+        format!("{} outlived the command", directory.display()),
+    ))
 }
 
 async fn detached_signal(signal: UnixSignal) -> TestResult {
@@ -477,4 +494,35 @@ async fn ignored_usr1_cannot_manufacture_detached_completion() -> TestResult {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn fresh_detached_sigkill_stops_the_original_native_group() -> TestResult {
     detached_signal(UnixSignal::Kill).await
+}
+
+/// The shell's startup files may write to stderr, as a profile that expects `HOME` does when it is unset.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn startup_file_noise_on_stderr_does_not_hide_the_launched_identity() -> TestResult {
+    let guest = plain(Guest::create())?;
+    let root = guest.path("native-startup-noise").to_string_lossy().into_owned();
+    let envd = plain(NativeEnvd::start(Arc::clone(&guest)).await)?;
+    let observed: Result<(), Boxed> = async {
+        std::fs::create_dir_all(&root)?;
+        std::fs::write(format!("{root}/noise.sh"), "echo 'startup file noise' >&2\n")?;
+        let (exec, sandbox) = client(&envd.url).map_err(|error| error.to_string())?;
+        let body: RunCommandRequest = serde_json::from_value(json!({
+            "lease_id":"native-startup-noise", "command":["sleep","60"], "run_as_user":"root",
+            "detached":true, "deadline":"lease", "env":{"BASH_ENV":format!("{root}/noise.sh")},
+        }))?;
+        let response = exec.handle_run_command(&sandbox, &body).await;
+        require(
+            matches!(response, RunCommandResponse::Started(_)),
+            format!("the command did not start: {response:?}"),
+        )?;
+        let launched = guest.last_binding()?;
+        require(
+            !guest.group_members(launched)?.is_empty(),
+            "the launched native group is not live",
+        )
+    }
+    .await;
+    envd.shutdown().await;
+    plain(guest.cleanup())?;
+    plain(observed)
 }

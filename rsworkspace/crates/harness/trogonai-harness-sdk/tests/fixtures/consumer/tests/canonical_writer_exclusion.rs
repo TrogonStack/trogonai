@@ -13,16 +13,17 @@ use async_trait::async_trait;
 use futures_util::task::noop_waker_ref;
 use futures_util::{Stream, StreamExt};
 use trogonai::provider::{
-    EventStream, FinishReason, Message, ProviderCompletion, ProviderError, ProviderRequest,
-    StreamEvent, StreamProvider, ToolCall, ToolCallId, ToolName, ToolStatus,
+    EventStream, FinishReason, Message, ProviderCompletion, ProviderError, ProviderRequest, StreamEvent,
+    StreamProvider, ToolCall, ToolCallId, ToolName, ToolStatus,
 };
 use trogonai::{
-    Error, ModelId, Prompt, RequestId, Session, SessionEvent, SessionId, SessionReopenError,
-    StopReason, System, TurnPresentationOutcome,
+    Error, ModelId, Prompt, RequestId, Session, SessionEvent, SessionId, SessionReopenError, StopReason, System,
+    TurnPresentationOutcome,
 };
 use trogonai_harness_host::private_state::PrivateStore;
 use trogonai_harness_host::{CancelToken, Tracer};
 use trogonai_harness_host_native::{BlockingTimer, SystemClock};
+use trogonai_harness_sdk_external_consumer_acceptance::typed_prompt;
 use trogonai_harness_session::SessionStore;
 use trogonai_harness_session::durable_state::{DecodeLimits, DurableSessionPreferences};
 use trogonai_harness_session::durable_state_codec::decode_state;
@@ -87,16 +88,10 @@ fn bounded<F: Future>(future: F) -> F::Output {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut future = Box::pin(future);
     loop {
-        if let Poll::Ready(value) = future
-            .as_mut()
-            .poll(&mut Context::from_waker(noop_waker_ref()))
-        {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut Context::from_waker(noop_waker_ref())) {
             return value;
         }
-        assert!(
-            Instant::now() < deadline,
-            "existing10second operation bound"
-        );
+        assert!(Instant::now() < deadline, "existing10second operation bound");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -118,9 +113,7 @@ fn witness(root: &Path) -> BTreeMap<PathBuf, NodeWitness> {
         assert!(metadata.is_dir() || metadata.is_file());
         let bytes = if metadata.is_file() {
             assert!(metadata.len() <= 16 * 1024 * 1024);
-            *total = total
-                .checked_add(usize::try_from(metadata.len()).unwrap())
-                .unwrap();
+            *total = total.checked_add(usize::try_from(metadata.len()).unwrap()).unwrap();
             assert!(*total <= 32 * 1024 * 1024, "existing total capture bound");
             std::fs::read(path).unwrap()
         } else {
@@ -209,12 +202,7 @@ impl StreamProvider for Provider {
             ));
         }
         assert_eq!(request.model.as_str(), "gpt-4");
-        assert!(
-            request
-                .tools
-                .iter()
-                .any(|tool| tool.name.as_str() == "read_file")
-        );
+        assert!(request.tools.iter().any(|tool| tool.name.as_str() == "read_file"));
         assert!(
             !request
                 .tools
@@ -235,7 +223,7 @@ impl StreamProvider for Provider {
             (Mode::Create, 0) => {
                 assert_eq!(messages.len(), 1);
                 assert!(
-                    matches!(messages[0], Message::User { content, images } if content == FIRST && images.is_empty())
+                    matches!(messages[0], Message::User { content, images } if typed_prompt(content) == FIRST && images.is_empty())
                 );
                 let call = ToolCall::local(
                     ToolCallId::new("canonical-read").unwrap(),
@@ -264,8 +252,7 @@ impl StreamProvider for Provider {
                     matches!(messages[2], Message::ToolResult { tool_call_id, tool_name, content, status: ToolStatus::Success, .. }
                     if tool_call_id.as_str() == "canonical-read" && tool_name.as_str() == "read_file" && content.contains(SENTINEL))
                 );
-                *self.original.lock().unwrap() =
-                    Some(messages.iter().map(|message| (**message).clone()).collect());
+                *self.original.lock().unwrap() = Some(messages.iter().map(|message| (**message).clone()).collect());
                 Ok(text(FIRST_FINAL))
             }
             (Mode::Continue, 0) => {
@@ -280,7 +267,7 @@ impl StreamProvider for Provider {
                     matches!(messages[3], Message::Assistant { content: Some(content), tool_calls, .. } if content == FIRST_FINAL && tool_calls.is_empty())
                 );
                 assert!(
-                    matches!(messages[5], Message::User { content, images } if content == SECOND && images.is_empty())
+                    matches!(messages[5], Message::User { content, images } if typed_prompt(content) == SECOND && images.is_empty())
                 );
                 Ok(text(SECOND_FINAL))
             }
@@ -307,14 +294,8 @@ fn system(fixture: &Fixture, provider: Arc<Provider>) -> System {
         .unwrap()
 }
 
-fn complete(
-    session: &Session,
-    id: &str,
-    prompt: &str,
-    expected: &str,
-) -> Vec<trogonai::EventEnvelope> {
-    let mut run =
-        bounded(session.start(Prompt::identified(RequestId::new(id).unwrap(), prompt))).unwrap();
+fn complete(session: &Session, id: &str, prompt: &str, expected: &str) -> Vec<trogonai::EventEnvelope> {
+    let mut run = bounded(session.start(Prompt::identified(RequestId::new(id).unwrap(), prompt))).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut events = Vec::new();
     while let Some(event) = bounded(run.next()) {
@@ -339,10 +320,7 @@ impl MigrationSettings for Settings {
 
 fn native(fixture: &Fixture) -> NativeEmbedSessionStore {
     let root = SessionsRoot::over(
-        PrivateStore::new(
-            trogonai_harness_host_native::private_state::open_private_dir(&fixture.state())
-                .unwrap(),
-        ),
+        PrivateStore::new(trogonai_harness_host_native::private_state::open_private_dir(&fixture.state()).unwrap()),
         fixture.state(),
         OpenMode::Writable,
     );
@@ -397,8 +375,16 @@ fn held_native_canonical_owner_excludes_sdk_effects_and_release_allows_real_cont
     let id = session.id().clone();
     let events = complete(&session, "canonical-owner-create", FIRST, FIRST_FINAL);
     assert_eq!(first.calls.load(Ordering::SeqCst), 2);
-    assert_eq!(events.iter().filter(|event| matches!(&event.event, SessionEvent::ToolFinished { call_id, result: Some(result), .. }
-        if call_id.as_str() == "canonical-read" && result.contains(SENTINEL))).count(), 1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(
+                |event| matches!(&event.event, SessionEvent::ToolFinished { call_id, result: Some(result), .. }
+        if call_id.as_str() == "canonical-read" && result.contains(SENTINEL))
+            )
+            .count(),
+        1
+    );
     drop((session, initial_system));
     let native = native(&fixture);
     let loaded = bounded(native.load_encoded(&id)).unwrap().unwrap();
@@ -415,10 +401,7 @@ fn held_native_canonical_owner_excludes_sdk_effects_and_release_allows_real_cont
     assert_eq!(canonical.id, id);
     assert_eq!(canonical.history.turns().len(), 1);
     assert!(canonical.recovery_checkpoint.is_none());
-    assert_eq!(
-        canonical.workspace_root.as_path(),
-        fixture.workspace().as_path()
-    );
+    assert_eq!(canonical.workspace_root.as_path(), fixture.workspace().as_path());
     std::fs::remove_file(fixture.workspace().join("proof.txt")).unwrap();
     let options = Options::default();
     let host = native.host();
@@ -435,10 +418,7 @@ fn held_native_canonical_owner_excludes_sdk_effects_and_release_allows_real_cont
         options.session_lock_deadline,
         &host,
     ));
-    assert!(matches!(
-        denied,
-        Err(SessionResumeError::Lock(SessionLockError::Busy))
-    ));
+    assert!(matches!(denied, Err(SessionResumeError::Lock(SessionLockError::Busy))));
     let canonical_before = witness(&fixture.state());
     let workspace_before = witness(&fixture.workspace());
     let blocked = Provider::new(Mode::Blocked, original.clone());
@@ -489,12 +469,7 @@ fn held_native_canonical_owner_excludes_sdk_effects_and_release_allows_real_cont
     let continuing_system = system(&fixture, continuing.clone());
     let resumed = bounded(continuing_system.reopen(&id)).unwrap();
     assert_eq!(resumed.id(), &id);
-    let events = complete(
-        &resumed,
-        "canonical-owner-after-release",
-        SECOND,
-        SECOND_FINAL,
-    );
+    let events = complete(&resumed, "canonical-owner-after-release", SECOND, SECOND_FINAL);
     assert_eq!(continuing.calls.load(Ordering::SeqCst), 1);
     assert!(!events.iter().any(|event| matches!(
         event.event,
@@ -535,12 +510,7 @@ struct PendingProvider {
 impl StreamProvider for PendingProvider {
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
         assert_eq!(request.model.as_str(), "gpt-4");
-        assert!(
-            request
-                .tools
-                .iter()
-                .any(|tool| tool.name.as_str() == "read_file")
-        );
+        assert!(request.tools.iter().any(|tool| tool.name.as_str() == "read_file"));
         assert!(
             !request
                 .tools
@@ -560,10 +530,7 @@ impl StreamProvider for PendingProvider {
         assert_eq!(messages.len(), 6);
         {
             let original = self.original.lock().unwrap();
-            assert_eq!(
-                messages[..3],
-                original.as_ref().unwrap().iter().collect::<Vec<_>>()
-            );
+            assert_eq!(messages[..3], original.as_ref().unwrap().iter().collect::<Vec<_>>());
         }
         assert_eq!(messages[4], &Message::User {
             content: "Session file evidence from previous tool execution. Re-read stale paths before relying on exact contents:\n- action=read status=success path=proof.txt model_view=full tool=read_file".to_owned(), images: Vec::new(),
@@ -572,7 +539,7 @@ impl StreamProvider for PendingProvider {
             matches!(messages[3], Message::Assistant { content: Some(content), tool_calls, .. } if content == FIRST_FINAL && tool_calls.is_empty())
         );
         assert!(
-            matches!(messages[5], Message::User { content, images } if content == SECOND && images.is_empty())
+            matches!(messages[5], Message::User { content, images } if typed_prompt(content) == SECOND && images.is_empty())
         );
         assert_eq!(self.active.fetch_add(1, Ordering::SeqCst), 0);
         let _call = PendingCall(&self.active);
@@ -595,8 +562,16 @@ fn an_actual_pending_sdk_provider_retains_native_writer_until_cancelled_runtime_
     let id = initial.id().clone();
     let events = complete(&initial, "writer-lifetime-create", FIRST, FIRST_FINAL);
     assert_eq!(first.calls.load(Ordering::SeqCst), 2);
-    assert_eq!(events.iter().filter(|event| matches!(&event.event, SessionEvent::ToolFinished { call_id, result: Some(result), .. }
-        if call_id.as_str() == "canonical-read" && result.contains(SENTINEL))).count(), 1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(
+                |event| matches!(&event.event, SessionEvent::ToolFinished { call_id, result: Some(result), .. }
+        if call_id.as_str() == "canonical-read" && result.contains(SENTINEL))
+            )
+            .count(),
+        1
+    );
     drop((initial, initial_system));
     let native = native(&fixture);
     let completed = bounded(native.load_encoded(&id)).unwrap().unwrap();
@@ -612,10 +587,7 @@ fn an_actual_pending_sdk_provider_retains_native_writer_until_cancelled_runtime_
     assert_eq!(canonical.id, id);
     assert_eq!(canonical.history.turns().len(), 1);
     assert!(canonical.recovery_checkpoint.is_none());
-    assert_eq!(
-        canonical.workspace_root.as_path(),
-        fixture.workspace().as_path()
-    );
+    assert_eq!(canonical.workspace_root.as_path(), fixture.workspace().as_path());
     std::fs::remove_file(fixture.workspace().join("proof.txt")).unwrap();
     let workspace_before = witness(&fixture.workspace());
     let provider = Arc::new(PendingProvider {
@@ -724,8 +696,5 @@ fn an_actual_pending_sdk_provider_retains_native_writer_until_cancelled_runtime_
     drop(released);
     assert!(!fixture.workspace().join("proof.txt").exists());
     println!("SDK_WRITER_LIFETIME_CANCELLED_RUNTIME_RELEASED_REAL_NATIVE_OWNER");
-    assert!(
-        excluded,
-        "SDK_WRITER_LIFETIME_EXPECTED_NATIVE_BUSY_DURING_PROVIDER"
-    );
+    assert!(excluded, "SDK_WRITER_LIFETIME_EXPECTED_NATIVE_BUSY_DURING_PROVIDER");
 }

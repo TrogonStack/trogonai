@@ -64,6 +64,7 @@ defmodule DurableNats.Local do
     Local,
     PayloadTooLargeError,
     Registry,
+    StopExit,
     Wire,
     Worker
   }
@@ -223,12 +224,15 @@ defmodule DurableNats.Local do
     end
   end
 
-  @doc "Stop the local backend."
+  @doc """
+  Stop the local backend.
+
+  Stopping is idempotent. It returns `:ok` when the backend has already
+  stopped, is stopping, or is stopped concurrently by its linked owner or
+  another caller. Any other exit reason from the backend propagates.
+  """
   @spec stop(t()) :: :ok
-  def stop(%__MODULE__{agent: agent}) do
-    if Process.alive?(agent), do: Agent.stop(agent)
-    :ok
-  end
+  def stop(%__MODULE__{agent: agent}), do: StopExit.guard(fn -> Agent.stop(agent) end)
 
   @doc "Return the operation and feature capability flags."
   @spec capabilities() :: %{optional(atom() | String.t()) => boolean()}

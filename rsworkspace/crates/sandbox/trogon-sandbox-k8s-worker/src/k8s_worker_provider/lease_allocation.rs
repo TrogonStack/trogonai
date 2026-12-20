@@ -5,7 +5,8 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_cosign::{into_pull_error, verify_if_configured};
 use trogon_sandbox_protocol::{
-    LifecycleEmitter, lifecycle_subject, reject_unsupported_privileged, run_phase, subjects::evidence_subject,
+    LifecycleEmitter, lifecycle_subject, reject_unsupported_guest, reject_unsupported_privileged, run_phase,
+    subjects::evidence_subject,
 };
 use trogon_sandbox_providers::{
     ImageRef, K8sLaunchOptions, K8sMicroVmProvider, K8sResourceKind, job_name, lease_timeout, restore_secret_name,
@@ -84,6 +85,7 @@ impl K8sWorkerProvider {
         inner: &K8sMicroVmProvider,
     ) -> Result<ProviderLease, K8sWorkerError> {
         reject_unsupported_privileged(&req.spec, &profile())?;
+        reject_unsupported_guest(&req.spec, inner.guest())?;
         ensure_policy_enforceable(req.spec.network_policy())?;
         let policy = effective_policy(req.spec.network_policy());
         if let SandboxImage::Snapshot { reference, .. } = &req.spec.image()

@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
 #MISE description="Build the Wasm components the Cargo-only tests load: the decider components and the harness tool components"
-#MISE depends=["artifacts:wasm-components", "harness:components", "sandbox:wasmcloud-runner"]
 set -euo pipefail
+
+# The harness components go first and alone. The component cache stores them
+# only if every build in the shared target directory read files its key covers,
+# and restoring an entry replaces target/components, where the wasmCloud runner
+# is written too. Cargo's lock on that directory serializes these builds anyway.
+mise run harness:components
+mise run artifacts:wasm-components ::: sandbox:wasmcloud-runner

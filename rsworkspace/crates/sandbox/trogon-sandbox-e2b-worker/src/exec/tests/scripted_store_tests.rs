@@ -25,6 +25,7 @@ pub(super) enum Fault {
     Pass,
     Conflict,
     Fail,
+    /// Another writer changes the record first.
     Rewrite(fn(&mut CommandRecord)),
 }
 
@@ -138,12 +139,20 @@ impl CommandStore for ScriptedStore {
         next: CommandRecord,
     ) -> Result<Option<StoredCommand>, CommandCustodyError> {
         let mut state = self.state();
+        let key = key_of(&next.owner, &next.launch_key);
         match state.faults(Op::Replace).pop_front() {
             Some(Fault::Fail) => return Err(CommandCustodyError::Changed),
             Some(Fault::Conflict) => return Ok(None),
-            Some(Fault::Pass | Fault::Rewrite(_)) | None => {}
+            Some(Fault::Rewrite(rewrite)) => {
+                state.revision += 1;
+                let changed = state.revision;
+                if let Some((record, revision)) = state.entries.get_mut(&key) {
+                    rewrite(record);
+                    *revision = changed;
+                }
+            }
+            Some(Fault::Pass) | None => {}
         }
-        let key = key_of(&next.owner, &next.launch_key);
         if state.entries.get(&key).map(|(_, revision)| *revision) != Some(expected.revision) {
             return Ok(None);
         }

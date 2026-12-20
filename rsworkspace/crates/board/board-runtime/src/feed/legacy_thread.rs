@@ -396,6 +396,18 @@ fn task(task: &v1::Task) -> Value {
     if let Some(session) = &task.session {
         value.insert("session".into(), Value::String(session.clone()));
     }
+    if !task.permission_request_ids.is_empty() {
+        value.insert("permission_request_ids".into(), json!(task.permission_request_ids));
+    }
+    if let Some(permission) = task.permission.as_option() {
+        value.insert(
+            "permission".into(),
+            serde_json::to_value(permission).unwrap_or(Value::Null),
+        );
+    }
+    if let Some(live_run) = task.live_run.as_option() {
+        value.insert("live_run".into(), serde_json::to_value(live_run).unwrap_or(Value::Null));
+    }
     value.insert("status".into(), task_status(task.status()));
     value.insert("attempts".into(), json!(task.attempts));
     value.insert("workload_only".into(), Value::Bool(task.workload_only));
@@ -479,6 +491,43 @@ fn task_event(event: &v1::TaskEvent) -> Value {
         Some(TaskEventCase::SessionRecorded(recorded)) => {
             value.insert("event".into(), Value::String("session_recorded".into()));
             value.insert("session".into(), Value::String(recorded.session.clone()));
+        }
+        Some(TaskEventCase::PermissionRequested(requested)) => {
+            value.insert("event".into(), Value::String("permission_requested".into()));
+            if let Some(permission) = requested.permission.as_option() {
+                value.insert(
+                    "permission".into(),
+                    serde_json::to_value(permission).unwrap_or(Value::Null),
+                );
+            }
+        }
+        Some(TaskEventCase::PermissionAnswered(answered)) => {
+            value.insert("event".into(), Value::String("permission_answered".into()));
+            value.insert("request_id".into(), json!(answered.request_id));
+            value.insert("epoch".into(), json!(answered.epoch));
+            value.insert("session".into(), Value::String(answered.session.clone()));
+            value.insert("tool_call".into(), Value::String(answered.tool_call.clone()));
+            value.insert(
+                "option_id".into(),
+                answered
+                    .option_id
+                    .as_ref()
+                    .map_or(Value::Null, |option| Value::String(option.clone())),
+            );
+            value.insert("cancelled".into(), json!(answered.cancelled));
+        }
+        Some(TaskEventCase::PermissionCleared(cleared)) => {
+            value.insert("request_id".into(), json!(cleared.request_id));
+            value.insert("event".into(), Value::String("permission_cleared".into()));
+        }
+        Some(TaskEventCase::LiveRunRecorded(recorded)) => {
+            value.insert("event".into(), Value::String("live_run_recorded".into()));
+            if let Some(live_run) = recorded.live_run.as_option() {
+                value.insert("live_run".into(), serde_json::to_value(live_run).unwrap_or(Value::Null));
+            }
+        }
+        Some(TaskEventCase::LiveRunCleared(_)) => {
+            value.insert("event".into(), Value::String("live_run_cleared".into()));
         }
         None => {}
     }

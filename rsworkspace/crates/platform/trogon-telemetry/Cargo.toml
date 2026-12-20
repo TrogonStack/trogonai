@@ -18,7 +18,8 @@ tracing = { workspace = true }
 tracing-opentelemetry = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt", "json"] }
 trogon-semconv = { workspace = true }
-trogon-std = { workspace = true }
+trogon-std = { workspace = true, features = ["tls"] }
 
 [dev-dependencies]
-trogon-std = { workspace = true, features = ["test-support"] }
+rustls = { workspace = true }
+trogon-std = { workspace = true, features = ["test-support", "tls-test-support"] }

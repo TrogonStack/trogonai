@@ -310,6 +310,12 @@ impl ExternalOperation {
         self.result.as_ref()
     }
 
+    /// Whether the journal proves no request or result exists for this operation,
+    /// so a call answered without it leaves no remote work behind.
+    pub(crate) const fn never_sent(&self) -> bool {
+        self.result.is_none() && matches!(self.dispatch, DispatchState::Prepared | DispatchState::ReconciledAbsent)
+    }
+
     /// Whether the completion was explicitly applied by a claimed worker.
     #[must_use]
     pub const fn is_applied(&self) -> bool {

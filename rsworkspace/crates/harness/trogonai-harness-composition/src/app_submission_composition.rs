@@ -4,9 +4,7 @@ use trogonai_harness_agent::prompt_queue::QueuedPrompt;
 use trogonai_harness_host::Tracer;
 use trogonai_harness_images::ImageAdmission;
 use trogonai_harness_input::SkillToken;
-use trogonai_harness_interaction::input_submit_runtime::CompactionOperationId;
 use trogonai_harness_interaction::input_submit_runtime::{PendingPromptDraft, PendingSkillDisplaySpan, State};
-use trogonai_harness_output::compaction_activity::OperationId;
 use trogonai_harness_session::RecoveryCheckpoint;
 use trogonai_harness_types::{ImageAttachment, TurnId, UserTurn};
 
@@ -117,14 +115,6 @@ impl Runtime {
         app.admit_interactive_prompt(queued)?;
         app.report_working();
         Ok(true)
-    }
-
-    /// Enqueues manual context compaction after credentials admit it.
-    pub fn enqueue_context_compaction<A: SubmissionCompositionApplication>(
-        app: &mut A,
-        operation_id: OperationId,
-    ) -> Result<bool, A::Error> {
-        app.enqueue_context_compaction(CompactionOperationId::from_raw(operation_id.raw()))
     }
 
     /// Installs one pending prompt when deferred presentation is available.

@@ -1,6 +1,6 @@
 use trogon_sandbox_contract::{SandboxIdError, TokenError};
 use trogon_sandbox_protocol::{
-    AttemptLedgerError, LedgerFailure, PrivilegedUnsupportedError, ResourceUnsupportedError,
+    AttemptLedgerError, GuestUnsupportedError, LedgerFailure, PrivilegedUnsupportedError, ResourceUnsupportedError,
 };
 
 use crate::api::ApiError;
@@ -25,6 +25,8 @@ pub enum ProviderError {
     Unsupported(&'static str),
     #[error(transparent)]
     PrivilegedUnsupported(#[from] PrivilegedUnsupportedError),
+    #[error(transparent)]
+    GuestUnsupported(#[from] GuestUnsupportedError),
     #[error(transparent)]
     ResourceUnsupported(#[from] ResourceUnsupportedError),
     #[error("Docker Sandboxes cannot enforce a cumulative CPU budget of {cpu_seconds} seconds")]
