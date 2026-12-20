@@ -2,6 +2,7 @@
 
 //! envd ran the launcher, or may still run it, and the worker never saw its reply.
 
+mod custody_proxy_support;
 mod launch_scope_support;
 mod native_command_support;
 mod test_support;
@@ -10,6 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use custody_proxy_support::{CustodyProxy, Delivery};
 use launch_scope_support::{configured, plain, verified};
 use native_command_support::command_deadline_support::{Reply, Request, TestResult, exec, lease_sandbox, run_request};
 use native_command_support::{Boxed, Guest, NativeEnvd, is_launch, start};
@@ -20,7 +22,7 @@ use trogon_sandbox_contract::{
     RunCommandResponse, UnixSignal,
 };
 use trogon_sandbox_e2b_worker::{E2bExec, LeaseSandbox};
-use trogon_sandbox_protocol::subjects;
+use trogon_sandbox_protocol::{DispatchSigner, DispatchVerifier, EnforcementMode, EpochMode, subjects};
 
 const LEASE: &str = "lost-launch-reply";
 const EFFECT: &str = "effect";
@@ -329,9 +331,9 @@ struct Cancellable {
 }
 
 impl Cancellable {
-    fn new(broker: &test_support::LocalNats, envd: &NativeEnvd, guest: &Guest) -> TestResult<Self> {
+    fn new(custody: &async_nats::Client, envd: &NativeEnvd, guest: &Guest) -> TestResult<Self> {
         Ok(Self {
-            exec: configured(async_nats::jetstream::new(broker.client.clone()))?,
+            exec: configured(async_nats::jetstream::new(custody.clone()))?,
             sandbox: lease_sandbox(&envd.url, LEASE)?,
             request: command(
                 guest,
@@ -379,7 +381,7 @@ async fn a_lost_reply_settles_a_cancellable_command_that_never_started() -> Test
     let guest = plain(Guest::create())?;
     let envd = plain(NativeEnvd::start_with(guest.clone(), lose_held_reply).await)?;
     let observed = async {
-        let launch = Cancellable::new(&broker, &envd, &guest)?;
+        let launch = Cancellable::new(&broker.client, &envd, &guest)?;
         let response = launch.launch().await?;
         let members = plain(guest.group_members(plain(guest.last_binding())?))?;
         let paths = plain(guest.execution_paths())?;
@@ -424,7 +426,7 @@ async fn a_cancel_while_a_lost_launch_is_being_settled_is_answered_once_it_is() 
         .await,
     )?;
     let observed = async {
-        let launch = Cancellable::new(&broker, &envd, &guest)?;
+        let launch = Cancellable::new(&broker.client, &envd, &guest)?;
         let (response, during) = tokio::join!(launch.launch(), async {
             settling.notified().await;
             let during = launch.cancel().await;
@@ -501,7 +503,7 @@ async fn launch_unbound(recovers: bool) -> TestResult<Unbound> {
         .await,
     )?;
     let observed = async {
-        let launch = Cancellable::new(&broker, &envd, &guest)?;
+        let launch = Cancellable::new(&broker.client, &envd, &guest)?;
         let launched = launch.launch().await?;
         let members = plain(guest.group_members(plain(guest.last_binding())?))?;
         let paths = plain(guest.execution_paths())?;
@@ -566,5 +568,290 @@ async fn an_unbound_launch_whose_end_cannot_be_recorded_leaves_nothing_but_stays
         "{:?}",
         unbound.canceled
     );
+    Ok(())
+}
+
+/// What a bound launch that failed before its release left behind, and what it then answers.
+#[derive(Debug)]
+struct Unreleased {
+    launched: RunCommandResponse,
+    members: Vec<u32>,
+    paths: Vec<std::path::PathBuf>,
+    retried: RunCommandResponse,
+    canceled: CancelCommandLaunchResponse,
+    written: usize,
+}
+
+impl Unreleased {
+    async fn observe(launch: &Cancellable, guest: &Guest) -> TestResult<Self> {
+        Ok(Self {
+            launched: launch.launch().await?,
+            members: plain(guest.group_members(plain(guest.last_binding())?))?,
+            paths: plain(guest.execution_paths())?,
+            retried: launch.launch().await?,
+            canceled: launch.cancel().await?,
+            written: plain(written(guest))?,
+        })
+    }
+
+    fn assert_nothing_left(&self) {
+        assert!(matches!(self.launched, RunCommandResponse::Denied(_)), "{self:?}");
+        assert_eq!(self.written, 0, "the command ran although its launch failed");
+        assert!(self.members.is_empty(), "the idle runner survived: {self:?}");
+        assert!(self.paths.is_empty(), "the launch left its directory: {self:?}");
+    }
+
+    fn assert_failed(&self) {
+        self.assert_nothing_left();
+        assert!(
+            failed_with(&self.retried, "failed before its command started"),
+            "{self:?}"
+        );
+        assert_eq!(
+            self.canceled,
+            CancelCommandLaunchResponse::Canceled { execution_id: None }
+        );
+    }
+}
+
+/// Whether these bytes write a record of `phase` that nobody has asked to cancel.
+fn writes(bytes: &str, phase: &str) -> bool {
+    bytes.contains(&format!(r#""phase":"{phase}""#)) && bytes.contains(r#""cancel_requested":false"#)
+}
+
+/// A launch whose worker reaches its record store through `decide`.
+async fn launch_losing(decide: impl Fn(&str) -> Delivery + Send + Sync + 'static) -> TestResult<Unreleased> {
+    let broker = test_support::LocalNats::start().await;
+    let proxy = plain(CustodyProxy::start(broker.address().to_owned(), decide).await)?;
+    let guest = plain(Guest::create())?;
+    let envd = plain(NativeEnvd::start(guest.clone()).await)?;
+    let observed = async {
+        let launch = Cancellable::new(&plain(proxy.client().await)?, &envd, &guest)?;
+        Unreleased::observe(&launch, &guest).await
+    }
+    .await;
+    envd.shutdown().await;
+    plain(guest.cleanup())?;
+    observed
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bound_launch_whose_running_record_is_lost_ends_as_failed() -> TestResult {
+    for lost in [Delivery::Lose, Delivery::LoseReply] {
+        launch_losing(move |bytes| {
+            if writes(bytes, "running") {
+                lost
+            } else {
+                Delivery::Deliver
+            }
+        })
+        .await?
+        .assert_failed();
+    }
+    Ok(())
+}
+
+/// The bind is stored, but neither its reply nor the end of the launch reaches the other side.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bound_launch_whose_end_cannot_be_recorded_is_still_canceled() -> TestResult {
+    let ended = launch_losing(|bytes| {
+        if writes(bytes, "bound") {
+            Delivery::LoseReply
+        } else if writes(bytes, "failed") {
+            Delivery::Lose
+        } else {
+            Delivery::Deliver
+        }
+    })
+    .await?;
+    ended.assert_nothing_left();
+    assert!(
+        failed_with(&ended.retried, "pending its original native bootstrap"),
+        "{ended:?}"
+    );
+    assert!(
+        matches!(ended.canceled, CancelCommandLaunchResponse::Canceled { .. }),
+        "{ended:?}"
+    );
+    Ok(())
+}
+
+/// The dispatch fence loses its journal while the launch records that it is running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_launch_refused_by_its_fence_before_release_ends_as_failed() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let journal = directory.path().join("fence");
+    let signer = DispatchSigner::new("lost-launch-fence", [7; 32]);
+    let fence = DispatchVerifier::new(EnforcementMode::Require)
+        .with_epoch_mode(EpochMode::Require)
+        .with_key(signer.key_id(), &signer.public_key_b64())?
+        .with_fence_file(&journal)?;
+    let broker = test_support::LocalNats::start().await;
+    let decide = move |bytes: &str| {
+        if writes(bytes, "running") {
+            let _ = std::fs::remove_file(&journal);
+        }
+        Delivery::Deliver
+    };
+    let proxy = plain(CustodyProxy::start(broker.address().to_owned(), decide).await)?;
+    let guest = plain(Guest::create())?;
+    let envd = plain(NativeEnvd::start(guest.clone()).await)?;
+    let observed = async {
+        let custody = plain(proxy.client().await)?;
+        let launch = Cancellable {
+            exec: exec()?,
+            ..Cancellable::new(&custody, &envd, &guest)?
+        };
+        launch
+            .exec
+            .configure_worker_command_launches(async_nats::jetstream::new(custody), Box::leak(Box::new(fence)))?;
+        Unreleased::observe(&launch, &guest).await
+    }
+    .await;
+    envd.shutdown().await;
+    plain(guest.cleanup())?;
+    observed?.assert_failed();
+    Ok(())
+}
+
+/// The cancellation reads the bound record, then waits while the launch that stored it is withdrawn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_waiting_for_a_withdrawn_launch_is_answered_at_once() -> TestResult {
+    let broker = test_support::LocalNats::start().await;
+    let guest = plain(Guest::create())?;
+    let (intended, intent) = std::sync::mpsc::channel::<()>();
+    let decide = move |bytes: &str| {
+        if writes(bytes, "bound") {
+            return Delivery::LoseReply;
+        }
+        if bytes.contains(r#""cancel_requested":true"#) {
+            // Only the first intent has a listener.
+            let _ = intended.send(());
+        }
+        Delivery::Deliver
+    };
+    let proxy = plain(CustodyProxy::start(broker.address().to_owned(), decide).await)?;
+    let withdrawing = Arc::new(tokio::sync::Notify::new());
+    let (reached, intent) = (withdrawing.clone(), Mutex::new(Some(intent)));
+    let envd = plain(
+        NativeEnvd::start_with(guest.clone(), move |_, request| {
+            if is_launch(request) {
+                return Ok(None);
+            }
+            let first = intent.lock().map_err(|_| "the intent is poisoned")?.take();
+            if let Some(intent) = first {
+                reached.notify_one();
+                intent.recv_timeout(Duration::from_secs(20))?;
+                // The cancellation has sent its intent; this lets it be stored before the launch is settled.
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            Ok(None)
+        })
+        .await,
+    )?;
+    let observed = async {
+        let launch = Cancellable::new(&plain(proxy.client().await)?, &envd, &guest)?;
+        let (launched, waited) = tokio::join!(launch.launch(), async {
+            withdrawing.notified().await;
+            launch.cancel().await
+        });
+        Ok::<_, Box<dyn std::error::Error>>((launched?, waited?, launch.cancel().await?))
+    }
+    .await;
+    envd.shutdown().await;
+    plain(guest.cleanup())?;
+    let (launched, waited, repeated) = observed?;
+    assert!(matches!(launched, RunCommandResponse::Denied(_)), "{launched:?}");
+    let nothing = CancelCommandLaunchResponse::Canceled { execution_id: None };
+    assert_eq!((waited, repeated), (nothing.clone(), nothing));
+    Ok(())
+}
+
+/// Whether the worker asks the guest to let a bound command start.
+fn is_release(request: &Request) -> bool {
+    !is_launch(request)
+        && request
+            .args()
+            .iter()
+            .any(|script| script.ends_with(": >\"$d/ready\"\n"))
+}
+
+/// The release never arrives, or arrives only once the launch was settled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_launch_whose_release_never_arrived_ends_as_failed() -> TestResult {
+    let broker = test_support::LocalNats::start().await;
+    let guest = plain(Guest::create())?;
+    let release = Arc::new(Mutex::new(None));
+    let held = release.clone();
+    let envd = plain(
+        NativeEnvd::start_with(guest.clone(), move |_, request| {
+            if !is_release(request) {
+                return Ok(None);
+            }
+            *held.lock().map_err(|_| "the held release is poisoned")? = Some(request.clone());
+            Ok(Some(Reply::cut_short()))
+        })
+        .await,
+    )?;
+    let observed = async {
+        let launch = Cancellable::new(&broker.client, &envd, &guest)?;
+        let ended = Unreleased::observe(&launch, &guest).await?;
+        let release = release
+            .lock()
+            .map_err(|_| "the held release is poisoned")?
+            .take()
+            .ok_or("the worker released nothing")?;
+        plain(start(&guest, &release))?;
+        Ok::<_, Box<dyn std::error::Error>>((ended, still_writes(&guest).await?))
+    }
+    .await;
+    envd.shutdown().await;
+    plain(guest.cleanup())?;
+    let (ended, writes) = observed?;
+    ended.assert_failed();
+    assert!(!writes, "a late release started the command");
+    Ok(())
+}
+
+/// The command runs although its launch failed, so the record keeps saying so until a retry or a cancel finds it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_command_whose_release_reply_was_lost_keeps_running_until_it_is_canceled() -> TestResult {
+    let broker = test_support::LocalNats::start().await;
+    let guest = plain(Guest::create())?;
+    let envd = plain(
+        NativeEnvd::start_with(guest.clone(), |guest, request| {
+            if !is_release(request) {
+                return Ok(None);
+            }
+            start(guest, request)?;
+            Ok(Some(Reply::cut_short()))
+        })
+        .await,
+    )?;
+    let observed = async {
+        let launch = Cancellable::new(&broker.client, &envd, &guest)?;
+        let launched = launch.launch().await?;
+        plain(await_effect(&guest))?;
+        let survived = still_writes(&guest).await?;
+        let retried = launch.launch().await?;
+        let canceled = launch.cancel().await?;
+        Ok::<_, Box<dyn std::error::Error>>((launched, survived, retried, canceled, still_writes(&guest).await?))
+    }
+    .await;
+    envd.shutdown().await;
+    plain(guest.cleanup())?;
+    let (launched, survived, retried, canceled, writes) = observed?;
+    assert!(matches!(launched, RunCommandResponse::Denied(_)), "{launched:?}");
+    assert!(survived, "a command that may have started was stopped");
+    let RunCommandResponse::Started(started) = retried else {
+        return Err(format!("the retry did not find the command: {retried:?}").into());
+    };
+    assert_eq!(
+        canceled,
+        CancelCommandLaunchResponse::Canceled {
+            execution_id: Some(started.execution_id)
+        }
+    );
+    assert!(!writes, "the canceled command still runs");
     Ok(())
 }

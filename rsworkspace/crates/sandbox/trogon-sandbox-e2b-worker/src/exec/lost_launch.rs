@@ -11,12 +11,14 @@ use crate::LeaseSandbox;
 use crate::bounded_retry::bounded_retry;
 use crate::snapshots::ProcessIdentity;
 
-/// What the worker knows about a launcher that reported no usable identity.
+/// What the worker knows about the launcher of a launch that failed.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(super) enum Launcher {
     Ended,
     /// It may still be running, or may not have begun.
     Unconfirmed,
+    /// It ended, and the runner it left may have been released or may still be.
+    Releasing,
 }
 
 impl Launcher {
@@ -24,13 +26,14 @@ impl Launcher {
         match self {
             Self::Ended => "ended",
             Self::Unconfirmed => "unconfirmed",
+            Self::Releasing => "releasing",
         }
     }
 }
 
 impl E2bExec {
     /// Stops a command whose launch reply was lost, or keeps it from ever starting, and removes its directory.
-    /// Returns the identity of a command that could not be proven stopped.
+    /// Returns the identity of a command that could not be proven stopped, or that was released and so left alone.
     pub(super) async fn settle_lost_launch(
         &self,
         sandbox: &LeaseSandbox,

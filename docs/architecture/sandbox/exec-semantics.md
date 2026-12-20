@@ -55,7 +55,15 @@ The E2B worker also keeps a durable record of each launch that requires
 cancellation. When such a launch fails and the worker has proven that nothing
 of it is left in the sandbox, the record ends as failed: a cancellation answers
 `canceled` without an execution, and a retry with the same key is refused
-because the launch failed. While that is not proven, both answers stay pending.
+because the launch failed. A launch that fails before its command was released
+ends this way too. While the worker has not proven it, a launch without a
+recorded process stays pending for both.
+
+Once the release may have reached the sandbox, the worker first makes sure that
+it can no longer take effect. When the command was already released, it keeps
+running: a retry with the same key adopts it, and a cancellation kills it. A
+cancellation also answers `canceled` when it proves that the recorded process is
+gone, even if that process left no exit status.
 
 ## Why the default cwd is not normalized
 
