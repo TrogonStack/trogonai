@@ -196,10 +196,7 @@ struct Typed {
 impl Typed {
     async fn open(disk: &Disk, backend: Arc<dyn SessionBackend>, provider: Arc<Provider>) -> anyhow::Result<Self> {
         let engine = engine()?;
-        let component = Component::from_file(
-            &engine,
-            support::required_component("trogonai-embed.wasm").expect("embed component required"),
-        )?;
+        let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
         let capabilities = NativeCapabilityOptions::default()
             .with_workspace_info(disk.info())
             .with_tool_roles(disk.roles().await?);
@@ -555,10 +552,7 @@ async fn lost_disk_commit_ack_refuses_same_identity_retry_and_recovers_the_publi
 async fn cancellation_after_staging_and_before_publication_aborts_the_built_write_role() -> anyhow::Result<()> {
     let disk = Disk::new()?;
     let engine = engine()?;
-    let component = load_tool_component(
-        &engine,
-        support::required_component("trogonai-write-tool.wasm").expect("write component required"),
-    )?;
+    let component = load_tool_component(&engine, support::required_component("trogonai-write-tool.wasm"))?;
     let mut state = ToolRoleState::new(WorkspaceFileLimits::default());
     state.files.admit("main", &disk.workspace)?;
     let cancel = state.cancellation();

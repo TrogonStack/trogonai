@@ -1,4 +1,4 @@
-use buffa::MessageField;
+use buffa::{Message, MessageField};
 
 use super::*;
 use crate::commands::domain::{RRuleDateTime, RRuleExpression, RRuleTimezone, Schedule, ScheduleEventSchedule};
@@ -368,8 +368,6 @@ fn recurrence_rejects_an_out_of_range_every_start() {
 
 #[test]
 fn events_written_before_starts_at_existed_decode_and_plan_as_before() {
-    use buffa::Message;
-
     // `Every { every: 90s }` as encoded before field 2 existed: field 1, a
     // Duration of 90 seconds.
     let legacy = [0x0a, 0x02, 0x08, 0x5a];
@@ -389,8 +387,6 @@ fn events_written_before_starts_at_existed_decode_and_plan_as_before() {
 
 #[test]
 fn an_unanchored_every_encodes_without_field_two() {
-    use buffa::Message;
-
     let schedule = proto_schedule(Schedule::every(std::time::Duration::from_secs(90)).unwrap());
     let Some(v1::schedule::Kind::Every(every)) = schedule.kind else {
         unreachable!()
