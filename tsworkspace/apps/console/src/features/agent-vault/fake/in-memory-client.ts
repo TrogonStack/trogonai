@@ -6,6 +6,7 @@ import type {
   AddPaymentCardInput,
   AgentDirectoryEntry,
   AgentVaultClient,
+  AgentVaultIdentity,
   CardCaptureHandle,
   CardCaptureInput,
   GrantUseInput,
@@ -216,6 +217,11 @@ export class InMemoryAgentVaultClient implements AgentVaultClient {
 
   private agentName(agentId: string): string {
     return this.agents.find((agent) => agent.agentId === agentId)?.name ?? agentId;
+  }
+
+  async whoAmI(): Promise<AgentVaultIdentity> {
+    await this.pause();
+    return { principalId: this.caller.principalId, source: 'session' };
   }
 
   // Queries

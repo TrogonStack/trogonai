@@ -206,6 +206,38 @@ pub fn effect_dispatched(item_id: &ItemId, effect: CardEffect, dispatch: &str, c
     })
 }
 
+pub fn replacement_requested(item_id: &ItemId, capture: &str, number: u32) -> v1alpha1::VaultItemEvent {
+    item_event(v1alpha1::PaymentCardReplacementRequested {
+        item_id: item_id.to_proto().into(),
+        capture_ref: capture.to_string(),
+        replacement_number: number,
+    })
+}
+
+pub fn replacement_tokenized(item_id: &ItemId, token: &str, number: u32) -> v1alpha1::VaultItemEvent {
+    item_event(v1alpha1::PaymentCardReplacementTokenized {
+        item_id: item_id.to_proto().into(),
+        replacement_number: number,
+        processor_token_ref: token.to_string(),
+        last_four: "1111".to_string(),
+        expiry: crate::domain::CardExpiry::new(1, 2031).unwrap().to_proto().into(),
+    })
+}
+
+pub fn replacement_failed(item_id: &ItemId, number: u32) -> v1alpha1::VaultItemEvent {
+    item_event(v1alpha1::PaymentCardReplacementFailed {
+        item_id: item_id.to_proto().into(),
+        replacement_number: number,
+    })
+}
+
+pub fn replacement_completed(item_id: &ItemId, number: u32) -> v1alpha1::VaultItemEvent {
+    item_event(v1alpha1::PaymentCardReplacementCompleted {
+        item_id: item_id.to_proto().into(),
+        replacement_number: number,
+    })
+}
+
 pub fn activated(item_id: &ItemId) -> v1alpha1::VaultItemEvent {
     item_event(v1alpha1::VaultItemActivated {
         item_id: item_id.to_proto().into(),

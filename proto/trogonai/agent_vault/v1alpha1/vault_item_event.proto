@@ -8,6 +8,10 @@ import "trogonai/agent_vault/v1alpha1/environment_secret_reserved.proto";
 import "trogonai/agent_vault/v1alpha1/login_reserved.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_effect_dispatched.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_rejected.proto";
+import "trogonai/agent_vault/v1alpha1/payment_card_replacement_completed.proto";
+import "trogonai/agent_vault/v1alpha1/payment_card_replacement_failed.proto";
+import "trogonai/agent_vault/v1alpha1/payment_card_replacement_requested.proto";
+import "trogonai/agent_vault/v1alpha1/payment_card_replacement_tokenized.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_reserved.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_tokenized.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_verified.proto";
@@ -44,5 +48,9 @@ message VaultItemEvent {
     VaultItemDestructionScheduled vault_item_destruction_scheduled = 15;
     VaultItemDestroyed vault_item_destroyed = 16;
     PaymentCardEffectDispatched payment_card_effect_dispatched = 17;
+    PaymentCardReplacementRequested payment_card_replacement_requested = 18;
+    PaymentCardReplacementTokenized payment_card_replacement_tokenized = 19;
+    PaymentCardReplacementFailed payment_card_replacement_failed = 20;
+    PaymentCardReplacementCompleted payment_card_replacement_completed = 21;
   }
 }

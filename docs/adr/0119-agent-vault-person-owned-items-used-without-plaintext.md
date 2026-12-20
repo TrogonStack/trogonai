@@ -117,6 +117,29 @@ before it performs a trusted use, and completes the attempt as failed with
 `item_unavailable` or `grant_revoked` when either changed. A disable or revoke
 therefore stops every use that has not yet reached the processor.
 
+### 5a. The trusted-fill worker types the secret and checks the origin first
+
+The login sign-in effect is answered by `trogon-agent-vault-trusted-fill-worker`
+on the trusted-fill subject. The request names the secret by `SecretRef` and
+`SecretVersion`, the attempt's browser session (the page's DevTools target id),
+the idempotency key and, optionally, the allowed origin. It never carries a
+password. The worker reads the password from the Secret Store into a zeroizing
+buffer and drives the page over the Chrome DevTools Protocol:
+
+- The origin (scheme, host, port) is read from the browser's navigation history
+  and compared with the item's allowed origin, `https://<website>` unless the
+  request names one on the same host. It is checked before the secret is read,
+  after the username is typed and before the password is typed. A mismatch
+  types nothing and reaches the service as `fill_incomplete`; the typed
+  failure stays in the worker's logs and library API.
+- The password reaches the page only through `Input.insertText`. It is never
+  placed in a script sent with `Runtime.evaluate`, and never logged or returned.
+- A repeat with the same idempotency key does not type twice. The ledger of
+  final outcomes is in process with a time limit, so a worker restart or a
+  second worker forgets it; a shared ledger is a follow-up.
+- Success means the login form is gone (or a configured path is reached);
+  a form that stays is `credentials_rejected`.
+
 ### 6. Plaintext exists only in the command handler
 
 Login passwords and environment secret values arrive on the service request,
@@ -139,6 +162,42 @@ capture handle issued by the Card Capture Processor, which tokenizes and
 verifies with the Payment Processor. The vault stores the processor token
 reference, not card material. A rejected verification appends
 `PaymentCardRejected` and `VaultItemWriteAborted` in one decision.
+
+### 6a. A card is replaced by a second capture, not by an edit
+
+The owner replaces the card in use by submitting a new capture handle
+(`ReplacePaymentCard`, owner only; never a PAN). The card in use stays usable
+and keeps its token and display metadata until the replacement is tokenized.
+The replacement then runs on the item stream in three events and two claimed
+calls:
+
+```text
+PaymentCardReplacementRequested { replacement_number, capture_ref }
+  -> claim ReplaceTokenize -> Card Capture Processor tokenize
+  -> PaymentCardReplacementTokenized { token, last_four, expiry }
+  -> claim ReplaceForget -> Payment Processor forget (the displaced token)
+  -> PaymentCardReplacementCompleted
+```
+
+- One replacement is pending at a time (`CARD_REPLACEMENT_PENDING`), and only an
+  active card can start one. A disabled card finishes a replacement already
+  begun, and destruction waits for it (`DestroyVaultItem` is refused while one
+  is pending) so the displaced token is never left behind.
+- The idempotency key is
+  `agent-vault:item:<item id>:replacement:<n>:<effect>`, where `n` is the
+  replacement sequence. A retry after the claim timeout reuses the key; the
+  next replacement has a new one. Claim numbers restart at each phase boundary,
+  so claim-before-act holds for every replacement.
+- A processor that refuses the capture (`PortError::Rejected`) appends
+  `PaymentCardReplacementFailed` and the card in use is untouched. An
+  unreachable processor is retried by the same claim and key. This differs from
+  the first tokenize, which aborts the write on any error, because a failed
+  replacement must not cost the owner a working card.
+- If the new capture tokenizes to the token already held, nothing is displaced
+  and nothing is forgotten, since forgetting would detach the new card.
+- A replacement is tokenized but not re-verified; a rejection by the Payment
+  Processor shows up at the first charge. Verifying a replacement before it
+  becomes the card in use is a follow-up.
 
 Contact items store no secret material: their fields live in the mutable
 profile store, named on events only by `profile_id`.
@@ -169,6 +228,28 @@ with a reason.
 - A **Project Administrator** of the custody project may revoke a grant and
   close a vault with no live items, and may do nothing else. Administrator
   membership is answered by a port, not stored in the vault.
+  - The service's default adapter reads the policy plane's project membership
+    projection, the `PROJECT_MEMBERSHIPS` KV bucket, on every check. A key is
+    `{hex(project_id)}.{hex(principal_id)}` and the value is the role, with
+    `administrator` the only role that counts. There is no cache: a stale yes
+    would let a removed administrator act, so a removal or demotion is seen by
+    the next request. The adapter fails closed: a missing bucket or an
+    unreachable store is an error that refuses the command, never an empty
+    membership, and the service never creates the bucket. The repository does
+    not yet contain the policy-plane writer of this projection (ADR 0066 places
+    membership in the policy plane and no membership events exist), so until it
+    ships the bucket is empty or seeded by an operator.
+  - A static `--project-admin project=principal` list is an explicit local-dev
+    fallback behind `--static-project-admins`. It is off by default and the
+    service refuses `--project-admin` without the flag.
+  - The person a request acts as is the signed-in person, never a value the
+    browser sends. The Console's server bridge asks the Console relay's
+    `POST /auth/session`, forwarding only the relay's session cookie, and
+    addresses the vault as the principal the relay returns. It asks on every
+    request, so a sign-out takes effect at once, and a request with no signed-in
+    person is refused with 401 `SIGNED_OUT` before it reaches NATS. A fixed
+    principal (`TROGONAI_AGENT_VAULT_PRINCIPAL_ID`) remains only as an explicit
+    local-dev override and cannot be combined with the session lookup.
 - An **Agent Session** may request use only under a live grant naming its own
   agent.
 
@@ -182,19 +263,37 @@ for tests and local runs. Production adapters (the browser fill runtime, the
 sandbox lease binder, a payment processor) are separate later changes that
 implement those ports without touching the domain.
 
+The sandbox side of the Sandbox Binding port lives in the sandbox egress proxy,
+behind its `vault-binding` feature, because the registry of sentinels and real
+values is in that process and the secret is never copied out of it. The vault
+adapter requests on `agent_vault.processor.sandbox_binding.Bind` with the secret
+reference, variable name, session id and idempotency key, and never a value.
+Each lease has its own proxy, and each subscribes without a queue group: the
+proxy whose lease serves that session reads the value through the secret store,
+adds a masked binding to its registry while it runs, and replies `Bound` with
+its lease id. Other proxies stay silent, so a session nobody serves times out
+and the vault records `LeaseUnavailable`. A secret that cannot be read is
+`SecretUnavailable`. A repeat of one idempotency key returns the same answer,
+reads no secret and registers nothing more. The inject hosts come from the lease
+owner's configuration, never from the request, so a requester cannot widen where
+the real value is sent. The binding applies to connections opened and requests
+made after it; the sentinel reaches the sandbox through the proxy's runtime
+bindings for processes started afterwards.
+
 ### 10. A claim event makes each external effect idempotent
 
 A processor never calls a port from a bare read of the projection. It first
 appends a claim event to the stream it works on, with a `StreamUnchanged`
 precondition: `VaultUseAttemptDispatched` on the attempt stream and
 `PaymentCardEffectDispatched` on the item stream (card tokenize, verify and
-forget). Each claim carries a `dispatch_id` (the processor instance) and a
+forget, and the replacement tokenize and forget). Each claim carries a `dispatch_id` (the processor instance) and a
 claim number. Only the instance whose append wins calls the port; a loser
 re-decides, is refused, and skips.
 
 The port call carries an idempotency key derived from the stream, not from the
 instance: `agent-vault:attempt:<attempt id>` for a charge or a sandbox bind and
-`agent-vault:item:<item id>:<effect>` for a card effect. A claimed effect with
+`agent-vault:item:<item id>:<effect>` for a card effect (a card replacement
+adds its sequence, `agent-vault:item:<item id>:replacement:<n>:<effect>`). A claimed effect with
 no outcome after the claim timeout (60 seconds, measured by the service, since
 the domain holds no clock) is claimed again by the next instance with the next
 claim number and the same key, so a provider that honours the key charges once.
@@ -218,6 +317,13 @@ full replay. The value is gzip-compressed JSON and a bucket value is capped near
 1 MiB; a save that does not fit is logged and skipped, which leaves replay as
 the fallback. Decider snapshots stay off: each stream holds a handful of events,
 so replaying one costs less than reading and writing a snapshot.
+
+### 12. Secrets are stored under their own source kind
+
+The Secret Store entries for login passwords and environment secrets use the
+credential identity source kind `agent_vault` (`CREDENTIAL_SOURCE_AGENT_VAULT =
+18`), added for this product. They do not borrow another kind's slot, so the
+credential tooling that lists by source kind tells them apart.
 
 ## Consequences
 

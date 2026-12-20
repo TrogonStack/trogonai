@@ -6,13 +6,16 @@
 //! asks a trusted-fill worker, subscribed to [`TRUSTED_FILL_SUBJECT`], to act
 //! on the website. The contract is `trusted_fill.proto`. The request carries
 //! the `SecretRef` the worker resolves itself, the login username, the
-//! website and the contact fields. It never carries a password.
+//! website, the browser session, the idempotency key and the contact fields. It
+//! never carries a password.
 
 use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use trogon_agent_vault_domain::domain::{SecretRef, UseFailureReason, UseKind, Website};
+use trogon_agent_vault_domain::domain::{
+    IdempotencyKey, SecretRef, SecretVersion, SessionId, UseFailureReason, UseKind, Website,
+};
 use trogon_nats::RequestClient;
 use trogonai_proto::agent_vault::TrustedFillReplyCase;
 use trogonai_proto::agent_vault::TrustedFillRequestCase;
@@ -72,8 +75,11 @@ impl<C: RequestClient> TrustedFillProcessor for NatsTrustedFill<C> {
     fn sign_in<'a>(
         &'a self,
         secret_ref: &'a SecretRef,
+        secret_version: SecretVersion,
         profile: &'a Profile,
         website: &'a Website,
+        session_id: &'a SessionId,
+        key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<(), UseFailureReason>> {
         async move {
             let Profile::Login { username, .. } = profile else {
@@ -83,6 +89,10 @@ impl<C: RequestClient> TrustedFillProcessor for NatsTrustedFill<C> {
                 secret_ref: secret_ref.as_str().to_owned(),
                 username: username.clone(),
                 website: website.as_str().to_owned(),
+                session_id: session_id.as_str().to_owned(),
+                idempotency_key: key.as_str().to_owned(),
+                secret_version: secret_version.get(),
+                allowed_origin: None,
             }));
             self.run(action, UseKind::LoginSignIn).await
         }

@@ -268,6 +268,185 @@ async fn destroying_a_card_forgets_its_token_through_the_destruction_processor()
     assert!(h.ports.profiles.is_empty());
 }
 
+fn handle(raw: &str) -> trogon_agent_vault_service::plaintext::CaptureHandle {
+    trogon_agent_vault_service::plaintext::CaptureHandle::parse(raw).unwrap()
+}
+
+async fn token_of(h: &Harness, item: &str) -> Option<String> {
+    h.service
+        .item_state(&ItemId::parse(item).unwrap())
+        .await
+        .unwrap()
+        .processor_token_ref
+        .clone()
+}
+
+async fn pending(h: &Harness, item: &str) -> bool {
+    h.service
+        .item_state(&ItemId::parse(item).unwrap())
+        .await
+        .unwrap()
+        .replacement_pending()
+}
+
+#[tokio::test]
+async fn replacing_a_card_tokenizes_the_new_capture_then_forgets_the_old_token() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let vault = h.open(&alice).await;
+    let item = h.card(&alice, &vault).await;
+    h.pass().await;
+    assert_eq!(token_of(&h, &item).await.as_deref(), Some("tok_capture-handle-1"));
+
+    h.service
+        .replace_payment_card(&alice, &vault, &item, &handle("capture-handle-2"))
+        .await
+        .unwrap();
+    assert_eq!(
+        token_of(&h, &item).await.as_deref(),
+        Some("tok_capture-handle-1"),
+        "the card in use stays until the new one is tokenized"
+    );
+    h.pass().await;
+
+    assert_eq!(token_of(&h, &item).await.as_deref(), Some("tok_capture-handle-2"));
+    assert!(!pending(&h, &item).await);
+    assert_eq!(h.fakes.cards.forgotten(), vec!["tok_capture-handle-1".to_string()]);
+    assert_eq!(lifecycle(&h, &item).await, ItemLifecycle::Active);
+    let keys = h.fakes.cards.keys();
+    assert!(keys.contains(&format!("agent-vault:item:{item}:replacement:1:replace_tokenize")));
+    assert!(keys.contains(&format!("agent-vault:item:{item}:replacement:1:replace_forget")));
+    h.pass().await;
+    assert_eq!(
+        h.fakes.cards.forgotten().len(),
+        1,
+        "a repeated pass forgets nothing more"
+    );
+}
+
+#[tokio::test]
+async fn a_second_replacement_uses_its_own_keys() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let vault = h.open(&alice).await;
+    let item = h.card(&alice, &vault).await;
+    h.pass().await;
+    for capture in ["capture-handle-2", "capture-handle-3"] {
+        h.service
+            .replace_payment_card(&alice, &vault, &item, &handle(capture))
+            .await
+            .unwrap();
+        h.pass().await;
+    }
+    assert_eq!(token_of(&h, &item).await.as_deref(), Some("tok_capture-handle-3"));
+    assert_eq!(
+        h.fakes.cards.forgotten(),
+        vec!["tok_capture-handle-1".to_string(), "tok_capture-handle-2".to_string()]
+    );
+    let keys = h.fakes.cards.keys();
+    assert!(keys.contains(&format!("agent-vault:item:{item}:replacement:2:replace_tokenize")));
+}
+
+#[tokio::test]
+async fn a_refused_replacement_capture_leaves_the_card_in_use() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let vault = h.open(&alice).await;
+    let item = h.card(&alice, &vault).await;
+    h.pass().await;
+    h.fakes
+        .cards
+        .fail_tokenize(Some(PortError::Rejected("declined".into())));
+    h.service
+        .replace_payment_card(&alice, &vault, &item, &handle("capture-handle-2"))
+        .await
+        .unwrap();
+    h.pass().await;
+    assert_eq!(token_of(&h, &item).await.as_deref(), Some("tok_capture-handle-1"));
+    assert!(!pending(&h, &item).await);
+    assert!(h.fakes.cards.forgotten().is_empty());
+    assert_eq!(lifecycle(&h, &item).await, ItemLifecycle::Active);
+}
+
+#[tokio::test]
+async fn an_unavailable_processor_is_retried_with_the_same_key() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let vault = h.open(&alice).await;
+    let item = h.card(&alice, &vault).await;
+    h.pass().await;
+    h.fakes.cards.fail_tokenize(Some(PortError::Unavailable("down".into())));
+    h.service
+        .replace_payment_card(&alice, &vault, &item, &handle("capture-handle-2"))
+        .await
+        .unwrap();
+    h.pass().await;
+    assert!(pending(&h, &item).await, "the replacement waits for the processor");
+    assert_eq!(token_of(&h, &item).await.as_deref(), Some("tok_capture-handle-1"));
+
+    h.fakes.cards.fail_tokenize(None);
+    h.pass().await;
+    assert!(!pending(&h, &item).await);
+    assert_eq!(token_of(&h, &item).await.as_deref(), Some("tok_capture-handle-2"));
+    let tokenize_key = format!("agent-vault:item:{item}:replacement:1:replace_tokenize");
+    let used = h.fakes.cards.keys().iter().filter(|key| **key == tokenize_key).count();
+    assert_eq!(used, 2, "the retry reuses the key");
+}
+
+#[tokio::test]
+async fn a_replacement_is_refused_while_another_is_pending_and_for_other_callers() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let vault = h.open(&alice).await;
+    let item = h.card(&alice, &vault).await;
+    h.pass().await;
+    h.service
+        .replace_payment_card(&alice, &vault, &item, &handle("capture-handle-2"))
+        .await
+        .unwrap();
+    let again = h
+        .service
+        .replace_payment_card(&alice, &vault, &item, &handle("capture-handle-3"))
+        .await
+        .unwrap_err();
+    assert!(refused(&again, "CARD_REPLACEMENT_PENDING"), "{again:?}");
+    let bob = person("bob");
+    assert!(
+        h.service
+            .replace_payment_card(&bob, &vault, &item, &handle("capture-handle-3"))
+            .await
+            .is_err()
+    );
+    let bot = agent("bot");
+    assert!(
+        h.service
+            .replace_payment_card(&bot, &vault, &item, &handle("capture-handle-3"))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn a_removed_card_cannot_be_replaced() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let vault = h.open(&alice).await;
+    let item = h.card(&alice, &vault).await;
+    h.pass().await;
+    h.service.disable_item(&alice, &vault, &item).await.unwrap();
+    h.service.destroy_item(&alice, &vault, &item).await.unwrap();
+    h.pass().await;
+    let error = h
+        .service
+        .replace_payment_card(&alice, &vault, &item, &handle("capture-handle-2"))
+        .await
+        .unwrap_err();
+    assert!(
+        error.is_refusal("ITEM_WRONG_LIFECYCLE") || error.is_refusal("ITEM_NOT_IN_VAULT"),
+        "{error:?}"
+    );
+}
+
 #[tokio::test]
 async fn only_the_owner_manages_items() {
     let h = Harness::new();

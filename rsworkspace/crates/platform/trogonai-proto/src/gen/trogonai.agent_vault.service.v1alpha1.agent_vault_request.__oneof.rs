@@ -26,6 +26,9 @@ pub mod agent_vault_request {
         RevokeGrant(::buffa::alloc::boxed::Box<super::super::super::RevokeGrantRequest>),
         CloseVault(::buffa::alloc::boxed::Box<super::super::super::CloseVaultRequest>),
         RequestUse(::buffa::alloc::boxed::Box<super::super::super::RequestUseRequest>),
+        ReplacePaymentCard(
+            ::buffa::alloc::boxed::Box<super::super::super::ReplacePaymentCardRequest>,
+        ),
     }
     impl ::buffa::Oneof for Command {}
     impl From<super::super::super::OpenVaultRequest> for Command {
@@ -180,6 +183,17 @@ pub mod agent_vault_request {
             Self::Some(Command::from(v))
         }
     }
+    impl From<super::super::super::ReplacePaymentCardRequest> for Command {
+        fn from(v: super::super::super::ReplacePaymentCardRequest) -> Self {
+            Self::ReplacePaymentCard(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::ReplacePaymentCardRequest>
+    for ::core::option::Option<Command> {
+        fn from(v: super::super::super::ReplacePaymentCardRequest) -> Self {
+            Self::Some(Command::from(v))
+        }
+    }
     impl ::serde::Serialize for Command {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -229,6 +243,9 @@ pub mod agent_vault_request {
                 }
                 Self::RequestUse(v) => {
                     map.serialize_entry("requestUse", &**v)?;
+                }
+                Self::ReplacePaymentCard(v) => {
+                    map.serialize_entry("replacePaymentCard", &**v)?;
                 }
             }
             map.end()

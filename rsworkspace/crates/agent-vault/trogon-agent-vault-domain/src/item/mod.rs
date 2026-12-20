@@ -6,9 +6,10 @@ mod state;
 
 pub use commands::{
     ActivateVaultItem, AddContact, AddEnvironmentSecret, AddItemError, AddLogin, AddPaymentCard, CardVerification,
-    ClaimPaymentCardEffect, CompleteVaultItemDestruction, DestroyVaultItem, DisableVaultItem, EnableVaultItem,
-    ItemCommandError, RecordPaymentCardVerification, ReplaceVaultItemSecret, ReviseVaultItemHint, SecretWrite,
-    StoreVaultItemSecret, Tokenization, TokenizePaymentCard,
+    ClaimPaymentCardEffect, CompleteCardReplacement, CompleteVaultItemDestruction, DestroyVaultItem, DisableVaultItem,
+    EnableVaultItem, ItemCommandError, RecordPaymentCardVerification, ReplacePaymentCard, ReplaceVaultItemSecret,
+    ReplacementTokenization, ReviseVaultItemHint, SecretWrite, StoreVaultItemSecret, Tokenization, TokenizePaymentCard,
+    TokenizeReplacementCard,
 };
 pub use state::{CardStage, EvolveError, ItemLifecycle, ItemState, event_item_id, evolve};
 

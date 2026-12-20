@@ -47,6 +47,10 @@ pub enum CardEffect {
     Tokenize,
     Verify,
     Forget,
+    /// Tokenizes the capture of a card replacement.
+    ReplaceTokenize,
+    /// Forgets the token a card replacement displaced.
+    ReplaceForget,
 }
 
 impl CardEffect {
@@ -55,6 +59,8 @@ impl CardEffect {
             Self::Tokenize => "tokenize",
             Self::Verify => "verify",
             Self::Forget => "forget",
+            Self::ReplaceTokenize => "replace_tokenize",
+            Self::ReplaceForget => "replace_forget",
         }
     }
 
@@ -63,6 +69,8 @@ impl CardEffect {
             Self::Tokenize => types::PaymentCardEffect::PAYMENT_CARD_EFFECT_TOKENIZE,
             Self::Verify => types::PaymentCardEffect::PAYMENT_CARD_EFFECT_VERIFY,
             Self::Forget => types::PaymentCardEffect::PAYMENT_CARD_EFFECT_FORGET,
+            Self::ReplaceTokenize => types::PaymentCardEffect::PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE,
+            Self::ReplaceForget => types::PaymentCardEffect::PAYMENT_CARD_EFFECT_REPLACE_FORGET,
         }
     }
 
@@ -80,6 +88,8 @@ impl TryFrom<&EnumValue<types::PaymentCardEffect>> for CardEffect {
             types::PaymentCardEffect::PAYMENT_CARD_EFFECT_TOKENIZE => Self::Tokenize,
             types::PaymentCardEffect::PAYMENT_CARD_EFFECT_VERIFY => Self::Verify,
             types::PaymentCardEffect::PAYMENT_CARD_EFFECT_FORGET => Self::Forget,
+            types::PaymentCardEffect::PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE => Self::ReplaceTokenize,
+            types::PaymentCardEffect::PAYMENT_CARD_EFFECT_REPLACE_FORGET => Self::ReplaceForget,
             types::PaymentCardEffect::PAYMENT_CARD_EFFECT_UNSPECIFIED => return Err(unknown),
         })
     }
@@ -99,6 +109,16 @@ impl IdempotencyKey {
     /// The key of one outward call for a payment card.
     pub fn for_card_effect(item: &ItemId, effect: CardEffect) -> Self {
         Self(format!("agent-vault:item:{item}:{}", effect.as_str()))
+    }
+
+    /// The key of one outward call of the `replacement`-th replacement of a
+    /// payment card. A retry of the same replacement repeats it; the next
+    /// replacement gets its own.
+    pub fn for_card_replacement(item: &ItemId, effect: CardEffect, replacement: u32) -> Self {
+        Self(format!(
+            "agent-vault:item:{item}:replacement:{replacement}:{}",
+            effect.as_str()
+        ))
     }
 
     pub fn as_str(&self) -> &str {

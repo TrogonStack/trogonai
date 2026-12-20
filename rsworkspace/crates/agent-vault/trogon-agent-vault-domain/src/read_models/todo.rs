@@ -16,6 +16,8 @@ pub enum ItemWork {
     VerifyCard,
     Activate,
     CompleteDestruction,
+    ReplaceTokenize,
+    ReplaceForget,
 }
 
 /// The processors' work queue: items waiting on a step, and started attempts
@@ -62,6 +64,15 @@ impl VaultUseTodo {
                         Some(CardStage::Verified) => ItemWork::Activate,
                         Some(CardStage::Rejected) => return None,
                     },
+                    (ItemLifecycle::Active | ItemLifecycle::Disabled, ItemKind::PaymentCard) => {
+                        if state.replacement_capture_ref().is_some() {
+                            ItemWork::ReplaceTokenize
+                        } else if state.replaced_token_ref().is_some() {
+                            ItemWork::ReplaceForget
+                        } else {
+                            return None;
+                        }
+                    }
                     _ => return None,
                 };
                 Some((id.to_string(), work))

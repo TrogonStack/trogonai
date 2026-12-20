@@ -722,6 +722,14 @@ fn every_rejection_has_a_stable_reason_code() {
             "SECRET_VERSION_OUT_OF_ORDER",
         ),
         (
+            ItemCommandError::ReplacementPending { item_id: id.clone() }.reason_code(),
+            "CARD_REPLACEMENT_PENDING",
+        ),
+        (
+            ItemCommandError::NoReplacementDue { item_id: id.clone() }.reason_code(),
+            "CARD_REPLACEMENT_NOT_DUE",
+        ),
+        (
             AddItemError::AlreadyReserved { item_id: id.clone() }.reason_code(),
             "ITEM_ALREADY_EXISTS",
         ),
@@ -997,5 +1005,318 @@ fn evolve_refuses_a_claim_that_is_not_due_or_out_of_order() {
             .evolve(&effect_dispatched(&id, CardEffect::Forget, "w", 1))
             .unwrap_err(),
         EvolveError::ClaimOutOfOrder
+    );
+}
+
+// Card replacement.
+
+fn new_card_token() -> ProcessorTokenRef {
+    ProcessorTokenRef::parse("token-ref-2").unwrap()
+}
+
+fn replacement_tokenization() -> ReplacementTokenization {
+    ReplacementTokenization::Tokenized {
+        token_ref: new_card_token(),
+        last_four: LastFour::parse("1111").unwrap(),
+        expiry: CardExpiry::new(1, 2031).unwrap(),
+    }
+}
+
+fn replace_card(id: &ItemId, capture: &str) -> ReplacePaymentCard {
+    ReplacePaymentCard {
+        item_id: id.clone(),
+        capture_ref: crate::domain::CaptureRef::parse(capture).unwrap(),
+    }
+}
+
+fn requested_card(id: &ItemId) -> Vec<v1alpha1::VaultItemEvent> {
+    let mut history = active_card(id);
+    history.push(replacement_requested(id, "capture-2", 1));
+    history
+}
+
+#[test]
+fn owner_replaces_the_card_in_use() {
+    let id = item(3);
+    TestCase::<ReplacePaymentCard>::new()
+        .given(active_card(&id))
+        .when(replace_card(&id, "capture-2"))
+        .then([replacement_requested(&id, "capture-2", 1)]);
+}
+
+#[test]
+fn a_second_replacement_is_numbered_after_the_first() {
+    let id = item(3);
+    let mut history = requested_card(&id);
+    history.extend([
+        replacement_tokenized(&id, "token-ref-2", 1),
+        replacement_completed(&id, 1),
+    ]);
+    TestCase::<ReplacePaymentCard>::new()
+        .given(history)
+        .when(replace_card(&id, "capture-3"))
+        .then([replacement_requested(&id, "capture-3", 2)]);
+}
+
+#[test]
+fn reject_replacing_a_card_that_is_not_active() {
+    let id = item(3);
+    let wrong = |lifecycle: &'static str| ItemCommandError::WrongLifecycle {
+        item_id: id.clone(),
+        lifecycle,
+    };
+    let mut removed = active_card(&id);
+    removed.extend([disabled(&id), destruction_scheduled(&id), destroyed(&id)]);
+    TestCase::<ReplacePaymentCard>::new()
+        .given(removed)
+        .when(replace_card(&id, "capture-2"))
+        .then_error(wrong("destroyed"));
+    let mut disabled_card = active_card(&id);
+    disabled_card.push(disabled(&id));
+    TestCase::<ReplacePaymentCard>::new()
+        .given(disabled_card)
+        .when(replace_card(&id, "capture-2"))
+        .then_error(wrong("disabled"));
+    TestCase::<ReplacePaymentCard>::new()
+        .given_no_history()
+        .when(replace_card(&id, "capture-2"))
+        .then_error(ItemCommandError::NotFound { item_id: id.clone() });
+}
+
+#[test]
+fn reject_replacing_something_that_is_not_a_card() {
+    let login = item(1);
+    TestCase::<ReplacePaymentCard>::new()
+        .given(active_login(&login))
+        .when(replace_card(&login, "capture-2"))
+        .then_error(ItemCommandError::WrongKind {
+            item_id: login.clone(),
+            kind: "login",
+        });
+}
+
+#[test]
+fn reject_a_replacement_while_one_is_pending() {
+    let id = item(3);
+    let pending = ItemCommandError::ReplacementPending { item_id: id.clone() };
+    TestCase::<ReplacePaymentCard>::new()
+        .given(requested_card(&id))
+        .when(replace_card(&id, "capture-3"))
+        .then_error(pending.clone());
+    let mut forgetting = requested_card(&id);
+    forgetting.push(replacement_tokenized(&id, "token-ref-2", 1));
+    TestCase::<ReplacePaymentCard>::new()
+        .given(forgetting)
+        .when(replace_card(&id, "capture-3"))
+        .then_error(pending);
+}
+
+#[test]
+fn the_processor_records_the_new_token() {
+    let id = item(3);
+    TestCase::<TokenizeReplacementCard>::new()
+        .given(requested_card(&id))
+        .when(TokenizeReplacementCard {
+            item_id: id.clone(),
+            tokenization: replacement_tokenization(),
+        })
+        .then([replacement_tokenized(&id, "token-ref-2", 1)]);
+    TestCase::<TokenizeReplacementCard>::new()
+        .given(requested_card(&id))
+        .when(TokenizeReplacementCard {
+            item_id: id.clone(),
+            tokenization: ReplacementTokenization::Refused,
+        })
+        .then([replacement_failed(&id, 1)]);
+}
+
+#[test]
+fn reject_a_replacement_answer_nobody_asked_for() {
+    let id = item(3);
+    TestCase::<TokenizeReplacementCard>::new()
+        .given(active_card(&id))
+        .when(TokenizeReplacementCard {
+            item_id: id.clone(),
+            tokenization: replacement_tokenization(),
+        })
+        .then_error(ItemCommandError::NoReplacementDue { item_id: id.clone() });
+    TestCase::<CompleteCardReplacement>::new()
+        .given(requested_card(&id))
+        .when(CompleteCardReplacement { item_id: id.clone() })
+        .then_error(ItemCommandError::NoReplacementDue { item_id: id.clone() });
+}
+
+#[test]
+fn forgetting_the_displaced_token_completes_the_replacement() {
+    let id = item(3);
+    let mut history = requested_card(&id);
+    history.push(replacement_tokenized(&id, "token-ref-2", 1));
+    TestCase::<CompleteCardReplacement>::new()
+        .given(history)
+        .when(CompleteCardReplacement { item_id: id.clone() })
+        .then([replacement_completed(&id, 1)]);
+}
+
+#[test]
+fn the_replacement_follows_its_events_through_state() {
+    let id = item(3);
+    let requested = item_with(requested_card(&id));
+    assert!(requested.replacement_pending());
+    assert_eq!(requested.replacement_number(), 1);
+    assert!(requested.holds_token(&card_token()));
+
+    let mut history = requested_card(&id);
+    history.push(replacement_tokenized(&id, "token-ref-2", 1));
+    let tokenized_state = item_with(history.clone());
+    assert!(tokenized_state.holds_token(&new_card_token()));
+    assert_eq!(tokenized_state.replaced_token_ref(), Some(card_token()));
+    assert!(tokenized_state.replacement_pending());
+
+    history.push(replacement_completed(&id, 1));
+    let done = item_with(history);
+    assert!(!done.replacement_pending());
+    assert_eq!(done.replaced_token_ref(), None);
+    assert!(done.holds_token(&new_card_token()));
+}
+
+#[test]
+fn a_refused_replacement_leaves_the_card_in_use() {
+    let id = item(3);
+    let mut history = requested_card(&id);
+    history.push(replacement_failed(&id, 1));
+    let state = item_with(history);
+    assert!(!state.replacement_pending());
+    assert!(state.holds_token(&card_token()));
+    assert_eq!(state.replaced_token_ref(), None);
+}
+
+#[test]
+fn a_capture_that_yields_the_same_token_displaces_nothing() {
+    let id = item(3);
+    let mut history = requested_card(&id);
+    history.push(replacement_tokenized(&id, "token-ref-1", 1));
+    let state = item_with(history);
+    assert_eq!(state.replaced_token_ref(), None);
+    assert!(state.holds_token(&card_token()));
+}
+
+#[test]
+fn a_replacement_claim_retried_after_a_timeout_reuses_its_idempotency_key() {
+    let id = item(3);
+    let key = |state: &ItemState| {
+        crate::domain::IdempotencyKey::for_card_replacement(
+            &id,
+            CardEffect::ReplaceTokenize,
+            state.replacement_number(),
+        )
+    };
+    let first = item_with(requested_card(&id));
+    let mut history = requested_card(&id);
+    history.push(effect_dispatched(&id, CardEffect::ReplaceTokenize, "worker-a", 1));
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given(requested_card(&id))
+        .when(claim_effect(&id, CardEffect::ReplaceTokenize, "worker-a", 0))
+        .then([effect_dispatched(&id, CardEffect::ReplaceTokenize, "worker-a", 1)]);
+    // The takeover is a second claim that saw the first.
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given(history.clone())
+        .when(claim_effect(&id, CardEffect::ReplaceTokenize, "worker-b", 1))
+        .then([effect_dispatched(&id, CardEffect::ReplaceTokenize, "worker-b", 2)]);
+    let retried = item_with({
+        history.push(effect_dispatched(&id, CardEffect::ReplaceTokenize, "worker-b", 2));
+        history
+    });
+    assert_eq!(key(&first), key(&retried));
+    assert_eq!(
+        key(&retried).as_str(),
+        "agent-vault:item:".to_string() + id.as_str() + ":replacement:1:replace_tokenize"
+    );
+}
+
+#[test]
+fn the_next_replacement_gets_a_new_idempotency_key_and_fresh_claims() {
+    let id = item(3);
+    let mut history = requested_card(&id);
+    history.extend([
+        effect_dispatched(&id, CardEffect::ReplaceTokenize, "worker-a", 1),
+        replacement_tokenized(&id, "token-ref-2", 1),
+        effect_dispatched(&id, CardEffect::ReplaceForget, "worker-a", 1),
+        replacement_completed(&id, 1),
+        replacement_requested(&id, "capture-3", 2),
+    ]);
+    let state = item_with(history.clone());
+    assert_eq!(state.replacement_number(), 2);
+    assert_eq!(state.claims_of(CardEffect::ReplaceTokenize), 0);
+    assert_ne!(
+        crate::domain::IdempotencyKey::for_card_replacement(&id, CardEffect::ReplaceTokenize, 1),
+        crate::domain::IdempotencyKey::for_card_replacement(&id, CardEffect::ReplaceTokenize, 2)
+    );
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given(history)
+        .when(claim_effect(&id, CardEffect::ReplaceTokenize, "worker-a", 0))
+        .then([effect_dispatched(&id, CardEffect::ReplaceTokenize, "worker-a", 1)]);
+}
+
+#[test]
+fn reject_claiming_replacement_calls_that_are_not_due() {
+    let id = item(3);
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given(active_card(&id))
+        .when(claim_effect(&id, CardEffect::ReplaceTokenize, "w", 0))
+        .then_error(ItemCommandError::EffectNotDue {
+            item_id: id.clone(),
+            effect: "replace_tokenize",
+        });
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given(requested_card(&id))
+        .when(claim_effect(&id, CardEffect::ReplaceForget, "w", 0))
+        .then_error(ItemCommandError::EffectNotDue {
+            item_id: id.clone(),
+            effect: "replace_forget",
+        });
+}
+
+#[test]
+fn destruction_waits_for_a_pending_replacement() {
+    let id = item(3);
+    let mut history = requested_card(&id);
+    history.push(disabled(&id));
+    TestCase::<DestroyVaultItem>::new()
+        .given(history.clone())
+        .when(DestroyVaultItem { item_id: id.clone() })
+        .then_error(ItemCommandError::ReplacementPending { item_id: id.clone() });
+    history.extend([
+        replacement_tokenized(&id, "token-ref-2", 1),
+        replacement_completed(&id, 1),
+    ]);
+    TestCase::<DestroyVaultItem>::new()
+        .given(history)
+        .when(DestroyVaultItem { item_id: id.clone() })
+        .then([destruction_scheduled(&id)]);
+}
+
+#[test]
+fn evolve_refuses_out_of_order_replacement_events() {
+    let id = item(3);
+    let active = item_with(active_card(&id));
+    assert_eq!(
+        active
+            .clone()
+            .evolve(&replacement_requested(&id, "capture-2", 2))
+            .unwrap_err(),
+        EvolveError::ReplacementOutOfOrder
+    );
+    assert_eq!(
+        active
+            .clone()
+            .evolve(&replacement_tokenized(&id, "token-ref-2", 1))
+            .unwrap_err(),
+        EvolveError::ReplacementOutOfOrder
+    );
+    assert_eq!(
+        item_with(requested_card(&id))
+            .evolve(&replacement_requested(&id, "capture-3", 2))
+            .unwrap_err(),
+        EvolveError::ReplacementOutOfOrder
     );
 }

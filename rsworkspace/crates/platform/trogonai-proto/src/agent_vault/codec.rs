@@ -133,6 +133,10 @@ event_codec!(
         VaultItemDestructionScheduled,
         VaultItemDestroyed,
         PaymentCardEffectDispatched,
+        PaymentCardReplacementRequested,
+        PaymentCardReplacementTokenized,
+        PaymentCardReplacementFailed,
+        PaymentCardReplacementCompleted,
     ]
 );
 

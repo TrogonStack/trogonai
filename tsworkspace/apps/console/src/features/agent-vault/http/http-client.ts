@@ -30,6 +30,7 @@ import type {
   AddPaymentCardInput,
   AgentDirectoryEntry,
   AgentVaultClient,
+  AgentVaultIdentity,
   AgentVaultClients,
   CardCaptureHandle,
   CardCaptureInput,
@@ -273,6 +274,14 @@ export class HttpAgentVaultClient implements AgentVaultClient {
     const error = parseBridgeError(body);
     if (error) throw toAgentVaultError(error);
     throw new AgentVaultServiceError('BRIDGE_UNAVAILABLE', 'The Agent Vault bridge did not answer as expected.');
+  }
+
+  async whoAmI(): Promise<AgentVaultIdentity> {
+    // Asked afresh each time: a sign-in or sign-out must show at once, and the
+    // answer is not kept the way the agent directory is.
+    this.identity = undefined;
+    const { principalId, source } = await this.who();
+    return { principalId, source };
   }
 
   private who(): Promise<BridgeIdentity> {
@@ -565,13 +574,15 @@ export class HttpAgentVaultClient implements AgentVaultClient {
   }
 
   async replaceSecret(input: ReplaceSecretInput): Promise<void> {
-    if (input.kind === 'capture') {
-      throw new AgentVaultServiceError(
-        'CARD_CAPTURE_UNAVAILABLE',
-        'Replacing a card is not available through the service yet.',
-      );
-    }
     const vaultId = await this.requireVaultId();
+    if (input.kind === 'capture') {
+      // Only the provider's capture handle travels. The service tokenizes it and forgets the old card afterwards.
+      await this.execute({
+        case: 'replacePaymentCard',
+        value: { vaultId, itemId: input.itemId, captureHandle: input.capture.handle },
+      });
+      return;
+    }
     await this.execute({ case: 'replaceSecret', value: { vaultId, itemId: input.itemId, value: input.secret } });
   }
 

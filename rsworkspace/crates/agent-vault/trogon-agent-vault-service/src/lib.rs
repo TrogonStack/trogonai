@@ -11,6 +11,7 @@ pub mod error;
 pub mod fake_processors;
 pub mod host;
 pub mod kv_profiles;
+pub mod kv_project_administration;
 pub mod memory;
 pub mod plaintext;
 pub mod ports;

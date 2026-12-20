@@ -57,6 +57,24 @@ pub mod vault_item_event {
         PaymentCardEffectDispatched(
             ::buffa::alloc::boxed::Box<super::super::super::PaymentCardEffectDispatched>,
         ),
+        PaymentCardReplacementRequested(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::PaymentCardReplacementRequested,
+            >,
+        ),
+        PaymentCardReplacementTokenized(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::PaymentCardReplacementTokenized,
+            >,
+        ),
+        PaymentCardReplacementFailed(
+            ::buffa::alloc::boxed::Box<super::super::super::PaymentCardReplacementFailed>,
+        ),
+        PaymentCardReplacementCompleted(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::PaymentCardReplacementCompleted,
+            >,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::LoginReserved> for Event {
@@ -242,6 +260,50 @@ pub mod vault_item_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::PaymentCardReplacementRequested> for Event {
+        fn from(v: super::super::super::PaymentCardReplacementRequested) -> Self {
+            Self::PaymentCardReplacementRequested(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::PaymentCardReplacementRequested>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::PaymentCardReplacementRequested) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::PaymentCardReplacementTokenized> for Event {
+        fn from(v: super::super::super::PaymentCardReplacementTokenized) -> Self {
+            Self::PaymentCardReplacementTokenized(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::PaymentCardReplacementTokenized>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::PaymentCardReplacementTokenized) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::PaymentCardReplacementFailed> for Event {
+        fn from(v: super::super::super::PaymentCardReplacementFailed) -> Self {
+            Self::PaymentCardReplacementFailed(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::PaymentCardReplacementFailed>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::PaymentCardReplacementFailed) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::PaymentCardReplacementCompleted> for Event {
+        fn from(v: super::super::super::PaymentCardReplacementCompleted) -> Self {
+            Self::PaymentCardReplacementCompleted(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::PaymentCardReplacementCompleted>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::PaymentCardReplacementCompleted) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -300,6 +362,18 @@ pub mod vault_item_event {
                 }
                 Self::PaymentCardEffectDispatched(v) => {
                     map.serialize_entry("paymentCardEffectDispatched", &**v)?;
+                }
+                Self::PaymentCardReplacementRequested(v) => {
+                    map.serialize_entry("paymentCardReplacementRequested", &**v)?;
+                }
+                Self::PaymentCardReplacementTokenized(v) => {
+                    map.serialize_entry("paymentCardReplacementTokenized", &**v)?;
+                }
+                Self::PaymentCardReplacementFailed(v) => {
+                    map.serialize_entry("paymentCardReplacementFailed", &**v)?;
+                }
+                Self::PaymentCardReplacementCompleted(v) => {
+                    map.serialize_entry("paymentCardReplacementCompleted", &**v)?;
                 }
             }
             map.end()

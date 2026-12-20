@@ -15,6 +15,8 @@ export interface BridgeAgent {
 /** Who the bridge acts as and the agents a grant can name. */
 export interface BridgeIdentity {
   readonly principalId: string;
+  /** `session` is the person signed in to the Console; `local-override` is a configured stand-in for local development. */
+  readonly source: 'session' | 'local-override';
   readonly agents: readonly BridgeAgent[];
 }
 
@@ -26,6 +28,7 @@ export const rpcCode = {
   permissionDenied: 7,
   resourceExhausted: 8,
   failedPrecondition: 9,
+  unauthenticated: 16,
   internal: 13,
   unavailable: 14,
 } as const;
@@ -48,8 +51,9 @@ export function parseBridgeError(value: unknown): BridgeError | undefined {
 
 export function parseBridgeIdentity(value: unknown): BridgeIdentity | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { principalId, agents } = value as Record<string, unknown>;
+  const { principalId, source, agents } = value as Record<string, unknown>;
   if (typeof principalId !== 'string' || !Array.isArray(agents)) return undefined;
+  if (source !== 'session' && source !== 'local-override') return undefined;
   const parsed: BridgeAgent[] = [];
   for (const agent of agents) {
     if (typeof agent !== 'object' || agent === null) return undefined;
@@ -57,5 +61,5 @@ export function parseBridgeIdentity(value: unknown): BridgeIdentity | undefined 
     if (typeof agentId !== 'string' || typeof name !== 'string') return undefined;
     parsed.push({ agentId, name });
   }
-  return { principalId, agents: parsed };
+  return { principalId, source, agents: parsed };
 }

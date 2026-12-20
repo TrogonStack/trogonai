@@ -9,6 +9,7 @@ const serviceReasons: Readonly<Record<string, AgentVaultFaultReason>> = {
   ATTEMPT_NOT_FOUND: 'NOT_FOUND',
   NOT_VAULT_OWNER: 'NOT_VAULT_OWNER',
   PRINCIPAL_UNAUTHORIZED: 'NOT_PERMITTED',
+  SIGNED_OUT: 'SIGNED_OUT',
   VAULT_ALREADY_OPEN: 'VAULT_ALREADY_OPEN',
   VAULT_NOT_OPEN: 'VAULT_NOT_OPEN',
   VAULT_HAS_ITEMS: 'VAULT_HAS_LIVE_ITEMS',
@@ -40,6 +41,7 @@ const codeReasons: Readonly<Record<number, AgentVaultFaultReason>> = {
   [rpcCode.invalidArgument]: 'COMMAND_INVALID',
   [rpcCode.notFound]: 'NOT_FOUND',
   [rpcCode.permissionDenied]: 'NOT_PERMITTED',
+  [rpcCode.unauthenticated]: 'SIGNED_OUT',
 };
 
 /**

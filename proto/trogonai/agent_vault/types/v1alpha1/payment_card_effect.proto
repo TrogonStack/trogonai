@@ -12,4 +12,8 @@ enum PaymentCardEffect {
   PAYMENT_CARD_EFFECT_VERIFY = 2;
   // Drop the token because the item is being destroyed.
   PAYMENT_CARD_EFFECT_FORGET = 3;
+  // Trade the capture of a card replacement for a processor token.
+  PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE = 4;
+  // Drop the token a card replacement displaced.
+  PAYMENT_CARD_EFFECT_REPLACE_FORGET = 5;
 }

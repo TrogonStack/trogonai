@@ -22,6 +22,48 @@ pub struct TrustedFillSignInRequest {
     /// Field 3: `website`
     #[serde(rename = "website", with = "::buffa::json_helpers::proto_string")]
     pub website: ::buffa::alloc::string::String,
+    /// Names the agent's browser session. The worker maps it to the page it may
+    /// drive; a session it does not know is refused before anything is typed.
+    ///
+    /// Field 4: `session_id`
+    #[serde(
+        rename = "sessionId",
+        alias = "session_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub session_id: ::buffa::alloc::string::String,
+    /// Names this sign-in. A repeat of the same sign-in, after a crash between
+    /// the claim and the outcome, carries the same key; the worker types once per
+    /// key and answers a repeat with the recorded outcome.
+    ///
+    /// Field 5: `idempotency_key`
+    #[serde(
+        rename = "idempotencyKey",
+        alias = "idempotency_key",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub idempotency_key: ::buffa::alloc::string::String,
+    /// The version of the item's secret to sign in with. The reference carries
+    /// none, and the Secret Store reads an exact version.
+    ///
+    /// Field 6: `secret_version`
+    #[serde(
+        rename = "secretVersion",
+        alias = "secret_version",
+        with = "::buffa::json_helpers::uint32"
+    )]
+    pub secret_version: u32,
+    /// The origin (scheme, host and port, such as `https://login.example.com`)
+    /// the page must be on before anything is typed. Empty means
+    /// `https://<website>`. When set, its host must be `website`.
+    ///
+    /// Field 7: `allowed_origin`
+    #[serde(
+        rename = "allowedOrigin",
+        alias = "allowed_origin",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub allowed_origin: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for TrustedFillSignInRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -29,6 +71,10 @@ impl ::core::fmt::Debug for TrustedFillSignInRequest {
             .field("secret_ref", &self.secret_ref)
             .field("username", &self.username)
             .field("website", &self.website)
+            .field("session_id", &self.session_id)
+            .field("idempotency_key", &self.idempotency_key)
+            .field("secret_version", &self.secret_version)
+            .field("allowed_origin", &self.allowed_origin)
             .finish()
     }
 }
@@ -38,6 +84,18 @@ impl TrustedFillSignInRequest {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.agent_vault.processor.v1alpha1.TrustedFillSignInRequest";
+}
+impl TrustedFillSignInRequest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::allowed_origin`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_allowed_origin(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.allowed_origin = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(TrustedFillSignInRequest);
 impl ::buffa::MessageName for TrustedFillSignInRequest {
@@ -62,6 +120,12 @@ impl ::buffa::Message for TrustedFillSignInRequest {
         size += 1u64 + ::buffa::types::string_encoded_len(&self.secret_ref) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.username) as u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.website) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.session_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.idempotency_key) as u64;
+        size += 1u64 + ::buffa::types::uint32_encoded_len(self.secret_version) as u64;
+        if let Some(ref v) = self.allowed_origin {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -74,6 +138,12 @@ impl ::buffa::Message for TrustedFillSignInRequest {
         ::buffa::types::put_string_field(1u32, &self.secret_ref, buf);
         ::buffa::types::put_string_field(2u32, &self.username, buf);
         ::buffa::types::put_string_field(3u32, &self.website, buf);
+        ::buffa::types::put_string_field(4u32, &self.session_id, buf);
+        ::buffa::types::put_string_field(5u32, &self.idempotency_key, buf);
+        ::buffa::types::put_uint32_field(6u32, self.secret_version, buf);
+        if let Some(ref v) = self.allowed_origin {
+            ::buffa::types::put_string_field(7u32, v, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -107,6 +177,39 @@ impl ::buffa::Message for TrustedFillSignInRequest {
                 )?;
                 ::buffa::types::merge_string(&mut self.website, buf)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.session_id, buf)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.idempotency_key, buf)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.secret_version = ::buffa::types::decode_uint32(buf)?;
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .allowed_origin
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -117,6 +220,10 @@ impl ::buffa::Message for TrustedFillSignInRequest {
         self.secret_ref.clear();
         self.username.clear();
         self.website.clear();
+        self.session_id.clear();
+        self.idempotency_key.clear();
+        self.secret_version = 0u32;
+        self.allowed_origin = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TrustedFillSignInRequest {

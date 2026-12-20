@@ -2,21 +2,18 @@
 //!
 //! # Identity and owner mapping
 //!
-//! A credential identity is derived from a scope and a kind. Agent Vault has
-//! no source kind of its own in `trogon-credential-domain` yet, so every item
-//! secret takes the closest existing slot:
+//! A credential identity is derived from a scope and a kind. Every item
+//! secret uses the dedicated `agent_vault` source kind:
 //!
 //! - owner: the fixed owner id `agent-vault`;
-//! - source: `webhook`, an integration scope whose integration id is the
+//! - source: `agent_vault`, an integration scope whose integration id is the
 //!   item id (a UUID, which is a valid integration token);
 //! - kind: `secret-token`.
 //!
 //! The derivation is deterministic, so the item id alone rebuilds the
 //! identity. The domain [`SecretRef`] is `vault-item/<item id>` and carries no
 //! version; the version travels separately as a [`SecretVersion`], mapped
-//! one to one onto the credential version. A dedicated source kind for Agent
-//! Vault is a follow-up in the credential domain; until then these entries
-//! share a source namespace with webhook credentials owned by `agent-vault`.
+//! one to one onto the credential version.
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
@@ -59,7 +56,7 @@ fn identity(item_id: &str) -> Result<CredentialIdentity, PortError> {
     let integration =
         SourceIntegrationId::new(item_id).map_err(|_| rejected("item id is not a valid integration id"))?;
     Ok(CredentialIdentity::derive(
-        CredentialScope::integration(owner, SourceKind::Webhook, integration),
+        CredentialScope::integration(owner, SourceKind::AgentVault, integration),
         CredentialKind::SecretToken,
     ))
 }
@@ -80,6 +77,16 @@ fn secret_version(version: CredentialVersion) -> Result<SecretVersion, PortError
 
 fn credential_version(version: SecretVersion) -> Result<CredentialVersion, PortError> {
     CredentialVersion::new(u64::from(version.get())).map_err(|_| rejected("invalid secret version"))
+}
+
+/// The credential an item's secret is stored under, at an exact version. A
+/// reader of the Secret Store, such as the trusted-fill worker, rebuilds the
+/// identity from the [`SecretRef`] with this, so it and the writer agree.
+pub fn credential_ref(secret_ref: &SecretRef, version: SecretVersion) -> Result<CredentialRef, PortError> {
+    Ok(CredentialRef::new(
+        identity(item_of(secret_ref)?)?,
+        credential_version(version)?,
+    ))
 }
 
 fn secret(value: &Plaintext) -> Result<SecretString, PortError> {

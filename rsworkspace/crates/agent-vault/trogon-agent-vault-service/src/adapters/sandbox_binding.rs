@@ -25,7 +25,8 @@ use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
 use super::{DEFAULT_REPLY_TIMEOUT, request_reply};
 use crate::ports::SandboxBindingProcessor;
 
-/// The subject the sandbox side answers binding requests on, as a queue group.
+/// The subject the sandbox side answers binding requests on. Each lease's proxy subscribes without a queue group and
+/// only the one serving the request's session replies.
 pub const SANDBOX_BIND_SUBJECT: &str = "agent_vault.processor.sandbox_binding.Bind";
 
 /// Asks the sandbox side to bind a secret into a session's lease.

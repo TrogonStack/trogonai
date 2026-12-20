@@ -52,6 +52,7 @@ pub mod __buffa {
         reg.register_json_any(super::__OPEN_VAULT_REQUEST_JSON_ANY);
         reg.register_json_any(super::__CLOSE_VAULT_REQUEST_JSON_ANY);
         reg.register_json_any(super::__REPLACE_SECRET_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__REPLACE_PAYMENT_CARD_REQUEST_JSON_ANY);
         reg.register_json_any(super::__REVISE_HINT_REQUEST_JSON_ANY);
         reg.register_json_any(super::__DISABLE_ITEM_REQUEST_JSON_ANY);
         reg.register_json_any(super::__ENABLE_ITEM_REQUEST_JSON_ANY);

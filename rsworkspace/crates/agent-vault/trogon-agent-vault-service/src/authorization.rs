@@ -11,8 +11,9 @@ use trogon_agent_vault_domain::attempt::{
 use trogon_agent_vault_domain::grant::{GrantVaultUse, RevokeVaultUseGrant};
 use trogon_agent_vault_domain::item::{
     ActivateVaultItem, AddContact, AddEnvironmentSecret, AddLogin, AddPaymentCard, ClaimPaymentCardEffect,
-    CompleteVaultItemDestruction, DestroyVaultItem, DisableVaultItem, EnableVaultItem, RecordPaymentCardVerification,
-    ReplaceVaultItemSecret, ReviseVaultItemHint, StoreVaultItemSecret, TokenizePaymentCard,
+    CompleteCardReplacement, CompleteVaultItemDestruction, DestroyVaultItem, DisableVaultItem, EnableVaultItem,
+    RecordPaymentCardVerification, ReplacePaymentCard, ReplaceVaultItemSecret, ReviseVaultItemHint,
+    StoreVaultItemSecret, TokenizePaymentCard, TokenizeReplacementCard,
 };
 use trogon_agent_vault_domain::vault::{AdmitVaultItem, CloseAgentVault, Closer, OpenAgentVault, ReleaseVaultItem};
 use trogon_decider_runtime::{AuthorizationDeniedError, CommandAuthorizer, CommandPrincipal};
@@ -74,11 +75,12 @@ macro_rules! roles {
 
 roles! {
     Person: OpenAgentVault, GrantVaultUse, RevokeVaultUseGrant, AddLogin, AddPaymentCard, AddContact,
-        AddEnvironmentSecret, ReviseVaultItemHint, DisableVaultItem, EnableVaultItem;
+        AddEnvironmentSecret, ReviseVaultItemHint, DisableVaultItem, EnableVaultItem, ReplacePaymentCard;
     PersonOrService: ReleaseVaultItem, DestroyVaultItem;
     Service: StoreVaultItemSecret, ReplaceVaultItemSecret, TokenizePaymentCard, RecordPaymentCardVerification,
         ActivateVaultItem, CompleteVaultItemDestruction, CompleteLoginSignIn, CompleteEnvironmentSecretBind,
-        CompleteContactFill, CompletePaymentCardCharge, ClaimVaultUseAttempt, ClaimPaymentCardEffect;
+        CompleteContactFill, CompletePaymentCardCharge, ClaimVaultUseAttempt, ClaimPaymentCardEffect,
+        TokenizeReplacementCard, CompleteCardReplacement;
 }
 
 /// The denial reason a person-facing refusal carries.

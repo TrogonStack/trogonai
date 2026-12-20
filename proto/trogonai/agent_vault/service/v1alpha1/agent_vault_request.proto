@@ -63,6 +63,14 @@ message ReplaceSecretRequest {
   string value = 3 [features.field_presence = LEGACY_REQUIRED];
 }
 
+// Replaces the card of a payment card item with a new capture handle from the
+// hosted card form. The service never receives a card number or a CVV.
+message ReplacePaymentCardRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string capture_handle = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
 message ReviseHintRequest {
   string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
   string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
@@ -123,6 +131,7 @@ message AgentVaultRequest {
     RevokeGrantRequest revoke_grant = 12;
     CloseVaultRequest close_vault = 13;
     RequestUseRequest request_use = 14;
+    ReplacePaymentCardRequest replace_payment_card = 15;
   }
 }
 

@@ -196,13 +196,42 @@ describe('AddCardDialog on the demo backend', () => {
 describe('ReplaceSecretDialog for a card', () => {
   const item = { itemId: 'item-1', kind: 'payment_card', label: 'Visa' } as unknown as VaultItemDetail;
 
-  it('explains that the service cannot replace a card yet', () => {
+  it('is disabled with an explanation when card capture is not configured', () => {
+    renderIn({ kind: 'unconfigured' }, <ReplaceSecretDialog item={item} open onOpenChange={() => undefined} />);
+
+    expect(screen.getByText(/Card capture is not configured/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Replace' })).toBeDisabled();
+  });
+
+  it('sends only the handle the hosted element returns, with no card fields in the form', async () => {
+    const user = userEvent.setup();
+    const provider = fakeProvider();
+    client.replaceSecret.mockResolvedValue(undefined);
     renderIn(
-      { kind: 'hosted', capture: fakeProvider().capture },
+      { kind: 'hosted', capture: provider.capture },
       <ReplaceSecretDialog item={item} open onOpenChange={() => undefined} />,
     );
 
-    expect(screen.getByText(/Replacing a card is not available through the service yet/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Replace' })).toBeDisabled();
+    await screen.findByTestId('hosted-card-element');
+    expect(screen.queryByLabelText('Card number')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Security code')).not.toBeInTheDocument();
+    await waitFor(() => expect(provider.listening()).toBe(true));
+    provider.change({ complete: true });
+    await user.type(screen.getByLabelText('Name on card'), 'Ada Lovelace');
+    await user.click(screen.getByRole('button', { name: 'Replace' }));
+
+    await waitFor(() => expect(client.replaceSecret).toHaveBeenCalledTimes(1));
+    expect(client.captureCard).not.toHaveBeenCalled();
+    expect(provider.confirm).toHaveBeenCalledWith({ cardholderName: 'Ada Lovelace' });
+    const payload = client.replaceSecret.mock.calls[0]?.[0];
+    expect(payload).toEqual({ itemId: 'item-1', kind: 'capture', capture: { handle: 'pm_test_123' } });
+    expect(JSON.stringify(payload)).not.toContain(PAN);
+  });
+
+  it('keeps the plain card fields on the demo backend', () => {
+    renderIn({ kind: 'fake' }, <ReplaceSecretDialog item={item} open onOpenChange={() => undefined} />);
+
+    expect(screen.getByLabelText('Card number')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Replace' })).toBeEnabled();
   });
 });

@@ -27,8 +27,22 @@ export const agentVaultKeys = {
   grants: (project: ProjectId | undefined) => [...root, project, 'grants'] as const,
   attempts: (project: ProjectId | undefined, itemId: string | undefined) =>
     [...root, project, 'attempts', itemId ?? 'all'] as const,
+  identity: (project: ProjectId | undefined) => [...root, project, 'identity'] as const,
   agents: (project: ProjectId | undefined) => [...root, project, 'agents'] as const,
 };
+
+/** Who is signed in. Never retried and never cached for long, so a sign-in or sign-out shows on the next look. */
+export function useIdentityQuery() {
+  const client = useAgentVaultClient();
+  const project = useCurrentProjectId();
+  return useQuery({
+    enabled: project !== undefined,
+    queryKey: agentVaultKeys.identity(project),
+    queryFn: () => client.whoAmI(),
+    retry: false,
+    staleTime: 0,
+  });
+}
 
 export function useVaultQuery() {
   const client = useAgentVaultClient();

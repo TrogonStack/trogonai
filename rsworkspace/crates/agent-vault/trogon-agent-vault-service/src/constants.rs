@@ -62,6 +62,12 @@ pub const SNAPSHOT_BUCKET: &str = "AGENT_VAULT_SNAPSHOTS";
 /// document per profile id.
 pub const PROFILE_BUCKET: &str = "AGENT_VAULT_PROFILES";
 
+/// Key-value bucket the policy plane keeps project memberships in, one key per
+/// `{hex(project)}.{hex(principal)}`. The service only reads it.
+pub const PROJECT_MEMBERSHIP_BUCKET: &str = "PROJECT_MEMBERSHIPS";
+/// The value of a membership key that makes its principal a project administrator.
+pub const PROJECT_ADMINISTRATOR_ROLE: &str = "administrator";
+
 /// Key-value bucket that holds the saved projection and its checkpoint, so a
 /// restarted process resumes from the checkpoint instead of the first event.
 pub const PROJECTION_BUCKET: &str = "AGENT_VAULT_PROJECTION";

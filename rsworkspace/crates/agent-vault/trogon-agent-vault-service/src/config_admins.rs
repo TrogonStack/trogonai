@@ -1,8 +1,9 @@
-//! Project administrators from configuration.
+//! Project administrators from configuration, for local development.
 //!
-//! No project directory with administrator roles exists in the repository
-//! (the board's project membership lists issues, not people), so the
-//! administrators of each project are named at start up.
+//! The service reads administrators live from the project membership bucket
+//! ([`crate::kv_project_administration`]). This fixed list is used only when
+//! `--static-project-admins` asks for it: it never changes while the process
+//! runs, so a removed administrator stays one until restart.
 
 use std::collections::{BTreeMap, BTreeSet};
 

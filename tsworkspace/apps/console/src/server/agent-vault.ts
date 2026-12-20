@@ -35,9 +35,14 @@ import { isLocalRequest } from './llm-gateway';
  * endpoints, `agent_vault.{kind}.{id}.AgentVaultService.Execute|Query`.
  *
  * The service takes the caller from the subject, so the bridge is the only
- * place a principal is named, and it is named from configuration, never from
- * the browser. The dev server has no console session to take a user from; the
- * configured principal stands in for the signed-in person.
+ * place a principal is named, and it is never named by the browser. The
+ * principal is the person signed in to the Console relay: each request forwards
+ * only the relay's session cookie to its `POST /auth/session`, which answers who
+ * the cookie belongs to, and nothing is cached so a sign-out takes effect on the
+ * next request. A request with no signed-in person is refused with 401 before
+ * anything reaches NATS. `TROGONAI_AGENT_VAULT_PRINCIPAL_ID` is an explicit
+ * local-dev override that names a fixed person instead, and cannot be combined
+ * with the session lookup.
  *
  * Replies are decoded with the generated schemas and encoded again without
  * unknown fields, so the browser receives only the fields this console knows.
@@ -49,11 +54,17 @@ const REQUEST_SUBJECT_ROOT = 'agent_vault';
 const MAX_BODY_BYTES = 64 * 1024;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const SERVICE_ERROR_CODE_HEADER = 'Nats-Service-Error-Code';
+/** The Console relay's session cookie. Only this cookie is ever forwarded. */
+const SESSION_COOKIE = '__Host-trogon_console';
+const SESSION_PATH = '/auth/session';
 
 export interface AgentVaultBridgeConfig {
   readonly natsUrl: string;
   readonly natsCredsFile?: string;
-  readonly principalId: string;
+  /** The Console relay's origin, whose `/auth/session` names the signed-in person. */
+  readonly sessionUrl?: string;
+  /** Local-dev override: act as this person whatever the session says. */
+  readonly principalOverride?: string;
   readonly agents: readonly BridgeAgent[];
   readonly timeoutMs: number;
 }
@@ -64,6 +75,16 @@ export interface ServiceReply {
   readonly errorCode?: string;
 }
 
+/** The person a request acts as: `subject` is the principal token the service sees in the NATS subject. */
+export interface SignedInPerson {
+  readonly principalId: string;
+  readonly subject: string;
+  readonly source: BridgeIdentity['source'];
+}
+
+/** Resolves the person behind a browser request, or nothing when nobody is signed in. Throws when it cannot tell. */
+export type SessionLookup = (headers: IncomingMessage['headers']) => Promise<SignedInPerson | undefined>;
+
 export type ServiceRequest = (subject: string, payload: Uint8Array, timeoutMs: number) => Promise<ServiceReply>;
 
 /** The part of a NATS connection the bridge uses. */
@@ -73,9 +94,28 @@ export type NatsRequester = Pick<NatsConnection, 'request'>;
 export function agentVaultConfigFromEnv(env: NodeJS.ProcessEnv): AgentVaultBridgeConfig | undefined {
   const natsUrl = env.TROGONAI_AGENT_VAULT_NATS_URL?.trim();
   if (!natsUrl) return undefined;
-  const principalId = env.TROGONAI_AGENT_VAULT_PRINCIPAL_ID?.trim();
-  if (!principalId) {
-    throw new Error('TROGONAI_AGENT_VAULT_PRINCIPAL_ID must name the person the console acts as');
+  const principalOverride = env.TROGONAI_AGENT_VAULT_PRINCIPAL_ID?.trim();
+  const sessionUrl = env.TROGONAI_AGENT_VAULT_SESSION_URL?.trim();
+  if (principalOverride && sessionUrl) {
+    throw new Error(
+      'TROGONAI_AGENT_VAULT_PRINCIPAL_ID is a local-dev override and cannot be combined with TROGONAI_AGENT_VAULT_SESSION_URL',
+    );
+  }
+  if (!principalOverride && !sessionUrl) {
+    throw new Error(
+      'TROGONAI_AGENT_VAULT_SESSION_URL must name the Console relay that signs people in (or set TROGONAI_AGENT_VAULT_PRINCIPAL_ID for local development)',
+    );
+  }
+  if (sessionUrl) {
+    let url: URL;
+    try {
+      url = new URL(sessionUrl);
+    } catch {
+      throw new Error('TROGONAI_AGENT_VAULT_SESSION_URL must be an absolute URL');
+    }
+    if (url.origin === 'null' || url.pathname !== '/' || url.search !== '' || url.hash !== '') {
+      throw new Error('TROGONAI_AGENT_VAULT_SESSION_URL must be an origin without a path');
+    }
   }
   const timeout = env.TROGONAI_AGENT_VAULT_TIMEOUT_MS?.trim();
   const timeoutMs = timeout === undefined || timeout === '' ? DEFAULT_TIMEOUT_MS : Number(timeout);
@@ -86,7 +126,8 @@ export function agentVaultConfigFromEnv(env: NodeJS.ProcessEnv): AgentVaultBridg
   return {
     natsUrl,
     ...(creds ? { natsCredsFile: creds } : {}),
-    principalId,
+    ...(sessionUrl ? { sessionUrl: new URL(sessionUrl).origin } : {}),
+    ...(principalOverride ? { principalOverride } : {}),
     agents: parseAgents(env.TROGONAI_AGENT_VAULT_AGENTS),
     timeoutMs,
   };
@@ -119,6 +160,50 @@ function parseAgents(raw: string | undefined): readonly BridgeAgent[] {
 export function subjectPrincipalToken(id: string): string {
   const verbatim = id.length >= 1 && id.length <= 64 && !id.startsWith('~') && /^[!-~]+$/.test(id) && !/[.*>]/.test(id);
   return verbatim ? id : '~' + createHash('sha256').update(id, 'utf8').digest('base64url');
+}
+
+/** The value of the Console session cookie in a `Cookie` header, or nothing. Any other cookie is dropped. */
+function sessionCookie(header: string | undefined): string | undefined {
+  const matches = (header ?? '')
+    .split(';')
+    .map((pair) => pair.trim())
+    .filter((pair) => pair.startsWith(SESSION_COOKIE + '='));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function isSignedInBody(value: unknown): value is { principalId: string; subject: string } {
+  if (typeof value !== 'object' || value === null) return false;
+  const { principalId, subject } = value as Record<string, unknown>;
+  return typeof principalId === 'string' && principalId !== '' && typeof subject === 'string' && subject !== '';
+}
+
+/**
+ * Asks the Console relay who owns the browser's session cookie. The relay
+ * requires a same-origin `Origin` header, which the bridge sets to the relay's
+ * own origin. A 401 means signed out; anything else unexpected is an error, so
+ * a broken relay never reads as "signed out" or, worse, as somebody.
+ */
+export function relaySessionLookup(
+  sessionUrl: string,
+  fetcher: typeof fetch = fetch,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): SessionLookup {
+  const origin = new URL(sessionUrl).origin;
+  return async (headers) => {
+    const cookie = sessionCookie(headers.cookie);
+    if (cookie === undefined) return undefined;
+    const response = await fetcher(origin + SESSION_PATH, {
+      method: 'POST',
+      headers: { Cookie: cookie, Origin: origin, Accept: 'application/json' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (response.status === 401) return undefined;
+    if (!response.ok) throw new Error('The Console relay refused the session lookup.');
+    const body: unknown = await response.json().catch(() => undefined);
+    if (!isSignedInBody(body)) throw new Error('The Console relay sent an unreadable session.');
+    return { principalId: body.principalId, subject: body.subject, source: 'session' };
+  };
 }
 
 /** A requester over an open connection. It sends the protobuf content type the service expects. */
@@ -168,6 +253,8 @@ function httpStatus(code: number): number {
       return 400;
     case rpcCode.notFound:
       return 404;
+    case rpcCode.unauthenticated:
+      return 401;
     case rpcCode.permissionDenied:
       return 403;
     case rpcCode.resourceExhausted:
@@ -188,6 +275,13 @@ class BridgeFailure extends Error {
     super(failure.message);
   }
 }
+
+const signedOut = () =>
+  new BridgeFailure({
+    code: rpcCode.unauthenticated,
+    reason: 'SIGNED_OUT',
+    message: 'Sign in to use the Agent Vault.',
+  });
 
 const unavailable = (message: string) =>
   new BridgeFailure({ code: rpcCode.unavailable, reason: 'SERVICE_UNAVAILABLE', message });
@@ -244,15 +338,33 @@ export interface AgentVaultBridge {
 export function agentVaultBridge(
   config: AgentVaultBridgeConfig | undefined,
   service?: ServiceRequest,
+  lookup?: SessionLookup,
 ): AgentVaultBridge {
   const owned = config && !service ? connectedServiceRequest(config) : undefined;
   const request = service ?? owned?.request;
-  const principalToken = config ? subjectPrincipalToken(config.principalId) : undefined;
+  const override = config?.principalOverride;
+  const resolve: SessionLookup | undefined = override
+    ? async () => ({ principalId: override, subject: subjectPrincipalToken(override), source: 'local-override' })
+    : (lookup ?? (config?.sessionUrl ? relaySessionLookup(config.sessionUrl, fetch, config.timeoutMs) : undefined));
 
-  const subjectFor = (method: 'Execute' | 'Query') =>
-    `${REQUEST_SUBJECT_ROOT}.person.${principalToken}.${SERVICE}.${method}`;
+  /** The signed-in person, or a failure the browser can act on. Never a guess. */
+  async function whoIsCalling(req: IncomingMessage): Promise<SignedInPerson> {
+    if (!resolve) throw unavailable('The Agent Vault service is not configured.');
+    let person: SignedInPerson | undefined;
+    try {
+      person = await resolve(req.headers);
+    } catch {
+      throw unavailable('The sign-in service could not be reached.');
+    }
+    if (!person) throw signedOut();
+    return person;
+  }
+
+  const subjectFor = (person: SignedInPerson, method: 'Execute' | 'Query') =>
+    `${REQUEST_SUBJECT_ROOT}.person.${person.subject}.${SERVICE}.${method}`;
 
   async function relay<I extends DescMessage, O extends DescMessage>(
+    person: SignedInPerson,
     method: 'Execute' | 'Query',
     body: Buffer,
     input: I,
@@ -271,7 +383,7 @@ export function agentVaultBridge(
     }
     let reply: ServiceReply;
     try {
-      reply = await request(subjectFor(method), toBinary(input, message), config.timeoutMs);
+      reply = await request(subjectFor(person, method), toBinary(input, message), config.timeoutMs);
     } catch (error) {
       if (error instanceof Error && error.name === 'TimeoutError') {
         throw new BridgeFailure({
@@ -300,14 +412,19 @@ export function agentVaultBridge(
 
     if (route === '/identity') {
       if (req.method !== 'GET') return void res.writeHead(405, { Allow: 'GET' }).end();
-      if (!config || !principalToken) {
-        return sendFailure(res, unavailable('The Agent Vault service is not configured.').failure);
+      if (!config) return sendFailure(res, unavailable('The Agent Vault service is not configured.').failure);
+      try {
+        const person = await whoIsCalling(req);
+        const identity: BridgeIdentity = {
+          principalId: person.principalId,
+          source: person.source,
+          agents: config.agents,
+        };
+        return sendJson(res, 200, identity);
+      } catch (error) {
+        if (error instanceof BridgeFailure) return sendFailure(res, error.failure);
+        return sendFailure(res, { code: rpcCode.internal, reason: 'INTERNAL', message: 'The bridge failed.' });
       }
-      const identity: BridgeIdentity = {
-        principalId: config.principalId,
-        agents: config.agents,
-      };
-      return sendJson(res, 200, identity);
     }
 
     const execute = route === '/execute';
@@ -318,10 +435,11 @@ export function agentVaultBridge(
     const body = await readBody(req);
     if (!body) return void res.writeHead(413).end();
     try {
+      const person = await whoIsCalling(req);
       const [input, output] = execute
         ? ([AgentVaultRequestSchema, AgentVaultAcceptedSchema] as const)
         : ([AgentVaultQuerySchema, AgentVaultQueryReplySchema] as const);
-      const reply = await relay(execute ? 'Execute' : 'Query', body, input, output);
+      const reply = await relay(person, execute ? 'Execute' : 'Query', body, input, output);
       res
         .writeHead(200, { 'Content-Type': protobufContentType, 'Cache-Control': 'no-store' })
         .end(Buffer.from(toBinary(output, reply as never)));

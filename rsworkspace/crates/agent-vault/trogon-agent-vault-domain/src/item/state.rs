@@ -143,6 +143,33 @@ impl ItemState {
             .and_then(|raw| CaptureRef::parse(raw).ok())
     }
 
+    /// The capture of the replacement awaiting tokenization.
+    pub fn replacement_capture_ref(&self) -> Option<CaptureRef> {
+        self.0
+            .replacement_capture_ref
+            .as_deref()
+            .and_then(|raw| CaptureRef::parse(raw).ok())
+    }
+
+    /// The token a replacement displaced, awaiting being forgotten.
+    pub fn replaced_token_ref(&self) -> Option<ProcessorTokenRef> {
+        self.0
+            .replaced_token_ref
+            .as_deref()
+            .and_then(|raw| ProcessorTokenRef::parse(raw).ok())
+    }
+
+    /// How many replacements of the card were requested. Zero before the first.
+    pub fn replacement_number(&self) -> u32 {
+        self.0.replacement_number.unwrap_or(0)
+    }
+
+    /// Whether a replacement still awaits tokenization or the forgetting of the
+    /// token it displaced.
+    pub fn replacement_pending(&self) -> bool {
+        self.0.replacement_capture_ref.is_some() || self.0.replaced_token_ref.is_some()
+    }
+
     pub fn holds_token(&self, token: &ProcessorTokenRef) -> bool {
         self.0.processor_token_ref.as_deref() == Some(token.as_str())
     }
@@ -157,6 +184,12 @@ impl ItemState {
             (CardEffect::Tokenize, Some(ItemLifecycle::Reserved)) => self.card_stage().is_none(),
             (CardEffect::Verify, Some(ItemLifecycle::Reserved)) => self.card_stage() == Some(CardStage::Tokenized),
             (CardEffect::Forget, Some(ItemLifecycle::DestructionScheduled)) => self.0.processor_token_ref.is_some(),
+            (CardEffect::ReplaceTokenize, Some(ItemLifecycle::Active | ItemLifecycle::Disabled)) => {
+                self.0.replacement_capture_ref.is_some()
+            }
+            (CardEffect::ReplaceForget, Some(ItemLifecycle::Active | ItemLifecycle::Disabled)) => {
+                self.0.replaced_token_ref.is_some()
+            }
             _ => false,
         }
     }
@@ -248,6 +281,8 @@ pub enum EvolveError {
     ForeignToken,
     #[error("payment card effect claim does not apply now, or does not follow the last claim")]
     ClaimOutOfOrder,
+    #[error("payment card replacement event does not follow the replacement in progress")]
+    ReplacementOutOfOrder,
 }
 
 impl Evolve<v1alpha1::VaultItemEvent> for ItemState {
@@ -280,6 +315,14 @@ fn reserve(
     state.item_kind = Some(kind.to_proto());
     state.lifecycle = Some(EnumValue::from(ItemLifecycle::Reserved.to_proto_enum()));
     Ok(())
+}
+
+/// A replacement phase starts and ends with no claim on record, so each phase's
+/// claim numbers count from one.
+fn clear_claim(state: &mut state::VaultItemState) {
+    state.claim_effect = None;
+    state.claim_number = None;
+    state.claim_dispatch_id = None;
 }
 
 pub fn evolve(
@@ -354,6 +397,10 @@ pub fn evolve(
         Case::PaymentCardVerified(e) => &e.item_id,
         Case::PaymentCardRejected(e) => &e.item_id,
         Case::PaymentCardEffectDispatched(e) => &e.item_id,
+        Case::PaymentCardReplacementRequested(e) => &e.item_id,
+        Case::PaymentCardReplacementTokenized(e) => &e.item_id,
+        Case::PaymentCardReplacementFailed(e) => &e.item_id,
+        Case::PaymentCardReplacementCompleted(e) => &e.item_id,
         Case::VaultItemActivated(e) => &e.item_id,
         Case::VaultItemHintRevised(e) => &e.item_id,
         Case::VaultItemDisabled(e) => &e.item_id,
@@ -451,6 +498,57 @@ pub fn evolve(
             state.claim_number = Some(e.claim_number);
             state.claim_dispatch_id = Some(e.dispatch_id.clone());
         }
+        Case::PaymentCardReplacementRequested(e) => {
+            require(ItemLifecycle::Active)?;
+            if kind != ItemKind::PaymentCard {
+                return Err(wrong_kind());
+            }
+            if current.replacement_pending() || e.replacement_number != current.replacement_number().wrapping_add(1) {
+                return Err(EvolveError::ReplacementOutOfOrder);
+            }
+            state.replacement_number = Some(e.replacement_number);
+            state.replacement_capture_ref = Some(e.capture_ref.clone());
+            clear_claim(&mut state);
+        }
+        Case::PaymentCardReplacementTokenized(e) => {
+            if !matches!(lifecycle, ItemLifecycle::Active | ItemLifecycle::Disabled) {
+                return Err(wrong_lifecycle());
+            }
+            if current.0.replacement_capture_ref.is_none() || e.replacement_number != current.replacement_number() {
+                return Err(EvolveError::ReplacementOutOfOrder);
+            }
+            // A capture of the card already held displaces nothing.
+            let displaced = state
+                .processor_token_ref
+                .take()
+                .filter(|token| *token != e.processor_token_ref);
+            state.replaced_token_ref = displaced;
+            state.processor_token_ref = Some(e.processor_token_ref.clone());
+            state.replacement_capture_ref = None;
+            state.last_four = Some(e.last_four.clone());
+            state.expiry = MessageField::some(req!(e.expiry, "expiry").clone());
+            clear_claim(&mut state);
+        }
+        Case::PaymentCardReplacementFailed(e) => {
+            if !matches!(lifecycle, ItemLifecycle::Active | ItemLifecycle::Disabled) {
+                return Err(wrong_lifecycle());
+            }
+            if current.0.replacement_capture_ref.is_none() || e.replacement_number != current.replacement_number() {
+                return Err(EvolveError::ReplacementOutOfOrder);
+            }
+            state.replacement_capture_ref = None;
+            clear_claim(&mut state);
+        }
+        Case::PaymentCardReplacementCompleted(e) => {
+            if !matches!(lifecycle, ItemLifecycle::Active | ItemLifecycle::Disabled) {
+                return Err(wrong_lifecycle());
+            }
+            if current.0.replaced_token_ref.is_none() || e.replacement_number != current.replacement_number() {
+                return Err(EvolveError::ReplacementOutOfOrder);
+            }
+            state.replaced_token_ref = None;
+            clear_claim(&mut state);
+        }
         Case::VaultItemActivated(_) => {
             require(ItemLifecycle::Reserved)?;
             state.lifecycle = Some(EnumValue::from(ItemLifecycle::Active.to_proto_enum()));
@@ -476,6 +574,9 @@ pub fn evolve(
         Case::VaultItemDestructionScheduled(_) => {
             if !matches!(lifecycle, ItemLifecycle::Disabled | ItemLifecycle::WriteAborted) {
                 return Err(wrong_lifecycle());
+            }
+            if current.replacement_pending() {
+                return Err(EvolveError::ReplacementOutOfOrder);
             }
             state.lifecycle = Some(EnumValue::from(ItemLifecycle::DestructionScheduled.to_proto_enum()));
         }
@@ -508,6 +609,10 @@ pub fn event_item_id(event: &v1alpha1::VaultItemEvent) -> Option<&types::ItemId>
         Case::PaymentCardVerified(e) => e.item_id.as_option(),
         Case::PaymentCardRejected(e) => e.item_id.as_option(),
         Case::PaymentCardEffectDispatched(e) => e.item_id.as_option(),
+        Case::PaymentCardReplacementRequested(e) => e.item_id.as_option(),
+        Case::PaymentCardReplacementTokenized(e) => e.item_id.as_option(),
+        Case::PaymentCardReplacementFailed(e) => e.item_id.as_option(),
+        Case::PaymentCardReplacementCompleted(e) => e.item_id.as_option(),
         Case::VaultItemActivated(e) => e.item_id.as_option(),
         Case::VaultItemHintRevised(e) => e.item_id.as_option(),
         Case::VaultItemDisabled(e) => e.item_id.as_option(),

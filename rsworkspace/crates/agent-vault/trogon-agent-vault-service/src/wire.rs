@@ -80,6 +80,16 @@ pub async fn execute<S: VaultStore>(
             accepted.vault_id = Some(vault_id);
             accepted.item_id = Some(item_id.to_string());
         }
+        AgentVaultRequestCase::ReplacePaymentCard(request) => {
+            let request = *request;
+            let capture_handle = CaptureHandle::parse(request.capture_handle)
+                .ok_or_else(|| ServiceError::InvalidRequest("capture_handle is empty".into()))?;
+            service
+                .replace_payment_card(caller, &request.vault_id, &request.item_id, &capture_handle)
+                .await?;
+            accepted.vault_id = Some(request.vault_id);
+            accepted.item_id = Some(request.item_id);
+        }
         AgentVaultRequestCase::AddContact(request) => {
             let request = *request;
             let fields = request.fields.into_option().unwrap_or_default();

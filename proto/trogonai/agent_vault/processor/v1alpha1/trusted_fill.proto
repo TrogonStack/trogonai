@@ -31,6 +31,35 @@ message TrustedFillSignInRequest {
       max_len: 2048
     }
   ];
+  // Names the agent's browser session. The worker maps it to the page it may
+  // drive; a session it does not know is refused before anything is typed.
+  string session_id = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 128
+    }
+  ];
+  // Names this sign-in. A repeat of the same sign-in, after a crash between
+  // the claim and the outcome, carries the same key; the worker types once per
+  // key and answers a repeat with the recorded outcome.
+  string idempotency_key = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  // The version of the item's secret to sign in with. The reference carries
+  // none, and the Secret Store reads an exact version.
+  uint32 secret_version = 6 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32 = {gte: 1}
+  ];
+  // The origin (scheme, host and port, such as `https://login.example.com`)
+  // the page must be on before anything is typed. Empty means
+  // `https://<website>`. When set, its host must be `website`.
+  string allowed_origin = 7 [(buf.validate.field).string = {max_len: 2048}];
 }
 
 // Asks a trusted-fill worker to fill a contact form with the item profile's

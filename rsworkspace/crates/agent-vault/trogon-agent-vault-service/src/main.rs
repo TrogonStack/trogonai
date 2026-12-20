@@ -3,8 +3,11 @@
 //!
 //! By default the secret store is OpenBao (`OPENBAO_ADDR`, `OPENBAO_TOKEN`,
 //! `OPENBAO_ALLOW_PLAINTEXT`, read by name and never printed), profiles live in
-//! a NATS key-value bucket, and project administrators come from
-//! `--project-admin`. `--in-memory-ports` swaps all three for process memory.
+//! a NATS key-value bucket, and project administrators are read live from the
+//! project membership bucket the policy plane maintains (it must exist).
+//! `--static-project-admins` with `--project-admin` is the explicit local-dev
+//! fallback that names administrators at start up instead.
+//! `--in-memory-ports` swaps all three for process memory.
 //!
 //! Processors run on real adapters by default: a Stripe-compatible HTTP API
 //! for cards and payments (`AGENT_VAULT_STRIPE_BASE_URL`, and the API key in
@@ -25,7 +28,9 @@ use trogon_agent_vault_service::adapters::trusted_fill::{NatsTrustedFill, TRUSTE
 use trogon_agent_vault_service::config_admins::ConfigProjectAdministration;
 use trogon_agent_vault_service::host;
 use trogon_agent_vault_service::kv_profiles::KvProfileStore;
+use trogon_agent_vault_service::kv_project_administration::KvProjectAdministration;
 use trogon_agent_vault_service::memory::InMemoryPorts;
+use trogon_agent_vault_service::ports::ProjectAdministration;
 use trogon_agent_vault_service::processors::Processors;
 use trogon_agent_vault_service::secret_store::CredentialSecretStore;
 use trogon_agent_vault_service::service::{AgentVaultService, Ports};
@@ -59,8 +64,8 @@ enum Command {
 #[derive(Debug, Args)]
 struct ServeArgs {
     /// Hold secrets, profiles and project administrators in this process's
-    /// memory instead of OpenBao, the profile bucket and `--project-admin`.
-    /// They are lost on exit.
+    /// memory instead of OpenBao, the profile bucket and the project membership
+    /// bucket. They are lost on exit.
     #[arg(long, env = "AGENT_VAULT_IN_MEMORY_PORTS")]
     in_memory_ports: bool,
     /// Run the processors on fake adapters instead of the real ones. Only a
@@ -84,7 +89,13 @@ struct ServeArgs {
     /// NATS subject of the sandbox binding worker.
     #[arg(long, env = "AGENT_VAULT_SANDBOX_BIND_SUBJECT", default_value = SANDBOX_BIND_SUBJECT)]
     sandbox_bind_subject: String,
+    /// Local development only: take project administrators from
+    /// `--project-admin` instead of the live project membership bucket. A
+    /// removed administrator stays one until the process restarts.
+    #[arg(long, env = "AGENT_VAULT_STATIC_PROJECT_ADMINS")]
+    static_project_admins: bool,
     /// `project=principal`: a principal that administers a project. Repeatable.
+    /// Read only with `--static-project-admins`.
     #[arg(long = "project-admin", env = "AGENT_VAULT_PROJECT_ADMINS", value_delimiter = ',')]
     project_admins: Vec<String>,
 }
@@ -107,15 +118,40 @@ fn openbao_from_env() -> Result<trogon_secret_store::OpenBaoSecretStore> {
         .context("OpenBao secret store configuration")
 }
 
-fn build_ports(args: &ServeArgs, topology: &topology::AgentVaultTopology) -> Result<Ports> {
+async fn project_administration(
+    args: &ServeArgs,
+    js: &async_nats::jetstream::Context,
+) -> Result<std::sync::Arc<dyn ProjectAdministration>> {
+    if args.static_project_admins {
+        tracing::warn!("project administrators come from --project-admin and do not follow membership changes");
+        return Ok(std::sync::Arc::new(ConfigProjectAdministration::from_entries(
+            &args.project_admins,
+        )?));
+    }
+    anyhow::ensure!(
+        args.project_admins.is_empty(),
+        "--project-admin needs --static-project-admins; by default administrators are read from the project membership bucket"
+    );
+    let admins = KvProjectAdministration::open(js)
+        .await
+        .map_err(|error| anyhow::anyhow!("{error}"))
+        .context("project membership source")?;
+    Ok(std::sync::Arc::new(admins))
+}
+
+async fn build_ports(
+    args: &ServeArgs,
+    js: &async_nats::jetstream::Context,
+    topology: &topology::AgentVaultTopology,
+) -> Result<Ports> {
     if args.in_memory_ports {
         return Ok(InMemoryPorts::new().ports());
     }
-    let admins = ConfigProjectAdministration::from_entries(&args.project_admins)?;
+    let admins = project_administration(args, js).await?;
     Ok(Ports {
         secrets: std::sync::Arc::new(CredentialSecretStore::new(openbao_from_env()?)),
         profiles: std::sync::Arc::new(KvProfileStore::new(topology.profiles.clone())),
-        admins: std::sync::Arc::new(admins),
+        admins,
     })
 }
 
@@ -180,7 +216,7 @@ async fn run(cli: Cli) -> Result<()> {
         }
         Command::Serve(args) => {
             let topology = topology::open(&js).await?;
-            let service = build_service(&js, &topology, build_ports(&args, &topology)?)?;
+            let service = build_service(&js, &topology, build_ports(&args, &js, &topology).await?)?;
             let endpoints = host::endpoints(&service)?;
             let server = serve::AgentVaultServer::bind(nats.clone(), endpoints).await?;
             let stop = tokio_util::sync::CancellationToken::new();
@@ -193,7 +229,7 @@ async fn run(cli: Cli) -> Result<()> {
         }
         Command::Processors(args) => {
             let topology = topology::open(&js).await?;
-            let service = build_service(&js, &topology, build_ports(&args, &topology)?)?;
+            let service = build_service(&js, &topology, build_ports(&args, &js, &topology).await?)?;
             let stop = tokio_util::sync::CancellationToken::new();
             let Some(handle) = start_processors(&service, &args, &nats, &stop)? else {
                 anyhow::bail!("the processors subcommand cannot run with --no-processors");

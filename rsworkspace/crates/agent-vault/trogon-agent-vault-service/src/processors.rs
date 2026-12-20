@@ -11,12 +11,13 @@ use trogon_agent_vault_domain::attempt::{
     CompletePaymentCardCharge, EnvironmentBinding, UseOutcome,
 };
 use trogon_agent_vault_domain::domain::{
-    AttemptId, CardEffect, IdempotencyKey, ItemId, ItemKind, ProcessorTokenRef, ProfileId, SecretRef,
+    AttemptId, CardEffect, IdempotencyKey, ItemId, ItemKind, ProcessorTokenRef, ProfileId, SecretRef, SecretVersion,
     SecretWriteFailure, UseFailureReason, UseKind, VariableName, Website,
 };
 use trogon_agent_vault_domain::item::{
-    CardVerification, DestroyVaultItem, ItemState, RecordPaymentCardVerification, SecretWrite, StoreVaultItemSecret,
-    Tokenization, TokenizePaymentCard,
+    CardVerification, CompleteCardReplacement, DestroyVaultItem, ItemState, RecordPaymentCardVerification,
+    ReplacementTokenization, SecretWrite, StoreVaultItemSecret, Tokenization, TokenizePaymentCard,
+    TokenizeReplacementCard,
 };
 use trogon_agent_vault_domain::read_models::ItemWork;
 use trogon_decider_runtime::CommandPrincipal;
@@ -88,6 +89,8 @@ impl<S: VaultStore> AgentVaultService<S> {
                 ItemWork::VerifyCard => self.verify_card(&item_id, processors).await,
                 ItemWork::Activate => self.activate(&item_id).await,
                 ItemWork::CompleteDestruction => self.complete_destruction(&item_id, processors).await,
+                ItemWork::ReplaceTokenize => self.replace_tokenize(&item_id, processors).await,
+                ItemWork::ReplaceForget => self.replace_forget(&item_id, processors).await,
                 ItemWork::StoreSecret => Ok(()),
             };
             if Self::log("item", &raw_id, result) {
@@ -127,6 +130,70 @@ impl<S: VaultStore> AgentVaultService<S> {
             &TokenizePaymentCard {
                 item_id: item_id.clone(),
                 tokenization,
+            },
+            &service,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Tokenizes the replacement capture. A processor that refuses the capture
+    /// ends the replacement with the card in use untouched; one that cannot be
+    /// reached is retried on the next tick under the same claim and key.
+    async fn replace_tokenize(&self, item_id: &ItemId, processors: &Processors) -> Result<(), ServiceError> {
+        let item = self.item_state(item_id).await?;
+        let Some(capture) = item.replacement_capture_ref() else {
+            return Ok(());
+        };
+        let tokenization = match CaptureHandle::parse(capture.as_str()) {
+            None => ReplacementTokenization::Refused,
+            Some(handle) => {
+                if !self.claim_effect(item_id, CardEffect::ReplaceTokenize).await? {
+                    return Ok(());
+                }
+                let key = IdempotencyKey::for_card_replacement(
+                    item_id,
+                    CardEffect::ReplaceTokenize,
+                    item.replacement_number(),
+                );
+                match processors.card_capture.tokenize(&handle, &key).await {
+                    Ok(card) => ReplacementTokenization::Tokenized {
+                        token_ref: card.token_ref,
+                        last_four: card.last_four,
+                        expiry: card.expiry,
+                    },
+                    Err(PortError::Rejected(_)) => ReplacementTokenization::Refused,
+                    Err(error) => return Err(port_error(error)),
+                }
+            }
+        };
+        let service = self.service_principal()?;
+        self.run_item(
+            &TokenizeReplacementCard {
+                item_id: item_id.clone(),
+                tokenization,
+            },
+            &service,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Forgets the token a replacement displaced, then finishes the replacement.
+    async fn replace_forget(&self, item_id: &ItemId, processors: &Processors) -> Result<(), ServiceError> {
+        let item = self.item_state(item_id).await?;
+        let Some(token) = item.replaced_token_ref() else {
+            return Ok(());
+        };
+        if !self.claim_effect(item_id, CardEffect::ReplaceForget).await? {
+            return Ok(());
+        }
+        let key = IdempotencyKey::for_card_replacement(item_id, CardEffect::ReplaceForget, item.replacement_number());
+        processors.payments.forget(&token, &key).await.map_err(port_error)?;
+        let service = self.service_principal()?;
+        self.run_item(
+            &CompleteCardReplacement {
+                item_id: item_id.clone(),
             },
             &service,
         )
@@ -298,7 +365,17 @@ impl<S: VaultStore> AgentVaultService<S> {
                 let Some(website) = item.websites.first().and_then(|raw| Website::parse(raw.clone()).ok()) else {
                     return Ok(Outcome::Failed(UseFailureReason::ItemUnavailable));
                 };
-                match processors.trusted_fill.sign_in(&secret_ref, &profile, &website).await {
+                let (Some(session), Some(version)) = (
+                    attempt.session_id(),
+                    item.secret_version.and_then(|v| SecretVersion::new(v).ok()),
+                ) else {
+                    return Ok(Outcome::Failed(UseFailureReason::FillIncomplete));
+                };
+                match processors
+                    .trusted_fill
+                    .sign_in(&secret_ref, version, &profile, &website, &session, &key)
+                    .await
+                {
                     Ok(()) => Outcome::LoginSignedIn(website),
                     Err(reason) => Outcome::Failed(reason),
                 }

@@ -143,11 +143,17 @@ pub trait PaymentProcessor: Send + Sync {
 
 /// Acts on a website for the agent without handing it the credential.
 pub trait TrustedFillProcessor: Send + Sync {
+    /// Signs `session_id`'s browser in to `website` with the login. The
+    /// worker reads `secret_version` of `secret_ref` itself, and types once
+    /// per `key` however often it is asked.
     fn sign_in<'a>(
         &'a self,
         secret_ref: &'a SecretRef,
+        secret_version: SecretVersion,
         profile: &'a Profile,
         website: &'a Website,
+        session_id: &'a SessionId,
+        key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<(), UseFailureReason>>;
     fn fill_contact<'a>(&'a self, profile: &'a Profile) -> BoxFuture<'a, Result<(), UseFailureReason>>;
 }

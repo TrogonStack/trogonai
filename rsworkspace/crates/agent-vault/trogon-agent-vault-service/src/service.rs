@@ -19,7 +19,7 @@ use trogon_agent_vault_domain::grant::{GrantState, GrantVaultUse, RevokeVaultUse
 use trogon_agent_vault_domain::item::{
     ActivateVaultItem, AddContact, AddEnvironmentSecret, AddLogin, AddPaymentCard, ClaimPaymentCardEffect,
     CompleteVaultItemDestruction, DestroyVaultItem, DisableVaultItem, EnableVaultItem, ItemLifecycle, ItemState,
-    ReplaceVaultItemSecret, ReviseVaultItemHint, SecretWrite, StoreVaultItemSecret,
+    ReplacePaymentCard, ReplaceVaultItemSecret, ReviseVaultItemHint, SecretWrite, StoreVaultItemSecret,
 };
 use trogon_agent_vault_domain::vault::{
     Admission, AdmitVaultItem, CloseAgentVault, Closer, OpenAgentVault, ReleaseVaultItem, VaultState,
@@ -30,7 +30,7 @@ use uuid::Uuid;
 
 use crate::claims::{ClaimBook, ClaimStep};
 use crate::error::ServiceError;
-use crate::plaintext::Plaintext;
+use crate::plaintext::{CaptureHandle, Plaintext};
 use crate::ports::{PaymentProcessor, PortError, Profile, ProfileStore, ProjectAdministration, VaultSecretStore};
 use crate::projection::Projection;
 use crate::request;
@@ -665,6 +665,21 @@ impl<S: VaultStore> AgentVaultService<S> {
         self.run_item(&DisableVaultItem { item_id }, caller).await
     }
 
+    /// Starts replacing the card in use with a new capture. The card in use
+    /// stays usable until the processor tokenizes the new one.
+    pub async fn replace_payment_card(
+        &self,
+        caller: &CommandPrincipal,
+        vault_id: &str,
+        item_id: &str,
+        capture_handle: &CaptureHandle,
+    ) -> Result<(), ServiceError> {
+        let (_, item_id, ..) = self.owned_item(caller, vault_id, item_id).await?;
+        let capture_ref = CaptureRef::parse(capture_handle.as_str()).map_err(invalid)?;
+        self.run_item(&ReplacePaymentCard { item_id, capture_ref }, caller)
+            .await
+    }
+
     pub async fn enable_item(
         &self,
         caller: &CommandPrincipal,
@@ -701,7 +716,14 @@ impl<S: VaultStore> AgentVaultService<S> {
     /// False means another instance holds it, or won the claim just now.
     pub(crate) async fn claim_effect(&self, item_id: &ItemId, effect: CardEffect) -> Result<bool, ServiceError> {
         let item = self.item_state(item_id).await?;
-        let key = format!("item:{item_id}:{}", effect.as_str());
+        // A replacement's claims are its own: each numbered replacement starts
+        // over, as the stream's claim count does.
+        let key = match effect {
+            CardEffect::ReplaceTokenize | CardEffect::ReplaceForget => {
+                format!("item:{item_id}:{}:{}", effect.as_str(), item.replacement_number())
+            }
+            _ => format!("item:{item_id}:{}", effect.as_str()),
+        };
         let holder = item.claim_holder(effect);
         let seen = match self.claim_step(&key, item.claims_of(effect), holder.as_ref()) {
             ClaimStep::Mine => return Ok(true),

@@ -180,6 +180,34 @@ pub struct VaultItemState {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub claim_dispatch_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// How many replacements of the card were requested.
+    ///
+    /// Field 22: `replacement_number`
+    #[serde(
+        rename = "replacementNumber",
+        alias = "replacement_number",
+        with = "::buffa::json_helpers::opt_uint32",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub replacement_number: ::core::option::Option<u32>,
+    /// The capture of the replacement awaiting tokenization; unset otherwise.
+    ///
+    /// Field 23: `replacement_capture_ref`
+    #[serde(
+        rename = "replacementCaptureRef",
+        alias = "replacement_capture_ref",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub replacement_capture_ref: ::core::option::Option<::buffa::alloc::string::String>,
+    /// The displaced token awaiting being forgotten; unset otherwise.
+    ///
+    /// Field 24: `replaced_token_ref`
+    #[serde(
+        rename = "replacedTokenRef",
+        alias = "replaced_token_ref",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub replaced_token_ref: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for VaultItemState {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -205,6 +233,9 @@ impl ::core::fmt::Debug for VaultItemState {
             .field("claim_effect", &self.claim_effect)
             .field("claim_number", &self.claim_number)
             .field("claim_dispatch_id", &self.claim_dispatch_id)
+            .field("replacement_number", &self.replacement_number)
+            .field("replacement_capture_ref", &self.replacement_capture_ref)
+            .field("replaced_token_ref", &self.replaced_token_ref)
             .finish()
     }
 }
@@ -361,6 +392,33 @@ impl VaultItemState {
         self.claim_dispatch_id = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::replacement_number`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_replacement_number(mut self, value: u32) -> Self {
+        self.replacement_number = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::replacement_capture_ref`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_replacement_capture_ref(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.replacement_capture_ref = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::replaced_token_ref`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_replaced_token_ref(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.replaced_token_ref = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(VaultItemState);
 impl ::buffa::MessageName for VaultItemState {
@@ -470,6 +528,15 @@ impl ::buffa::Message for VaultItemState {
         if let Some(ref v) = self.claim_dispatch_id {
             size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(v) = self.replacement_number {
+            size += 2u64 + ::buffa::types::uint32_encoded_len(v) as u64;
+        }
+        if let Some(ref v) = self.replacement_capture_ref {
+            size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if let Some(ref v) = self.replaced_token_ref {
+            size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -566,6 +633,15 @@ impl ::buffa::Message for VaultItemState {
         }
         if let Some(ref v) = self.claim_dispatch_id {
             ::buffa::types::put_string_field(21u32, v, buf);
+        }
+        if let Some(v) = self.replacement_number {
+            ::buffa::types::put_uint32_field(22u32, v, buf);
+        }
+        if let Some(ref v) = self.replacement_capture_ref {
+            ::buffa::types::put_string_field(23u32, v, buf);
+        }
+        if let Some(ref v) = self.replaced_token_ref {
+            ::buffa::types::put_string_field(24u32, v, buf);
         }
     }
     fn merge_field(
@@ -802,6 +878,39 @@ impl ::buffa::Message for VaultItemState {
                     buf,
                 )?;
             }
+            22u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.replacement_number = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint32(buf)?,
+                );
+            }
+            23u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .replacement_capture_ref
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            24u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .replaced_token_ref
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -830,6 +939,9 @@ impl ::buffa::Message for VaultItemState {
         self.claim_effect = ::core::option::Option::None;
         self.claim_number = ::core::option::Option::None;
         self.claim_dispatch_id = ::core::option::Option::None;
+        self.replacement_number = ::core::option::Option::None;
+        self.replacement_capture_ref = ::core::option::Option::None;
+        self.replaced_token_ref = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for VaultItemState {

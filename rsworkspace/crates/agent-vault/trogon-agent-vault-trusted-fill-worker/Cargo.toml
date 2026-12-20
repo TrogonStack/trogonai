@@ -1,0 +1,45 @@
+[package]
+name = "trogon-agent-vault-trusted-fill-worker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[lib]
+name = "trogon_agent_vault_trusted_fill_worker"
+path = "src/lib.rs"
+
+[[bin]]
+name = "trogon-agent-vault-trusted-fill-worker"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+async-nats = { workspace = true }
+buffa = { workspace = true }
+bytes = { workspace = true }
+clap = { workspace = true }
+futures = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
+trogon-agent-vault-domain = { workspace = true }
+trogon-agent-vault-service = { workspace = true }
+trogon-secret-store = { workspace = true }
+trogonai-proto = { workspace = true, features = ["agent-vault"] }
+url = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+reqwest = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-secret-store = { workspace = true, features = ["test-support"] }
+uuid = { workspace = true, features = ["v7"] }

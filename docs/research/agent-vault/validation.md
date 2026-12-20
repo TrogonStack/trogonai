@@ -80,7 +80,9 @@ profile. Secret inputs are remembered only as store or processor refs.
 2. `variable_name` uniqueness is enforced from the
    `LiveEnvironmentSecretNames` projection at command time. Two concurrent
    adds of the same name need a uniqueness reservation in implementation.
-3. Trusted fill and sandbox bind are specified, not implemented.
+3. Trusted fill sign-in is implemented by `trogon-agent-vault-trusted-fill-worker`
+   (Chrome DevTools Protocol, origin checked before typing). Contact fill and
+   sandbox bind are specified, not implemented.
 4. Payment processor integration is specified, not implemented.
 5. Conway team ownership was skipped; system boundaries are recorded instead.
 
@@ -91,6 +93,14 @@ profile. Secret inputs are remembered only as store or processor refs.
 The model is ready to drive ADR 0116 and later implementation. It is not a
 claim that the product exists. Warnings 3 and 4 are delivery gaps, not model
 holes. Warning 2 must be designed before concurrent env-secret adds ship.
+
+Delivery notes on identity and administration:
+
+- Project administrator membership has no authoritative writer in the
+  repository yet. The service reads the `PROJECT_MEMBERSHIPS` projection live
+  and fails closed; the policy-plane writer of that projection is open work.
+- The Console takes the person from the relay session, not from configuration.
+  A fixed principal is a local-dev override only.
 
 Ready for implementation after ADR 0116 accepts the stream names, PII split,
 and trusted-use paths.

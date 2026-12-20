@@ -1,0 +1,16 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+
+// The processor refused the replacement capture. The card in use is unchanged
+// and the owner may submit another replacement.
+message PaymentCardReplacementFailed {
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint32 replacement_number = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32.gte = 1
+  ];
+}

@@ -12415,6 +12415,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-agent-vault-trusted-fill-worker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "buffa",
+ "bytes",
+ "clap",
+ "futures",
+ "reqwest 0.12.28",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "tracing-subscriber",
+ "trogon-agent-vault-domain",
+ "trogon-agent-vault-service",
+ "trogon-nats",
+ "trogon-secret-store",
+ "trogonai-proto",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "trogon-audit"
 version = "0.1.0"
 dependencies = [
@@ -14172,6 +14200,8 @@ dependencies = [
  "async-nats",
  "async-trait",
  "base64 0.23.1",
+ "buffa",
+ "bytes",
  "futures",
  "futures-util",
  "hex",
@@ -14198,11 +14228,16 @@ dependencies = [
  "tokio-rustls",
  "tracing",
  "tracing-subscriber",
+ "trogon-agent-vault-domain",
+ "trogon-agent-vault-service",
+ "trogon-credential-domain",
  "trogon-nats",
  "trogon-sandbox-contract",
  "trogon-sandbox-credential-client",
  "trogon-sandbox-protocol",
+ "trogon-secret-store",
  "trogon-std",
+ "trogonai-proto",
  "url",
  "windows 0.101.0",
  "x509-parser",

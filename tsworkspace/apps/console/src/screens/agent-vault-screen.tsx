@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
 import { useNotify } from '@/components/ui/toaster';
 import { AddItemMenu } from '@/features/agent-vault/components/add-item-menu';
+import { IdentityNotice } from '@/features/agent-vault/components/identity-notice';
 import { CloseVaultDialog } from '@/features/agent-vault/components/item-dialogs';
 import { ItemList, ItemListSkeleton } from '@/features/agent-vault/components/item-list';
 import { useItemsQuery, useOpenVault, useVaultQuery } from '@/features/agent-vault/queries';
@@ -36,6 +37,7 @@ export function AgentVaultScreen() {
           ) : undefined
         }
       />
+      <IdentityNotice />
       {error ? <FaultAlert error={error} title="Could not load the vault" /> : null}
       <FaultAlert error={open.error} title="The vault could not be opened" />
       {vault.isPending || items.isPending ? (

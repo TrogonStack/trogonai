@@ -3,6 +3,7 @@ export type AgentVaultFaultReason =
   | 'NOT_FOUND'
   | 'NOT_VAULT_OWNER'
   | 'NOT_PERMITTED'
+  | 'SIGNED_OUT'
   | 'VAULT_ALREADY_OPEN'
   | 'VAULT_NOT_OPEN'
   | 'VAULT_HAS_LIVE_ITEMS'
@@ -30,6 +31,7 @@ const messages: Record<AgentVaultFaultReason, string> = {
   NOT_FOUND: 'The vault, item or grant does not exist.',
   NOT_VAULT_OWNER: 'Only the vault owner can do this.',
   NOT_PERMITTED: 'The caller is not permitted to do this.',
+  SIGNED_OUT: 'Sign in to use the Agent Vault.',
   VAULT_ALREADY_OPEN: 'This person already has an open vault in the project.',
   VAULT_NOT_OPEN: 'The vault is not open.',
   VAULT_HAS_LIVE_ITEMS: 'The vault still holds items. Destroy every item before closing it.',

@@ -10,7 +10,7 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use trogon_agent_vault_domain::domain::{
     CardExpiry, CardRejectionReason, IdempotencyKey, LastFour, LeaseId, Money, ProcessorChargeRef, ProcessorTokenRef,
-    SecretRef, SessionId, UseFailureReason, VariableName, Website,
+    SecretRef, SecretVersion, SessionId, UseFailureReason, VariableName, Website,
 };
 
 use crate::plaintext::CaptureHandle;
@@ -200,8 +200,11 @@ impl TrustedFillProcessor for FakeTrustedFill {
     fn sign_in<'a>(
         &'a self,
         _secret_ref: &'a SecretRef,
+        _secret_version: SecretVersion,
         _profile: &'a Profile,
         _website: &'a Website,
+        _session_id: &'a SessionId,
+        _key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<(), UseFailureReason>> {
         async move {
             self.inner.sign_in_calls.fetch_add(1, Ordering::SeqCst);

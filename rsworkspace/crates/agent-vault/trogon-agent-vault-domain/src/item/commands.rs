@@ -216,6 +216,10 @@ pub enum ItemCommandError {
     SecretVersionOutOfOrder { item_id: ItemId, expected: u32 },
     #[error("item '{item_id}' has no {effect} call due")]
     EffectNotDue { item_id: ItemId, effect: &'static str },
+    #[error("item '{item_id}' card already has a replacement in progress")]
+    ReplacementPending { item_id: ItemId },
+    #[error("item '{item_id}' card has no replacement awaiting this step")]
+    NoReplacementDue { item_id: ItemId },
     #[error("item '{item_id}' {effect} call is at claim {actual}, not {expected}")]
     EffectClaimMoved {
         item_id: ItemId,
@@ -237,6 +241,8 @@ impl ItemCommandError {
             Self::CardOutOfOrder { .. } => "CARD_OUT_OF_ORDER",
             Self::ForeignToken { .. } => "CARD_FOREIGN_TOKEN",
             Self::SecretVersionOutOfOrder { .. } => "SECRET_VERSION_OUT_OF_ORDER",
+            Self::ReplacementPending { .. } => "CARD_REPLACEMENT_PENDING",
+            Self::NoReplacementDue { .. } => "CARD_REPLACEMENT_NOT_DUE",
             Self::EffectNotDue { .. } => "CARD_EFFECT_NOT_DUE",
             Self::EffectClaimMoved { .. } => "CARD_EFFECT_CLAIM_MOVED",
         }
@@ -546,6 +552,161 @@ impl ReplaceVaultItemSecret {
 }
 item_decider!(ReplaceVaultItemSecret, ItemCommandError);
 
+fn require_card(item_id: &ItemId, kind: ItemKind) -> Result<(), ItemCommandError> {
+    if kind == ItemKind::PaymentCard {
+        Ok(())
+    } else {
+        Err(ItemCommandError::WrongKind {
+            item_id: item_id.clone(),
+            kind: kind.as_str(),
+        })
+    }
+}
+
+/// Replaces the card of an active payment card item with a new capture. The
+/// card in use stays usable until the replacement is tokenized; only one
+/// replacement is in progress at a time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplacePaymentCard {
+    pub item_id: ItemId,
+    /// The new capture the Card Capture Processor tokenizes. A handle, not
+    /// card material.
+    pub capture_ref: CaptureRef,
+}
+
+impl ReplacePaymentCard {
+    fn decide_item(&self, state: &ItemState) -> Result<Decision<Self>, ItemCommandError> {
+        let (lifecycle, kind) = existing(state, &self.item_id)?;
+        require_lifecycle(&self.item_id, lifecycle, &[ItemLifecycle::Active])?;
+        require_card(&self.item_id, kind)?;
+        if state.replacement_pending() {
+            return Err(ItemCommandError::ReplacementPending {
+                item_id: self.item_id.clone(),
+            });
+        }
+        Ok(Decision::event(item_event(v1alpha1::PaymentCardReplacementRequested {
+            item_id: self.item_id.to_proto().into(),
+            capture_ref: self.capture_ref.as_str().to_string(),
+            replacement_number: state.replacement_number() + 1,
+        })))
+    }
+}
+item_decider!(ReplacePaymentCard, ItemCommandError);
+
+/// What the card processor answered to tokenizing a replacement capture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplacementTokenization {
+    Tokenized {
+        token_ref: ProcessorTokenRef,
+        last_four: LastFour,
+        expiry: CardExpiry,
+    },
+    /// The processor refused the capture; the card in use is unchanged.
+    Refused,
+}
+
+/// Records the processor's answer to the replacement capture. A token makes the
+/// new card the card in use, with its display metadata; a refusal ends the
+/// replacement and leaves the card in use as it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenizeReplacementCard {
+    pub item_id: ItemId,
+    pub tokenization: ReplacementTokenization,
+}
+
+impl TokenizeReplacementCard {
+    fn decide_item(&self, state: &ItemState) -> Result<Decision<Self>, ItemCommandError> {
+        let (lifecycle, kind) = existing(state, &self.item_id)?;
+        require_lifecycle(
+            &self.item_id,
+            lifecycle,
+            &[ItemLifecycle::Active, ItemLifecycle::Disabled],
+        )?;
+        require_card(&self.item_id, kind)?;
+        if state.replacement_capture_ref().is_none() {
+            return Err(ItemCommandError::NoReplacementDue {
+                item_id: self.item_id.clone(),
+            });
+        }
+        let replacement_number = state.replacement_number();
+        Ok(Decision::event(match &self.tokenization {
+            ReplacementTokenization::Tokenized {
+                token_ref,
+                last_four,
+                expiry,
+            } => item_event(v1alpha1::PaymentCardReplacementTokenized {
+                item_id: self.item_id.to_proto().into(),
+                replacement_number,
+                processor_token_ref: token_ref.as_str().to_string(),
+                last_four: last_four.as_str().to_string(),
+                expiry: expiry.to_proto().into(),
+            }),
+            ReplacementTokenization::Refused => item_event(v1alpha1::PaymentCardReplacementFailed {
+                item_id: self.item_id.to_proto().into(),
+                replacement_number,
+            }),
+        }))
+    }
+}
+item_decider!(TokenizeReplacementCard, ItemCommandError);
+
+/// Records that the processor forgot the token a replacement displaced, which
+/// finishes the replacement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompleteCardReplacement {
+    pub item_id: ItemId,
+}
+
+impl CompleteCardReplacement {
+    fn decide_item(&self, state: &ItemState) -> Result<Decision<Self>, ItemCommandError> {
+        let (lifecycle, kind) = existing(state, &self.item_id)?;
+        require_lifecycle(
+            &self.item_id,
+            lifecycle,
+            &[ItemLifecycle::Active, ItemLifecycle::Disabled],
+        )?;
+        require_card(&self.item_id, kind)?;
+        if state.replaced_token_ref().is_none() {
+            return Err(ItemCommandError::NoReplacementDue {
+                item_id: self.item_id.clone(),
+            });
+        }
+        Ok(Decision::event(item_event(v1alpha1::PaymentCardReplacementCompleted {
+            item_id: self.item_id.to_proto().into(),
+            replacement_number: state.replacement_number(),
+        })))
+    }
+}
+item_decider!(CompleteCardReplacement, ItemCommandError);
+
+/// Schedules destruction of a disabled item or one whose write was abandoned.
+/// A card whose replacement is in progress waits for it to finish, so the
+/// token it displaced is not left behind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DestroyVaultItem {
+    pub item_id: ItemId,
+}
+
+impl DestroyVaultItem {
+    fn decide_item(&self, state: &ItemState) -> Result<Decision<Self>, ItemCommandError> {
+        let (lifecycle, _) = existing(state, &self.item_id)?;
+        require_lifecycle(
+            &self.item_id,
+            lifecycle,
+            &[ItemLifecycle::Disabled, ItemLifecycle::WriteAborted],
+        )?;
+        if state.replacement_pending() {
+            return Err(ItemCommandError::ReplacementPending {
+                item_id: self.item_id.clone(),
+            });
+        }
+        Ok(Decision::event(item_event(v1alpha1::VaultItemDestructionScheduled {
+            item_id: self.item_id.to_proto().into(),
+        })))
+    }
+}
+item_decider!(DestroyVaultItem, ItemCommandError);
+
 /// Rewrites the usage hint; `None` clears it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviseVaultItemHint {
@@ -601,12 +762,6 @@ simple_transition!(
     EnableVaultItem,
     VaultItemEnabled,
     [Disabled]
-);
-simple_transition!(
-    /// Schedules destruction of a disabled item or one whose write was abandoned.
-    DestroyVaultItem,
-    VaultItemDestructionScheduled,
-    [Disabled, WriteAborted]
 );
 simple_transition!(
     /// Records that the Secret Store and processor material is gone.

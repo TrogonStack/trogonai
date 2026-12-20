@@ -10,7 +10,7 @@ use buffa::Message as _;
 use bytes::Bytes;
 use futures::StreamExt as _;
 use trogon_agent_vault_domain::domain::{
-    AttemptId, IdempotencyKey, LeaseId, SecretRef, SessionId, UseFailureReason, VariableName, Website,
+    AttemptId, IdempotencyKey, LeaseId, SecretRef, SecretVersion, SessionId, UseFailureReason, VariableName, Website,
 };
 use trogon_agent_vault_service::adapters::sandbox_binding::{NatsSandboxBinding, SANDBOX_BIND_SUBJECT};
 use trogon_agent_vault_service::adapters::trusted_fill::{NatsTrustedFill, TRUSTED_FILL_SUBJECT};
@@ -55,6 +55,18 @@ fn failed(reason: VaultUseFailureReason) -> Vec<u8> {
     .encode_to_vec()
 }
 
+fn version() -> SecretVersion {
+    SecretVersion::new(3).unwrap()
+}
+
+fn session() -> SessionId {
+    SessionId::parse("page-1").unwrap()
+}
+
+fn fill_key() -> IdempotencyKey {
+    IdempotencyKey::for_attempt(&AttemptId::parse(&uuid::Uuid::now_v7().to_string()).unwrap())
+}
+
 fn login() -> Profile {
     Profile::Login {
         username: "alice@example.com".into(),
@@ -71,7 +83,9 @@ async fn sign_in_sends_only_references_and_maps_the_reply() {
 
     let seen = worker(client.clone(), TRUSTED_FILL_SUBJECT, done()).await;
     let fill = NatsTrustedFill::new(client.clone()).with_timeout(Duration::from_secs(5));
-    fill.sign_in(&secret, &login(), &website).await.unwrap();
+    fill.sign_in(&secret, version(), &login(), &website, &session(), &fill_key())
+        .await
+        .unwrap();
     let payload = seen.lock().unwrap()[0].clone();
     let request = proto::TrustedFillRequest::decode_from_slice(&payload).unwrap();
     let Some(TrustedFillRequestCase::SignIn(sign_in)) = request.action else {
@@ -80,6 +94,10 @@ async fn sign_in_sends_only_references_and_maps_the_reply() {
     assert_eq!(sign_in.secret_ref, "vault-item/abc");
     assert_eq!(sign_in.username, "alice@example.com");
     assert_eq!(sign_in.website, "example.com");
+    assert_eq!(sign_in.session_id, "page-1");
+    assert_eq!(sign_in.secret_version, 3);
+    assert!(sign_in.idempotency_key.starts_with("agent-vault:attempt:"));
+    assert_eq!(sign_in.allowed_origin, None);
 
     let contact = Profile::Contact {
         display_label: None,
@@ -107,7 +125,8 @@ async fn a_worker_failure_is_mapped_and_a_reason_that_does_not_apply_is_replaced
     )
     .await;
     assert_eq!(
-        fill.sign_in(&secret, &login(), &website).await,
+        fill.sign_in(&secret, version(), &login(), &website, &session(), &fill_key())
+            .await,
         Err(UseFailureReason::CredentialsRejected)
     );
 
@@ -121,7 +140,8 @@ async fn a_worker_failure_is_mapped_and_a_reason_that_does_not_apply_is_replaced
     )
     .await;
     assert_eq!(
-        fill.sign_in(&secret, &login(), &website).await,
+        fill.sign_in(&secret, version(), &login(), &website, &session(), &fill_key())
+            .await,
         Err(UseFailureReason::FillIncomplete)
     );
 }
@@ -134,8 +154,11 @@ async fn no_worker_leaves_the_form_unfinished() {
     let result = fill
         .sign_in(
             &SecretRef::parse("vault-item/abc").unwrap(),
+            version(),
             &login(),
             &Website::parse("example.com").unwrap(),
+            &session(),
+            &fill_key(),
         )
         .await;
     assert_eq!(result, Err(UseFailureReason::FillIncomplete));

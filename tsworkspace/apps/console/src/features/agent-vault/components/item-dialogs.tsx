@@ -1,5 +1,5 @@
 import { ShieldAlertIcon, Trash2Icon, VaultIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { FieldShell, SelectField, TextField } from '@/components/field';
@@ -30,6 +30,7 @@ import {
   useRevokeGrant,
 } from '../queries';
 import { FormDialog } from './form-dialog';
+import { HostedCardField, type HostedCardController } from './hosted-card-field';
 import { SecretField } from './secret-field';
 
 interface OpenProps {
@@ -42,9 +43,13 @@ export function ReplaceSecretDialog({ item, open, onOpenChange }: OpenProps & { 
   const replace = useReplaceSecret();
   const notify = useNotify();
   const isCard = item.kind === 'payment_card';
-  // The service has no command to swap a card for a captured handle yet, so only the demo backend can.
   const captureMode = useCardCaptureMode();
-  const cardReplaceUnavailable = isCard && captureMode.kind !== 'fake';
+  const hosted = isCard && captureMode.kind === 'hosted';
+  // Without a configured provider key a card cannot be captured through the service.
+  const cardReplaceUnavailable = isCard && captureMode.kind === 'unconfigured';
+  const controller = useRef<HostedCardController | undefined>(undefined);
+  const [cardholderName, setCardholderName] = useState('');
+  const [captureError, setCaptureError] = useState<unknown>();
   const [secret, setSecret] = useState('');
   const [number, setNumber] = useState('');
   const [expiry, setExpiry] = useState('');
@@ -52,12 +57,16 @@ export function ReplaceSecretDialog({ item, open, onOpenChange }: OpenProps & { 
   const [attempted, setAttempted] = useState(false);
 
   const errors = isCard
-    ? { number: cardNumberError(number), expiry: expiryError(expiry), code: securityCodeError(code) }
+    ? hosted
+      ? { name: requiredError(cardholderName, 'The name on the card is required.') }
+      : { number: cardNumberError(number), expiry: expiryError(expiry), code: securityCodeError(code) }
     : { secret: requiredError(secret, 'A new secret value is required.') };
 
   const reset = () => {
     replace.reset();
     setAttempted(false);
+    setCaptureError(undefined);
+    setCardholderName('');
     setSecret('');
     setNumber('');
     setExpiry('');
@@ -69,8 +78,24 @@ export function ReplaceSecretDialog({ item, open, onOpenChange }: OpenProps & { 
   };
   const submit = async () => {
     setAttempted(true);
+    setCaptureError(undefined);
     if (hasErrors(errors)) return;
     try {
+      if (hosted) {
+        let handle;
+        try {
+          // The card is confirmed inside the provider's frame; only the handle comes back.
+          handle = await (controller.current?.confirm(cardholderName) ??
+            Promise.reject(new Error('The card form is still loading.')));
+        } catch (error) {
+          setCaptureError(error);
+          return;
+        }
+        await replace.mutateAsync({ itemId: item.itemId, card: handle });
+        notify.success('Card replacement started', item.label);
+        change(false);
+        return;
+      }
       if (isCard) {
         const parsed = parseExpiry(expiry);
         if (!parsed) return;
@@ -96,19 +121,41 @@ export function ReplaceSecretDialog({ item, open, onOpenChange }: OpenProps & { 
       open={open}
       onOpenChange={change}
       title={isCard ? 'Replace card' : 'Replace secret'}
-      description="This writes a new value. The current value is never shown, and agents use the new one from the next use."
+      description={
+        hosted
+          ? 'The new card is captured and tokenized by the payment processor. The current card keeps working until then, and its token is forgotten afterwards.'
+          : 'This writes a new value. The current value is never shown, and agents use the new one from the next use.'
+      }
       submitLabel="Replace"
       pendingLabel="Replacing..."
       pending={replace.isPending}
-      error={replace.error}
+      error={replace.error ?? captureError}
       errorTitle="The replacement was rejected"
       onSubmit={() => void submit()}
       submitDisabled={cardReplaceUnavailable}
     >
       {cardReplaceUnavailable ? (
         <p role="alert" className="text-muted-foreground text-sm">
-          Replacing a card is not available through the service yet. Add the new card and destroy this one.
+          Card capture is not configured. Set VITE_TROGONAI_AGENT_VAULT_CARD_PUBLISHABLE_KEY to replace a card.
         </p>
+      ) : hosted && captureMode.kind === 'hosted' ? (
+        <>
+          <HostedCardField
+            id="replace-hosted"
+            label="New card"
+            capture={captureMode.capture}
+            onController={(next) => {
+              controller.current = next;
+            }}
+          />
+          <TextField
+            id="replace-name"
+            label="Name on card"
+            value={cardholderName}
+            onChange={setCardholderName}
+            error={shown('name')}
+          />
+        </>
       ) : isCard ? (
         <>
           <SecretField

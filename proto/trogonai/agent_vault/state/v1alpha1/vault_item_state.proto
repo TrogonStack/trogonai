@@ -40,4 +40,10 @@ message VaultItemState {
   uint32 claim_number = 20;
   // The processor instance that holds the latest claim.
   string claim_dispatch_id = 21;
+  // How many replacements of the card were requested.
+  uint32 replacement_number = 22;
+  // The capture of the replacement awaiting tokenization; unset otherwise.
+  string replacement_capture_ref = 23;
+  // The displaced token awaiting being forgotten; unset otherwise.
+  string replaced_token_ref = 24;
 }

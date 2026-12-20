@@ -19,8 +19,9 @@ request-reply host with a protobuf codec.
   in-memory implementations, and fakes behind the `fake-processors` feature.
 - `adapters`: the production processors: `stripe` (card capture and payment),
   `trusted_fill` and `sandbox_binding` (NATS request-reply workers).
-- `secret_store`, `kv_profiles`, `config_admins`: the OpenBao-backed secret
-  store, the key-value profile store and the configured administrators.
+- `secret_store`, `kv_profiles`, `kv_project_administration`, `config_admins`:
+  the OpenBao-backed secret store, the key-value profile store, the live
+  project membership reader and the fixed administrator list (local dev only).
 - `tail`: the stream-following projection feed.
 - `plaintext`: `Plaintext` (no `Debug`, `Display`, `Serialize` or `Clone`;
   zeroed on drop) and `CaptureHandle`. A card request carries only a handle.
@@ -41,16 +42,23 @@ request-reply host with a protobuf codec.
 
 ```sh
 trogon-agent-vault-service provision
-trogon-agent-vault-service serve [--project-admin project=principal]...
+trogon-agent-vault-service serve [--static-project-admins --project-admin project=principal...]
 trogon-agent-vault-service processors
 trogon-agent-vault-service processors --fake-processors   # local runs, `fake-processors` build
 ```
 
 By default `serve` uses OpenBao for secrets (`OPENBAO_ADDR`, `OPENBAO_TOKEN`,
 optional `OPENBAO_ALLOW_PLAINTEXT`, read by name from the environment), the
-`AGENT_VAULT_PROFILES` bucket for profiles, and the `--project-admin` list
-(or `AGENT_VAULT_PROJECT_ADMINS`, comma separated) for project administrators.
-`--in-memory-ports` swaps all three for process memory.
+`AGENT_VAULT_PROFILES` bucket for profiles, and the `PROJECT_MEMBERSHIPS`
+bucket for project administrators. The policy plane owns that bucket (key
+`{hex(project)}.{hex(principal)}`, value `administrator` for an administrator);
+the service only reads it, on every check, so removing an administrator takes
+effect at once. It never creates the bucket and refuses to start without it.
+`--static-project-admins` is the explicit local-dev fallback: administrators
+come from `--project-admin project=principal` (or `AGENT_VAULT_PROJECT_ADMINS`,
+comma separated) and never change while the process runs. `--project-admin`
+without `--static-project-admins` is refused. `--in-memory-ports` swaps all
+three for process memory.
 
 `serve` and `processors` run the real processors by default. `--fake-processors`
 (build feature `fake-processors`) swaps in the fakes for local runs.
@@ -87,9 +95,11 @@ Processor configuration (flag or environment variable):
   crates have none; the `browser` code in the workspace is the product's own
   sign-in flow). So the adapter is a NATS request to a trusted-fill worker on
   the subject above, contract `proto/trogonai/agent_vault/processor/v1alpha1/trusted_fill.proto`.
-  The request carries the `SecretRef` the worker resolves itself, the login
-  username, the website and the contact fields, never a password. No worker is
-  implemented here; with none subscribed every sign-in fails `FillIncomplete`.
+  The request carries the `SecretRef` and `SecretVersion` the worker resolves
+  itself, the login username, the website, the attempt's browser session id, the
+  idempotency key and the contact fields, never a password. The worker is the
+  `trogon-agent-vault-trusted-fill-worker` crate (sign-in only); with none
+  subscribed every sign-in fails `FillIncomplete`.
 - Sandbox binding (`adapters::sandbox_binding`): the sandbox crates bind a
   masked secret (`SecretBinding`, target `Env`) only in the sandbox spec when a
   lease is created, and the credential broker
@@ -154,8 +164,8 @@ is cheaper than a snapshot.
   config-backed project administrators.
 - Real adapters, tested against a mock HTTP API and a NATS server: the card
   and payment processor, and the trusted-fill and sandbox-binding clients.
-- Not built: the trusted-fill worker and the sandbox-side responder those two
-  clients talk to. The card adapter has not run against a live Stripe account.
+- Not built: the sandbox-side responder the sandbox-binding client talks to.
+  The trusted-fill worker fills logins only; contact fill is not built. The card adapter has not run against a live Stripe account.
 - `trogon-secrets-client` is release-side only: it releases secrets to a
   holder and cannot write, version or destroy them, so it cannot back
   `VaultSecretStore`.
@@ -170,7 +180,8 @@ is cheaper than a snapshot.
   charged once without one.
 - External effects are at-least-once toward the provider, exactly-once only
   where the provider honours the idempotency key. A takeover after the claim
-  timeout reuses the key; sign-in and contact fill carry none.
+  timeout reuses the key. Sign-in carries the attempt's key and the worker keeps an
+  in-process ledger of final outcomes (see its README); contact fill carries none.
 - Attempt claims are not folded into the in-memory projection used without a
   tail; they are folded when the projection follows the stream.
 - Project administrators are static configuration, not a live project

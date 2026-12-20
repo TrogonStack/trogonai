@@ -14,6 +14,10 @@ pub enum PaymentCardEffect {
     PAYMENT_CARD_EFFECT_VERIFY = 2i32,
     /// Drop the token because the item is being destroyed.
     PAYMENT_CARD_EFFECT_FORGET = 3i32,
+    /// Trade the capture of a card replacement for a processor token.
+    PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE = 4i32,
+    /// Drop the token a card replacement displaced.
+    PAYMENT_CARD_EFFECT_REPLACE_FORGET = 5i32,
 }
 impl PaymentCardEffect {
     ///Idiomatic alias for [`Self::PAYMENT_CARD_EFFECT_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -28,6 +32,12 @@ impl PaymentCardEffect {
     ///Idiomatic alias for [`Self::PAYMENT_CARD_EFFECT_FORGET`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Forget: Self = Self::PAYMENT_CARD_EFFECT_FORGET;
+    ///Idiomatic alias for [`Self::PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const ReplaceTokenize: Self = Self::PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE;
+    ///Idiomatic alias for [`Self::PAYMENT_CARD_EFFECT_REPLACE_FORGET`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const ReplaceForget: Self = Self::PAYMENT_CARD_EFFECT_REPLACE_FORGET;
 }
 impl ::core::default::Default for PaymentCardEffect {
     fn default() -> Self {
@@ -129,6 +139,12 @@ impl ::buffa::Enumeration for PaymentCardEffect {
             1i32 => ::core::option::Option::Some(Self::PAYMENT_CARD_EFFECT_TOKENIZE),
             2i32 => ::core::option::Option::Some(Self::PAYMENT_CARD_EFFECT_VERIFY),
             3i32 => ::core::option::Option::Some(Self::PAYMENT_CARD_EFFECT_FORGET),
+            4i32 => {
+                ::core::option::Option::Some(Self::PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE)
+            }
+            5i32 => {
+                ::core::option::Option::Some(Self::PAYMENT_CARD_EFFECT_REPLACE_FORGET)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -141,6 +157,12 @@ impl ::buffa::Enumeration for PaymentCardEffect {
             Self::PAYMENT_CARD_EFFECT_TOKENIZE => "PAYMENT_CARD_EFFECT_TOKENIZE",
             Self::PAYMENT_CARD_EFFECT_VERIFY => "PAYMENT_CARD_EFFECT_VERIFY",
             Self::PAYMENT_CARD_EFFECT_FORGET => "PAYMENT_CARD_EFFECT_FORGET",
+            Self::PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE => {
+                "PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE"
+            }
+            Self::PAYMENT_CARD_EFFECT_REPLACE_FORGET => {
+                "PAYMENT_CARD_EFFECT_REPLACE_FORGET"
+            }
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -157,6 +179,12 @@ impl ::buffa::Enumeration for PaymentCardEffect {
             "PAYMENT_CARD_EFFECT_FORGET" => {
                 ::core::option::Option::Some(Self::PAYMENT_CARD_EFFECT_FORGET)
             }
+            "PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE" => {
+                ::core::option::Option::Some(Self::PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE)
+            }
+            "PAYMENT_CARD_EFFECT_REPLACE_FORGET" => {
+                ::core::option::Option::Some(Self::PAYMENT_CARD_EFFECT_REPLACE_FORGET)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -166,6 +194,8 @@ impl ::buffa::Enumeration for PaymentCardEffect {
             Self::PAYMENT_CARD_EFFECT_TOKENIZE,
             Self::PAYMENT_CARD_EFFECT_VERIFY,
             Self::PAYMENT_CARD_EFFECT_FORGET,
+            Self::PAYMENT_CARD_EFFECT_REPLACE_TOKENIZE,
+            Self::PAYMENT_CARD_EFFECT_REPLACE_FORGET,
         ]
     }
 }

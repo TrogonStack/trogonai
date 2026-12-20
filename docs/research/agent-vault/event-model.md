@@ -18,8 +18,14 @@ carry domain facts only.
      use, revoke a grant.
    - Cannot: read a saved secret value, grant another person's vault, charge a
      card except through a granted agent use.
+   - Identity: the Console acts as the person signed in to the Console relay,
+     resolved per request from the session cookie. Signed out means refused
+     (401 `SIGNED_OUT`); the console shows a signed-out state.
 
-2. **Project Administrator**: administers the custody project.
+2. **Project Administrator**: administers the custody project. Membership is
+   read live from the policy plane's project membership projection on every
+   check, with no cache, so removal is immediate and an unavailable source
+   refuses the command. A static list exists only as a local-dev opt-in.
    - Key actions: revoke a use grant, close a vault that has no live items.
    - Cannot: read secret values, add items to a person's vault, create a use
      grant on the owner's behalf.
@@ -84,6 +90,10 @@ Events store the profile id.
 - `PaymentCardRejected`: `{ item_id, reason }`
 - `VaultItemActivated`: `{ item_id }`
 - `VaultItemHintRevised`: `{ item_id, usage_hint }`
+- `PaymentCardReplacementRequested`: `{ item_id, capture_ref, replacement_number }`
+- `PaymentCardReplacementTokenized`: `{ item_id, replacement_number, processor_token_ref, last_four, expiry_month, expiry_year }`
+- `PaymentCardReplacementFailed`: `{ item_id, replacement_number }`
+- `PaymentCardReplacementCompleted`: `{ item_id, replacement_number }`
 - `VaultItemDisabled`: `{ item_id }`
 - `VaultItemEnabled`: `{ item_id }`
 - `VaultItemWriteAborted`: `{ item_id, reason }`
@@ -136,6 +146,9 @@ and the outcome event repeats it.
 - An environment secret `variable_name` is unique among live items in a vault.
 - A login must name at least one website.
 - A card is usable only after tokenization and verification.
+- A card is replaced by a new capture on an active card, one replacement at a
+  time. The displaced token is forgotten before the replacement completes, and
+  destruction waits for a pending replacement.
 - Contact items store no secret material.
 - Use requires an active grant for that agent, item, and use kind.
 - Use requires an active item in an open vault.
@@ -182,6 +195,19 @@ PaymentCardReserved
       -> VaultItemSecretStored   # processor token, not PAN
         -> VaultItemActivated
 ```
+
+Replace a card (the card in use stays usable until the new one is tokenized):
+
+```text
+PaymentCardReplacementRequested
+  -> PaymentCardEffectDispatched (replace_tokenize)
+    -> PaymentCardReplacementTokenized
+      -> PaymentCardEffectDispatched (replace_forget)
+        -> PaymentCardReplacementCompleted
+```
+
+A refused capture ends with `PaymentCardReplacementFailed` and leaves the card
+in use unchanged.
 
 Rejected card:
 
@@ -336,7 +362,8 @@ Commands use verb + noun ([ADR 0014](../../adr/0014-command-and-query-naming.md)
 | `AddPaymentCard` | `vault_id`, capture handle, profile fields, `usage_hint` | `PaymentCardReserved` |
 | `AddContact` | `vault_id`, profile fields | `ContactReserved` then `VaultItemActivated` |
 | `AddEnvironmentSecret` | `vault_id`, `variable_name`, `label`, `secret_value`, `usage_hint` | `EnvironmentSecretReserved` |
-| `ReplaceVaultItemSecret` | `item_id`, new secret or capture | `VaultItemSecretReplaced` |
+| `ReplaceVaultItemSecret` | `item_id`, new secret | `VaultItemSecretReplaced` |
+| `ReplacePaymentCard` | `item_id`, new capture handle | `PaymentCardReplacementRequested` |
 | `ReviseVaultItemHint` | `item_id`, `usage_hint` | `VaultItemHintRevised` |
 | `DisableVaultItem` | `item_id` | `VaultItemDisabled` |
 | `EnableVaultItem` | `item_id` | `VaultItemEnabled` |
@@ -369,6 +396,8 @@ The handler sends it to the Secret Store and never copies it onto an event.
 | `TokenizePaymentCard` | Card Capture Processor | `PaymentCardTokenized` |
 | `ClaimVaultUseAttempt` | Any processor | `VaultUseAttemptDispatched` |
 | `ClaimPaymentCardEffect` | Card Capture / Payment Processor / Secret Store | `PaymentCardEffectDispatched` |
+| `TokenizeReplacementCard` | Card Capture Processor | `PaymentCardReplacementTokenized` or `PaymentCardReplacementFailed` |
+| `CompleteCardReplacement` | Payment Processor | `PaymentCardReplacementCompleted` |
 | `RecordPaymentCardVerification` | Payment Processor | `PaymentCardVerified` or `PaymentCardRejected` |
 | `CompleteLoginSignIn` | Trusted Fill Processor | `LoginSignedIn` or `LoginSignInFailed` |
 | `CompleteEnvironmentSecretBind` | Sandbox Binding Processor | `EnvironmentSecretBound` or `EnvironmentSecretBindFailed` |
@@ -386,7 +415,9 @@ idempotency key derived from the attempt (`agent-vault:attempt:<id>`) or the
 item and effect (`agent-vault:item:<id>:<effect>`). A claim with no outcome
 after the claim timeout (60 seconds in the service) is claimed again with the
 same key. `PaymentCardEffectDispatched` is `{ item_id, effect, dispatch_id,
-claim_number }` on the item stream, for tokenize, verify and forget.
+claim_number }` on the item stream, for tokenize, verify and forget, and for the
+replacement tokenize and forget (key
+`agent-vault:item:<id>:replacement:<n>:<effect>`).
 
 ## 8. Read models
 

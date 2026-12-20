@@ -85,7 +85,15 @@ export interface AddedItem {
   readonly kind: ItemKind;
 }
 
+/** The person the console acts as. `local-override` marks a fixed stand-in used in local development. */
+export interface AgentVaultIdentity {
+  readonly principalId: string;
+  readonly source: 'session' | 'local-override';
+}
+
 export interface AgentVaultClient {
+  /** The signed-in person. Rejects with a `SIGNED_OUT` fault when nobody is signed in. */
+  whoAmI(): Promise<AgentVaultIdentity>;
   // Queries
   getVault(): Promise<AgentVaultSummary | undefined>;
   listItems(): Promise<readonly VaultItemListEntry[]>;

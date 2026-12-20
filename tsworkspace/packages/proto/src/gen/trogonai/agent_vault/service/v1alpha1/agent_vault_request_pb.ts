@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/agent_vault/service/v1alpha1/agent_vault_request.proto.
  */
 export const file_trogonai_agent_vault_service_v1alpha1_agent_vault_request: GenFile = /*@__PURE__*/
-  fileDesc("Cj90cm9nb25haS9hZ2VudF92YXVsdC9zZXJ2aWNlL3YxYWxwaGExL2FnZW50X3ZhdWx0X3JlcXVlc3QucHJvdG8SJXRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEimQEKD0FkZExvZ2luUmVxdWVzdBIXCgh2YXVsdF9pZBgBIAEoCUIFqgECCAMSFwoIdXNlcm5hbWUYAiABKAlCBaoBAggDEhcKCHBhc3N3b3JkGAMgASgJQgWqAQIIAxIQCgh3ZWJzaXRlcxgEIAMoCRIVCg1kaXNwbGF5X2xhYmVsGAUgASgJEhIKCnVzYWdlX2hpbnQYBiABKAkitQEKFUFkZFBheW1lbnRDYXJkUmVxdWVzdBIXCgh2YXVsdF9pZBgBIAEoCUIFqgECCAMSHQoOY2FwdHVyZV9oYW5kbGUYAiABKAlCBaoBAggDEhcKCG5pY2tuYW1lGAMgASgJQgWqAQIIAxIeCg9jYXJkaG9sZGVyX25hbWUYBCABKAlCBaoBAggDEhcKD2JpbGxpbmdfYWRkcmVzcxgFIAEoCRISCgp1c2FnZV9oaW50GAYgASgJIlEKDUNvbnRhY3RGaWVsZHMSEQoJZnVsbF9uYW1lGAEgASgJEg0KBWVtYWlsGAIgASgJEg0KBXBob25lGAMgASgJEg8KB2FkZHJlc3MYBCABKAkipAEKEUFkZENvbnRhY3RSZXF1ZXN0EhcKCHZhdWx0X2lkGAEgASgJQgWqAQIIAxIcCg1kaXNwbGF5X2xhYmVsGAIgASgJQgWqAQIIAxJECgZmaWVsZHMYAyABKAsyNC50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkNvbnRhY3RGaWVsZHMSEgoKdXNhZ2VfaGludBgEIAEoCSKNAQobQWRkRW52aXJvbm1lbnRTZWNyZXRSZXF1ZXN0EhcKCHZhdWx0X2lkGAEgASgJQgWqAQIIAxIcCg12YXJpYWJsZV9uYW1lGAIgASgJQgWqAQIIAxIUCgV2YWx1ZRgDIAEoCUIFqgECCAMSDQoFbGFiZWwYBCABKAkSEgoKdXNhZ2VfaGludBgFIAEoCSItChBPcGVuVmF1bHRSZXF1ZXN0EhkKCnByb2plY3RfaWQYASABKAlCBaoBAggDIiwKEUNsb3NlVmF1bHRSZXF1ZXN0EhcKCHZhdWx0X2lkGAEgASgJQgWqAQIIAyJdChRSZXBsYWNlU2VjcmV0UmVxdWVzdBIXCgh2YXVsdF9pZBgBIAEoCUIFqgECCAMSFgoHaXRlbV9pZBgCIAEoCUIFqgECCAMSFAoFdmFsdWUYAyABKAlCBaoBAggDIl8KEVJldmlzZUhpbnRSZXF1ZXN0EhcKCHZhdWx0X2lkGAEgASgJQgWqAQIIAxIWCgdpdGVtX2lkGAIgASgJQgWqAQIIAxIZCgp1c2FnZV9oaW50GAMgASgJQgWqAQIIAyJFChJEaXNhYmxlSXRlbVJlcXVlc3QSFwoIdmF1bHRfaWQYASABKAlCBaoBAggDEhYKB2l0ZW1faWQYAiABKAlCBaoBAggDIkQKEUVuYWJsZUl0ZW1SZXF1ZXN0EhcKCHZhdWx0X2lkGAEgASgJQgWqAQIIAxIWCgdpdGVtX2lkGAIgASgJQgWqAQIIAyJFChJEZXN0cm95SXRlbVJlcXVlc3QSFwoIdmF1bHRfaWQYASABKAlCBaoBAggDEhYKB2l0ZW1faWQYAiABKAlCBaoBAggDIlsKD0dyYW50VXNlUmVxdWVzdBIXCgh2YXVsdF9pZBgBIAEoCUIFqgECCAMSFgoHaXRlbV9pZBgCIAEoCUIFqgECCAMSFwoIYWdlbnRfaWQYAyABKAlCBaoBAggDIkYKElJldm9rZUdyYW50UmVxdWVzdBIXCgh2YXVsdF9pZBgBIAEoCUIFqgECCAMSFwoIZ3JhbnRfaWQYAiABKAlCBaoBAggDIocBChFSZXF1ZXN0VXNlUmVxdWVzdBIXCgh2YXVsdF9pZBgBIAEoCUIFqgECCAMSFgoHaXRlbV9pZBgCIAEoCUIFqgECCAMSGQoKc2Vzc2lvbl9pZBgDIAEoCUIFqgECCAMSFAoMYW1vdW50X21pbm9yGAQgASgEEhAKCGN1cnJlbmN5GAUgASgJIqwJChFBZ2VudFZhdWx0UmVxdWVzdBJNCgpvcGVuX3ZhdWx0GAEgASgLMjcudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5PcGVuVmF1bHRSZXF1ZXN0SAASSwoJYWRkX2xvZ2luGAIgASgLMjYudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5BZGRMb2dpblJlcXVlc3RIABJYChBhZGRfcGF5bWVudF9jYXJkGAMgASgLMjwudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5BZGRQYXltZW50Q2FyZFJlcXVlc3RIABJPCgthZGRfY29udGFjdBgEIAEoCzI4LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuQWRkQ29udGFjdFJlcXVlc3RIABJkChZhZGRfZW52aXJvbm1lbnRfc2VjcmV0GAUgASgLMkIudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5BZGRFbnZpcm9ubWVudFNlY3JldFJlcXVlc3RIABJVCg5yZXBsYWNlX3NlY3JldBgGIAEoCzI7LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuUmVwbGFjZVNlY3JldFJlcXVlc3RIABJPCgtyZXZpc2VfaGludBgHIAEoCzI4LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuUmV2aXNlSGludFJlcXVlc3RIABJRCgxkaXNhYmxlX2l0ZW0YCCABKAsyOS50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkRpc2FibGVJdGVtUmVxdWVzdEgAEk8KC2VuYWJsZV9pdGVtGAkgASgLMjgudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5FbmFibGVJdGVtUmVxdWVzdEgAElEKDGRlc3Ryb3lfaXRlbRgKIAEoCzI5LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuRGVzdHJveUl0ZW1SZXF1ZXN0SAASSwoJZ3JhbnRfdXNlGAsgASgLMjYudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5HcmFudFVzZVJlcXVlc3RIABJRCgxyZXZva2VfZ3JhbnQYDCABKAsyOS50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLlJldm9rZUdyYW50UmVxdWVzdEgAEk8KC2Nsb3NlX3ZhdWx0GA0gASgLMjgudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5DbG9zZVZhdWx0UmVxdWVzdEgAEk8KC3JlcXVlc3RfdXNlGA4gASgLMjgudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5SZXF1ZXN0VXNlUmVxdWVzdEgAQgkKB2NvbW1hbmQiXQoSQWdlbnRWYXVsdEFjY2VwdGVkEhAKCHZhdWx0X2lkGAEgASgJEg8KB2l0ZW1faWQYAiABKAkSEAoIZ3JhbnRfaWQYAyABKAkSEgoKYXR0ZW1wdF9pZBgEIAEoCWIIZWRpdGlvbnNw6Qc");
+  fileDesc("Cj90cm9nb25haS9hZ2VudF92YXVsdC9zZXJ2aWNlL3YxYWxwaGExL2FnZW50X3ZhdWx0X3JlcXVlc3QucHJvdG8SJXRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEimQEKD0FkZExvZ2luUmVxdWVzdBIXCgh2YXVsdF9pZBgBIAEoCUIFqgECCAMSFwoIdXNlcm5hbWUYAiABKAlCBaoBAggDEhcKCHBhc3N3b3JkGAMgASgJQgWqAQIIAxIQCgh3ZWJzaXRlcxgEIAMoCRIVCg1kaXNwbGF5X2xhYmVsGAUgASgJEhIKCnVzYWdlX2hpbnQYBiABKAkitQEKFUFkZFBheW1lbnRDYXJkUmVxdWVzdBIXCgh2YXVsdF9pZBgBIAEoCUIFqgECCAMSHQoOY2FwdHVyZV9oYW5kbGUYAiABKAlCBaoBAggDEhcKCG5pY2tuYW1lGAMgASgJQgWqAQIIAxIeCg9jYXJkaG9sZGVyX25hbWUYBCABKAlCBaoBAggDEhcKD2JpbGxpbmdfYWRkcmVzcxgFIAEoCRISCgp1c2FnZV9oaW50GAYgASgJIlEKDUNvbnRhY3RGaWVsZHMSEQoJZnVsbF9uYW1lGAEgASgJEg0KBWVtYWlsGAIgASgJEg0KBXBob25lGAMgASgJEg8KB2FkZHJlc3MYBCABKAkipAEKEUFkZENvbnRhY3RSZXF1ZXN0EhcKCHZhdWx0X2lkGAEgASgJQgWqAQIIAxIcCg1kaXNwbGF5X2xhYmVsGAIgASgJQgWqAQIIAxJECgZmaWVsZHMYAyABKAsyNC50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkNvbnRhY3RGaWVsZHMSEgoKdXNhZ2VfaGludBgEIAEoCSKNAQobQWRkRW52aXJvbm1lbnRTZWNyZXRSZXF1ZXN0EhcKCHZhdWx0X2lkGAEgASgJQgWqAQIIAxIcCg12YXJpYWJsZV9uYW1lGAIgASgJQgWqAQIIAxIUCgV2YWx1ZRgDIAEoCUIFqgECCAMSDQoFbGFiZWwYBCABKAkSEgoKdXNhZ2VfaGludBgFIAEoCSItChBPcGVuVmF1bHRSZXF1ZXN0EhkKCnByb2plY3RfaWQYASABKAlCBaoBAggDIiwKEUNsb3NlVmF1bHRSZXF1ZXN0EhcKCHZhdWx0X2lkGAEgASgJQgWqAQIIAyJdChRSZXBsYWNlU2VjcmV0UmVxdWVzdBIXCgh2YXVsdF9pZBgBIAEoCUIFqgECCAMSFgoHaXRlbV9pZBgCIAEoCUIFqgECCAMSFAoFdmFsdWUYAyABKAlCBaoBAggDImsKGVJlcGxhY2VQYXltZW50Q2FyZFJlcXVlc3QSFwoIdmF1bHRfaWQYASABKAlCBaoBAggDEhYKB2l0ZW1faWQYAiABKAlCBaoBAggDEh0KDmNhcHR1cmVfaGFuZGxlGAMgASgJQgWqAQIIAyJfChFSZXZpc2VIaW50UmVxdWVzdBIXCgh2YXVsdF9pZBgBIAEoCUIFqgECCAMSFgoHaXRlbV9pZBgCIAEoCUIFqgECCAMSGQoKdXNhZ2VfaGludBgDIAEoCUIFqgECCAMiRQoSRGlzYWJsZUl0ZW1SZXF1ZXN0EhcKCHZhdWx0X2lkGAEgASgJQgWqAQIIAxIWCgdpdGVtX2lkGAIgASgJQgWqAQIIAyJEChFFbmFibGVJdGVtUmVxdWVzdBIXCgh2YXVsdF9pZBgBIAEoCUIFqgECCAMSFgoHaXRlbV9pZBgCIAEoCUIFqgECCAMiRQoSRGVzdHJveUl0ZW1SZXF1ZXN0EhcKCHZhdWx0X2lkGAEgASgJQgWqAQIIAxIWCgdpdGVtX2lkGAIgASgJQgWqAQIIAyJbCg9HcmFudFVzZVJlcXVlc3QSFwoIdmF1bHRfaWQYASABKAlCBaoBAggDEhYKB2l0ZW1faWQYAiABKAlCBaoBAggDEhcKCGFnZW50X2lkGAMgASgJQgWqAQIIAyJGChJSZXZva2VHcmFudFJlcXVlc3QSFwoIdmF1bHRfaWQYASABKAlCBaoBAggDEhcKCGdyYW50X2lkGAIgASgJQgWqAQIIAyKHAQoRUmVxdWVzdFVzZVJlcXVlc3QSFwoIdmF1bHRfaWQYASABKAlCBaoBAggDEhYKB2l0ZW1faWQYAiABKAlCBaoBAggDEhkKCnNlc3Npb25faWQYAyABKAlCBaoBAggDEhQKDGFtb3VudF9taW5vchgEIAEoBBIQCghjdXJyZW5jeRgFIAEoCSKOCgoRQWdlbnRWYXVsdFJlcXVlc3QSTQoKb3Blbl92YXVsdBgBIAEoCzI3LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuT3BlblZhdWx0UmVxdWVzdEgAEksKCWFkZF9sb2dpbhgCIAEoCzI2LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuQWRkTG9naW5SZXF1ZXN0SAASWAoQYWRkX3BheW1lbnRfY2FyZBgDIAEoCzI8LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuQWRkUGF5bWVudENhcmRSZXF1ZXN0SAASTwoLYWRkX2NvbnRhY3QYBCABKAsyOC50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkFkZENvbnRhY3RSZXF1ZXN0SAASZAoWYWRkX2Vudmlyb25tZW50X3NlY3JldBgFIAEoCzJCLnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuQWRkRW52aXJvbm1lbnRTZWNyZXRSZXF1ZXN0SAASVQoOcmVwbGFjZV9zZWNyZXQYBiABKAsyOy50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLlJlcGxhY2VTZWNyZXRSZXF1ZXN0SAASTwoLcmV2aXNlX2hpbnQYByABKAsyOC50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLlJldmlzZUhpbnRSZXF1ZXN0SAASUQoMZGlzYWJsZV9pdGVtGAggASgLMjkudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5EaXNhYmxlSXRlbVJlcXVlc3RIABJPCgtlbmFibGVfaXRlbRgJIAEoCzI4LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuRW5hYmxlSXRlbVJlcXVlc3RIABJRCgxkZXN0cm95X2l0ZW0YCiABKAsyOS50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkRlc3Ryb3lJdGVtUmVxdWVzdEgAEksKCWdyYW50X3VzZRgLIAEoCzI2LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuR3JhbnRVc2VSZXF1ZXN0SAASUQoMcmV2b2tlX2dyYW50GAwgASgLMjkudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5SZXZva2VHcmFudFJlcXVlc3RIABJPCgtjbG9zZV92YXVsdBgNIAEoCzI4LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuQ2xvc2VWYXVsdFJlcXVlc3RIABJPCgtyZXF1ZXN0X3VzZRgOIAEoCzI4LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuUmVxdWVzdFVzZVJlcXVlc3RIABJgChRyZXBsYWNlX3BheW1lbnRfY2FyZBgPIAEoCzJALnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuUmVwbGFjZVBheW1lbnRDYXJkUmVxdWVzdEgAQgkKB2NvbW1hbmQiXQoSQWdlbnRWYXVsdEFjY2VwdGVkEhAKCHZhdWx0X2lkGAEgASgJEg8KB2l0ZW1faWQYAiABKAkSEAoIZ3JhbnRfaWQYAyABKAkSEgoKYXR0ZW1wdF9pZBgEIAEoCWIIZWRpdGlvbnNw6Qc");
 
 /**
  * What a person types for a login. The password reaches the Secret Store and
@@ -271,6 +271,36 @@ export const ReplaceSecretRequestSchema: GenMessage<ReplaceSecretRequest> = /*@_
   messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 7);
 
 /**
+ * Replaces the card of a payment card item with a new capture handle from the
+ * hosted card form. The service never receives a card number or a CVV.
+ *
+ * @generated from message trogonai.agent_vault.service.v1alpha1.ReplacePaymentCardRequest
+ */
+export type ReplacePaymentCardRequest = Message<"trogonai.agent_vault.service.v1alpha1.ReplacePaymentCardRequest"> & {
+  /**
+   * @generated from field: string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+   */
+  vaultId: string;
+
+  /**
+   * @generated from field: string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+   */
+  itemId: string;
+
+  /**
+   * @generated from field: string capture_handle = 3 [features.field_presence = LEGACY_REQUIRED];
+   */
+  captureHandle: string;
+};
+
+/**
+ * Describes the message trogonai.agent_vault.service.v1alpha1.ReplacePaymentCardRequest.
+ * Use `create(ReplacePaymentCardRequestSchema)` to create a new message.
+ */
+export const ReplacePaymentCardRequestSchema: GenMessage<ReplacePaymentCardRequest> = /*@__PURE__*/
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 8);
+
+/**
  * @generated from message trogonai.agent_vault.service.v1alpha1.ReviseHintRequest
  */
 export type ReviseHintRequest = Message<"trogonai.agent_vault.service.v1alpha1.ReviseHintRequest"> & {
@@ -295,7 +325,7 @@ export type ReviseHintRequest = Message<"trogonai.agent_vault.service.v1alpha1.R
  * Use `create(ReviseHintRequestSchema)` to create a new message.
  */
 export const ReviseHintRequestSchema: GenMessage<ReviseHintRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 8);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 9);
 
 /**
  * @generated from message trogonai.agent_vault.service.v1alpha1.DisableItemRequest
@@ -317,7 +347,7 @@ export type DisableItemRequest = Message<"trogonai.agent_vault.service.v1alpha1.
  * Use `create(DisableItemRequestSchema)` to create a new message.
  */
 export const DisableItemRequestSchema: GenMessage<DisableItemRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 9);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 10);
 
 /**
  * @generated from message trogonai.agent_vault.service.v1alpha1.EnableItemRequest
@@ -339,7 +369,7 @@ export type EnableItemRequest = Message<"trogonai.agent_vault.service.v1alpha1.E
  * Use `create(EnableItemRequestSchema)` to create a new message.
  */
 export const EnableItemRequestSchema: GenMessage<EnableItemRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 10);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 11);
 
 /**
  * @generated from message trogonai.agent_vault.service.v1alpha1.DestroyItemRequest
@@ -361,7 +391,7 @@ export type DestroyItemRequest = Message<"trogonai.agent_vault.service.v1alpha1.
  * Use `create(DestroyItemRequestSchema)` to create a new message.
  */
 export const DestroyItemRequestSchema: GenMessage<DestroyItemRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 11);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 12);
 
 /**
  * @generated from message trogonai.agent_vault.service.v1alpha1.GrantUseRequest
@@ -388,7 +418,7 @@ export type GrantUseRequest = Message<"trogonai.agent_vault.service.v1alpha1.Gra
  * Use `create(GrantUseRequestSchema)` to create a new message.
  */
 export const GrantUseRequestSchema: GenMessage<GrantUseRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 12);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 13);
 
 /**
  * @generated from message trogonai.agent_vault.service.v1alpha1.RevokeGrantRequest
@@ -410,7 +440,7 @@ export type RevokeGrantRequest = Message<"trogonai.agent_vault.service.v1alpha1.
  * Use `create(RevokeGrantRequestSchema)` to create a new message.
  */
 export const RevokeGrantRequestSchema: GenMessage<RevokeGrantRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 13);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 14);
 
 /**
  * An agent asks to use an item under a live grant naming that agent. The
@@ -450,7 +480,7 @@ export type RequestUseRequest = Message<"trogonai.agent_vault.service.v1alpha1.R
  * Use `create(RequestUseRequestSchema)` to create a new message.
  */
 export const RequestUseRequestSchema: GenMessage<RequestUseRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 14);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 15);
 
 /**
  * One request to the Agent Vault service. The principal comes from the
@@ -546,6 +576,12 @@ export type AgentVaultRequest = Message<"trogonai.agent_vault.service.v1alpha1.A
      */
     value: RequestUseRequest;
     case: "requestUse";
+  } | {
+    /**
+     * @generated from field: trogonai.agent_vault.service.v1alpha1.ReplacePaymentCardRequest replace_payment_card = 15;
+     */
+    value: ReplacePaymentCardRequest;
+    case: "replacePaymentCard";
   } | { case: undefined; value?: undefined };
 };
 
@@ -554,7 +590,7 @@ export type AgentVaultRequest = Message<"trogonai.agent_vault.service.v1alpha1.A
  * Use `create(AgentVaultRequestSchema)` to create a new message.
  */
 export const AgentVaultRequestSchema: GenMessage<AgentVaultRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 15);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 16);
 
 /**
  * The ids a command created or acted on. Never a secret, token or PAN.
@@ -588,5 +624,5 @@ export type AgentVaultAccepted = Message<"trogonai.agent_vault.service.v1alpha1.
  * Use `create(AgentVaultAcceptedSchema)` to create a new message.
  */
 export const AgentVaultAcceptedSchema: GenMessage<AgentVaultAccepted> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 16);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_request, 17);
 

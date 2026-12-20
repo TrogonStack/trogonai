@@ -1,0 +1,240 @@
+//! The worker against a fake DevTools server that records every command.
+
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+mod support;
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use support::{FakeBrowser, FakePasswords, OnSubmit, PASSWORD, fast, sign_in_request};
+use trogon_agent_vault_trusted_fill_worker::TrustedFillWorker;
+use trogon_agent_vault_trusted_fill_worker::directory::TemplateDirectory;
+use trogonai_proto::agent_vault::TrustedFillReplyCase;
+use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
+use trogonai_proto::agent_vault::types_v1alpha1::VaultUseFailureReason;
+
+const SIGNED_IN: &str = "https://example.com/account";
+const LOGIN: &str = "https://example.com/login";
+
+fn worker(browser: &FakeBrowser, passwords: &FakePasswords) -> TrustedFillWorker {
+    let directory = TemplateDirectory::new(browser.directory_template()).unwrap();
+    TrustedFillWorker::new(Arc::new(directory), Arc::new(passwords.clone()), fast())
+}
+
+fn failure(reply: &proto::TrustedFillReply) -> VaultUseFailureReason {
+    let Some(TrustedFillReplyCase::Failed(failed)) = &reply.outcome else {
+        panic!("expected a failure, got {reply:?}");
+    };
+    failed.reason.as_known().expect("a known reason")
+}
+
+fn is_done(reply: &proto::TrustedFillReply) -> bool {
+    matches!(reply.outcome, Some(TrustedFillReplyCase::Done(_)))
+}
+
+fn signed_in() -> OnSubmit {
+    OnSubmit::SignedIn {
+        url: SIGNED_IN.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_types_the_username_and_password_and_reports_done() {
+    let browser = FakeBrowser::start(LOGIN, signed_in()).await;
+    let passwords = FakePasswords::holding(PASSWORD);
+    let reply = worker(&browser, &passwords)
+        .execute(sign_in_request("k1", "page-1"))
+        .await;
+    assert!(is_done(&reply), "{reply:?}");
+    assert_eq!(browser.submissions(), 1);
+    browser.assert_password_only_typed();
+}
+
+#[tokio::test]
+async fn the_password_is_only_ever_in_input_insert_text() {
+    let browser = FakeBrowser::start(LOGIN, OnSubmit::FormAgain).await;
+    let passwords = FakePasswords::holding(PASSWORD);
+    // Even a refused login goes through the same typing path.
+    let reply = worker(&browser, &passwords)
+        .execute(sign_in_request("k1", "page-1"))
+        .await;
+    assert_eq!(
+        failure(&reply),
+        VaultUseFailureReason::VAULT_USE_FAILURE_REASON_CREDENTIALS_REJECTED
+    );
+    browser.assert_password_only_typed();
+    let reply_text = format!("{reply:?}");
+    assert!(!reply_text.contains(PASSWORD));
+}
+
+#[tokio::test]
+async fn a_page_on_another_origin_is_refused_before_anything_is_typed() {
+    for url in [
+        "http://example.com/login",       // scheme
+        "https://example.com:8443/login", // port
+        "https://evil.example/login",     // host
+        "https://example.com.evil.test/", // look-alike host
+        "about:blank",                    // no web origin
+    ] {
+        let browser = FakeBrowser::start(url, signed_in()).await;
+        let passwords = FakePasswords::holding(PASSWORD);
+        let reply = worker(&browser, &passwords)
+            .execute(sign_in_request("k1", "page-1"))
+            .await;
+        assert_eq!(
+            failure(&reply),
+            VaultUseFailureReason::VAULT_USE_FAILURE_REASON_FILL_INCOMPLETE,
+            "{url}"
+        );
+        assert!(browser.typed().is_empty(), "{url}: nothing is typed");
+        assert_eq!(
+            passwords.reads.load(Ordering::SeqCst),
+            0,
+            "{url}: the secret is not read"
+        );
+        assert!(
+            browser
+                .commands()
+                .iter()
+                .all(|c| c.method == "Page.getNavigationHistory")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_page_that_moves_after_the_username_never_gets_the_password() {
+    let browser = FakeBrowser::start(LOGIN, signed_in())
+        .await
+        .navigating_after_username("https://evil.example/login");
+    let passwords = FakePasswords::holding(PASSWORD);
+    let reply = worker(&browser, &passwords)
+        .execute(sign_in_request("k1", "page-1"))
+        .await;
+    assert_eq!(
+        failure(&reply),
+        VaultUseFailureReason::VAULT_USE_FAILURE_REASON_FILL_INCOMPLETE
+    );
+    assert_eq!(browser.submissions(), 0);
+    let typed = browser.typed();
+    assert!(!typed.iter().any(|t| t == PASSWORD), "the password was not typed");
+}
+
+#[tokio::test]
+async fn a_repeat_with_the_same_key_does_not_type_twice() {
+    let browser = FakeBrowser::start(LOGIN, signed_in()).await;
+    let passwords = FakePasswords::holding(PASSWORD);
+    let worker = worker(&browser, &passwords);
+    assert!(is_done(&worker.execute(sign_in_request("same", "page-1")).await));
+    let typed_once = browser.typed();
+    let commands_once = browser.commands().len();
+    assert!(is_done(&worker.execute(sign_in_request("same", "page-1")).await));
+    assert_eq!(browser.typed(), typed_once, "the repeat typed nothing");
+    assert_eq!(browser.commands().len(), commands_once, "the repeat sent no command");
+    assert_eq!(browser.submissions(), 1);
+    assert_eq!(passwords.reads.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_repeat_gets_the_same_failure_without_typing_again() {
+    let browser = FakeBrowser::start(LOGIN, OnSubmit::FormAgain).await;
+    let passwords = FakePasswords::holding(PASSWORD);
+    let worker = worker(&browser, &passwords);
+    let first = worker.execute(sign_in_request("same", "page-1")).await;
+    let second = worker.execute(sign_in_request("same", "page-1")).await;
+    assert_eq!(failure(&first), failure(&second));
+    assert_eq!(browser.submissions(), 1);
+}
+
+#[tokio::test]
+async fn a_different_key_is_a_new_attempt() {
+    let browser = FakeBrowser::start(LOGIN, OnSubmit::FormAgain).await;
+    let passwords = FakePasswords::holding(PASSWORD);
+    let worker = worker(&browser, &passwords);
+    worker.execute(sign_in_request("one", "page-1")).await;
+    worker.execute(sign_in_request("two", "page-1")).await;
+    assert_eq!(browser.submissions(), 2);
+}
+
+#[tokio::test]
+async fn a_refusal_before_typing_can_be_retried_under_the_same_key() {
+    let browser = FakeBrowser::start("https://evil.example/", signed_in()).await;
+    let passwords = FakePasswords::holding(PASSWORD);
+    let worker = worker(&browser, &passwords);
+    worker.execute(sign_in_request("same", "page-1")).await;
+    let after = browser.commands().len();
+    worker.execute(sign_in_request("same", "page-1")).await;
+    assert!(browser.commands().len() > after, "the retry looked at the page again");
+}
+
+#[tokio::test]
+async fn a_missing_secret_is_unavailable_and_nothing_is_typed() {
+    let browser = FakeBrowser::start(LOGIN, signed_in()).await;
+    let passwords = FakePasswords::empty();
+    let reply = worker(&browser, &passwords)
+        .execute(sign_in_request("k1", "page-1"))
+        .await;
+    assert_eq!(
+        failure(&reply),
+        VaultUseFailureReason::VAULT_USE_FAILURE_REASON_SECRET_UNAVAILABLE
+    );
+    assert!(browser.typed().is_empty());
+}
+
+#[tokio::test]
+async fn a_page_without_the_form_is_incomplete_and_nothing_is_typed() {
+    let browser = FakeBrowser::start(LOGIN, signed_in()).await.without_username_field();
+    let passwords = FakePasswords::holding(PASSWORD);
+    let reply = worker(&browser, &passwords)
+        .execute(sign_in_request("k1", "page-1"))
+        .await;
+    assert_eq!(
+        failure(&reply),
+        VaultUseFailureReason::VAULT_USE_FAILURE_REASON_FILL_INCOMPLETE
+    );
+    assert!(browser.typed().is_empty());
+}
+
+#[tokio::test]
+async fn the_browsers_error_page_is_an_unreachable_site() {
+    let browser = FakeBrowser::start(LOGIN, OnSubmit::Unreachable).await;
+    let passwords = FakePasswords::holding(PASSWORD);
+    let reply = worker(&browser, &passwords)
+        .execute(sign_in_request("k1", "page-1"))
+        .await;
+    assert_eq!(
+        failure(&reply),
+        VaultUseFailureReason::VAULT_USE_FAILURE_REASON_SITE_UNREACHABLE
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_session_and_a_missing_browser_are_incomplete() {
+    let browser = FakeBrowser::start(LOGIN, signed_in()).await;
+    let passwords = FakePasswords::holding(PASSWORD);
+    let worker = worker(&browser, &passwords);
+    let reply = worker.execute(sign_in_request("k1", "../etc")).await;
+    assert_eq!(
+        failure(&reply),
+        VaultUseFailureReason::VAULT_USE_FAILURE_REASON_FILL_INCOMPLETE
+    );
+    let directory = TemplateDirectory::new("ws://127.0.0.1:1/devtools/page/{session}").unwrap();
+    let dead = TrustedFillWorker::new(Arc::new(directory), Arc::new(passwords), fast());
+    let reply = dead.execute(sign_in_request("k2", "page-1")).await;
+    assert_eq!(
+        failure(&reply),
+        VaultUseFailureReason::VAULT_USE_FAILURE_REASON_FILL_INCOMPLETE
+    );
+}
+
+#[tokio::test]
+async fn a_request_without_an_action_or_with_contact_fill_is_refused() {
+    let browser = FakeBrowser::start(LOGIN, signed_in()).await;
+    let worker = worker(&browser, &FakePasswords::holding(PASSWORD));
+    let reply = worker.execute(proto::TrustedFillRequest { action: None }).await;
+    assert_eq!(
+        failure(&reply),
+        VaultUseFailureReason::VAULT_USE_FAILURE_REASON_FILL_INCOMPLETE
+    );
+    assert!(browser.commands().is_empty());
+}

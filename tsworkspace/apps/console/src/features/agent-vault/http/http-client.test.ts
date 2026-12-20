@@ -13,7 +13,7 @@ import { selectAgentVaultClients } from '.';
 import { AgentVaultServiceError, isAgentVaultFault } from '../domain/faults';
 import { HttpAgentVaultClient } from './http-client';
 
-const identity = { principalId: 'alice', agents: [{ agentId: 'agent-1', name: 'Agent One' }] };
+const identity = { principalId: 'alice', source: 'session', agents: [{ agentId: 'agent-1', name: 'Agent One' }] };
 
 interface Call {
   readonly url: string;
@@ -99,6 +99,24 @@ describe('HttpAgentVaultClient commands', () => {
     ]);
   });
 
+  it('replaces a card by sending only the provider capture handle', async () => {
+    const { client, calls } = harness(() => accepted({ itemId: 'i-1' }));
+    await client.replaceSecret({ itemId: 'i-1', kind: 'capture', capture: { handle: 'pm_new' } });
+    const command = sent(calls.at(-1)).command;
+    expect(calls.at(-1)?.url).toBe('/__console/agent-vault/execute');
+    expect(command.case).toBe('replacePaymentCard');
+    expect(command.value).toMatchObject({ vaultId: 'vault-1', itemId: 'i-1', captureHandle: 'pm_new' });
+  });
+
+  it('shows the service refusal of a second replacement with its own reason', async () => {
+    const { client } = harness(() => failure(9, 'CARD_REPLACEMENT_PENDING', 409));
+    const error = await client
+      .replaceSecret({ itemId: 'i-1', kind: 'capture', capture: { handle: 'pm_new' } })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AgentVaultServiceError);
+    expect(error).toMatchObject({ reason: 'CARD_REPLACEMENT_PENDING' });
+  });
+
   it('opens a vault then reads its summary', async () => {
     const { client } = harness((call) =>
       call.url.endsWith('/execute')
@@ -143,9 +161,6 @@ describe('HttpAgentVaultClient commands', () => {
     const { client } = harness(() => accepted({}));
     await expect(client.captureCard({} as never)).rejects.toBeInstanceOf(AgentVaultServiceError);
     await expect(client.requestUse({} as never)).rejects.toBeInstanceOf(AgentVaultServiceError);
-    await expect(
-      client.replaceSecret({ itemId: 'i', kind: 'capture', capture: { handle: 'h' } }),
-    ).rejects.toBeInstanceOf(AgentVaultServiceError);
   });
 });
 
@@ -190,6 +205,34 @@ describe('HttpAgentVaultClient queries', () => {
       reply({ reply: { case: 'itemList', value: { items: [{ itemId: 'i', kind: 'login', lifecycle: 'weird' }] } } }),
     );
     await expect(client.listItems()).rejects.toMatchObject({ reason: 'MALFORMED_REPLY' });
+  });
+
+  it('names the signed-in person from the bridge', async () => {
+    const { client } = harness(() => accepted({}));
+    expect(await client.whoAmI()).toEqual({ principalId: 'alice', source: 'session' });
+  });
+
+  it('turns a signed-out bridge into a SIGNED_OUT fault, and sees a later sign-in', async () => {
+    let signedIn = false;
+    const client = new HttpAgentVaultClient(mintProjectId('project-1'), {
+      fetch: async () =>
+        signedIn
+          ? Response.json(identity)
+          : Response.json(
+              { error: { code: 16, reason: 'SIGNED_OUT', message: 'Sign in to use the Agent Vault.' } },
+              { status: 401 },
+            ),
+    });
+    await expect(client.whoAmI()).rejects.toMatchObject({ kind: 'domain', reason: 'SIGNED_OUT' });
+    signedIn = true;
+    expect(await client.whoAmI()).toEqual({ principalId: 'alice', source: 'session' });
+  });
+
+  it('rejects an identity without a source', async () => {
+    const client = new HttpAgentVaultClient(mintProjectId('project-1'), {
+      fetch: async () => Response.json({ principalId: 'alice', agents: [] }),
+    });
+    await expect(client.whoAmI()).rejects.toBeInstanceOf(AgentVaultServiceError);
   });
 
   it('answers agents from the bridge', async () => {
