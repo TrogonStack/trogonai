@@ -115,7 +115,8 @@ it is `null` and linked checks show `not-run` until a full local check succeeds.
 With the flag, a missing or damaged submission stops the command even if a
 local check passed. Both views work with the dashboard stopped. Use
 `verify confirm` with an exported receipt and the running service to check
-current publication.
+current publication. Add [`--requirements`](repository-cli.md#approve-one-decision)
+to see which published checks are linked to each rule.
 
 A new commit needs its own report. Damaged evidence for the current commit
 causes an error. It is not silently replaced by an older successful run.

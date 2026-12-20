@@ -160,6 +160,9 @@ def parse():
     release.add_argument("--output", type=Path, help="Also write the receipt to a new file")
     confirm = command("confirm", "Compare an exported checks receipt with the current reviewed journal")
     confirm.add_argument("receipt", type=Path, help="Unmodified file from release --output")
+    confirm.add_argument(
+        "--requirements", action="store_true", help="Trace confirmed publications to committed requirements"
+    )
     command("stop", "Stop this checkout's managed service and retain its journal")
     if "_serve" in sys.argv or "_operator" in sys.argv:
         for action in ("_serve", "_operator"):
@@ -406,7 +409,9 @@ def dispatch(args):
                 current["trusted"] and instance.status()["stage"] == "complete",
                 "Complete independent review before confirming a receipt",
             )
-            result = repository_receipt.compare(repo, args.receipt, instance.release())
+            result = repository_receipt.compare(
+                repo, args.receipt, instance.release(), requirements=args.requirements
+            )
             repo.clean()
         elif args.action == "release":
             result = instance.release(args.merged)
@@ -459,6 +464,8 @@ def show(result, machine):
         print("Receipt matches the live journal at head", result["head"])
         for name, publication in result["guarantees"].items():
             print("Published", name, publication)
+        if "trace" in result:
+            repository_receipt.show_trace(result["trace"])
         return
     if result.get("stage") == "atlas-origin":
         repository_atlas_origin.show(result)
