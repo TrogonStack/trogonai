@@ -39,7 +39,7 @@ export function GrantsTable({
               <TableCell className="text-[13px]">{grant.agentName}</TableCell>
               <TableCell className="text-[13px]">{useKindLabels[grant.useKind]}</TableCell>
               <TableCell className="text-muted-foreground text-xs">
-                <RelativeTime date={grant.grantedAt} />
+                {grant.grantedAt ? <RelativeTime date={grant.grantedAt} /> : '-'}
               </TableCell>
               <TableCell className="text-[13px]">
                 {grant.live ? 'Live' : <span className="text-muted-foreground">Revoked</span>}

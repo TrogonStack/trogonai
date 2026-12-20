@@ -34,7 +34,8 @@ export interface VaultItemListEntry {
   readonly lastFour?: string;
   readonly expiryMonth?: number;
   readonly expiryYear?: number;
-  readonly createdAt: Date;
+  /** The service read models do not report timestamps, so a live client leaves this unset. */
+  readonly createdAt?: Date;
 }
 
 export interface VaultItemDetail extends VaultItemListEntry {
@@ -44,7 +45,7 @@ export interface VaultItemDetail extends VaultItemListEntry {
   readonly processorTokenRef?: string;
   readonly abortReason?: WriteAbortReason;
   readonly cardRejection?: string;
-  readonly updatedAt: Date;
+  readonly updatedAt?: Date;
 }
 
 export interface VaultUseGrantEntry {
@@ -55,7 +56,7 @@ export interface VaultUseGrantEntry {
   readonly agentName: string;
   readonly useKind: UseKind;
   readonly live: boolean;
-  readonly grantedAt: Date;
+  readonly grantedAt?: Date;
   readonly revokedAt?: Date;
 }
 

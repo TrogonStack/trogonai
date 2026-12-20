@@ -235,7 +235,7 @@ export class InMemoryAgentVaultClient implements AgentVaultClient {
       .map((id) => ({ item: this.itemState(id)!, createdAt: this.stored('item', id)[0]!.occurredAt }))
       .filter(({ item }) => item.lifecycle !== 'destroyed')
       .map(({ item, createdAt }) => toListEntry(item, this.profileOf(item), createdAt))
-      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+      .sort((a, b) => (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0));
   }
 
   private profileOf(item: ItemState): Profile | undefined {
@@ -272,7 +272,7 @@ export class InMemoryAgentVaultClient implements AgentVaultClient {
         return toGrantEntry(grant, label, this.agentName(grant.agentId), log[0]!.occurredAt, revoked?.occurredAt);
       })
       .filter((entry): entry is VaultUseGrantEntry => entry !== undefined)
-      .sort((a, b) => b.grantedAt.getTime() - a.grantedAt.getTime());
+      .sort((a, b) => (b.grantedAt?.getTime() ?? 0) - (a.grantedAt?.getTime() ?? 0));
   }
 
   async listAttempts(itemId?: string): Promise<readonly VaultUseAttemptView[]> {

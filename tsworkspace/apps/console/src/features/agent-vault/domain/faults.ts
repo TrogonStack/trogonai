@@ -81,3 +81,24 @@ export function decide<E>(run: () => readonly E[]): Decision<E> {
     throw error;
   }
 }
+
+/**
+ * A failure the Agent Vault service reported that no screen has copy for, or a
+ * failure to reach it. `reason` is the service's reason code or a transport
+ * code, never a value from a request.
+ */
+export class AgentVaultServiceError extends Error {
+  readonly kind = 'service' as const;
+
+  constructor(
+    readonly reason: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'AgentVaultServiceError';
+  }
+}
+
+export function isAgentVaultServiceError(error: unknown): error is AgentVaultServiceError {
+  return error instanceof AgentVaultServiceError;
+}

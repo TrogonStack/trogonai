@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 
 import { createFakeBackend } from './fake-backend';
 import { AgentVaultClientProvider } from './features/agent-vault/context';
+import { selectAgentVaultClients } from './features/agent-vault/http';
 import { TenantCustodyClientProvider } from './features/custody/context';
 import { EnvironmentsClientProvider } from './features/environments/context';
 import { SourcesClientProvider } from './features/gateway-sources/context';
@@ -15,9 +16,15 @@ import { SecretsClientProvider } from './features/secrets/context';
 import { getRouter } from './router';
 
 export default function Demo() {
-  const [{ queryClient, backend, router }] = useState(() => {
+  const [{ queryClient, backend, router, agentVaultClients }] = useState(() => {
     const queryClient = new QueryClient();
-    return { queryClient, backend: createFakeBackend({ latencyMs: 250 }), router: getRouter(queryClient) };
+    const backend = createFakeBackend({ latencyMs: 250 });
+    return {
+      queryClient,
+      backend,
+      router: getRouter(queryClient),
+      agentVaultClients: selectAgentVaultClients(import.meta.env.VITE_TROGONAI_AGENT_VAULT, backend.agentVault),
+    };
   });
 
   useEffect(() => {
@@ -36,7 +43,7 @@ export default function Demo() {
           <ProjectsClientProvider client={backend.projects}>
             <EnvironmentsClientProvider clients={backend.environments}>
               <SecretsClientProvider clients={backend.secrets}>
-                <AgentVaultClientProvider clients={backend.agentVault}>
+                <AgentVaultClientProvider clients={agentVaultClients}>
                   <SourcesClientProvider clients={backend.gatewaySources}>
                     <SchedulesClientProvider clients={backend.schedules}>
                       <TenantCustodyClientProvider client={backend.keyCustody}>
