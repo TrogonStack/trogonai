@@ -160,7 +160,7 @@ async fn knowing_the_id_does_not_grant_output_across_accounts_tenants_or_leases(
     let mut authorized = connect(addr, "owner").await?;
     attach(&mut authorized, &id, false).await?;
     assert_eq!(mock.terminal_ops().len(), 1);
-    assert_eq!(mock.terminal_subscriptions(), [id.clone()]);
+    assert_eq!(mock.terminal_subscriptions(), std::slice::from_ref(&id));
     call_ok(&mut authorized, "sandbox_terminal_close", json!({"terminal_id":id})).await?;
     Ok(())
 }
