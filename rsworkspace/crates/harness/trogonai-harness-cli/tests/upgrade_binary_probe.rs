@@ -13,6 +13,9 @@ use trogonai_harness_host::{
 use trogonai_harness_host_native::{NativeFileSystem, NativeProcessSpawn};
 use trogonai_harness_upgrade::{CdnBase, InstallRequest, Installation, Target, UpgradeHost, install};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 struct Scratch(PathBuf);
@@ -41,11 +44,8 @@ struct ExtractShippedBinary;
 impl ProcessSpawn for ExtractShippedBinary {
     async fn run(&self, command: Command) -> Result<ProcessOutput, ProcessError> {
         if command.program == "tar" {
-            std::fs::copy(
-                env!("CARGO_BIN_EXE_trogonai-agent"),
-                Path::new(&command.args[3]).join("trogonai"),
-            )
-            .expect("the archive fixture extracts the actual shipped binary");
+            std::fs::copy(agent_binary::path(), Path::new(&command.args[3]).join("trogonai"))
+                .expect("the archive fixture extracts the actual shipped binary");
             Ok(ProcessOutput {
                 completeness: trogonai_harness_host::OutputCompleteness::Complete,
                 status: ExitStatus::Code(0),
@@ -66,10 +66,8 @@ fn the_public_installer_accepts_the_actual_shipped_version_output_in_both_modes(
         let files = NativeFileSystem::new();
         let installed = scratch.0.join("installed-trogonai");
         block_on(files.write(&installed, b"the old installed binary")).unwrap();
-        let version = block_on(
-            NativeProcessSpawn::new().run(Command::new(env!("CARGO_BIN_EXE_trogonai-agent")).arg("--version")),
-        )
-        .expect("the shipped binary answers --version as a real process");
+        let version = block_on(NativeProcessSpawn::new().run(Command::new(agent_binary::path()).arg("--version")))
+            .expect("the shipped binary answers --version as a real process");
         assert_eq!(version.status, ExitStatus::Code(0));
         assert_eq!(version.stdout, format!("{}\n", env!("CARGO_PKG_VERSION")).as_bytes());
         let target = Target::stable(env!("CARGO_PKG_VERSION")).unwrap();

@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use serde_json::json;
 use support::*;
-use trogon_sandbox_contract::{LeaseError, NativeHandleResponse, ProviderKind, SandboxId, WorkerId};
+use trogon_sandbox_contract::{
+    GuestArchitecture, GuestRuntime, LeaseError, NativeHandleResponse, ProviderKind, SandboxId, WorkerId,
+};
 use trogon_sandbox_daytona_worker::{DaytonaApiError, DaytonaProviderError, SandboxState};
 use trogon_sandbox_protocol::{Provider, ProviderError};
 
@@ -132,6 +134,26 @@ async fn a_clone_workspace_clones_at_the_commit_with_credentials() -> TestResult
 }
 
 #[tokio::test]
+async fn a_configured_worker_serves_only_its_own_guest_platform() -> TestResult {
+    let fake = Fake::with_sandbox().await?;
+    let provider = fake
+        .provider()?
+        .with_guest(Some(GuestRuntime::native_linux(GuestArchitecture::Arm64)));
+    let guest = |architecture: &str| {
+        request_with(|wire| wire["spec"]["platform"] = json!({"guest": {"os": "linux", "architecture": architecture}}))
+    };
+    let refused = provider
+        .lease(&guest("amd64")?, &lease_id("g"))
+        .await
+        .err()
+        .ok_or("accepted")?;
+    assert!(matches!(refused, ProviderError::GuestUnsupported(_)));
+    assert!(fake.calls("POST", "/sandbox").is_empty());
+    within(provider.lease(&guest("arm64")?, &lease_id("g"))).await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn refusals_happen_before_any_create_call() -> TestResult {
     let fake = Fake::with_sandbox().await?;
     let provider = fake.provider()?;
@@ -147,6 +169,12 @@ async fn refusals_happen_before_any_create_call() -> TestResult {
         .err()
         .ok_or("accepted")?;
     assert!(matches!(refused, ProviderError::PrivilegedUnsupported(_)));
+
+    let guest = request_with(|wire| {
+        wire["spec"]["platform"] = json!({"guest": {"os": "linux", "architecture": "amd64"}});
+    })?;
+    let refused = provider.lease(&guest, &lease_id("g")).await.err().ok_or("accepted")?;
+    assert!(matches!(refused, ProviderError::GuestUnsupported(_)));
 
     let mounts = request_with(|wire| {
         wire["spec"]["mounts"] = json!([{"source": {"backend": "s3", "bucket": "bucket-a", "prefix": "p"}, "mount_path": "/mnt", "readonly": false}]);

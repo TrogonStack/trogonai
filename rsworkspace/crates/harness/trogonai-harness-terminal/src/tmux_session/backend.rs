@@ -623,6 +623,13 @@ impl Backend {
         })
     }
 
+    /// Whether the program in the pane asked for application cursor keys.
+    pub(crate) async fn application_cursor_keys(&self, seams: &BackendSeams<'_>) -> Result<bool, InspectPaneError> {
+        Ok(inspect_pane(seams.processes, &self.paths)
+            .await?
+            .application_cursor_keys)
+    }
+
     /// Loads `bytes` into a tmux buffer and pastes it into the pane.
     pub(crate) async fn write(
         &self,

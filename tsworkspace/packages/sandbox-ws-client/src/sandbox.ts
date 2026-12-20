@@ -1403,6 +1403,7 @@ export class Sandbox {
    */
   async terminal(opts: TerminalOptions = {}): Promise<Terminal> {
     const opened = await this.client.openTerminal({
+      ...(opts.persistent ? { persistent: true } : {}),
       lease_id: this.sandboxId,
       cols: opts.cols ?? 80,
       rows: opts.rows ?? 24,
@@ -1410,7 +1411,21 @@ export class Sandbox {
       ...(opts.env !== undefined ? { env: opts.env } : {}),
       ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
     });
-    return new Terminal(this.client, opened.terminalId, opened.events);
+    return new Terminal(this.client, opened.terminalId, opened.events, opened.persistent);
+  }
+
+  async attachTerminal(terminalId: string, opts: TerminalAttachOptions = {}): Promise<Terminal> {
+    if (!this.client.attachTerminal) {
+      throw new SandboxWsError('unsupported', 'this client cannot attach to terminals');
+    }
+    const readOnly = opts.readOnly === true;
+    const opened = await this.client.attachTerminal({
+      lease_id: this.sandboxId,
+      terminal_id: terminalId,
+      ...(opts.resumeFrom !== undefined ? { resume_from: opts.resumeFrom } : {}),
+      ...(readOnly ? { read_only: true } : {}),
+    });
+    return new Terminal(this.client, opened.terminalId, opened.events, opened.persistent, readOnly || opened.readOnly);
   }
 
   get fs(): FileSystem {
@@ -3300,7 +3315,16 @@ export class Drive {
   }
 }
 
+export interface TerminalAttachOptions {
+  /** Observe only. The exclusive writer may type, resize and close the shell. */
+  readOnly?: boolean;
+  /** Last sequence already displayed. Omit when starting with an empty screen. */
+  resumeFrom?: number;
+}
+
 export interface TerminalOptions {
+  /** Keep the shell running after this connection ends. Defaults to false. */
+  persistent?: boolean;
   /** Terminal width in columns. Defaults to 80. */
   cols?: number;
   /** Terminal height in rows. Defaults to 24. */
@@ -3334,27 +3358,60 @@ function base64ToBytes(encoded: string): Uint8Array {
  * slow reader lost frames. The stream ends after the `exit` chunk.
  */
 export class Terminal implements AsyncIterable<TerminalChunk> {
+  private detaching: Promise<void> | undefined;
   private closing: Promise<void> | undefined;
 
   constructor(
     private readonly client: SandboxClientApi,
     readonly terminalId: string,
     private readonly events: AsyncIterable<TerminalOutputEvent>,
+    readonly persistent = false,
+    readonly readOnly = false,
   ) {}
+
+  /**
+   * Leave the persistent shell running and permanently retire this handle.
+   * To close the shell later, attach again and call close() on the new handle.
+   */
+  detach(): Promise<void> {
+    if (!this.persistent || !this.client.terminalDetach) {
+      return Promise.reject(new SandboxWsError('unsupported', 'this terminal cannot detach'));
+    }
+    if (this.closing) {
+      return Promise.reject(new SandboxWsError('invalid_request', 'terminal is closing'));
+    }
+    this.detaching ??= this.client.terminalDetach(this.terminalId).catch((error: unknown) => {
+      this.detaching = undefined;
+      throw error;
+    });
+    return this.detaching;
+  }
+
+  private controlError(): SandboxWsError | undefined {
+    if (this.readOnly) return new SandboxWsError('invalid_request', 'terminal attachment is read-only');
+    if (this.detaching) return new SandboxWsError('invalid_request', 'terminal is detached');
+    return undefined;
+  }
 
   async write(data: string | Uint8Array): Promise<void> {
     const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
     for (let offset = 0; offset < bytes.length; offset += MAX_TERMINAL_INPUT_BYTES) {
+      const error = this.controlError();
+      if (error) throw error;
       await this.client.terminalInput(this.terminalId, bytes.subarray(offset, offset + MAX_TERMINAL_INPUT_BYTES));
     }
   }
 
   async resize(cols: number, rows: number): Promise<void> {
+    const error = this.controlError();
+    if (error) throw error;
     await this.client.terminalResize(this.terminalId, cols, rows);
   }
 
   /** Ends the terminal. Safe to call more than once. */
   close(): Promise<void> {
+    const error = this.controlError();
+    if (error) return Promise.reject(error);
     this.closing ??= this.client.terminalClose(this.terminalId).catch((error: unknown) => {
       this.closing = undefined;
       throw error;

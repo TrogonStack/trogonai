@@ -13,9 +13,7 @@ use crate::support::{Fixture, tool};
 
 #[test]
 fn no_file_tool_that_changes_a_file_declares_a_rerun_safe() {
-    let Some(registry) = Fixture::new(MemoryFileSystem::new()).registry_of(&FILE_TOOLS) else {
-        return;
-    };
+    let registry = Fixture::new(MemoryFileSystem::new()).registry_of(&FILE_TOOLS);
     let mut changing = Vec::new();
     for name in FILE_TOOLS {
         let tool = tool(&registry, name);

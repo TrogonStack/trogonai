@@ -1,7 +1,9 @@
 use axum::Router;
 use futures::StreamExt;
 use tokio_util::sync::CancellationToken;
-use trogon_sandbox_contract::{CapabilitySupport, ProviderKind, WorkerDispatchProtocol, WorkerHeartbeat, WorkerId};
+use trogon_sandbox_contract::{
+    CapabilitySupport, GuestArchitecture, GuestRuntime, ProviderKind, WorkerDispatchProtocol, WorkerHeartbeat, WorkerId,
+};
 use trogon_sandbox_protocol::subjects;
 
 use super::super::{build_heartbeat, spawn_heartbeat_task};
@@ -9,12 +11,25 @@ use super::support::{TestResult, WAIT, provider_holding};
 
 #[test]
 fn the_heartbeat_reports_the_configured_cap_and_the_live_count() -> TestResult {
-    let heartbeat = build_heartbeat(&WorkerId::new("worker-1")?, 64, 3, WorkerDispatchProtocol::Legacy);
+    let heartbeat = build_heartbeat(&WorkerId::new("worker-1")?, 64, 3, None, WorkerDispatchProtocol::Legacy);
     assert_eq!(heartbeat.provider, ProviderKind::Substrate);
     assert_eq!(heartbeat.capacity.max_concurrent_leases, 64);
     assert_eq!(heartbeat.capacity.current_leases, 3);
     assert!(heartbeat.cached_digests.is_empty());
     assert_eq!(heartbeat.profile.snapshot.can_snapshot, CapabilitySupport::Unsupported);
+    Ok(())
+}
+
+#[test]
+fn the_configured_architecture_is_advertised() -> TestResult {
+    let id = WorkerId::new("worker-1")?;
+    for architecture in [None, Some(GuestArchitecture::Arm64), Some(GuestArchitecture::Amd64)] {
+        let heartbeat = build_heartbeat(&id, 64, 0, architecture, WorkerDispatchProtocol::TargetedV1);
+        assert_eq!(
+            heartbeat.profile.placement.guest,
+            architecture.map(GuestRuntime::native_linux)
+        );
+    }
     Ok(())
 }
 
