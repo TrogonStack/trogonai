@@ -657,7 +657,9 @@ async fn staged_exchange_captures_claims_activates_and_completes() {
     reserve(&fixture, CONNECTION_ID).await;
     drive_to_exchanging(&fixture, ATTEMPT_ID, None).await;
     let staged = staged_ref();
-    let facts = staged_facts(staged.clone(), live_ref(), 1, granted(&["read", "write"]));
+    let mut facts = staged_facts(staged.clone(), live_ref(), 1, granted(&["read", "write"]));
+    let stage_time = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_000_250);
+    facts.recorded_at = Some(stage_time);
     let identity = FakeIdentity::new(identity_receipt(ATTEMPT_ID, &staged, &fingerprint()));
     let stage = FakeStage::new(facts);
     let service = service(&fixture, identity.clone(), stage.clone());
@@ -678,6 +680,10 @@ async fn staged_exchange_captures_claims_activates_and_completes() {
         panic!("expected completed, got {outcome:?}");
     };
     assert_eq!(authorization_generation, 1);
+    assert_eq!(
+        identity.probes.lock().unwrap()[0].observed_at,
+        buffa_types::google::protobuf::Timestamp::from(stage_time),
+    );
 
     let (attempt, attempt_revision) = fixture.attempts.load(ATTEMPT_ID).await.expect("attempt");
     let attempt = attempt.present().expect("present");
