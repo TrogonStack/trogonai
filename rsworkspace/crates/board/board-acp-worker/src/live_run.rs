@@ -6,17 +6,24 @@ use board_client::tasks::{self, HeldTask};
 use board_client::trogonai::board::v1::TaskLiveRun;
 use tokio::sync::watch;
 use tracing::warn;
+use trogon_sandbox_contract::{LeaseId, TerminalId};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use crate::constants::LIVE_RUN_RPC_TIMEOUT;
 
 pub(crate) struct LiveRun {
     session: String,
+    sandbox_lease: Option<LeaseId>,
     updates: watch::Sender<TaskLiveRun>,
 }
 
 impl LiveRun {
-    pub(crate) fn start(session: &str, cwd: &Path, agent: &str) -> (Self, watch::Receiver<TaskLiveRun>) {
+    pub(crate) fn start(
+        session: &str,
+        cwd: &Path,
+        agent: &str,
+        sandbox_lease: Option<LeaseId>,
+    ) -> (Self, watch::Receiver<TaskLiveRun>) {
         let (updates, receiver) = watch::channel(TaskLiveRun {
             checkout: cwd.display().to_string(),
             machine: SystemEnv.var("HOSTNAME").unwrap_or_default(),
@@ -27,6 +34,7 @@ impl LiveRun {
         (
             Self {
                 session: session.to_owned(),
+                sandbox_lease,
                 updates,
             },
             receiver,
@@ -55,7 +63,10 @@ impl LiveRun {
             let mut changed = false;
             for item in content {
                 changed |= match item {
-                    ToolCallContent::Terminal(terminal) => replace(&mut run.terminal, &terminal.terminal_id.0),
+                    ToolCallContent::Terminal(terminal) => {
+                        let reference = terminal_reference(self.sandbox_lease.as_ref(), &terminal.terminal_id.0);
+                        replace(&mut run.terminal, &reference)
+                    }
                     ToolCallContent::Diff(diff) => replace(&mut run.diff, &diff.path.to_string_lossy()),
                     ToolCallContent::Content(block) => match &block.content {
                         ContentBlock::ResourceLink(link) => replace(&mut run.result, &link.uri),
@@ -66,6 +77,18 @@ impl LiveRun {
             }
             changed
         });
+    }
+}
+
+fn terminal_reference(lease: Option<&LeaseId>, id: &str) -> String {
+    // Only explicitly marked terminals belong to the WebSocket gateway.
+    // A sandboxed agent cannot substitute another lease for its own.
+    match (lease, id.strip_prefix("sandbox-terminal:")) {
+        (Some(lease), Some(value)) => match TerminalId::new(value) {
+            Ok(terminal) => format!("sandbox-terminal:{lease}:{terminal}"),
+            Err(_) => "Invalid sandbox terminal".to_owned(),
+        },
+        _ => id.to_owned(),
     }
 }
 
@@ -113,5 +136,28 @@ pub(crate) async fn publish(
                 backoff = (backoff * 2).min(LIVE_RUN_RPC_TIMEOUT);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_explicit_terminal_references_use_the_granted_sandbox_lease() {
+        let lease = LeaseId::new("owned");
+        assert_eq!(terminal_reference(Some(&lease), "term-1"), "term-1");
+        assert_eq!(
+            terminal_reference(Some(&lease), "sandbox-terminal:term-1"),
+            "sandbox-terminal:owned:term-1"
+        );
+        assert_eq!(
+            terminal_reference(Some(&lease), "sandbox-terminal:other:term-1"),
+            "Invalid sandbox terminal"
+        );
+        assert_eq!(
+            terminal_reference(None, "sandbox-terminal:owned:term-1"),
+            "sandbox-terminal:owned:term-1"
+        );
     }
 }
