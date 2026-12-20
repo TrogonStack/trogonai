@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use trogon_sandbox_contract::BootMode;
+use trogon_sandbox_contract::{BootMode, GuestArchitecture};
 
 use super::ApiError;
 use super::constants::OWNER_LABEL;
@@ -58,6 +58,8 @@ pub struct CreateRequest {
     pub ttl_seconds: Option<u32>,
     pub cpus: u32,
     pub memory_mib: u32,
+    /// `None` lets Docker choose.
+    pub guest_architecture: Option<GuestArchitecture>,
 }
 
 #[derive(Deserialize)]

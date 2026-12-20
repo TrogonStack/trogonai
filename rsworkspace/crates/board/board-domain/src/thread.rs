@@ -1577,6 +1577,14 @@ impl ThreadState {
     }
 
     pub fn decide(&self, cmd: &ThreadCommand) -> Result<Vec<ThreadEvent>, ThreadError> {
+        self.decide_with_retention(cmd, true)
+    }
+
+    fn decide_with_retention(
+        &self,
+        cmd: &ThreadCommand,
+        live_run_details: bool,
+    ) -> Result<Vec<ThreadEvent>, ThreadError> {
         if cmd.actor.trim().is_empty() {
             return Err(ThreadError::Invalid("actor"));
         }
@@ -2354,6 +2362,14 @@ impl ThreadState {
                 let mut task = self.task().cloned().ok_or(ThreadError::NoTask)?;
                 let (command, events, vercel) = match &cmd.action {
                     ThreadAction::Task { command, now_ms } => {
+                        if cmd.actor_is_workload
+                            && let TaskCommand::AnswerPermission { cancelled, .. } = command
+                            && (!cancelled
+                                || task.lease_is_workload != Some(true)
+                                || !task.can_manage_native_lease(&cmd.actor, *now_ms))
+                        {
+                            return Err(ThreadError::Task(crate::task::TaskError::StaleLease));
+                        }
                         (command.clone(), task.decide(command, &cmd.actor, *now_ms)?, None)
                     }
                     ThreadAction::ClaimReady {
@@ -2401,7 +2417,19 @@ impl ThreadState {
                     let message = self.new_reply(id, &cmd.actor, &content, &Labels::new())?;
                     snapshots.push((posted_change(), message, None));
                 }
-                for event in events {
+                for mut event in events {
+                    // Keep the original request fingerprint, but redact before building both
+                    // the stored transition and the task snapshot.
+                    if !live_run_details
+                        && let Some(TaskEventCase::LiveRunRecorded(recorded)) = &mut event.event
+                        && let Some(run) = recorded.live_run.as_option_mut()
+                    {
+                        *run = v1::TaskLiveRun {
+                            agent: run.agent.take(),
+                            liveness: run.liveness.take(),
+                            ..Default::default()
+                        };
+                    }
                     let only_position = matches!(event.event.as_ref(),Some(TaskEventCase::DependencyChanged(change)) if task.completed_needs().contains(&change.dependency)==change.completed);
                     task.apply(&event);
                     if let Some(command) = vercel {
@@ -2699,6 +2727,29 @@ impl Evolve<ThreadEvent> for ThreadState {
             self.insert_receipt(event.actor.clone(), receipt.key.clone(), receipt.clone());
         }
         Ok(self)
+    }
+}
+
+/// Retention is a property of the writer, independent of the caller's command.
+pub struct ThreadWrite<'a> {
+    pub command: &'a ThreadCommand,
+    pub live_run_details: bool,
+}
+
+impl Decider for ThreadWrite<'_> {
+    type StreamId = str;
+    type State = ThreadState;
+    type Event = ThreadEvent;
+    type DecideError = ThreadError;
+    const WRITE_PRECONDITION: WritePrecondition = ThreadCommand::WRITE_PRECONDITION;
+
+    fn stream_id(&self) -> &str {
+        self.command.stream_id()
+    }
+
+    fn decide(state: &ThreadState, write: &Self) -> Result<Decision<Self>, ThreadError> {
+        let events = state.decide_with_retention(write.command, write.live_run_details)?;
+        Ok(Decision::events(Events::from_vec(events).ok_or(ThreadError::NoChange)?))
     }
 }
 

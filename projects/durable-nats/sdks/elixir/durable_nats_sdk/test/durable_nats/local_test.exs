@@ -560,6 +560,65 @@ defmodule DurableNats.LocalTest do
     assert {:ok, :idle} = Local.run_until_idle(local, %{})
   end
 
+  describe "stop/1" do
+    test "returns :ok for a backend that already stopped" do
+      {:ok, local} = Local.start(now_ms: 1_000)
+      monitor = Process.monitor(local.agent)
+      Agent.stop(local.agent)
+      assert_receive {:DOWN, ^monitor, :process, _, _}
+
+      assert :ok = Local.stop(local)
+      assert :ok = Local.stop(local)
+    end
+
+    test "returns :ok for a backend that is shutting down with its linked owner" do
+      parent = self()
+
+      {owner, owner_monitor} =
+        spawn_monitor(fn ->
+          {:ok, local} = Local.start_link(now_ms: 1_000)
+          send(parent, {:started, local})
+          receive do: (:exit -> exit(:shutdown))
+        end)
+
+      assert_receive {:started, local}
+      agent_monitor = Process.monitor(local.agent)
+      send(owner, :exit)
+      assert_receive {:DOWN, ^owner_monitor, :process, ^owner, :shutdown}
+      assert_receive {:DOWN, ^agent_monitor, :process, _, :shutdown}
+
+      assert :ok = Local.stop(local)
+    end
+
+    test "returns :ok when the backend exits while the stop is in flight" do
+      {:ok, local} = Local.start(now_ms: 1_000)
+      agent = local.agent
+      monitor = Process.monitor(agent)
+
+      # An agent blocked in a callback is alive but cannot answer the stop
+      # request, so the stopper is parked on its monitor until the agent exits.
+      Agent.cast(agent, fn state ->
+        receive do: (:never -> state)
+      end)
+
+      stopper = Task.async(fn -> Local.stop(local) end)
+      await_monitored_by(agent, stopper.pid)
+
+      Process.exit(agent, :shutdown)
+      assert_receive {:DOWN, ^monitor, :process, ^agent, :shutdown}
+      assert :ok = Task.await(stopper)
+    end
+  end
+
+  defp await_monitored_by(pid, watcher) do
+    {:monitored_by, watchers} = Process.info(pid, :monitored_by)
+
+    unless watcher in watchers do
+      :erlang.yield()
+      await_monitored_by(pid, watcher)
+    end
+  end
+
   test "run_once uses a fresh worker identity for each call" do
     {:ok, local} = Local.start_link(now_ms: 1_000)
     on_exit(fn -> Local.stop(local) end)

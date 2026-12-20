@@ -161,6 +161,7 @@ fn config() -> Result<SubstrateConfig, Box<dyn Error>> {
         template_build_timeout: Duration::from_secs(1),
         resume_timeout: Duration::from_secs(1),
         max_concurrent_leases: 4,
+        guest_architecture: None,
     })
 }
 

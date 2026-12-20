@@ -5,7 +5,7 @@ use std::time::Duration;
 use async_nats::jetstream;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
-use trogon_sandbox_contract::{ProviderKind, WorkerId};
+use trogon_sandbox_contract::{GuestRuntime, ProviderKind, WorkerId};
 use trogon_sandbox_protocol::{
     AttemptLedger, DEFAULT_HEARTBEAT_INTERVAL, announced_dispatch_protocol, nats_connect, register_fence_file,
     spawn_heartbeat_loop,
@@ -37,6 +37,7 @@ pub async fn launch(
     let daytona = Arc::new(
         DaytonaWorkerProvider::new(api, args.snapshot.clone(), exec)
             .with_lifecycle(js.clone())
+            .with_guest(args.guest_architecture.map(GuestRuntime::native_linux))
             .with_wait(Wait {
                 timeout: Duration::from_secs(args.start_timeout_secs),
                 interval: STATE_POLL_INTERVAL,
@@ -76,6 +77,7 @@ pub async fn launch(
     let (heartbeat_provider, heartbeat_id) = (Arc::clone(&daytona), worker_id.clone());
     let max_concurrent_leases = args.max_concurrent_leases;
     let regions = args.regions.clone();
+    let guest_architecture = args.guest_architecture;
     // Heartbeat only once every subject is served, so the broker never targets a worker that cannot yet listen.
     let (heartbeat_nats, beat_cancel) = (nats.clone(), cancel.clone());
     tokio::spawn(async move {
@@ -91,7 +93,14 @@ pub async fn launch(
                     (Arc::clone(&heartbeat_provider), heartbeat_id.clone(), regions.clone());
                 async move {
                     let current = u32::try_from(provider.active_lease_count().await).unwrap_or(u32::MAX);
-                    build_heartbeat(&worker_id, max_concurrent_leases, current, &regions, dispatch_protocol)
+                    build_heartbeat(
+                        &worker_id,
+                        max_concurrent_leases,
+                        current,
+                        &regions,
+                        guest_architecture,
+                        dispatch_protocol,
+                    )
                 }
             },
         );

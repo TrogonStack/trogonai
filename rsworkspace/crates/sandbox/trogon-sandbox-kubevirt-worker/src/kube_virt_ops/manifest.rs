@@ -64,22 +64,24 @@ pub(super) fn virtual_machine_manifest(
             ("cloudInitNoCloud", object([("userData", cloud_init.into())])),
         ]),
     ]);
+    let mut guest = Map::new();
+    // virt-controller turns this into a `kubernetes.io/arch` node selector:
+    // https://github.com/kubevirt/kubevirt/blob/main/pkg/virt-controller/services/nodeselectorrenderer.go
+    if let Some(architecture) = config.guest_architecture {
+        guest.insert("architecture".to_owned(), architecture.as_str().into());
+    }
+    guest.insert("domain".to_owned(), Value::Object(domain));
+    guest.insert(
+        "networks".to_owned(),
+        Value::Array(vec![object([("name", "default".into()), ("pod", object([]))])]),
+    );
+    guest.insert("volumes".to_owned(), volumes);
     let template = object([
         (
             "metadata",
             object([("labels", Value::Object(string_map(&template_labels)))]),
         ),
-        (
-            "spec",
-            object([
-                ("domain", Value::Object(domain)),
-                (
-                    "networks",
-                    Value::Array(vec![object([("name", "default".into()), ("pod", object([]))])]),
-                ),
-                ("volumes", volumes),
-            ]),
-        ),
+        ("spec", Value::Object(guest)),
     ]);
     let spec = object([("running", Value::Bool(true)), ("template", template)]);
     let mut vm = DynamicObject::new(vm_name, &vm_resource())

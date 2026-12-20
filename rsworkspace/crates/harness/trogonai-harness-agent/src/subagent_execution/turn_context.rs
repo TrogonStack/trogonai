@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use trogonai_harness_host::trace::Tracer;
-use trogonai_harness_host::{Clock, Timer};
+use trogonai_harness_host::{Clock, Entropy, Timer};
 
 use trogonai_harness_session::durable_state::RecoveryCheckpoint;
 use trogonai_harness_session::event_log::{HistoryTurnCommitted, RecoveryCheckpointSet};
@@ -30,7 +30,7 @@ use trogonai_harness_types::history::{
     AssistantHistoryTurn, CompactedSummaryHistoryTurn, ContextHistoryCut, HistoryTurn,
 };
 use trogonai_harness_types::time::UnixMillis;
-use trogonai_harness_types::{SessionId, WorkId};
+use trogonai_harness_types::{SessionId, TurnId, WorkId};
 
 use crate::worker_event::WorkerEvent;
 use crate::worker_runtime::WorkerRuntime;
@@ -62,6 +62,15 @@ pub struct SessionWrite<'write> {
     pub host: &'write SessionHost<'write>,
 }
 
+/// A number no other turn has, for a turn that resumes nothing.
+///
+/// Never zero, which a recovery checkpoint cannot hold.
+fn fresh_turn_id(entropy: &dyn Entropy) -> TurnId {
+    let mut bytes = [0_u8; 8];
+    entropy.fill(&mut bytes);
+    TurnId::new(u64::from_be_bytes(bytes).max(1))
+}
+
 /// One live ordinary child session.
 ///
 /// Never shared with the main session or a sibling child, and dropped as soon
@@ -80,6 +89,7 @@ pub struct TurnContext<'session> {
     child_control: Option<Box<dyn trogonai_harness_subagent::scheduler_persistence::ControlScope + 'session>>,
     child_communication: Option<Box<dyn trogonai_harness_subagent::scheduler_persistence::LedgerScope + 'session>>,
     child_id: Option<SessionId>,
+    turn_id: TurnId,
     active_work_id: Option<WorkId>,
     failure_diagnostic: OnceLock<CancellationReason>,
     committed: bool,
@@ -134,7 +144,12 @@ impl<'session> TurnContext<'session> {
                 .with_permissions(state.permission_state.clone())
         };
         runtime.restore(restored)?;
+        let mut turn_id = fresh_turn_id(session.host.entropy);
+        if let Some(checkpoint) = &loaded.state().recovery_checkpoint {
+            turn_id = TurnId::new(checkpoint.turn_id.get());
+        }
         Ok(Self {
+            turn_id,
             runtime,
             worker: Rc::new(RefCell::new(WorkerRuntime::new())),
             tracer,
@@ -215,6 +230,17 @@ impl<'session> TurnContext<'session> {
     #[must_use]
     pub const fn child_id(&self) -> Option<&SessionId> {
         self.child_id.as_ref()
+    }
+
+    /// The number this turn runs as.
+    ///
+    /// A turn that resumes a recovery checkpoint keeps the checkpoint's number, as a parent's
+    /// turn does, so an MCP call it runs again keeps its idempotency key. Any other turn draws a
+    /// random one. The queued work's id would not do: interrupted work can run again from the
+    /// start under the same id, and its model may then give another call the same call id.
+    #[must_use]
+    pub const fn turn_id(&self) -> TurnId {
+        self.turn_id
     }
 
     /// The resolver this turn reads its live authority through, when it has

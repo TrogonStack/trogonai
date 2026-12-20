@@ -19,7 +19,7 @@ use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 use tokio::process::Command;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_durable-nats");
 const WORKER_SUBJECT: &str = "workers.parked";
@@ -108,13 +108,14 @@ async fn broker(max_deliver: Option<i64>, retry_ttl: i64) -> anyhow::Result<Test
     let (nats_url, container) = if let Ok(url) = std::env::var("DURABLE_REPAIR_NATS_URL") {
         (url, None)
     } else {
-        let container = GenericImage::new("nats", "2.14.6")
-            .with_exposed_port(4222.tcp())
-            .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
-            .with_cmd(["-js"])
-            .start_tied()
-            .await?;
-        let port = container.get_host_port_ipv4(4222).await?;
+        let container = start_tied(|| {
+            GenericImage::new("nats", "2.14.6")
+                .with_exposed_port(4222.tcp())
+                .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+                .with_cmd(["-js"])
+        })
+        .await?;
+        let port = published_port(&container, 4222).await;
         (format!("nats://127.0.0.1:{port}"), Some(container))
     };
     let nc = async_nats::connect(&nats_url).await?;

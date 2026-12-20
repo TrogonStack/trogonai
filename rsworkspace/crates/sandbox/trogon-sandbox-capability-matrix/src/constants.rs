@@ -43,6 +43,10 @@ pub(crate) const SUBPROCESS_PLATFORM_ROWS: &[&str] = &[
     "resources.disk_mib",
 ];
 
+/// Rows of both firecracker profiles decided by the architecture the worker was built for, because a KVM guest
+/// runs natively. They render as [`PLATFORM_DEPENDENT`], like [`SUBPROCESS_PLATFORM_ROWS`].
+pub(crate) const FIRECRACKER_PLATFORM_ROWS: &[&str] = &["placement.guest.architecture"];
+
 /// The hyperlight worker's default warm runtime count (`--max-warm-sandboxes`).
 pub(crate) const HYPERLIGHT_MAX_WARM_SANDBOXES: u32 = 4;
 
@@ -73,7 +77,7 @@ pub(crate) const AGENT37_BOOT_TIMEOUT: Duration = Duration::from_secs(300);
 /// The agent37 worker's default state directory (`--state-dir`). Only named, never opened, while rendering.
 pub(crate) const AGENT37_STATE_DIR: &str = "/var/lib/trogon-sandbox-agent37";
 
-/// `--template` has no default, so agent37 is rendered with this template. It does not reach the profile.
+/// `--template` has no default, so agent37 is rendered with this template.
 pub(crate) const AGENT37_TEMPLATE: &str = "agent37-base";
 
 /// The instabox worker's default lease capacity (`--max-leases`).
@@ -85,7 +89,7 @@ pub(crate) const INSTABOX_BOOT_TIMEOUT: Duration = Duration::from_secs(300);
 /// The instabox worker's default state directory (`--state-dir`). Only named, never opened, while rendering.
 pub(crate) const INSTABOX_STATE_DIR: &str = "/var/lib/trogon-sandbox-instabox";
 
-/// `--template` has no default, so instabox is rendered with this template. It does not reach the profile.
+/// `--template` has no default, so instabox is rendered with this template.
 pub(crate) const INSTABOX_TEMPLATE: &str = "agent-browser";
 
 /// The Celesto worker's default lease capacity (`--max-leases`).
@@ -134,8 +138,11 @@ pub(crate) const PROXMOX_STATE_DIR: &str = "/var/lib/trogon-sandbox-proxmox";
 /// `--template` has no default; the profile does not read it.
 pub(crate) const PROXMOX_TEMPLATE: u32 = 9000;
 
-/// `--image` has no default; the profile does not read it.
+/// `--image` has no default, so proxmox is rendered with this image.
 pub(crate) const PROXMOX_IMAGE: &str = "trogon-sandbox";
+
+/// `--template` has no default, so space is rendered with this template.
+pub(crate) const SPACE_TEMPLATE: &str = "seed:latest";
 
 /// The space worker's default lease capacity (`--max-leases`).
 pub(crate) const SPACE_MAX_LEASES: u32 = 4;

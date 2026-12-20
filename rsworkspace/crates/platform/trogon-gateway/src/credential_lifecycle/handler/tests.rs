@@ -15,7 +15,7 @@ use trogon_decider_runtime::{
     ReadSnapshotResponse, ReadStreamResponse, Snapshot, SnapshotRead, SnapshotWrite, StreamEvent, StreamPosition,
     StreamWritePrecondition, WriteSnapshotRequest, WriteSnapshotResponse,
 };
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 use super::*;
 use crate::credential_runtime_projection::{
@@ -369,25 +369,23 @@ struct OpenBaoServer {
 
 impl OpenBaoServer {
     async fn start() -> Self {
-        let container = GenericImage::new(OPENBAO_IMAGE, OPENBAO_IMAGE_TAG)
-            .with_wait_for(WaitFor::message_on_stdout(
-                "Development mode should NOT be used in production",
-            ))
-            .with_exposed_port(OPENBAO_PORT.tcp())
-            .with_cmd(vec![
-                "server",
-                "-dev",
-                "-dev-root-token-id=dev-only-token",
-                "-dev-listen-address=0.0.0.0:8200",
-            ])
-            .start_tied()
-            .await
-            .expect("start OpenBao testcontainer");
+        let container = start_tied(|| {
+            GenericImage::new(OPENBAO_IMAGE, OPENBAO_IMAGE_TAG)
+                .with_wait_for(WaitFor::message_on_stdout(
+                    "Development mode should NOT be used in production",
+                ))
+                .with_exposed_port(OPENBAO_PORT.tcp())
+                .with_cmd(vec![
+                    "server",
+                    "-dev",
+                    "-dev-root-token-id=dev-only-token",
+                    "-dev-listen-address=0.0.0.0:8200",
+                ])
+        })
+        .await
+        .expect("start OpenBao testcontainer");
         let host = container.get_host().await.expect("get OpenBao testcontainer host");
-        let port = container
-            .get_host_port_ipv4(OPENBAO_PORT)
-            .await
-            .expect("get OpenBao testcontainer port");
+        let port = published_port(&container, OPENBAO_PORT).await;
         Self {
             _container: container,
             address: format!("http://{host}:{port}"),

@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, reason = "a broken buffer fixture must fail the test")]
+
 use super::*;
 
 fn kernel() -> Vec<u8> {
