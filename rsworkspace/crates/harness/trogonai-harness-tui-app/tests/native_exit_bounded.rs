@@ -13,6 +13,9 @@
 use std::path::Path;
 use std::time::Duration;
 
+#[path = "../../trogonai-harness-cli/tests/support/fixture.rs"]
+mod fixture;
+
 #[path = "../../trogonai-harness-cli/tests/support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 use terminal_acceptance_tests as terminal_acceptance;
@@ -63,10 +66,6 @@ fn declare_local_mcp_server(home: &Path, args: &[&str]) {
     }}});
     std::fs::write(home.join(".trogonai-agent/mcp.json"), settings.to_string())
         .expect("the isolated profile owns its MCP configuration");
-}
-
-fn fixture_path() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../trogonai-harness-cli/tests/fixtures/mcp_wire_server.py")
 }
 
 /// Every owned pid this test started must be gone once exit returns: no
@@ -524,7 +523,9 @@ fn a_tui_exit_is_bounded_against_a_deaf_stdio_mcp_server() {
         profile.home(),
         &[
             &python,
-            fixture_path().to_str().expect("fixture path is utf-8"),
+            fixture::path("mcp_wire_server.py")
+                .to_str()
+                .expect("fixture path is utf-8"),
             "stdio-deaf",
             log.to_str().expect("log path is utf-8"),
         ],
