@@ -158,7 +158,7 @@ function post(
     signal:
       action === 'test'
         ? signal
-        : AbortSignal.any([signal, AbortSignal.timeout(action === 'disconnect' ? 90_000 : 15_000)]),
+        : AbortSignal.any([signal, AbortSignal.timeout(action === 'disconnect' ? 50_000 : 15_000)]),
     body: new URLSearchParams(params),
     headers: { Accept: action === 'test' ? 'text/event-stream' : 'application/json' },
   });

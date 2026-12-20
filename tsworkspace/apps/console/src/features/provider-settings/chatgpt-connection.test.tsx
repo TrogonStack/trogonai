@@ -346,8 +346,8 @@ it.each([
   request.mockResolvedValueOnce(Response.json({ error }, { status: 503 }));
   fireEvent.click(await screen.findByRole('button', { name: 'Disconnect ChatGPT' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(message);
-  // The browser must outlast the 85 seconds that the Console allows.
-  expect(timeout).toHaveBeenLastCalledWith(90_000);
+  // The browser must outlast the 45 seconds that the Console allows.
+  expect(timeout).toHaveBeenLastCalledWith(50_000);
   timeout.mockRestore();
 });
 
