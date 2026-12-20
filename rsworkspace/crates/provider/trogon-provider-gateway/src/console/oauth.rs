@@ -30,7 +30,11 @@ use trogon_identity_types::SubjectPrincipal;
 use trogonai_proto::connections::{connections::v1alpha1::ConnectionLifecycle, control::v1alpha1::ConnectionStatus};
 use url::{Url, form_urlencoded};
 
-use super::{Console, ConsoleError, same_origin};
+use super::{
+    ConsoleError, ProviderConsole,
+    authentication::{Authenticated, AuthenticationError},
+    same_origin,
+};
 
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -176,19 +180,51 @@ enum Action {
     Disconnect,
 }
 
-async fn post(app: Arc<Console>, request: Request, action: Action) -> Result<Response, StatusCode> {
+// A browser form cannot set the session header. Remove its equivalent hidden
+// field before the existing strict enrollment and profile parsers see the form.
+fn consent_form<'a>(
+    body: &'a [u8],
+    session: &Authenticated<'_>,
+) -> Result<std::borrow::Cow<'a, [u8]>, AuthenticationError> {
+    let Some(expected) = session.external_tag() else {
+        return Ok(std::borrow::Cow::Borrowed(body));
+    };
+    let mut tags = form_urlencoded::parse(body).filter(|(name, _)| name == "sessionTag");
+    let Some((_, tag)) = tags.next() else {
+        return Ok(std::borrow::Cow::Borrowed(body));
+    };
+    if tag != expected || tags.next().is_some() {
+        return Err(AuthenticationError::SessionChanged);
+    }
+    let fields = form_urlencoded::parse(body).filter(|(name, _)| name != "sessionTag");
+    let clean = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(fields)
+        .finish();
+    Ok(std::borrow::Cow::Owned(clean.into_bytes()))
+}
+
+async fn post(app: Arc<ProviderConsole>, request: Request, action: Action) -> axum::response::Result<Response> {
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     if !same_origin(headers, &app.origin) {
-        return Err(StatusCode::FORBIDDEN);
+        return Err(StatusCode::FORBIDDEN.into());
     }
-    let person = app.sessions.authenticate(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let session = app.auth.authenticate(headers).await?;
+    let person = &session.person;
     let oauth = app.oauth.as_ref().ok_or(StatusCode::NOT_FOUND)?;
     if parts.uri.query().is_some() {
-        return Err(StatusCode::BAD_REQUEST);
+        return Err(StatusCode::BAD_REQUEST.into());
     }
-    let body = to_bytes(body, 2048).await.map_err(|_| StatusCode::BAD_REQUEST)?;
-    if !body.is_empty() || matches!(action, Action::Reconnect | Action::Disconnect) {
+    let raw = to_bytes(body, 2048 + 64).await.map_err(|_| StatusCode::BAD_REQUEST)?;
+    let body = if matches!(action, Action::Connect | Action::Reconnect) {
+        consent_form(&raw, &session)?
+    } else {
+        std::borrow::Cow::Borrowed(raw.as_ref())
+    };
+    if body.len() > 2048 {
+        return Err(StatusCode::BAD_REQUEST.into());
+    }
+    if !raw.is_empty() || matches!(action, Action::Reconnect | Action::Disconnect) {
         let mut types = headers.get_all(header::CONTENT_TYPE).iter();
         if types
             .next()
@@ -197,12 +233,11 @@ async fn post(app: Arc<Console>, request: Request, action: Action) -> Result<Res
             != Some("application/x-www-form-urlencoded")
             || types.next().is_some()
         {
-            return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+            return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE.into());
         }
     }
-    let live = || app.sessions.authenticate(headers).as_ref() == Some(&person);
-    if !live() {
-        return Err(StatusCode::UNAUTHORIZED);
+    if !session.is_live() {
+        return Err(StatusCode::UNAUTHORIZED.into());
     }
     let result = tokio::time::timeout(std::time::Duration::from_secs(14), async {
         if let Some(service) = &oauth.enrollment
@@ -210,8 +245,8 @@ async fn post(app: Arc<Console>, request: Request, action: Action) -> Result<Res
         {
             let form: EnrollmentRequest = serde_urlencoded::from_bytes(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
             let profile = oauth.profiles.select(Some(&form.slot)).ok_or(StatusCode::BAD_REQUEST)?;
-            let binding = app.sessions.binding(headers).ok_or(StatusCode::UNAUTHORIZED)?;
-            let location = service.start(&person, profile.slot(), form.intent, binding).await?;
+            let binding = session.binding().ok_or(StatusCode::UNAUTHORIZED)?;
+            let location = service.start(person, profile.slot(), form.intent, binding).await?;
             let mut response = Redirect::to(&location).into_response();
             if let Some(value) = response.headers_mut().get_mut(header::LOCATION) {
                 value.set_sensitive(true);
@@ -219,13 +254,13 @@ async fn post(app: Arc<Console>, request: Request, action: Action) -> Result<Res
             return Ok(response);
         }
         let selected = selection(&oauth.profiles, &action, &body)?;
-        oauth.perform(&person, action, selected).await
+        oauth.perform(person, action, selected).await
     })
     .await;
-    if !live() {
-        return Err(StatusCode::UNAUTHORIZED);
+    if !session.is_live() {
+        return Err(StatusCode::UNAUTHORIZED.into());
     }
-    result.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    Ok(result.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??)
 }
 
 fn valid_return(url: &Url, expected: &str) -> bool {
@@ -291,7 +326,10 @@ impl Personal {
     }
 }
 
-pub(super) async fn status(State(app): State<Arc<Console>>, request: Request) -> Result<Response, StatusCode> {
+pub(super) async fn status(
+    State(app): State<Arc<ProviderConsole>>,
+    request: Request,
+) -> axum::response::Result<Response> {
     // Older clients reject unknown response fields and send the default Accept: */*.
     let accept = request.headers().get_all(header::ACCEPT);
     let action = if accept.iter().eq(["application/json"]) {
@@ -301,13 +339,22 @@ pub(super) async fn status(State(app): State<Arc<Console>>, request: Request) ->
     };
     post(app, request, action).await
 }
-pub(super) async fn connect(State(app): State<Arc<Console>>, request: Request) -> Result<Response, StatusCode> {
+pub(super) async fn connect(
+    State(app): State<Arc<ProviderConsole>>,
+    request: Request,
+) -> axum::response::Result<Response> {
     post(app, request, Action::Connect).await
 }
-pub(super) async fn reconnect(State(app): State<Arc<Console>>, request: Request) -> Result<Response, StatusCode> {
+pub(super) async fn reconnect(
+    State(app): State<Arc<ProviderConsole>>,
+    request: Request,
+) -> axum::response::Result<Response> {
     post(app, request, Action::Reconnect).await
 }
-pub(super) async fn disconnect(State(app): State<Arc<Console>>, request: Request) -> Result<Response, StatusCode> {
+pub(super) async fn disconnect(
+    State(app): State<Arc<ProviderConsole>>,
+    request: Request,
+) -> axum::response::Result<Response> {
     post(app, request, Action::Disconnect).await
 }
 
@@ -336,33 +383,50 @@ fn callback_issuer_present(query: &str) -> bool {
 }
 
 pub(super) async fn callback(
-    State(app): State<Arc<Console>>,
+    State(app): State<Arc<ProviderConsole>>,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
+) -> axum::response::Result<Redirect> {
+    let session = app
+        .auth
+        .authenticate(&headers)
+        .await
+        .map_err(AuthenticationError::callback_response)?;
+    Ok(finish_callback(&app, &headers, query, &session).await?)
+}
+
+async fn finish_callback(
+    app: &ProviderConsole,
+    headers: &HeaderMap,
+    query: Option<String>,
+    identity: &Authenticated<'_>,
 ) -> Result<Redirect, StatusCode> {
     let neutral = StatusCode::BAD_REQUEST;
-    let person = app.sessions.authenticate(&headers).ok_or(neutral)?;
+    if !identity.is_live() {
+        return Err(neutral);
+    }
+    let person = &identity.person;
     let oauth = app.oauth.as_ref().ok_or(neutral)?;
     if let Some(service) = &oauth.enrollment {
         let receipt = query
             .as_deref()
             .and_then(|q| q.strip_prefix("receipt="))
             .ok_or(neutral)?;
-        let binding = app.sessions.binding(&headers).ok_or(neutral)?;
+        let binding = identity.binding().ok_or(neutral)?;
         tokio::time::timeout(
             std::time::Duration::from_secs(60),
-            service.finish(&person, binding, receipt),
+            service.finish(person, binding, receipt),
         )
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
-        if app.sessions.authenticate(&headers).as_ref() != Some(&person) {
+        if !identity.is_live() {
             return Err(neutral);
         }
         return Ok(Redirect::to("/provider-settings?oauth=returned"));
     }
     let session = VerifiedGatewaySession::from_verified_session(&oauth.tenant, person.principal_id().as_str())
         .map_err(|_| neutral)?;
-    let cookie = connector_cookie(&headers).ok_or(neutral)?;
+    let cookie = connector_cookie(headers).ok_or(neutral)?;
     let query = query.ok_or(neutral)?;
     if oauth.control.multiple_providers() && !callback_issuer_present(&query) {
         return Err(neutral);
@@ -379,12 +443,12 @@ pub(super) async fn callback(
         std::time::Duration::from_secs(14),
         oauth
             .control
-            .returned_profile(&person, &oauth.profiles, &claim.connection_id.value),
+            .returned_profile(person, &oauth.profiles, &claim.connection_id.value),
     )
     .await
     .map_err(|_| neutral)?
     .map_err(|_| neutral)?;
-    if app.sessions.authenticate(&headers) != Some(person) {
+    if !identity.is_live() {
         return Err(neutral);
     }
     Ok(Redirect::to(&profile.return_path()))

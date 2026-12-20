@@ -1,7 +1,11 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
-    compile_data = ["README.md"],
+    compile_data = [
+        "README.md",
+        # A unit test includes the registry container helper by path.
+        "tests/support/*.rs",
+    ],
     integration_tests = {
         # These start a NATS server in a container through Docker.
         "binary": {"tags": ["requires-network"]},

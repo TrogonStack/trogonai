@@ -24,7 +24,7 @@ pub(super) struct Host {
 #[derive(Default)]
 pub(super) struct Slot {
     pub active: Option<Box<Connection>>,
-    pub legacy_ledger: Option<(String, ledger::Ledger)>,
+    pub removal_ledger: Option<(String, ledger::Ledger)>,
     pub approval: Option<approval::Request>,
     pub error: Option<&'static str>,
 }

@@ -25,7 +25,6 @@ use crate::recover_copy::{
     image_snapshot_storage_dir, rebase_recovered_image_snapshots, recovery_initial_state,
 };
 use crate::recovery_staging::{RecoveryPromotionStatus, RecoveryStaging};
-use crate::start::attach_loaded_writable_child_capability;
 use crate::store::{ReadError, SessionStore, resolve_snapshot_locators};
 use crate::store_types::ResumeOptions;
 use crate::writable::SessionHost;
@@ -249,11 +248,8 @@ impl SessionStore {
         let final_images = image_snapshot_storage_dir(self.root().display_root(), &recovered.id);
 
         let mut staged = staging
-            .root()
-            .start_conversation_session(recovery_initial_state(&recovered), options, host)
-            .await
-            .map_err(|_| SessionRecoveryError::Indeterminate)?;
-        attach_loaded_writable_child_capability(staging.root().display_root(), &mut staged).await?;
+            .start_session(recovery_initial_state(&recovered), options, host)
+            .await?;
         copy_recovered_image_snapshots(&mut recovered.history, &staged_images, support.snapshots)?;
         rebase_recovered_image_snapshots(&mut recovered.history, &staged_images, &final_images)?;
         copy_recovered_managed_children(
