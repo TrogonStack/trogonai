@@ -18,6 +18,7 @@
     feature = "peers",
     feature = "teams",
     feature = "files",
+    feature = "agent-vault",
     feature = "grpc-nats-micro",
     feature = "rex",
     feature = "policy",
@@ -35,8 +36,15 @@ mod r#gen;
     feature = "tenants",
     feature = "schedules",
     feature = "peers",
+<<<<<<< HEAD
     feature = "teams",
     feature = "files"
+||||||| parent of a9caf199 (feat(agent-vault): add Agent Vault contracts and domain deciders)
+    feature = "files"
+=======
+    feature = "files",
+    feature = "agent-vault"
+>>>>>>> a9caf199 (feat(agent-vault): add Agent Vault contracts and domain deciders)
 ))]
 mod codec;
 
@@ -83,6 +91,9 @@ pub mod teams;
 
 #[cfg(feature = "files")]
 pub mod files;
+
+#[cfg(feature = "agent-vault")]
+pub mod agent_vault;
 
 #[cfg(feature = "schedules")]
 pub use crate::r#gen::trogon::content;

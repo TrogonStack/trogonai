@@ -1,0 +1,27 @@
+//! Value objects: every command and event field is parsed into one of these at
+//! the edge, so a decider only ever sees values that already hold their rules.
+
+mod card;
+mod ids;
+mod kinds;
+mod names;
+mod reasons;
+mod text;
+
+pub use card::{CardExpiry, CardExpiryError, Currency, Money, MoneyError};
+pub use ids::{
+    AgentId, AttemptId, GrantId, ItemId, PrincipalId, ProfileId, ProjectId, SessionId, UuidIdError, VaultId,
+};
+pub use kinds::{ItemKind, KindError, UseKind};
+pub use names::{
+    Label, LastFour, LastFourError, LeaseId, ProcessorChargeRef, ProcessorTokenRef, SecretRef, SecretVersion,
+    SecretVersionError, UsageHint, VariableName, VariableNameError, Website, WebsiteError, Websites, WebsitesError,
+};
+pub use reasons::{
+    CardRejectionReason, CardRejectionReasonError, SecretWriteFailure, UseFailureReason, UseFailureReasonError,
+    WriteAbortReason, WriteAbortReasonError,
+};
+pub use text::TextFieldError;
+
+#[cfg(test)]
+mod tests;

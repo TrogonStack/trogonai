@@ -1,0 +1,13 @@
+//! The `VaultUseAttempt` stream (ADR#0116, section 7).
+
+mod commands;
+mod state;
+
+pub use commands::{
+    CardCharge, CompleteContactFill, CompleteEnvironmentSecretBind, CompleteLoginSignIn, CompletePaymentCardCharge,
+    CompleteUseError, EnvironmentBinding, RequestVaultItemUse, RequestVaultItemUseError, UseOutcome,
+};
+pub use state::{AttemptState, AttemptStatus, EvolveError, event_attempt_id, evolve};
+
+#[cfg(test)]
+mod tests;

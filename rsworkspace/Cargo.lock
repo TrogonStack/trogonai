@@ -12362,6 +12362,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-agent-vault-domain"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "thiserror 2.0.21",
+ "trogon-decider",
+ "trogon-decider-runtime",
+ "trogonai-proto",
+ "uuid",
+]
+
+[[package]]
 name = "trogon-audit"
 version = "0.1.0"
 dependencies = [

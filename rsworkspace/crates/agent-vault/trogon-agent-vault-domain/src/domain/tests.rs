@@ -1,0 +1,218 @@
+use super::*;
+use crate::constants::MAX_WEBSITES;
+
+#[test]
+fn text_ids_are_bounded_and_never_echo_the_input() {
+    assert_eq!(
+        ProjectId::parse("").unwrap_err(),
+        TextFieldError::Empty { field: "project_id" }
+    );
+    assert!(matches!(
+        PrincipalId::parse("x".repeat(129)).unwrap_err(),
+        TextFieldError::TooLong { max: 128, .. }
+    ));
+    assert!(matches!(
+        AgentId::parse("bad\nid").unwrap_err(),
+        TextFieldError::ContainsControlCharacter { .. }
+    ));
+    assert!(PrincipalId::parse("x".repeat(128)).is_ok());
+    let message = SecretRef::parse("super-secret-value\n").unwrap_err().to_string();
+    assert!(!message.contains("super-secret-value"));
+}
+
+#[test]
+fn text_ids_round_trip_through_proto() {
+    let id = ProfileId::parse("profile_1").unwrap();
+    assert_eq!(ProfileId::try_from(&id.to_proto()).unwrap(), id);
+    assert!(id.matches(&id.to_proto()));
+    assert!(!id.matches(&ProfileId::parse("profile_2").unwrap().to_proto()));
+}
+
+#[test]
+fn uuid_ids_check_their_version() {
+    let project = ProjectId::parse("project_1").unwrap();
+    let owner = PrincipalId::parse("person_1").unwrap();
+    let vault = VaultId::for_owner(&project, &owner);
+    assert_eq!(vault, VaultId::for_owner(&project, &owner));
+    assert_ne!(
+        vault,
+        VaultId::for_owner(&project, &PrincipalId::parse("person_2").unwrap())
+    );
+    assert_eq!(VaultId::parse(vault.as_str()).unwrap(), vault);
+    assert!(matches!(VaultId::parse("not-a-uuid"), Err(UuidIdError::NotUuid { .. })));
+    // A v4 UUID is neither a derived nor a minted id.
+    let v4 = "550e8400-e29b-41d4-a716-446655440000";
+    assert!(matches!(VaultId::parse(v4), Err(UuidIdError::WrongVersion { .. })));
+    assert!(matches!(ItemId::parse(v4), Err(UuidIdError::WrongVersion { .. })));
+    // A v5 id is not a minted v7 id.
+    assert!(matches!(
+        ItemId::parse(vault.as_str()),
+        Err(UuidIdError::WrongVersion { .. })
+    ));
+    assert!(VaultId::try_from(&vault.to_proto()).is_ok());
+}
+
+#[test]
+fn grant_ids_follow_item_agent_and_use() {
+    let item = ItemId::from_uuid(uuid::Uuid::now_v7()).unwrap();
+    let agent = AgentId::parse("agent_9").unwrap();
+    let a = GrantId::for_use(&item, &agent, UseKind::LoginSignIn);
+    assert_eq!(a, GrantId::for_use(&item, &agent, UseKind::LoginSignIn));
+    assert_ne!(a, GrantId::for_use(&item, &agent, UseKind::EnvironmentBind));
+    assert_ne!(
+        a,
+        GrantId::for_use(&item, &AgentId::parse("agent_8").unwrap(), UseKind::LoginSignIn)
+    );
+}
+
+#[test]
+fn websites_are_non_empty_unique_and_bounded() {
+    assert_eq!(Websites::parse(Vec::<String>::new()).unwrap_err(), WebsitesError::Empty);
+    assert!(matches!(
+        Websites::parse(["a.example.com", "a.example.com"]).unwrap_err(),
+        WebsitesError::Duplicate { .. }
+    ));
+    let many: Vec<String> = (0..=MAX_WEBSITES).map(|n| format!("site{n}.example.com")).collect();
+    assert_eq!(
+        Websites::parse(many).unwrap_err(),
+        WebsitesError::TooMany { max: MAX_WEBSITES }
+    );
+    let ok = Websites::parse(["a.example.com", "b.example.com"]).unwrap();
+    assert_eq!(ok.as_slice().len(), 2);
+    assert!(ok.contains(&Website::parse("a.example.com").unwrap()));
+    assert_eq!(
+        ok.to_proto(),
+        vec!["a.example.com".to_string(), "b.example.com".to_string()]
+    );
+    assert!(matches!(Websites::parse([""]).unwrap_err(), WebsitesError::Invalid(_)));
+}
+
+#[test]
+fn variable_names_are_identifiers() {
+    assert_eq!(
+        VariableName::parse("OPENAI_API_KEY").unwrap().as_str(),
+        "OPENAI_API_KEY"
+    );
+    assert!(VariableName::parse("_x1").is_ok());
+    for bad in ["1ABC", "A-B", "A B", "A=B"] {
+        assert!(matches!(
+            VariableName::parse(bad).unwrap_err(),
+            VariableNameError::NotAnIdentifier { .. }
+        ));
+    }
+    assert!(matches!(
+        VariableName::parse("").unwrap_err(),
+        VariableNameError::Text(_)
+    ));
+    // Case is kept.
+    assert_ne!(VariableName::parse("Key").unwrap(), VariableName::parse("KEY").unwrap());
+}
+
+#[test]
+fn secret_versions_start_at_one_and_count_up() {
+    assert_eq!(SecretVersion::new(0).unwrap_err(), SecretVersionError::Zero);
+    assert_eq!(SecretVersion::FIRST.get(), 1);
+    assert_eq!(SecretVersion::FIRST.next().unwrap().get(), 2);
+    assert_eq!(
+        SecretVersion::new(u32::MAX).unwrap().next().unwrap_err(),
+        SecretVersionError::Exhausted
+    );
+}
+
+#[test]
+fn last_four_is_exactly_four_digits() {
+    assert_eq!(LastFour::parse("4242").unwrap().as_str(), "4242");
+    for bad in ["", "424", "42424", "42a2", "4 42"] {
+        assert!(LastFour::parse(bad).is_err());
+    }
+    // The refusal does not echo the input, so a pasted full number stays out of logs.
+    assert!(
+        !LastFour::parse("4111111111111111")
+            .unwrap_err()
+            .to_string()
+            .contains("4111")
+    );
+}
+
+#[test]
+fn card_expiry_is_a_real_month_and_year() {
+    assert!(CardExpiry::new(12, 2030).is_ok());
+    assert_eq!(
+        CardExpiry::new(0, 2030).unwrap_err(),
+        CardExpiryError::Month { month: 0 }
+    );
+    assert_eq!(
+        CardExpiry::new(13, 2030).unwrap_err(),
+        CardExpiryError::Month { month: 13 }
+    );
+    assert_eq!(
+        CardExpiry::new(1, 1999).unwrap_err(),
+        CardExpiryError::Year { year: 1999 }
+    );
+    assert_eq!(
+        CardExpiry::new(1, 2201).unwrap_err(),
+        CardExpiryError::Year { year: 2201 }
+    );
+    let expiry = CardExpiry::new(3, 2031).unwrap();
+    assert_eq!(CardExpiry::try_from(&expiry.to_proto()).unwrap(), expiry);
+    assert_eq!((expiry.month(), expiry.year()), (3, 2031));
+}
+
+#[test]
+fn money_has_a_currency_and_a_positive_amount() {
+    assert!(matches!(Currency::parse("usd"), Err(MoneyError::Currency { .. })));
+    assert!(matches!(Currency::parse("US"), Err(MoneyError::Currency { .. })));
+    assert_eq!(
+        Money::new(0, Currency::parse("USD").unwrap()).unwrap_err(),
+        MoneyError::ZeroAmount
+    );
+    let money = Money::new(2500, Currency::parse("USD").unwrap()).unwrap();
+    assert_eq!(money.amount_minor(), 2500);
+    assert_eq!(money.currency().as_str(), "USD");
+    assert_eq!(Money::try_from(&money.to_proto()).unwrap(), money);
+}
+
+#[test]
+fn kinds_pair_with_their_uses() {
+    for (kind, use_kind) in [
+        (ItemKind::Login, UseKind::LoginSignIn),
+        (ItemKind::PaymentCard, UseKind::CardCharge),
+        (ItemKind::Contact, UseKind::ContactFill),
+        (ItemKind::EnvironmentSecret, UseKind::EnvironmentBind),
+    ] {
+        assert_eq!(kind.use_kind(), use_kind);
+        assert_eq!(use_kind.item_kind(), kind);
+        assert_eq!(ItemKind::try_from(&kind.to_proto()).unwrap(), kind);
+        assert_eq!(UseKind::try_from(&use_kind.to_proto()).unwrap(), use_kind);
+    }
+    assert!(ItemKind::Login.holds_secret());
+    assert!(ItemKind::EnvironmentSecret.holds_secret());
+    assert!(!ItemKind::PaymentCard.holds_secret());
+    assert!(!ItemKind::Contact.holds_secret());
+}
+
+#[test]
+fn reasons_round_trip_and_have_names() {
+    for reason in [
+        UseFailureReason::ItemUnavailable,
+        UseFailureReason::GrantRevoked,
+        UseFailureReason::CredentialsRejected,
+        UseFailureReason::SiteUnreachable,
+        UseFailureReason::FillIncomplete,
+        UseFailureReason::LeaseUnavailable,
+        UseFailureReason::CardDeclined,
+        UseFailureReason::ProcessorUnavailable,
+        UseFailureReason::SecretUnavailable,
+    ] {
+        assert_eq!(UseFailureReason::try_from(&reason.to_proto()).unwrap(), reason);
+        assert!(!reason.as_str().is_empty());
+    }
+    assert_eq!(
+        SecretWriteFailure::Unavailable.abort_reason(),
+        WriteAbortReason::SecretStoreUnavailable
+    );
+    assert_eq!(
+        SecretWriteFailure::Rejected.abort_reason(),
+        WriteAbortReason::SecretStoreRejected
+    );
+}

@@ -1,0 +1,23 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/v1alpha1/agent_vault_closed.proto";
+import "trogonai/agent_vault/v1alpha1/agent_vault_opened.proto";
+import "trogonai/agent_vault/v1alpha1/vault_item_admitted.proto";
+import "trogonai/agent_vault/v1alpha1/vault_item_released.proto";
+
+// Every event of an AgentVault stream (stream id: vault_id, ADR#0116, section 2).
+// Project id rides on AgentVaultOpened only: the vault stream is the custody
+// parent of every item admitted to it.
+message AgentVaultEvent {
+  oneof event {
+    option (buf.validate.oneof).required = true;
+
+    AgentVaultOpened agent_vault_opened = 1;
+    AgentVaultClosed agent_vault_closed = 2;
+    VaultItemAdmitted vault_item_admitted = 3;
+    VaultItemReleased vault_item_released = 4;
+  }
+}

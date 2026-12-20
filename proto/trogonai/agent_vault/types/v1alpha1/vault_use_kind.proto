@@ -1,0 +1,18 @@
+edition = "2024";
+
+package trogonai.agent_vault.types.v1alpha1;
+
+// How an agent may use an item. Each use kind belongs to exactly one item kind
+// (ADR#0116, section 7).
+enum VaultUseKind {
+  VAULT_USE_KIND_UNSPECIFIED = 0;
+  // Sign in to a website with a login. Performed by the Trusted Fill Processor.
+  VAULT_USE_KIND_LOGIN_SIGN_IN = 1;
+  // Bind an environment secret into a sandbox lease. Performed by the Sandbox Binding
+  // Processor.
+  VAULT_USE_KIND_ENVIRONMENT_BIND = 2;
+  // Fill a form with contact information. Performed by the Trusted Fill Processor.
+  VAULT_USE_KIND_CONTACT_FILL = 3;
+  // Charge a payment card. Performed by the Payment Processor.
+  VAULT_USE_KIND_CARD_CHARGE = 4;
+}

@@ -1,0 +1,35 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/profile_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/project_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_id.proto";
+
+// A login item exists. The password goes to the Secret Store, never onto an event.
+message LoginReserved {
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.VaultId vault_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  // The custody project, copied from the vault admission.
+  trogonai.agent_vault.types.v1alpha1.ProjectId project_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.ProfileId profile_id = 4 [features.field_presence = LEGACY_REQUIRED];
+  // Normalized hosts the login applies to. Never the username or password.
+  repeated string websites = 5 [(buf.validate.field).repeated = {
+    min_items: 1
+    max_items: 32
+    unique: true
+    items: {
+      string: {
+        min_len: 1
+        max_len: 253
+      }
+    }
+  }];
+  // When the agent should use the item. Display metadata.
+  string usage_hint = 6 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 512
+  }];
+}

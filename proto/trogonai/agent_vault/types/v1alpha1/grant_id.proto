@@ -1,0 +1,15 @@
+edition = "2024";
+
+package trogonai.agent_vault.types.v1alpha1;
+
+import "buf/validate/validate.proto";
+
+// GrantId names one VaultUseGrant stream. It is a UUIDv5 under the fixed Agent Vault
+// namespace over the item, the agent and the use kind, so a revoked grant is
+// granted again on the same stream (ADR#0116, section 3).
+message GrantId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.uuid = true
+  ];
+}

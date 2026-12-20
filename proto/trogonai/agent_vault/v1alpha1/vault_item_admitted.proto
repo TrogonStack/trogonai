@@ -1,0 +1,27 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_item_kind.proto";
+
+// An item joined the vault. The vault stream is the membership and uniqueness
+// boundary (ADR#0116, section 4).
+message VaultItemAdmitted {
+  trogonai.agent_vault.types.v1alpha1.VaultId vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.ItemId item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agent_vault.types.v1alpha1.VaultItemKind item_kind = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  // Set only for an environment secret. Unique among admitted items of the vault.
+  string variable_name = 4 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 128
+  }];
+}

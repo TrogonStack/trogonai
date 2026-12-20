@@ -1,0 +1,46 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/v1alpha1/contact_reserved.proto";
+import "trogonai/agent_vault/v1alpha1/environment_secret_reserved.proto";
+import "trogonai/agent_vault/v1alpha1/login_reserved.proto";
+import "trogonai/agent_vault/v1alpha1/payment_card_rejected.proto";
+import "trogonai/agent_vault/v1alpha1/payment_card_reserved.proto";
+import "trogonai/agent_vault/v1alpha1/payment_card_tokenized.proto";
+import "trogonai/agent_vault/v1alpha1/payment_card_verified.proto";
+import "trogonai/agent_vault/v1alpha1/vault_item_activated.proto";
+import "trogonai/agent_vault/v1alpha1/vault_item_destroyed.proto";
+import "trogonai/agent_vault/v1alpha1/vault_item_destruction_scheduled.proto";
+import "trogonai/agent_vault/v1alpha1/vault_item_disabled.proto";
+import "trogonai/agent_vault/v1alpha1/vault_item_enabled.proto";
+import "trogonai/agent_vault/v1alpha1/vault_item_hint_revised.proto";
+import "trogonai/agent_vault/v1alpha1/vault_item_secret_replaced.proto";
+import "trogonai/agent_vault/v1alpha1/vault_item_secret_stored.proto";
+import "trogonai/agent_vault/v1alpha1/vault_item_write_aborted.proto";
+
+// Every event of a VaultItem stream (stream id: item_id). The four Reserved events
+// are genesis and carry project_id; later events name only item_id.
+message VaultItemEvent {
+  oneof event {
+    option (buf.validate.oneof).required = true;
+
+    LoginReserved login_reserved = 1;
+    PaymentCardReserved payment_card_reserved = 2;
+    ContactReserved contact_reserved = 3;
+    EnvironmentSecretReserved environment_secret_reserved = 4;
+    VaultItemSecretStored vault_item_secret_stored = 5;
+    VaultItemSecretReplaced vault_item_secret_replaced = 6;
+    PaymentCardTokenized payment_card_tokenized = 7;
+    PaymentCardVerified payment_card_verified = 8;
+    PaymentCardRejected payment_card_rejected = 9;
+    VaultItemActivated vault_item_activated = 10;
+    VaultItemHintRevised vault_item_hint_revised = 11;
+    VaultItemDisabled vault_item_disabled = 12;
+    VaultItemEnabled vault_item_enabled = 13;
+    VaultItemWriteAborted vault_item_write_aborted = 14;
+    VaultItemDestructionScheduled vault_item_destruction_scheduled = 15;
+    VaultItemDestroyed vault_item_destroyed = 16;
+  }
+}

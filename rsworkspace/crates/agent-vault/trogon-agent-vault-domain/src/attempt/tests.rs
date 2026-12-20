@@ -1,0 +1,465 @@
+use trogon_decider::{Evolve, TestCase};
+use trogonai_proto::agent_vault::v1alpha1;
+
+use super::*;
+use crate::domain::{
+    AttemptId, ItemId, ItemKind, LeaseId, ProcessorChargeRef, UseFailureReason, UseKind, VariableName, Website,
+};
+use crate::evidence::{EvidenceError, UseEvidence};
+use crate::test_support::*;
+
+fn request(
+    attempt_id: &AttemptId,
+    id: &ItemId,
+    kind: ItemKind,
+    events: Vec<v1alpha1::VaultItemEvent>,
+) -> RequestVaultItemUse {
+    RequestVaultItemUse {
+        attempt_id: attempt_id.clone(),
+        evidence: use_evidence(id, kind, events),
+        session_id: session(),
+    }
+}
+
+fn website() -> Website {
+    Website::parse("login.example.com").unwrap()
+}
+
+fn env_event(case: impl Into<trogonai_proto::agent_vault::VaultUseAttemptEventCase>) -> v1alpha1::VaultUseAttemptEvent {
+    attempt_event(case)
+}
+
+fn bound(a: &AttemptId, id: &ItemId) -> v1alpha1::VaultUseAttemptEvent {
+    env_event(v1alpha1::EnvironmentSecretBound {
+        attempt_id: a.to_proto().into(),
+        item_id: id.to_proto().into(),
+        variable_name: "OPENAI_API_KEY".to_string(),
+        lease_id: "lease-1".to_string(),
+    })
+}
+
+fn bind_failed(a: &AttemptId, id: &ItemId, reason: UseFailureReason) -> v1alpha1::VaultUseAttemptEvent {
+    env_event(v1alpha1::EnvironmentSecretBindFailed {
+        attempt_id: a.to_proto().into(),
+        item_id: id.to_proto().into(),
+        reason: reason.to_proto(),
+    })
+}
+
+fn filled(a: &AttemptId, id: &ItemId) -> v1alpha1::VaultUseAttemptEvent {
+    env_event(v1alpha1::ContactFilled {
+        attempt_id: a.to_proto().into(),
+        item_id: id.to_proto().into(),
+    })
+}
+
+fn charged(a: &AttemptId, id: &ItemId) -> v1alpha1::VaultUseAttemptEvent {
+    env_event(v1alpha1::PaymentCardCharged {
+        attempt_id: a.to_proto().into(),
+        item_id: id.to_proto().into(),
+        processor_charge_ref: "charge-1".to_string(),
+        amount: usd(2500).to_proto().into(),
+    })
+}
+
+fn charge_failed(a: &AttemptId, id: &ItemId, reason: UseFailureReason) -> v1alpha1::VaultUseAttemptEvent {
+    env_event(v1alpha1::PaymentCardChargeFailed {
+        attempt_id: a.to_proto().into(),
+        item_id: id.to_proto().into(),
+        reason: reason.to_proto(),
+    })
+}
+
+fn fill_failed(a: &AttemptId, id: &ItemId, reason: UseFailureReason) -> v1alpha1::VaultUseAttemptEvent {
+    env_event(v1alpha1::ContactFillFailed {
+        attempt_id: a.to_proto().into(),
+        item_id: id.to_proto().into(),
+        reason: reason.to_proto(),
+    })
+}
+
+#[test]
+fn bot_requests_each_kind_of_use() {
+    let a = attempt(1);
+    let login = item(1);
+    TestCase::<RequestVaultItemUse>::new()
+        .given_no_history()
+        .when(request(&a, &login, ItemKind::Login, active_login(&login)))
+        .then([started(&a, &login, UseKind::LoginSignIn)]);
+    let env = item(2);
+    TestCase::<RequestVaultItemUse>::new()
+        .given_no_history()
+        .when(request(
+            &a,
+            &env,
+            ItemKind::EnvironmentSecret,
+            active_env(&env, "OPENAI_API_KEY"),
+        ))
+        .then([started(&a, &env, UseKind::EnvironmentBind)]);
+}
+
+#[test]
+fn reject_a_second_start_of_the_same_attempt() {
+    let a = attempt(1);
+    let login = item(1);
+    TestCase::<RequestVaultItemUse>::new()
+        .given([started(&a, &login, UseKind::LoginSignIn)])
+        .when(request(&a, &login, ItemKind::Login, active_login(&login)))
+        .then_error(RequestVaultItemUseError::AlreadyStarted { attempt_id: a.clone() });
+}
+
+#[test]
+fn reject_use_without_a_grant() {
+    let id = item(1);
+    let vault = vault_with([opened(), admitted(&id, ItemKind::Login, None)]);
+    let no_grant = grant_with([]);
+    let item_state = item_with(active_login(&id));
+    assert_eq!(
+        UseEvidence::from_streams(&vault, &no_grant, &item_state, &agent(), UseKind::LoginSignIn).unwrap_err(),
+        EvidenceError::GrantNotLive
+    );
+    let revoked_grant = grant_with([granted(&id, UseKind::LoginSignIn), revoked(&id, UseKind::LoginSignIn)]);
+    assert_eq!(
+        UseEvidence::from_streams(&vault, &revoked_grant, &item_state, &agent(), UseKind::LoginSignIn).unwrap_err(),
+        EvidenceError::GrantNotLive
+    );
+}
+
+#[test]
+fn reject_use_by_another_agent_or_for_another_use() {
+    let id = item(1);
+    let vault = vault_with([opened(), admitted(&id, ItemKind::Login, None)]);
+    let live = grant_with([granted(&id, UseKind::LoginSignIn)]);
+    let item_state = item_with(active_login(&id));
+    let other_agent = crate::domain::AgentId::parse("agent_other").unwrap();
+    assert_eq!(
+        UseEvidence::from_streams(&vault, &live, &item_state, &other_agent, UseKind::LoginSignIn).unwrap_err(),
+        EvidenceError::GrantMismatch
+    );
+    assert_eq!(
+        UseEvidence::from_streams(&vault, &live, &item_state, &agent(), UseKind::CardCharge).unwrap_err(),
+        EvidenceError::GrantMismatch
+    );
+}
+
+#[test]
+fn reject_use_of_a_disabled_item_or_in_a_closed_vault() {
+    let id = item(1);
+    let vault = vault_with([opened(), admitted(&id, ItemKind::Login, None)]);
+    let live = grant_with([granted(&id, UseKind::LoginSignIn)]);
+    let disabled_item = item_with(active_login(&id).into_iter().chain([disabled(&id)]));
+    assert_eq!(
+        UseEvidence::from_streams(&vault, &live, &disabled_item, &agent(), UseKind::LoginSignIn).unwrap_err(),
+        EvidenceError::ItemNotActive { item_id: id.clone() }
+    );
+    let closed_vault = vault_with([opened(), admitted(&id, ItemKind::Login, None), released(&id), closed()]);
+    assert_eq!(
+        UseEvidence::from_streams(
+            &closed_vault,
+            &live,
+            &item_with(active_login(&id)),
+            &agent(),
+            UseKind::LoginSignIn
+        )
+        .unwrap_err(),
+        EvidenceError::VaultNotOpen
+    );
+}
+
+#[test]
+fn evidence_exposes_what_it_proved() {
+    let id = item(1);
+    let evidence = use_evidence(&id, ItemKind::Login, active_login(&id));
+    assert_eq!(evidence.item_id(), &id);
+    assert_eq!(evidence.agent_id(), &agent());
+    assert_eq!(evidence.use_kind(), UseKind::LoginSignIn);
+    assert_eq!(evidence.project_id(), &project());
+    assert_eq!(evidence.grant_id(), &grant(&id, UseKind::LoginSignIn));
+}
+
+#[test]
+fn sign_in_succeeds_or_fails() {
+    let a = attempt(1);
+    let id = item(1);
+    TestCase::<CompleteLoginSignIn>::new()
+        .given([started(&a, &id, UseKind::LoginSignIn)])
+        .when(CompleteLoginSignIn {
+            attempt_id: a.clone(),
+            outcome: UseOutcome::Succeeded(website()),
+        })
+        .then([signed_in(&a, &id)]);
+    TestCase::<CompleteLoginSignIn>::new()
+        .given([started(&a, &id, UseKind::LoginSignIn)])
+        .when(CompleteLoginSignIn {
+            attempt_id: a.clone(),
+            outcome: UseOutcome::Failed(UseFailureReason::CredentialsRejected),
+        })
+        .then([sign_in_failed(&a, &id, UseFailureReason::CredentialsRejected)]);
+}
+
+#[test]
+fn environment_secret_binds_or_fails() {
+    let a = attempt(2);
+    let id = item(2);
+    TestCase::<CompleteEnvironmentSecretBind>::new()
+        .given([started(&a, &id, UseKind::EnvironmentBind)])
+        .when(CompleteEnvironmentSecretBind {
+            attempt_id: a.clone(),
+            outcome: UseOutcome::Succeeded(EnvironmentBinding {
+                variable_name: VariableName::parse("OPENAI_API_KEY").unwrap(),
+                lease_id: LeaseId::parse("lease-1").unwrap(),
+            }),
+        })
+        .then([bound(&a, &id)]);
+    TestCase::<CompleteEnvironmentSecretBind>::new()
+        .given([started(&a, &id, UseKind::EnvironmentBind)])
+        .when(CompleteEnvironmentSecretBind {
+            attempt_id: a.clone(),
+            outcome: UseOutcome::Failed(UseFailureReason::LeaseUnavailable),
+        })
+        .then([bind_failed(&a, &id, UseFailureReason::LeaseUnavailable)]);
+}
+
+#[test]
+fn contact_is_filled_or_fails() {
+    let a = attempt(3);
+    let id = item(4);
+    TestCase::<CompleteContactFill>::new()
+        .given([started(&a, &id, UseKind::ContactFill)])
+        .when(CompleteContactFill {
+            attempt_id: a.clone(),
+            outcome: UseOutcome::Succeeded(()),
+        })
+        .then([filled(&a, &id)]);
+    TestCase::<CompleteContactFill>::new()
+        .given([started(&a, &id, UseKind::ContactFill)])
+        .when(CompleteContactFill {
+            attempt_id: a.clone(),
+            outcome: UseOutcome::Failed(UseFailureReason::FillIncomplete),
+        })
+        .then([fill_failed(&a, &id, UseFailureReason::FillIncomplete)]);
+}
+
+#[test]
+fn card_is_charged_or_declined() {
+    let a = attempt(4);
+    let id = item(3);
+    TestCase::<CompletePaymentCardCharge>::new()
+        .given([started(&a, &id, UseKind::CardCharge)])
+        .when(CompletePaymentCardCharge {
+            attempt_id: a.clone(),
+            outcome: UseOutcome::Succeeded(CardCharge {
+                charge_ref: ProcessorChargeRef::parse("charge-1").unwrap(),
+                amount: usd(2500),
+            }),
+        })
+        .then([charged(&a, &id)]);
+    TestCase::<CompletePaymentCardCharge>::new()
+        .given([started(&a, &id, UseKind::CardCharge)])
+        .when(CompletePaymentCardCharge {
+            attempt_id: a.clone(),
+            outcome: UseOutcome::Failed(UseFailureReason::CardDeclined),
+        })
+        .then([charge_failed(&a, &id, UseFailureReason::CardDeclined)]);
+}
+
+#[test]
+fn a_processor_may_report_that_the_world_moved_on() {
+    let a = attempt(1);
+    let id = item(1);
+    for reason in [UseFailureReason::ItemUnavailable, UseFailureReason::GrantRevoked] {
+        TestCase::<CompleteLoginSignIn>::new()
+            .given([started(&a, &id, UseKind::LoginSignIn)])
+            .when(CompleteLoginSignIn {
+                attempt_id: a.clone(),
+                outcome: UseOutcome::Failed(reason),
+            })
+            .then([sign_in_failed(&a, &id, reason)]);
+    }
+}
+
+#[test]
+fn reject_a_reason_that_does_not_fit_the_use() {
+    let a = attempt(1);
+    let id = item(1);
+    TestCase::<CompleteLoginSignIn>::new()
+        .given([started(&a, &id, UseKind::LoginSignIn)])
+        .when(CompleteLoginSignIn {
+            attempt_id: a.clone(),
+            outcome: UseOutcome::Failed(UseFailureReason::CardDeclined),
+        })
+        .then_error(CompleteUseError::ReasonNotApplicable {
+            reason: "card_declined",
+            use_kind: "login_sign_in",
+        });
+}
+
+#[test]
+fn reject_a_second_outcome() {
+    let a = attempt(1);
+    let id = item(1);
+    TestCase::<CompleteLoginSignIn>::new()
+        .given([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)])
+        .when(CompleteLoginSignIn {
+            attempt_id: a.clone(),
+            outcome: UseOutcome::Failed(UseFailureReason::SiteUnreachable),
+        })
+        .then_error(CompleteUseError::AlreadyCompleted {
+            attempt_id: a.clone(),
+            status: "succeeded",
+        });
+    TestCase::<CompleteLoginSignIn>::new()
+        .given([
+            started(&a, &id, UseKind::LoginSignIn),
+            sign_in_failed(&a, &id, UseFailureReason::SiteUnreachable),
+        ])
+        .when(CompleteLoginSignIn {
+            attempt_id: a.clone(),
+            outcome: UseOutcome::Succeeded(website()),
+        })
+        .then_error(CompleteUseError::AlreadyCompleted {
+            attempt_id: a.clone(),
+            status: "failed",
+        });
+}
+
+#[test]
+fn reject_an_outcome_for_an_attempt_never_started() {
+    let a = attempt(1);
+    TestCase::<CompleteLoginSignIn>::new()
+        .given_no_history()
+        .when(CompleteLoginSignIn {
+            attempt_id: a.clone(),
+            outcome: UseOutcome::Succeeded(website()),
+        })
+        .then_error(CompleteUseError::NotFound { attempt_id: a.clone() });
+}
+
+#[test]
+fn reject_an_outcome_of_the_wrong_kind() {
+    let a = attempt(1);
+    let id = item(1);
+    TestCase::<CompleteContactFill>::new()
+        .given([started(&a, &id, UseKind::LoginSignIn)])
+        .when(CompleteContactFill {
+            attempt_id: a.clone(),
+            outcome: UseOutcome::Succeeded(()),
+        })
+        .then_error(CompleteUseError::WrongUseKind {
+            attempt_id: a.clone(),
+            expected: "contact_fill",
+            actual: "login_sign_in",
+        });
+}
+
+#[test]
+fn attempt_state_tracks_status() {
+    let a = attempt(1);
+    let id = item(1);
+    let started_state: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn)]);
+    assert_eq!(started_state.status(), Some(AttemptStatus::Started));
+    assert_eq!(started_state.attempt_id(), Some(a.clone()));
+    assert_eq!(started_state.item_id(), Some(id.clone()));
+    assert_eq!(started_state.agent_id(), Some(agent()));
+    assert_eq!(started_state.session_id(), Some(session()));
+    assert_eq!(started_state.project_id(), Some(project()));
+    assert_eq!(started_state.grant_id(), Some(grant(&id, UseKind::LoginSignIn)));
+    let done: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)]);
+    assert_eq!(done.status(), Some(AttemptStatus::Succeeded));
+    let failed: AttemptState = fold([
+        started(&a, &id, UseKind::LoginSignIn),
+        sign_in_failed(&a, &id, UseFailureReason::SiteUnreachable),
+    ]);
+    assert_eq!(failed.status(), Some(AttemptStatus::Failed));
+    assert!(event_attempt_id(&signed_in(&a, &id)).is_some());
+    assert!(event_attempt_id(&v1alpha1::VaultUseAttemptEvent::default()).is_none());
+}
+
+#[test]
+fn evolve_rejects_impossible_attempt_histories() {
+    let a = attempt(1);
+    let b = attempt(2);
+    let id = item(1);
+    let replay = |events: Vec<v1alpha1::VaultUseAttemptEvent>| {
+        events
+            .into_iter()
+            .try_fold(AttemptState::default(), |state, event| state.evolve(&event))
+    };
+    let start = || started(&a, &id, UseKind::LoginSignIn);
+    assert_eq!(
+        replay(vec![v1alpha1::VaultUseAttemptEvent::default()]).unwrap_err(),
+        EvolveError::MissingEvent
+    );
+    assert_eq!(replay(vec![start(), start()]).unwrap_err(), EvolveError::AlreadyStarted);
+    assert_eq!(replay(vec![signed_in(&a, &id)]).unwrap_err(), EvolveError::NotStarted);
+    assert_eq!(
+        replay(vec![start(), signed_in(&a, &id), signed_in(&a, &id)]).unwrap_err(),
+        EvolveError::AlreadyCompleted
+    );
+    assert_eq!(
+        replay(vec![start(), signed_in(&b, &id)]).unwrap_err(),
+        EvolveError::ForeignAttempt
+    );
+    assert_eq!(
+        replay(vec![start(), filled(&a, &id)]).unwrap_err(),
+        EvolveError::WrongUseKind
+    );
+    let missing = v1alpha1::VaultUseAttemptEvent {
+        event: Some(v1alpha1::VaultUseAttemptStarted::default().into()),
+    };
+    assert_eq!(
+        replay(vec![missing]).unwrap_err(),
+        EvolveError::MissingField("attempt_id")
+    );
+}
+
+#[test]
+fn attempt_reason_codes_are_stable() {
+    let a = attempt(1);
+    assert_eq!(
+        RequestVaultItemUseError::AlreadyStarted { attempt_id: a.clone() }.reason_code(),
+        "ATTEMPT_ALREADY_STARTED"
+    );
+    assert_eq!(
+        CompleteUseError::NotFound { attempt_id: a.clone() }.reason_code(),
+        "ATTEMPT_NOT_FOUND"
+    );
+    assert_eq!(
+        CompleteUseError::AlreadyCompleted {
+            attempt_id: a.clone(),
+            status: "x"
+        }
+        .reason_code(),
+        "ATTEMPT_ALREADY_COMPLETED"
+    );
+    assert_eq!(
+        CompleteUseError::WrongUseKind {
+            attempt_id: a,
+            expected: "x",
+            actual: "y"
+        }
+        .reason_code(),
+        "ATTEMPT_WRONG_USE_KIND"
+    );
+    assert_eq!(
+        CompleteUseError::ReasonNotApplicable {
+            reason: "x",
+            use_kind: "y"
+        }
+        .reason_code(),
+        "FAILURE_REASON_NOT_APPLICABLE"
+    );
+    assert_eq!(EvidenceError::GrantMismatch.reason_code(), "GRANT_MISMATCH");
+}
+
+#[test]
+fn failure_reasons_apply_to_the_right_uses() {
+    use UseFailureReason as R;
+    assert!(R::CredentialsRejected.applies_to(UseKind::LoginSignIn));
+    assert!(!R::CredentialsRejected.applies_to(UseKind::CardCharge));
+    assert!(R::LeaseUnavailable.applies_to(UseKind::EnvironmentBind));
+    assert!(!R::LeaseUnavailable.applies_to(UseKind::ContactFill));
+    assert!(R::ProcessorUnavailable.applies_to(UseKind::CardCharge));
+    assert!(R::SecretUnavailable.applies_to(UseKind::EnvironmentBind));
+    assert!(!R::SecretUnavailable.applies_to(UseKind::CardCharge));
+}

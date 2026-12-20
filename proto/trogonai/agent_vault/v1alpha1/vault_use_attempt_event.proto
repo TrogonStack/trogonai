@@ -1,0 +1,32 @@
+edition = "2024";
+
+package trogonai.agent_vault.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/v1alpha1/contact_fill_failed.proto";
+import "trogonai/agent_vault/v1alpha1/contact_filled.proto";
+import "trogonai/agent_vault/v1alpha1/environment_secret_bind_failed.proto";
+import "trogonai/agent_vault/v1alpha1/environment_secret_bound.proto";
+import "trogonai/agent_vault/v1alpha1/login_sign_in_failed.proto";
+import "trogonai/agent_vault/v1alpha1/login_signed_in.proto";
+import "trogonai/agent_vault/v1alpha1/payment_card_charge_failed.proto";
+import "trogonai/agent_vault/v1alpha1/payment_card_charged.proto";
+import "trogonai/agent_vault/v1alpha1/vault_use_attempt_started.proto";
+
+// Every event of a VaultUseAttempt stream (stream id: attempt_id). One attempt is one
+// use of one item, and ends in exactly one outcome event.
+message VaultUseAttemptEvent {
+  oneof event {
+    option (buf.validate.oneof).required = true;
+
+    VaultUseAttemptStarted vault_use_attempt_started = 1;
+    LoginSignedIn login_signed_in = 2;
+    LoginSignInFailed login_sign_in_failed = 3;
+    EnvironmentSecretBound environment_secret_bound = 4;
+    EnvironmentSecretBindFailed environment_secret_bind_failed = 5;
+    ContactFilled contact_filled = 6;
+    ContactFillFailed contact_fill_failed = 7;
+    PaymentCardCharged payment_card_charged = 8;
+    PaymentCardChargeFailed payment_card_charge_failed = 9;
+  }
+}
