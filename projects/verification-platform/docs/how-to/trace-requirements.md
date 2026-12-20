@@ -73,6 +73,10 @@ git commit -s -m "docs: retain the rule behind schedule removal checks"
 The whole manifest is validated before selecting a requirement. An invalid
 unselected rule cannot disappear behind `--only`.
 
+## Link named domain decisions
+
+Use [manifest version 2](record-domain-decisions.md) to give a question a stable ID, name its responsible expert and retain an answer with its rationale. An unanswered question stays visible and does not close a proof obligation. Version 1 remains supported.
+
 ## Read the evidence
 
 Before a full check, the report identifies the configured checks as not run.

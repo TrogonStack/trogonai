@@ -6,6 +6,8 @@
 
 [Trace Given/When/Then requirements](how-to/trace-requirements.md) to committed source and retained evidence, or [review what the tooling must deliver](explanation/verification-delivery.md).
 
+[Record unanswered domain questions and reviewed answers](how-to/record-domain-decisions.md) with stable IDs linked to the affected requirements. These authoring records carry no approval authority.
+
 ## Follow a change from Atlas to production
 
 [Run a signed Scheduler release](how-to/workflow.md) and [follow it on the dashboard](how-to/dashboard.md#start-a-signed-release). [Run the command service](how-to/run-platform.md) to inspect the underlying decisions.
