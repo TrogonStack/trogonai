@@ -9,6 +9,7 @@ on:
       - '.config/mise/tasks/trogon'
       - '.config/mise/tasks/verification/**'
       - '.config/mise/tasks/check/verification-platform'
+      - '.config/mise/tasks/check/native-atlas-inspection'
       - 'proto/trogonai/verification/**'
       - 'proto/trogonai/scheduler/schedules/**'
       - 'proto/buf.yaml'
@@ -69,6 +70,9 @@ jobs:
         env:
           VERIFY_REPOSITORY_LEAN: '1'
         run: mise run --skip-tools github:workflows:ci-verification-platform:controls
+
+      - name: Check the native Atlas inspector and real binary contract
+        run: mise run --skip-tools check:native-atlas-inspection
 
       - name: Build the Scheduler Wasm component
         run: mise run --skip-tools github:workflows:ci-verification-platform:component

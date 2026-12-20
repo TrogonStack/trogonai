@@ -63,6 +63,13 @@ requires its own reviewed decision; an unanswered question is not an opt-out.
 
 The [supported origin inspector](../how-to/inspect-atlas-origin.md) associates a declared requirement with an authenticated Scheduler scenario using the existing adapter and an independent issuer pin. It preserves the model, slice and scenario identities and source artifact hashes. A retained owner record is not a new native checker run, and the association does not supply an approval or a correspondence proof.
 
+The [native raw-manifest inspector](../how-to/inspect-native-atlas.md)
+loads explicitly ordered files through the pinned Atlas client in a
+standalone tool workspace. It retains typed entities without converting
+their states into local decisions. This
+layer is unattested. Trusted signed-export inspection and exact native
+Decision/scenario association remain separate work.
+
 ## Next product boundaries
 
 [Version 3 bindings](../how-to/bind-formal-statements.md) enforce that each
