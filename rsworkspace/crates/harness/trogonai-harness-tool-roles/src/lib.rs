@@ -73,7 +73,7 @@ pub use boundary::{
     PackageSupport, RegistrationError, declared_capabilities, hook_failure_action, supported_version,
     validate_registration, validate_role_registration,
 };
-use epoch_hold::EpochHold;
+use epoch_hold::{EPOCH_CLOCK, EpochClock, EpochHold};
 pub use invocation::{
     ByteBudget, Invocation, InvocationError, InvocationInfo, InvocationInput, InvocationRegistry, WorkspaceScopeId,
 };
@@ -533,7 +533,7 @@ pub enum RoleLoadError {
     #[error("role registration refused: {0:?}")]
     Registration(RegistrationError),
     /// The admitted component could not be loaded or imports forbidden host APIs.
-    #[error("role component refused: {0}")]
+    #[error("role component refused: {0:#}")]
     Component(#[source] anyhow::Error),
 }
 

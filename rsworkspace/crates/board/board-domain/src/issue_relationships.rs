@@ -112,12 +112,12 @@ impl From<&IssueGraph> for GraphIndex {
             parents: state
                 .parents
                 .iter()
-                .map(|entry| (entry.child.clone(), entry.parent.clone()))
+                .map(|entry| (entry.child.clone(), entry.parent_issue_id.clone()))
                 .collect(),
             children: state
                 .children
                 .iter()
-                .map(|entry| (entry.parent.clone(), entry.children.clone()))
+                .map(|entry| (entry.parent_issue_id.clone(), entry.children.clone()))
                 .collect(),
             blockers: state
                 .blockers
@@ -145,12 +145,18 @@ impl From<GraphIndex> for IssueGraph {
             parents: index
                 .parents
                 .into_iter()
-                .map(|(child, parent)| state_v1::ParentEntry { child, parent })
+                .map(|(child, parent)| state_v1::ParentEntry {
+                    child,
+                    parent_issue_id: parent,
+                })
                 .collect(),
             children: index
                 .children
                 .into_iter()
-                .map(|(parent, children)| state_v1::ChildrenEntry { parent, children })
+                .map(|(parent, children)| state_v1::ChildrenEntry {
+                    parent_issue_id: parent,
+                    children,
+                })
                 .collect(),
             blockers: index
                 .blockers
@@ -273,18 +279,18 @@ impl GraphIndex {
                 }
             }
             RelationshipEventCase::ChildPlaced(event) => {
-                if self.parent(&event.child) != event.previous_parent.as_deref() {
+                if self.parent(&event.child) != event.previous_parent_issue_id.as_deref() {
                     return Err(RelationshipError::ParentChanged);
                 }
                 if event
                     .before
                     .as_ref()
-                    .is_some_and(|id| id == &event.child || self.parent(id) != Some(&event.parent))
+                    .is_some_and(|id| id == &event.child || self.parent(id) != Some(&event.parent_issue_id))
                 {
                     return Err(RelationshipError::InvalidAnchor);
                 }
                 let mut depth = 0;
-                let mut ancestor = Some(event.parent.as_str());
+                let mut ancestor = Some(event.parent_issue_id.as_str());
                 while let Some(id) = ancestor {
                     if id == event.child {
                         return Err(RelationshipError::Cycle);
@@ -295,17 +301,17 @@ impl GraphIndex {
                 if depth + self.subtree_height(&event.child) > MAX_SUB_LEVELS {
                     return Err(RelationshipError::HierarchyDepth);
                 }
-                if self.parent(&event.child) != Some(&event.parent)
+                if self.parent(&event.child) != Some(&event.parent_issue_id)
                     && self
                         .children
-                        .get(&event.parent)
+                        .get(&event.parent_issue_id)
                         .is_some_and(|children| children.len() >= MAX_CHILDREN)
                 {
                     return Err(RelationshipError::ChildLimit);
                 }
             }
             RelationshipEventCase::ChildRemoved(event) => {
-                if self.parent(&event.child) != Some(&event.parent) {
+                if self.parent(&event.child) != Some(&event.parent_issue_id) {
                     return Err(RelationshipError::ParentChanged);
                 }
             }
@@ -381,8 +387,8 @@ impl GraphIndex {
             }
             RelationshipEventCase::ChildPlaced(event) => {
                 self.detach(&event.child);
-                self.parents.insert(event.child.clone(), event.parent.clone());
-                let siblings = self.children.entry(event.parent.clone()).or_default();
+                self.parents.insert(event.child.clone(), event.parent_issue_id.clone());
+                let siblings = self.children.entry(event.parent_issue_id.clone()).or_default();
                 let index = event
                     .before
                     .as_ref()
@@ -415,7 +421,7 @@ impl IssueGraph {
         let parents: BTreeMap<_, _> = self
             .parents
             .iter()
-            .map(|edge| (edge.child.as_str(), edge.parent.as_str()))
+            .map(|edge| (edge.child.as_str(), edge.parent_issue_id.as_str()))
             .collect();
         if parents.len() != self.parents.len() {
             return false;
@@ -423,11 +429,13 @@ impl IssueGraph {
         let mut child_lists = BTreeSet::new();
         let mut children = BTreeSet::new();
         for entry in &self.children {
-            if !child_lists.insert(entry.parent.as_str()) || entry.children.len() > MAX_CHILDREN {
+            if !child_lists.insert(entry.parent_issue_id.as_str()) || entry.children.len() > MAX_CHILDREN {
                 return false;
             }
             for child in &entry.children {
-                if parents.get(child.as_str()) != Some(&entry.parent.as_str()) || !children.insert(child.as_str()) {
+                if parents.get(child.as_str()) != Some(&entry.parent_issue_id.as_str())
+                    || !children.insert(child.as_str())
+                {
                     return false;
                 }
             }
@@ -451,7 +459,7 @@ impl IssueGraph {
             .iter()
             .rev()
             .find(|entry| entry.child == child)
-            .map(|entry| entry.parent.as_str())
+            .map(|entry| entry.parent_issue_id.as_str())
     }
 
     pub fn relationships(&self, id: &str) -> IssueRelationships {

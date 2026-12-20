@@ -2016,7 +2016,7 @@ message GetIssueRelationshipsRequest {
   string issue_id = 2;
 }
 message SetParent {
-  string parent = 1;
+  string parent_issue_id = 1;
   optional string before = 2;
 }
 message ReorderChild {
@@ -2068,7 +2068,7 @@ message IssueRelationships {
   // Visible parent and child summaries keyed by the corresponding relationship reference.
   map<string, HierarchyIssue> hierarchy_issues = 10;
   string issue_id = 1;
-  optional string parent = 2;
+  optional string parent_issue_id = 2;
   repeated string children = 3;
   repeated string blocked_by = 4;
   repeated string blocks = 5;
@@ -2164,7 +2164,7 @@ message DeletedIssueView {}
 message IssueRelationshipEvent {
   string issue_id = 1;
   string related_issue_id = 2;
-  optional string previous_parent = 3;
+  optional string previous_parent_issue_id = 3;
   optional string before = 4;
 }
 

@@ -223,12 +223,28 @@ defmodule DurableNats.Local do
     end
   end
 
-  @doc "Stop the local backend."
+  @doc """
+  Stop the local backend.
+
+  Stopping is idempotent. It returns `:ok` when the backend has already
+  stopped, is stopping, or is stopped concurrently by its linked owner or
+  another caller. Any other exit reason from the backend propagates.
+  """
   @spec stop(t()) :: :ok
   def stop(%__MODULE__{agent: agent}) do
-    if Process.alive?(agent), do: Agent.stop(agent)
-    :ok
+    Agent.stop(agent)
+  catch
+    :exit, reason ->
+      if expected_stop_exit?(reason), do: :ok, else: :erlang.raise(:exit, reason, __STACKTRACE__)
   end
+
+  # GenServer.stop/3 exits with the reason wrapped in its own call site, and
+  # `:sys.terminate/3` wraps a reason raised while the request is in flight.
+  defp expected_stop_exit?({reason, {GenServer, :stop, _args}}), do: expected_stop_exit?(reason)
+  defp expected_stop_exit?({reason, {:sys, :terminate, _args}}), do: expected_stop_exit?(reason)
+  defp expected_stop_exit?(reason) when reason in [:noproc, :normal, :shutdown], do: true
+  defp expected_stop_exit?({:shutdown, _}), do: true
+  defp expected_stop_exit?(_reason), do: false
 
   @doc "Return the operation and feature capability flags."
   @spec capabilities() :: %{optional(atom() | String.t()) => boolean()}

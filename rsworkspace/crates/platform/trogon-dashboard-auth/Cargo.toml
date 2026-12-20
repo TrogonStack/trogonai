@@ -1,0 +1,18 @@
+[package]
+name = "trogon-dashboard-auth"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Typed authentication configuration shared by TrogonAI browser product surfaces"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+thiserror = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

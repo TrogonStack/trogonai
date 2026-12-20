@@ -4,10 +4,12 @@
 //! test that launches it waits out its screen timeout and reports a dead pane
 //! instead of the missing prerequisite. The tests that launch it carry
 //! `#[cfg_attr(trogonai_missing_tool_components, ignore = "..")]`, which turns
-//! that into a skip. A launching test that lacks the attribute reaches [`path`]
-//! (or `terminal_acceptance::agent_binary`, which makes the same check) and
-//! fails at once with the reason and the fix. `launch_entry_point.rs` fails any
-//! test file that names the binary some other way.
+//! that into a skip; one that also needs a controlling terminal names
+//! `trogonai_ignore_terminal_tests` instead, which covers both. A launching test
+//! that lacks the attribute reaches [`path`] (or
+//! `terminal_acceptance::agent_binary`, which makes the same check) and fails at
+//! once with the reason and the fix. `launch_entry_point.rs` fails any test file
+//! that names the binary some other way.
 
 #![allow(clippy::expect_used)]
 

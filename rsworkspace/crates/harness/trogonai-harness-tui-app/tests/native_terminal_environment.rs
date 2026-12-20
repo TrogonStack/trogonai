@@ -84,12 +84,11 @@ fn dumb_terminal_refuses_interactive_entry_before_terminal_output() {
     assert!(!output.stderr.contains(&0x1b));
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn no_color_tui_commits_monochrome_cells_and_keeps_emphasis() {
     const TEST: &str = "no_color_tui_commits_monochrome_cells_and_keeps_emphasis";
     if pty_harness::acceptance_child_or_skip(TEST) {

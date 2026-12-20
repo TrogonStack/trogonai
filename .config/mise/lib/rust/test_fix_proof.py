@@ -178,6 +178,40 @@ class FixProofVerdictTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.verdict(binary_output({name: section}))[0], "INCONCLUSIVE")
 
+    def test_a_container_the_docker_command_could_not_start_proves_nothing(self):
+        errors = {
+            "docker run": '"docker run failed: docker: Error response from daemon: driver failed programming external connectivity\\n"',
+            "podman run": '"docker run failed: Error: netavark: unable to append rule\\n"',
+            "zot not ready": '"zot did not become ready on port 41000"',
+            "registry not ready": '"the registry did not become ready at 127.0.0.1:41000"',
+            "S3 store not ready": '"the S3 store did not become ready on port 41000"',
+            "stub server": '"start the stub server"',
+            "conformance probe": '"the probe kept no container id, so its allocation is unknown"',
+            "SpiceDB": "SpiceDB test server failed to start",
+            "SpiceDB that exited": "SpiceDB port unavailable\n\nStack backtrace:\n   0: anyhow::error",
+            "composed SpiceDB": 'secure composed Docker failed at "preflight": "owned fixture command docker failed: '
+            'status=Some(125); stdout=; stderr=docker: Error response from daemon: busy"; cleanup_errors=[]',
+        }
+        for name, error in errors.items():
+            with self.subTest(name):
+                self.assertEqual(self.verdict(binary_output({name: f"a log line\nError: {error}"}))[0], "INCONCLUSIVE")
+
+    def test_an_engine_error_from_the_code_under_test_still_proves_the_fix(self):
+        errors = {
+            "typed": 'Stage { operation: "docker run failed", source: Api { operation: "start_container", source: '
+            'DockerResponseServerError { status_code: 500, message: "no such network" } } }',
+            "with causes": "docker run failed\n\nCaused by:\n    0: start_container failed\n    1: Docker responded with status code 500",
+            "in a refusal": 'Backend { message: "docker run failed: start_container failed: Docker responded with status code 500" }',
+            "composed stack": 'secure composed Docker failed at "lease": "docker run failed: start_container failed"; cleanup_errors=[]',
+            "SpiceDB refused the schema": "SpiceDB schema was not provisioned",
+        }
+        sections = {name: f"Error: {error}" for name, error in errors.items()}
+        sections["after a logged start"] = 'Error: "docker run failed: busy"\nError: "refused"'
+        sections["an assertion that quotes a start"] = panicked_at("crates/a/tests/a.rs", 'left: "docker run failed: busy"')
+        for name, section in sections.items():
+            with self.subTest(name):
+                self.assertEqual(self.verdict(binary_output({name: section}))[0], "PROVEN")
+
     def test_failures_that_are_not_the_fixtures_still_prove_the_fix(self):
         fixture = "crates/platform/trogon-nats/src/test_support"
         sections = {
@@ -208,6 +242,30 @@ class FixProofVerdictTests(unittest.TestCase):
             self.assertIn(f"pub struct {name} {{", source)
             self.assertIn("(attempts made: {attempts})", source)
             self.assertTrue(task["FIXTURE_ERROR"].search(f"{name} {{"))
+
+    def test_the_docker_command_helpers_still_return_the_errors_the_task_looks_for(self):
+        pattern = runpy.run_path(str(TASK))["DOCKER_CLI_ERROR"]
+        crates = ROOT / "rsworkspace/crates"
+        sandbox = "sandbox/trogon-sandbox"
+        helpers = {
+            f"{sandbox}-docker-worker/tests/zot_support/mod.rs": ['"docker run failed: ', '"zot did not become ready '],
+            f"{sandbox}-snapshot-builder/src/security/attach/tests.rs": ['"docker run failed: ', '"the registry did not become ready '],
+            f"{sandbox}-snapshot-builder/tests/end_to_end.rs": ['"docker run failed: ', '"the registry did not become ready '],
+            f"{sandbox}-snapshot-builder/tests/cosign_sign.rs": ['"docker run failed: ', '"the registry did not become ready '],
+            f"{sandbox}-volumes/tests/s3_roundtrip.rs": ['"docker run failed: ', '"the S3 store did not become ready '],
+            f"{sandbox}-docker-worker/tests/egress_sidecar.rs": ['"start the stub server"'],
+            f"{sandbox}-conformance/tests/owned_runtime.rs": ['"the probe kept no container id'],
+            "board/board-server/tests/identity.rs": ["SpiceDB test server failed to start", "SpiceDB port unavailable"],
+        }
+        for path, errors in helpers.items():
+            source = (crates / path).read_text()
+            for error in errors:
+                with self.subTest(path, error=error):
+                    self.assertIn(error, source)
+                    self.assertTrue(pattern.match(error))
+        composed = crates / f"{sandbox}-docker-worker/tests"
+        self.assertIn('"secure composed Docker failed at {}: {};', (composed / "composed_named_cancellation.rs").read_text())
+        self.assertIn('"owned fixture command {} failed: ', (composed / "composed_named_support/process_support.rs").read_text())
 
     def test_test_output_stays_captured_so_each_failure_has_its_section(self):
         task = runpy.run_path(str(TASK))

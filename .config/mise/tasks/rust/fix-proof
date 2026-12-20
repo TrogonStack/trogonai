@@ -51,7 +51,9 @@ A failure counts as a fixture failure when a panic comes from
 trogon_nats::test_support (its own tests excluded), or when a panic message
 or returned error is one of its container start errors. This holds for a fix
 to the fixture itself too: its test must assert on the result, not panic
-inside the fixture.
+inside the fixture. So does a test that returns the start error of a helper
+that runs the docker command itself (see DOCKER_CLI_ERROR). An engine error
+from the code under test still counts as proof.
 
 Set FIX_PROOF_TIMEOUT (seconds, default 600) to change how long the test
 run may take once it is built.
@@ -81,6 +83,18 @@ FIXTURE_PATH = re.compile(r"(?:^|/)crates/platform/trogon-nats/src/test_support(
 # The fixtures also return start errors, which a test unwraps in its own file. This is how those errors print:
 # the two type names with {:?}, and the attempt count every one of them carries with {}.
 FIXTURE_ERROR = re.compile(r"\b(?:ContainerStartError|ConfiguredFixtureStartupError) \{|\(attempts made: \d+\)")
+# Helpers that start a container with the docker command return their own error, so there is no panic to locate.
+# A test returns that error unchanged, so it has to come first: the code under test can also fail with "docker run
+# failed", but its text is inside another error. Left out on purpose: "SpiceDB schema was not provisioned", because the
+# schema itself can be what the fix changes.
+DOCKER_CLI_ERROR = re.compile(
+    r'"docker run failed: '  # the Zot, registry and S3 store helpers of the sandbox tests
+    r'|"(?:zot|the registry|the S3 store) did not become ready '
+    r'|"start the stub server"'  # trogon-sandbox-docker-worker egress_sidecar
+    r'|"the probe kept no container id'  # trogon-sandbox-conformance owned_runtime
+    r"|SpiceDB (?:test server failed to start|port unavailable)"  # board-server identity
+    r'|secure composed Docker failed at "\w+": "owned fixture command docker failed: '  # its only container is SpiceDB
+)
 # A stop signal never raises in the handler, which could fire anywhere, even
 # halfway through restoring the files. It records the signal and kills the
 # running cargo; prove() then stops at the next safe point.
@@ -292,7 +306,7 @@ def failed_in_fixture(section: str) -> bool:
         paths, messages = panics[::2], panics[1::2]
         return any(FIXTURE_PATH.search(path) for path in paths) or any(FIXTURE_ERROR.search(text) for text in messages)
     _, _, returned = f"\n{section}".rpartition("\nError: ")
-    return bool(FIXTURE_ERROR.search(returned))
+    return bool(FIXTURE_ERROR.search(returned) or DOCKER_CLI_ERROR.match(returned))
 
 
 def comment_out(target: Target) -> None:
