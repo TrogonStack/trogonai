@@ -1,6 +1,14 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
+cargo_build_script(
+    name = "trogonai-harness-tool-roles_bs",
+    srcs = ["build.rs"],
+    edition = "2024",
+)
+
 workspace_crate(
+    build_script = ":trogonai-harness-tool-roles_bs",
     # The wasmtime bindgen! macros read the shared WIT tree while compiling.
     compile_data = [
         "//rsworkspace:wit",
