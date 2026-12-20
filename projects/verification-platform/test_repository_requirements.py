@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 from copy import deepcopy
 from io import StringIO
 import json
+import os
 from unittest.mock import patch
 
 import repository_checks as checks
@@ -143,6 +144,7 @@ class RequirementsTests(RepositoryCase):
         self.assertIn(check["digest"], text.getvalue())
         self.assertIn("Correspondence to executable code is separate", text.getvalue())
 
+    @patch.dict(os.environ, {"GITHUB_ACTIONS": "", "CI": ""})
     def test_combined_model_and_execution_evidence_never_becomes_implementation_proof(self):
         self.prepare(["lean", "tlc", "hydro"])
         config = json.loads(self.config.read_bytes())
