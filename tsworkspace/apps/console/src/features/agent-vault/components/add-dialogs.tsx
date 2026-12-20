@@ -1,5 +1,5 @@
 import { ScanLineIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { TextField } from '@/components/field';
 import { FieldShell } from '@/components/field';
@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useNotify } from '@/components/ui/toaster';
 
+import { useCardCaptureMode } from '../capture/context';
 import {
   cardNumberError,
   expiryError,
@@ -20,6 +21,7 @@ import {
 } from '../forms';
 import { useAddContact, useAddEnvironmentSecret, useAddLogin, useAddPaymentCard } from '../queries';
 import { FormDialog } from './form-dialog';
+import { HostedCardField, type HostedCardController } from './hosted-card-field';
 import { SecretField } from './secret-field';
 
 interface DialogProps {
@@ -151,11 +153,15 @@ export function AddCardDialog({ open, onOpenChange }: DialogProps) {
   const [billing, setBilling] = useState('');
   const [hint, setHint] = useState('');
   const [attempted, setAttempted] = useState(false);
+  const mode = useCardCaptureMode();
+  const hosted = mode.kind === 'hosted';
+  const controller = useRef<HostedCardController | undefined>(undefined);
+  const [captureError, setCaptureError] = useState<unknown>();
 
   const errors = {
-    number: cardNumberError(number),
-    expiry: expiryError(expiry),
-    code: securityCodeError(code),
+    number: hosted ? undefined : cardNumberError(number),
+    expiry: hosted ? undefined : expiryError(expiry),
+    code: hosted ? undefined : securityCodeError(code),
     name: requiredError(name, 'The name on the card is required.'),
     hint: hintError(hint),
   };
@@ -163,6 +169,7 @@ export function AddCardDialog({ open, onOpenChange }: DialogProps) {
   const reset = () => {
     add.reset();
     setAttempted(false);
+    setCaptureError(undefined);
     setNumber('');
     setExpiry('');
     setCode('');
@@ -177,6 +184,34 @@ export function AddCardDialog({ open, onOpenChange }: DialogProps) {
   };
   const submit = async () => {
     setAttempted(true);
+    setCaptureError(undefined);
+    if (mode.kind === 'unconfigured') return;
+    if (hosted) {
+      if (hasErrors(errors)) return;
+      let handle;
+      try {
+        // The card is confirmed inside the provider's frame; only the handle comes back.
+        handle = await (controller.current?.confirm(name) ??
+          Promise.reject(new Error('The card form is still loading.')));
+      } catch (error) {
+        setCaptureError(error);
+        return;
+      }
+      try {
+        await add.mutateAsync({
+          capture: handle,
+          cardholderName: name,
+          nickname,
+          billingAddress: billing,
+          usageHint: hint,
+        });
+        notify.success('Card added', nickname.trim() || name.trim());
+        change(false);
+      } catch {
+        return;
+      }
+      return;
+    }
     const parsed = parseExpiry(expiry);
     if (hasErrors(errors) || !parsed) return;
     const capture = { number, expiryMonth: parsed.month, expiryYear: parsed.year, securityCode: code };
@@ -208,40 +243,60 @@ export function AddCardDialog({ open, onOpenChange }: DialogProps) {
       submitLabel="Add card"
       pendingLabel="Verifying..."
       pending={add.isPending}
-      error={add.error}
+      error={add.error ?? captureError}
       errorTitle="The card was rejected"
+      submitDisabled={mode.kind === 'unconfigured'}
       onSubmit={() => void submit()}
     >
       <Button type="button" variant="outline" disabled title="Camera capture is not available yet">
         <ScanLineIcon data-icon="inline-start" />
         Scan card
       </Button>
-      <SecretField
-        id="card-number"
-        label="Card number"
-        value={number}
-        onChange={setNumber}
-        error={shown('number')}
-        inputMode="numeric"
-      />
-      <div className="grid grid-cols-2 gap-3">
-        <TextField
-          id="card-expiry"
-          label="Expiry"
-          value={expiry}
-          onChange={setExpiry}
-          error={shown('expiry')}
-          placeholder="MM/YY"
+      {mode.kind === 'unconfigured' ? (
+        <p role="alert" className="text-muted-foreground text-sm">
+          Card capture is not configured. Set VITE_TROGONAI_AGENT_VAULT_CARD_PUBLISHABLE_KEY to add a card.
+        </p>
+      ) : null}
+      {mode.kind === 'hosted' ? (
+        <HostedCardField
+          id="card-hosted"
+          label="Card"
+          capture={mode.capture}
+          onController={(next) => {
+            controller.current = next;
+          }}
         />
-        <SecretField
-          id="card-code"
-          label="Security code"
-          value={code}
-          onChange={setCode}
-          error={shown('code')}
-          inputMode="numeric"
-        />
-      </div>
+      ) : null}
+      {mode.kind === 'fake' ? (
+        <>
+          <SecretField
+            id="card-number"
+            label="Card number"
+            value={number}
+            onChange={setNumber}
+            error={shown('number')}
+            inputMode="numeric"
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <TextField
+              id="card-expiry"
+              label="Expiry"
+              value={expiry}
+              onChange={setExpiry}
+              error={shown('expiry')}
+              placeholder="MM/YY"
+            />
+            <SecretField
+              id="card-code"
+              label="Security code"
+              value={code}
+              onChange={setCode}
+              error={shown('code')}
+              inputMode="numeric"
+            />
+          </div>
+        </>
+      ) : null}
       <TextField
         id="card-name"
         label="Name on card"

@@ -3,6 +3,8 @@ import { RouterProvider } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
 import { createFakeBackend } from './fake-backend';
+import { CardCaptureProvider } from './features/agent-vault/capture/context';
+import { selectCardCaptureMode } from './features/agent-vault/capture/select';
 import { AgentVaultClientProvider } from './features/agent-vault/context';
 import { selectAgentVaultClients } from './features/agent-vault/http';
 import { TenantCustodyClientProvider } from './features/custody/context';
@@ -16,7 +18,7 @@ import { SecretsClientProvider } from './features/secrets/context';
 import { getRouter } from './router';
 
 export default function Demo() {
-  const [{ queryClient, backend, router, agentVaultClients }] = useState(() => {
+  const [{ queryClient, backend, router, agentVaultClients, cardCaptureMode }] = useState(() => {
     const queryClient = new QueryClient();
     const backend = createFakeBackend({ latencyMs: 250 });
     return {
@@ -24,6 +26,10 @@ export default function Demo() {
       backend,
       router: getRouter(queryClient),
       agentVaultClients: selectAgentVaultClients(import.meta.env.VITE_TROGONAI_AGENT_VAULT, backend.agentVault),
+      cardCaptureMode: selectCardCaptureMode(
+        import.meta.env.VITE_TROGONAI_AGENT_VAULT,
+        import.meta.env.VITE_TROGONAI_AGENT_VAULT_CARD_PUBLISHABLE_KEY,
+      ),
     };
   });
 
@@ -44,13 +50,15 @@ export default function Demo() {
             <EnvironmentsClientProvider clients={backend.environments}>
               <SecretsClientProvider clients={backend.secrets}>
                 <AgentVaultClientProvider clients={agentVaultClients}>
-                  <SourcesClientProvider clients={backend.gatewaySources}>
-                    <SchedulesClientProvider clients={backend.schedules}>
-                      <TenantCustodyClientProvider client={backend.keyCustody}>
-                        <RouterProvider router={router} />
-                      </TenantCustodyClientProvider>
-                    </SchedulesClientProvider>
-                  </SourcesClientProvider>
+                  <CardCaptureProvider mode={cardCaptureMode}>
+                    <SourcesClientProvider clients={backend.gatewaySources}>
+                      <SchedulesClientProvider clients={backend.schedules}>
+                        <TenantCustodyClientProvider client={backend.keyCustody}>
+                          <RouterProvider router={router} />
+                        </TenantCustodyClientProvider>
+                      </SchedulesClientProvider>
+                    </SourcesClientProvider>
+                  </CardCaptureProvider>
                 </AgentVaultClientProvider>
               </SecretsClientProvider>
             </EnvironmentsClientProvider>

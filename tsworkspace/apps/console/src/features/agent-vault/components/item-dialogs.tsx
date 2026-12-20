@@ -7,6 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useNotify } from '@/components/ui/toaster';
 import { useOnOpen } from '@/components/use-on-open';
 
+import { useCardCaptureMode } from '../capture/context';
 import { useKindLabels } from '../domain/labels';
 import { useKindOf } from '../domain/types';
 import type { VaultItemDetail, VaultUseGrantEntry } from '../domain/view';
@@ -41,6 +42,9 @@ export function ReplaceSecretDialog({ item, open, onOpenChange }: OpenProps & { 
   const replace = useReplaceSecret();
   const notify = useNotify();
   const isCard = item.kind === 'payment_card';
+  // The service has no command to swap a card for a captured handle yet, so only the demo backend can.
+  const captureMode = useCardCaptureMode();
+  const cardReplaceUnavailable = isCard && captureMode.kind !== 'fake';
   const [secret, setSecret] = useState('');
   const [number, setNumber] = useState('');
   const [expiry, setExpiry] = useState('');
@@ -99,8 +103,13 @@ export function ReplaceSecretDialog({ item, open, onOpenChange }: OpenProps & { 
       error={replace.error}
       errorTitle="The replacement was rejected"
       onSubmit={() => void submit()}
+      submitDisabled={cardReplaceUnavailable}
     >
-      {isCard ? (
+      {cardReplaceUnavailable ? (
+        <p role="alert" className="text-muted-foreground text-sm">
+          Replacing a card is not available through the service yet. Add the new card and destroy this one.
+        </p>
+      ) : isCard ? (
         <>
           <SecretField
             id="replace-number"

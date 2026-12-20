@@ -22,6 +22,7 @@ export function FormDialog({
   error,
   errorTitle,
   onSubmit,
+  submitDisabled = false,
   children,
 }: {
   open: boolean;
@@ -34,6 +35,7 @@ export function FormDialog({
   error: unknown;
   errorTitle: string;
   onSubmit: () => void;
+  submitDisabled?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -58,7 +60,7 @@ export function FormDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={pending}>
+            <Button type="submit" disabled={pending || submitDisabled}>
               {pending ? pendingLabel : submitLabel}
             </Button>
           </DialogFooter>

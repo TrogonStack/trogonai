@@ -10,6 +10,7 @@ import type {
   AddLoginInput,
   AddPaymentCardInput,
   CardCaptureInput,
+  CardCaptureHandle,
   GrantUseInput,
   ReplaceSecretInput,
   RequestUseInput,
@@ -127,7 +128,8 @@ export function useAddEnvironmentSecret() {
 }
 
 export interface AddCardInput {
-  readonly capture: CardCaptureInput;
+  /** Plain fields for the demo backend, or a handle already confirmed in the provider's frame. */
+  readonly capture: CardCaptureInput | CardCaptureHandle;
   readonly cardholderName: string;
   readonly nickname: string;
   readonly billingAddress: string;
@@ -138,7 +140,7 @@ export interface AddCardInput {
 export function useAddPaymentCard() {
   const client = useAgentVaultClient();
   return useInvalidatingMutation(async ({ capture, ...rest }: AddCardInput) => {
-    const handle = await client.captureCard(capture);
+    const handle = 'handle' in capture ? capture : await client.captureCard(capture);
     const input: AddPaymentCardInput = { capture: handle, ...rest };
     return client.addPaymentCard(input);
   });
@@ -147,9 +149,9 @@ export function useAddPaymentCard() {
 export function useReplaceSecret() {
   const client = useAgentVaultClient();
   return useInvalidatingMutation(
-    async (input: { itemId: string } & ({ secret: string } | { card: CardCaptureInput })) => {
+    async (input: { itemId: string } & ({ secret: string } | { card: CardCaptureInput | CardCaptureHandle })) => {
       if ('card' in input) {
-        const capture = await client.captureCard(input.card);
+        const capture = 'handle' in input.card ? input.card : await client.captureCard(input.card);
         return client.replaceSecret({ itemId: input.itemId, kind: 'capture', capture } satisfies ReplaceSecretInput);
       }
       return client.replaceSecret({ itemId: input.itemId, kind: 'secret', secret: input.secret });
