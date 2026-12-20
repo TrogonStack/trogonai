@@ -16,6 +16,7 @@ use crate::migration::MigrationSettings;
 use crate::root::SessionsRoot;
 
 use super::*;
+use crate::layout::WorkspaceRoot;
 
 struct NoEntropy;
 

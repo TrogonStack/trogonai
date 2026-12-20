@@ -57,15 +57,6 @@ pub enum ProjectionStatus {
     Stale,
 }
 
-/// Whether leftovers found in a session directory are removed or only counted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CleanupMode {
-    /// Say what is there and change nothing.
-    ReportOnly,
-    /// Remove what is safe to remove.
-    Delete,
-}
-
 /// What a sweep of a session directory found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CleanupReport {
