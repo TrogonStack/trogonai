@@ -122,7 +122,7 @@ macro_rules! select_columns {
         "SELECT schedule_id, status, completed, next_occurrence_at, last_occurrence_at, \
          schedule_kind, at_at, every_seconds, cron_expr, rrule, rrule_dtstart, timezone, rrule_rdate, rrule_exdate, \
          delivery_kind, delivery_subject, delivery_ttl_seconds, delivery_source_subject, \
-         message_content_type, message_body, message_headers, catchup_window_seconds, catchup_window_nanos \
+         message_content_type, message_body, message_headers, catchup_window_seconds, catchup_window_nanos, every_starts_at \
          FROM schedules_projection"
     };
 }

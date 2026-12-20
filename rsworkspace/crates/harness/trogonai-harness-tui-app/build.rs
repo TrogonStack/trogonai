@@ -1,10 +1,8 @@
-//! Mirrors `TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS` into a `--cfg` flag at build time.
+//! Decides at build time which tests this build skips.
 //!
-//! The pseudo-terminal tests mark themselves
-//! `#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "..")]`, so a skip
-//! lands in libtest's ignored column rather than counting as a pass. The CLI's
-//! own build script explains why in full; this crate repeats the flag because
-//! those tests moved here with the interactive application.
+//! A skipped test marks itself `#[cfg_attr(<flag>, ignore = "..")]` on a `--cfg`
+//! flag set here, so a skip lands in libtest's ignored column rather than
+//! counting as a pass. The CLI's own build script explains why in full.
 //!
 //! `trogonai_embedded_herdr_hook` follows `TROGONAI_AGENT_EMBED_HERDR_HOOK` the
 //! same way the CLI's does, so the release test knows whether the binary
@@ -21,13 +19,23 @@
 //! before this one, then fails the build instead; this script reads the same
 //! directory, so it never sees a missing component under that variable.
 //!
+//! `TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1` skips the tests that need a
+//! controlling terminal. Each of them launches the binary too, and a test takes
+//! one `ignore` attribute, because rustc rejects a second one as unused. So they
+//! name the one flag that combines both conditions, decided here:
+//! `trogonai_ignore_terminal_tests`, or
+//! `trogonai_ignore_herdr_hook_test` for the one test that also loads the Herdr
+//! hook, which `mise run harness:file-tool-components` does not build.
+//! `tests/launch_entry_point.rs` fails a test that launches the binary without
+//! one of these flags, or that declares `ignore` twice.
+//!
 //! `cargo:rerun-if-env-changed` is load bearing: without it a `--cfg` baked in
 //! by one build could survive in a cached artifact after the variable is unset.
 
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-use constants::{TOOL_COMPONENTS, missing_tool_components};
+use constants::{HERDR_HOOK_COMPONENT, TOOL_COMPONENTS, missing_tool_components};
 
 #[path = "build/constants.rs"]
 mod constants;
@@ -50,10 +58,7 @@ fn main() -> io::Result<()> {
         directives,
         "cargo:rerun-if-env-changed=TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS"
     )?;
-    writeln!(directives, "cargo:rustc-check-cfg=cfg(trogonai_skip_release_pty_tests)")?;
-    if std::env::var("TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS").is_ok_and(|value| value == "1") {
-        writeln!(directives, "cargo:rustc-cfg=trogonai_skip_release_pty_tests")?;
-    }
+    let skip_terminal_tests = std::env::var("TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS").is_ok_and(|value| value == "1");
     // Read at run time, as the CLI's build script does: a build script compiled
     // in one checkout can be reused by another sharing its target directory.
     let directory = std::env::var_os("TROGONAI_HARNESS_COMPONENTS_DIR")
@@ -74,12 +79,24 @@ fn main() -> io::Result<()> {
         // Watched even while missing, so building the components rebuilds this.
         writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
     }
-    if !missing_tool_components(&directory).is_empty() {
+    let missing_tools = !missing_tool_components(&directory).is_empty();
+    if missing_tools {
         writeln!(directives, "cargo:rustc-cfg=trogonai_missing_tool_components")?;
         writeln!(
             directives,
             "cargo:warning=tool components not built, so the tests that launch trogonai-tui are skipped; build them with `mise run harness:file-tool-components`"
         )?;
+    }
+    let ignore_terminal_tests = skip_terminal_tests || missing_tools;
+    writeln!(directives, "cargo:rustc-check-cfg=cfg(trogonai_ignore_terminal_tests)")?;
+    if ignore_terminal_tests {
+        writeln!(directives, "cargo:rustc-cfg=trogonai_ignore_terminal_tests")?;
+    }
+    writeln!(directives, "cargo:rustc-check-cfg=cfg(trogonai_ignore_herdr_hook_test)")?;
+    let herdr_hook = directory.join(HERDR_HOOK_COMPONENT);
+    writeln!(directives, "cargo:rerun-if-changed={}", herdr_hook.display())?;
+    if ignore_terminal_tests || !herdr_hook.is_file() {
+        writeln!(directives, "cargo:rustc-cfg=trogonai_ignore_herdr_hook_test")?;
     }
     Ok(())
 }

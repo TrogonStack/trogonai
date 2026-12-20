@@ -199,11 +199,7 @@ fn detached_worker_keeps_real_owners_and_refuses_late_callbacks() {
     let worker = Arc::clone(&runtime.worker);
     runtime.start_worker_loop().unwrap();
     runtime.queue_prompt_text("blocked drop acceptance").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while !turn_entered.load(Ordering::SeqCst) {
-        assert!(Instant::now() < deadline);
-        std::thread::yield_now();
-    }
+    draw_until(&runtime, "the runner entered", || turn_entered.load(Ordering::SeqCst));
     let original = runtime.worker_join.lock().unwrap().take().unwrap();
     let (joined_tx, joined_rx) = mpsc::channel();
     *runtime.worker_join.lock().unwrap() = Some(std::thread::spawn(move || {

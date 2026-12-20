@@ -13,9 +13,9 @@ use async_trait::async_trait;
 use kube::core::DynamicObject;
 use tempfile::TempDir;
 use trogon_sandbox_contract::{
-    BootMode, LeaseId, LeasePersistence, LeasePrewarm, LeaseRequest, LeaseRequestKey, LeaseTtl, OciArtifactRef,
-    OciImageRef, PlatformOptions, PrivilegedAccess, ProviderKind, RetentionToggles, SandboxImage, SandboxSpec,
-    SandboxSpecParts, SandboxTags, SecretBindings, SnapshotReceipt, TenantId, WorkspaceSource,
+    BootMode, GuestArchitecture, LeaseId, LeasePersistence, LeasePrewarm, LeaseRequest, LeaseRequestKey, LeaseTtl,
+    OciArtifactRef, OciImageRef, PlatformOptions, PrivilegedAccess, ProviderKind, RetentionToggles, SandboxImage,
+    SandboxSpec, SandboxSpecParts, SandboxTags, SecretBindings, SnapshotReceipt, TenantId, WorkspaceSource,
 };
 use trogon_sandbox_kubevirt_worker::{
     GuestProbe, KubeVirtConfig, KubeVirtOps, KubeVirtProvider, KubeVirtProviderError, SnapshotBackend, WarmDiskSource,
@@ -190,6 +190,25 @@ impl Harness {
         Self::over(cluster, TempDir::new()?, backend, probe)
     }
 
+    /// A provider whose VMs run `guest`, or no particular architecture when it is `None`.
+    pub fn running(guest: Option<GuestArchitecture>) -> Boxed<Self> {
+        let cluster = Arc::new(FakeCluster::new());
+        let dir = TempDir::new()?;
+        let backend = Arc::new(Backend::new());
+        let probe = Arc::new(Probe::default());
+        let mut config = config(&cluster)?;
+        config.guest_architecture = guest;
+        let provider = KubeVirtProvider::new(config, cluster.client(), dir.path(), backend.clone())?
+            .with_guest_probe(probe.clone());
+        Ok(Self {
+            cluster,
+            dir,
+            backend,
+            probe,
+            provider,
+        })
+    }
+
     pub fn over(cluster: Arc<FakeCluster>, dir: TempDir, backend: Arc<Backend>, probe: Arc<Probe>) -> Boxed<Self> {
         let provider = build(&cluster, dir.path(), backend.clone(), probe.clone())?;
         Ok(Self {
@@ -300,6 +319,14 @@ pub fn snapshot_image(artifact: OciArtifactRef) -> SandboxImage {
 /// A cold start request from a registry image.
 pub fn registry_request() -> Boxed<LeaseRequest> {
     request_with(parts(registry_image())?)
+}
+
+/// A cold start request that names a Linux guest for `architecture`.
+pub fn guest_request(architecture: GuestArchitecture) -> Boxed<LeaseRequest> {
+    let mut spec = parts(registry_image())?;
+    spec.platform =
+        serde_json::from_value(serde_json::json!({"guest": {"os": "linux", "architecture": architecture}}))?;
+    request_with(spec)
 }
 
 /// A request that restores `artifact`.

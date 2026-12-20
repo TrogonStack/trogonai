@@ -4,8 +4,9 @@ use bollard::{API_DEFAULT_VERSION, Docker};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::OnceCell;
+use trogon_sandbox_contract::GuestArchitecture;
 
-use super::{Architecture, CommandRuntime, RuntimeMount, elf_architecture, labels};
+use super::{CommandRuntime, RuntimeMount, elf_architecture, labels};
 use crate::adapter::constants::{DIGEST_LABEL, NONCE_LABEL, OWNER_LABEL};
 use crate::stalled_daemon::constants::GIVE_UP;
 use crate::stalled_daemon::stalled_docker;
@@ -42,8 +43,14 @@ fn elf(machine: u16, segment: u32) -> Vec<u8> {
 
 #[test]
 fn static_executables_report_their_architecture() -> TestResult {
-    assert_eq!(elf_architecture(&elf(MACHINE_X86_64, PT_LOAD))?, Architecture::X86_64);
-    assert_eq!(elf_architecture(&elf(MACHINE_AARCH64, PT_LOAD))?, Architecture::Aarch64);
+    assert_eq!(
+        elf_architecture(&elf(MACHINE_X86_64, PT_LOAD))?,
+        GuestArchitecture::Amd64
+    );
+    assert_eq!(
+        elf_architecture(&elf(MACHINE_AARCH64, PT_LOAD))?,
+        GuestArchitecture::Arm64
+    );
     Ok(())
 }
 
@@ -93,7 +100,7 @@ fn loading_hashes_the_artifact_and_names_its_volume_after_the_digest() -> TestRe
     assert_eq!(runtime.digest().len(), 64);
     assert!(runtime.digest().bytes().all(|byte| byte.is_ascii_hexdigit()));
     assert!(runtime.volume_name().contains(runtime.digest()));
-    assert_eq!(runtime.architecture, Architecture::X86_64);
+    assert_eq!(runtime.architecture, GuestArchitecture::Amd64);
     let other = CommandRuntime::load(&path, "owner".into())?;
     assert_eq!(other.digest(), runtime.digest());
     assert_ne!(other.volume_name(), runtime.volume_name());
@@ -169,7 +176,7 @@ async fn a_seed_writer_podman_loses_mid_lookup_counts_as_removed() -> TestResult
     let runtime = CommandRuntime {
         artifact: Vec::new().into(),
         digest: "digest".into(),
-        architecture: Architecture::X86_64,
+        architecture: GuestArchitecture::Amd64,
         owner: "owner".into(),
         nonce: "nonce".into(),
         volume_name: "volume".into(),

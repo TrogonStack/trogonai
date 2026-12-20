@@ -37,6 +37,7 @@ fn orphan_projection(id: &str) -> projections_v1::ScheduleProjection {
             kind: Some(
                 projections_v1::schedule::Every {
                     every: MessageField::none(),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),
