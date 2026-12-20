@@ -9,7 +9,6 @@ fn compaction_activity_is_bounded_and_rejects_stale_updates_and_dismissals() {
     assert!(size_of::<State>() <= 128);
     let mut state = State::default();
     let manual = state.begin(Origin::Manual, None, at(10));
-    state.queued(manual, 7, at(20));
     state.running(manual, Stage::Summary);
     state.settle(
         manual,

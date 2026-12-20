@@ -79,6 +79,7 @@ fn create_command(id: &str) -> CommandEnvelope {
                             nanos: 0,
                             ..buffa_types::google::protobuf::Duration::default()
                         }),
+                        starts_at: buffa::MessageField::none(),
                     }
                     .into(),
                 ),
