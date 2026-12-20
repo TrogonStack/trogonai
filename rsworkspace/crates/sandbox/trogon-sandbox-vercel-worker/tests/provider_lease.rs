@@ -191,12 +191,6 @@ async fn refusals_happen_before_any_create_call() -> TestResult {
         .ok_or("accepted")?;
     assert!(matches!(refused, ProviderError::PrivilegedUnsupported(_)));
 
-    let guest = request_with(|wire| {
-        wire["spec"]["platform"] = json!({"guest": {"os": "linux", "architecture": "arm64"}});
-    })?;
-    let refused = provider.lease(&guest, &lease_id("g")).await.err().ok_or("accepted")?;
-    assert!(matches!(refused, ProviderError::GuestUnsupported(_)));
-
     let mounts = request_with(|wire| {
         wire["spec"]["mounts"] = json!([{"source": {"backend": "s3", "bucket": "bucket-a", "prefix": "p"}, "mount_path": "/mnt", "readonly": false}]);
     })?;
@@ -239,6 +233,23 @@ async fn refusals_happen_before_any_create_call() -> TestResult {
     }
     assert_eq!(fake.total(), 0);
     assert_eq!(provider.active_lease_count().await, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_for_another_guest_platform_is_refused_before_any_create_call() -> TestResult {
+    let fake = Fake::start().await?;
+    fake.created();
+    let provider = fake.provider()?;
+    let guest = |architecture: &str| {
+        request_with(|wire| wire["spec"]["platform"] = json!({"guest": {"os": "linux", "architecture": architecture}}))
+    };
+    let refused = provider.lease(&guest("arm64")?, &lease_id("g")).await;
+    let error = refused.err().ok_or("granted")?;
+    assert!(matches!(error, ProviderError::GuestUnsupported(_)), "{error}");
+    assert_eq!(fake.total(), 0);
+    assert_eq!(provider.active_lease_count().await, 0);
+    within(provider.lease(&guest("amd64")?, &lease_id("g"))).await??;
     Ok(())
 }
 
