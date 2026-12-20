@@ -18,9 +18,10 @@ also counts, per file, the lines main covered that the pull request's run no
 longer covers. Only files whose crate main did not change since its report
 are compared, and in a file the pull request edits only the lines it leaves
 alone, mapped through the diff to their new numbers: tests deleted from a file
-the pull request also edits still count. Consecutive main runs lose at most 14
-covered lines in such a file (the median is 0), so a file losing more than
-DROP_LIMIT lines fails, and so do more than TOTAL_DROP_LIMIT lost in all.
+the pull request also edits still count. In crates main left alone,
+consecutive main runs lose at most 11 covered lines in one file and 21 in all
+(the median is 0), so a file losing more than DROP_LIMIT lines fails, and so do
+more than TOTAL_DROP_LIMIT lost in all.
 """
 
 import argparse
@@ -33,16 +34,16 @@ import sys
 import tempfile
 from xml.etree import ElementTree as ET
 
-# Measured on consecutive main reports (December 2026): of about 87,000
-# comparable file pairs, 104 lost any covered line, 101 of them at most 14.
-# The three larger losses (25, 29, 46) came from the run that restructured the
-# coverage build itself, which changed 15,671 files.
+# Measured on 93 consecutive main report pairs a day or less apart (December
+# 2026): in crates main left alone, the worst file in a pair lost at most 11
+# covered lines (p95 4, median 0). Measurements and method:
+# https://github.com/TrogonStack/trogonai/issues/3092#issuecomment-7877010396
 DROP_LIMIT = 25
-# Losses spread thinly over many files pass the per-file limit. Over 90
-# consecutive main report pairs a day or less apart (1 to 935 files changed),
-# the compared files lost at most 14 covered lines in all and 3 in one edited
-# file. The three pairs 5 to 11 days apart, one of them the coverage build
-# restructure, lost hundreds; a change that large takes the reset label.
+# Losses spread thinly over many files pass the per-file limit. Over the same
+# 93 pairs, crates main left alone lost at most 21 covered lines in all (p95
+# 10). Across every crate the worst total was 64, from one pair that spanned 63
+# commits; the gate compares only crates main has not changed since its report,
+# which counts that pair as 21. A change that loses more takes the reset label.
 TOTAL_DROP_LIMIT = 50
 SHOWN_DROPS = 20
 # Integration tests, benchmarks, examples and build scripts never reach the

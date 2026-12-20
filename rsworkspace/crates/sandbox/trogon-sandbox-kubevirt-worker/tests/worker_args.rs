@@ -1,6 +1,7 @@
 //! The worker's command line: defaults, environment names, bounds and what the flags turn into.
 
 use clap::{CommandFactory, Parser};
+use trogon_sandbox_contract::GuestArchitecture;
 use trogon_sandbox_kubevirt_worker::{WarmPoolConfig, WorkerArgs};
 use trogon_sandbox_volumes::VolumeBackend;
 
@@ -160,6 +161,21 @@ fn the_runtime_config_carries_the_flags() -> TestResult {
     assert_eq!(config.disk_size_gi, 20);
     assert_eq!(config.worker_id.as_str(), "kubevirt-7");
     assert!(config.cosign_verifier.is_none());
+    Ok(())
+}
+
+#[test]
+fn the_guest_architecture_is_unset_by_default_and_must_be_known() -> TestResult {
+    assert_eq!(parse(&[])?.kube_virt_config()?.guest_architecture, None);
+    for (name, architecture) in [("arm64", GuestArchitecture::Arm64), ("amd64", GuestArchitecture::Amd64)] {
+        let config = parse(&["--guest-architecture", name])?.kube_virt_config()?;
+        assert_eq!(config.guest_architecture, Some(architecture));
+    }
+    assert!(parse(&["--guest-architecture", "riscv64"]).is_err());
+    assert_eq!(
+        env_of("guest_architecture").as_deref(),
+        Some("SANDBOX_KUBEVIRT_GUEST_ARCHITECTURE")
+    );
     Ok(())
 }
 

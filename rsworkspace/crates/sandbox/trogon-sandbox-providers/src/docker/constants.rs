@@ -6,9 +6,6 @@ pub const DOCKER_LABEL_LEASE_ID: &str = "sandbox.trogon.live/lease-id";
 pub const DOCKER_LABEL_ATTEMPT_ID: &str = "sandbox.trogon.live/attempt-id";
 /// Label naming what a container is for: `workload`, `egress-sidecar`, `warm` or `restored`.
 pub const DOCKER_LABEL_ROLE: &str = "sandbox.trogon.live/role";
-/// Label naming the test process lifeline a container goes with; only a test harness sets it, through
-/// `BollardEngine::with_test_lifeline`. The same label as `trogon_nats::test_support::LIFELINE_LABEL`.
-pub const TEST_LIFELINE_LABEL: &str = "org.trogonai.test-lifeline";
 
 /// Mount point inside the sandbox container for the tenant's workspace,
 /// whether it arrives via git clone (`spec.clone`) or a host bind mount
@@ -81,6 +78,9 @@ pub const PROXY_BINARY: &str = "sandbox-egress-proxyd";
 
 /// Seconds bollard waits on one request to the daemon.
 pub const REQUEST_TIMEOUT_SECS: u64 = 120;
+
+/// How long to wait before asking again for a removal the daemon is already doing.
+pub const REMOVAL_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// The image the CPU limit probe names. It must not exist, so the probe pulls nothing and creates nothing: Docker
 /// validates the limit before it looks up the image, and "no such image" means it accepted the limit.

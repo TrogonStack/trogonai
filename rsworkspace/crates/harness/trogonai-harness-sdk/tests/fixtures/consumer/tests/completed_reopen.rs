@@ -16,25 +16,13 @@ fn native_completed_state_reopens_in_a_fresh_process_without_old_tool_or_provide
     let id = fixture.create();
     let original = snapshot(&fixture.state());
     std::fs::remove_file(fixture.workspace().join("proof.txt")).unwrap();
-    child(
-        &fixture,
-        "reopen",
-        Some(&id),
-        &fixture.state(),
-        &fixture.workspace(),
-    );
+    child(&fixture, "reopen", Some(&id), &fixture.state(), &fixture.workspace());
     assert_eq!(
         snapshot(&fixture.state()),
         original,
         "load alone must preserve canonical bytes"
     );
-    child(
-        &fixture,
-        "continue",
-        Some(&id),
-        &fixture.state(),
-        &fixture.workspace(),
-    );
+    child(&fixture, "continue", Some(&id), &fixture.state(), &fixture.workspace());
     assert!(!fixture.workspace().join("proof.txt").exists());
 }
 
@@ -71,13 +59,7 @@ fn malformed_authentic_canonical_manifest_refuses_without_repair_or_provider_wor
     copy_tree(&fixture.state(), &copied);
     std::fs::write(copied.join(id.as_str()).join("session.json"), [0xff]).unwrap();
     let malformed = snapshot(&copied);
-    child(
-        &fixture,
-        "invalid",
-        Some(&id),
-        &copied,
-        &fixture.workspace(),
-    );
+    child(&fixture, "invalid", Some(&id), &copied, &fixture.workspace());
     assert_eq!(snapshot(&copied), malformed);
 }
 
@@ -118,13 +100,7 @@ fn persisted_workspace_identity_cannot_broaden_a_new_native_read_only_admission(
 #[test]
 fn default_native_read_only_profile_remains_volatile_without_default_home_state() {
     let fixture = Fixture::new();
-    child(
-        &fixture,
-        "volatile",
-        None,
-        &fixture.state(),
-        &fixture.workspace(),
-    );
+    child(&fixture, "volatile", None, &fixture.state(), &fixture.workspace());
     assert!(snapshot(&fixture.state()).is_empty());
     assert_eq!(
         std::fs::read_to_string(fixture.workspace().join("proof.txt")).unwrap(),
@@ -138,7 +114,8 @@ const PROFILE_ACTION: &str = "TROGONAI_AGENT_SDK_PROFILE_ACTION";
 
 const PROFILE_MARKER: &str = "SDK_PROFILE_CHILD_VERIFIED";
 
-const PROFILE_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const PROFILE_PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 #[derive(Clone, Copy)]
 enum ProfileCase {
@@ -283,9 +260,7 @@ impl StreamProvider for ProfileProvider {
         let messages = conversation(&request);
         match (self.mode, index) {
             (
-                ProfileProviderMode::Create
-                | ProfileProviderMode::Volatile
-                | ProfileProviderMode::UnadvertisedImage,
+                ProfileProviderMode::Create | ProfileProviderMode::Volatile | ProfileProviderMode::UnadvertisedImage,
                 0,
             ) => {
                 assert_eq!(messages.len(), 1);
@@ -322,8 +297,7 @@ impl StreamProvider for ProfileProvider {
             (ProfileProviderMode::Create | ProfileProviderMode::Volatile, 1) => {
                 assert_eq!(messages.len(), 3);
                 self.case.assert_actual(messages[2]);
-                let original: Vec<Message> =
-                    messages.iter().map(|message| (**message).clone()).collect();
+                let original: Vec<Message> = messages.iter().map(|message| (**message).clone()).collect();
                 let encoded = serde_json::to_vec(&original).unwrap();
                 let decoded: Vec<Message> = serde_json::from_slice(&encoded).unwrap();
                 assert_eq!(
@@ -337,40 +311,28 @@ impl StreamProvider for ProfileProvider {
             (ProfileProviderMode::Volatile, 2) | (ProfileProviderMode::Continue, 0) => {
                 assert!((5..=6).contains(&messages.len()));
                 self.case.assert_actual(messages[2]);
-                let original: Vec<Message> =
-                    serde_json::from_slice(&std::fs::read(&self.proof).unwrap()).unwrap();
+                let original: Vec<Message> = serde_json::from_slice(&std::fs::read(&self.proof).unwrap()).unwrap();
                 let expected = if matches!(self.case, ProfileCase::DeniedRead) {
                     let Message::ToolResult {
-                        content,
-                        memory: None,
-                        ..
+                        content, memory: None, ..
                     } = &original[2]
                     else {
                         panic!("the actual live denied result must have no memory");
                     };
-                    let memory = trogonai_harness_types::memory::ToolResultMemory::inline(
-                        content.len(),
-                        content.len(),
-                        false,
-                    );
+                    let memory =
+                        trogonai_harness_types::memory::ToolResultMemory::inline(content.len(), content.len(), false);
                     let mut completed = original.clone();
                     completed[2] = completed[2].clone().remembering(memory);
                     completed
                 } else {
                     original
                 };
-                let actual: Vec<Message> = messages[..3]
-                    .iter()
-                    .map(|message| (**message).clone())
-                    .collect();
+                let actual: Vec<Message> = messages[..3].iter().map(|message| (**message).clone()).collect();
                 assert_eq!(
                     actual, expected,
                     "each session must retain every typed field from its own real tool execution"
                 );
-                let suffix: Vec<Message> = messages[3..]
-                    .iter()
-                    .map(|message| (**message).clone())
-                    .collect();
+                let suffix: Vec<Message> = messages[3..].iter().map(|message| (**message).clone()).collect();
                 // The answer, then the files its turn touched when it touched
                 // any, then the next prompt.
                 if suffix.len() == 3 {
@@ -382,10 +344,8 @@ impl StreamProvider for ProfileProvider {
                     matches!(&suffix[0], Message::Assistant { content: Some(content), tool_calls, .. }
                     if content == FIRST_FINAL && tool_calls.is_empty())
                 );
-                assert!(
-                    matches!(&suffix[suffix.len() - 1], Message::User { content, images }
-                    if content == SECOND && images.is_empty())
-                );
+                assert!(matches!(&suffix[suffix.len() - 1], Message::User { content, images }
+                    if typed_prompt(content) == SECOND && images.is_empty()));
                 if matches!(self.mode, ProfileProviderMode::Volatile) {
                     let encoded = serde_json::to_vec(&suffix).unwrap();
                     assert!(encoded.len() <= 1024 * 1024);
@@ -393,8 +353,7 @@ impl StreamProvider for ProfileProvider {
                     assert_eq!(decoded, suffix);
                     std::fs::write(&self.suffix, encoded).unwrap();
                 } else {
-                    let control: Vec<Message> =
-                        serde_json::from_slice(&std::fs::read(&self.suffix).unwrap()).unwrap();
+                    let control: Vec<Message> = serde_json::from_slice(&std::fs::read(&self.suffix).unwrap()).unwrap();
                     assert_eq!(
                         suffix, control,
                         "canonical context/final/fresh-prompt suffix must exactly match genuine volatile continuation"
@@ -412,12 +371,7 @@ impl StreamProvider for ProfileProvider {
     }
 }
 
-fn profile_system(
-    workspace: &Path,
-    state: &Path,
-    provider: Arc<ProfileProvider>,
-    durable: bool,
-) -> System {
+fn profile_system(workspace: &Path, state: &Path, provider: Arc<ProfileProvider>, durable: bool) -> System {
     let host = if durable {
         LocalHost::durable_read_only(workspace, state).unwrap()
     } else {
@@ -438,8 +392,8 @@ fn profile_system(
     } else {
         profile
     };
-    let admit_images = matches!(provider.case, ProfileCase::Image)
-        && !matches!(provider.mode, ProfileProviderMode::UnadvertisedImage);
+    let admit_images =
+        matches!(provider.case, ProfileCase::Image) && !matches!(provider.mode, ProfileProviderMode::UnadvertisedImage);
     let builder = System::builder()
         .host(profile)
         .model(ModelId::new("gpt-4").unwrap())
@@ -453,9 +407,7 @@ fn profile_system(
 }
 
 fn profile_drive(session: &trogonai::Session, request: &str, prompt: &str, expected: &str) {
-    let mut run =
-        bounded(session.start(Prompt::identified(RequestId::new(request).unwrap(), prompt)))
-            .unwrap();
+    let mut run = bounded(session.start(Prompt::identified(RequestId::new(request).unwrap(), prompt))).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut events = 0;
     while let Some(event) = bounded(run.next()) {
@@ -527,12 +479,7 @@ fn canonical_profile_child() {
             assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
             assert_eq!(snapshot(&workspace), before_tools);
             if durable {
-                assert!(
-                    state
-                        .join(session.id().as_str())
-                        .join("session.json")
-                        .is_file()
-                );
+                assert!(state.join(session.id().as_str()).join("session.json").is_file());
                 println!("{CREATED}{}", session.id().as_str());
             } else {
                 assert!(snapshot(&state).is_empty());
@@ -559,8 +506,7 @@ fn canonical_profile_child() {
                 &root,
             );
             let system = profile_system(&workspace, &state, provider.clone(), true);
-            let session =
-                bounded(system.reopen(&id)).expect("normal native read-only result must reopen");
+            let session = bounded(system.reopen(&id)).expect("normal native read-only result must reopen");
             assert_eq!(session.id(), &id);
             assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
             if action == "continue" {
@@ -577,17 +523,11 @@ fn canonical_profile_child() {
     println!("{PROFILE_MARKER}");
 }
 
-fn profile_child(
-    fixture: &Fixture,
-    case: ProfileCase,
-    action: &str,
-    id: Option<&SessionId>,
-) -> String {
+fn profile_child(fixture: &Fixture, case: ProfileCase, action: &str, id: Option<&SessionId>) -> String {
     let sequence = NEXT.fetch_add(1, Ordering::SeqCst);
-    let output = fixture.0.join(format!(
-        "profile-{}-{action}-{sequence}.child-output",
-        case.name()
-    ));
+    let output = fixture
+        .0
+        .join(format!("profile-{}-{action}-{sequence}.child-output", case.name()));
     let file = std::fs::File::create(&output).unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
@@ -634,12 +574,7 @@ fn profile_child(
         output.contains(PROFILE_MARKER),
         "owned child must reach real acceptance marker: {output}"
     );
-    assert!(
-        std::fs::read_dir(fixture.0.join("home"))
-            .unwrap()
-            .next()
-            .is_none()
-    );
+    assert!(std::fs::read_dir(fixture.0.join("home")).unwrap().next().is_none());
     output
 }
 
@@ -685,12 +620,7 @@ fn profile_journey(case: ProfileCase) {
     assert!(snapshot(&control_fixture.workspace()).is_empty());
     assert!(snapshot(&control_fixture.state()).is_empty());
     let suffix = format!("profile-{}-continuation-suffix.proof", case.name());
-    assert!(
-        std::fs::metadata(control_fixture.0.join(&suffix))
-            .unwrap()
-            .len()
-            <= 1024 * 1024
-    );
+    assert!(std::fs::metadata(control_fixture.0.join(&suffix)).unwrap().len() <= 1024 * 1024);
     std::fs::copy(control_fixture.0.join(&suffix), fixture.0.join(&suffix)).unwrap();
     assert_eq!(snapshot(&fixture.workspace()), before_tools);
     let output = profile_child(&fixture, case, "create", None);
@@ -785,9 +715,7 @@ fn saved_speed_reopen_child() {
     let workspace = PathBuf::from(std::env::var_os(CHILD_WORKSPACE).unwrap());
     let id = SessionId::new(std::env::var(CHILD_ID).unwrap()).unwrap();
     assert!(root.is_absolute() && state.is_absolute() && workspace.is_absolute());
-    assert!(
-        state.starts_with(&root) && workspace.starts_with(&root) && !workspace.starts_with(&state)
-    );
+    assert!(state.starts_with(&root) && workspace.starts_with(&root) && !workspace.starts_with(&state));
     let provider = Provider::new(ProviderMode::Forbid, &root);
     let system = configured(&workspace, &state, provider.clone(), true);
     match bounded(system.reopen(&id)) {
@@ -801,9 +729,7 @@ fn saved_speed_reopen_child() {
 
 fn saved_speed_child(fixture: &Fixture, id: &SessionId) {
     let sequence = NEXT.fetch_add(1, Ordering::SeqCst);
-    let output = fixture
-        .0
-        .join(format!("saved-speed-reopen-{sequence}.child-output"));
+    let output = fixture.0.join(format!("saved-speed-reopen-{sequence}.child-output"));
     let file = std::fs::File::create(&output).unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
@@ -838,20 +764,12 @@ fn saved_speed_child(fixture: &Fixture, id: &SessionId) {
     };
     assert!(std::fs::metadata(&output).unwrap().len() <= 1024 * 1024);
     let output = std::fs::read_to_string(output).unwrap();
-    assert!(
-        exit.success(),
-        "SDK saved-speed reopen child failed: {output}"
-    );
+    assert!(exit.success(), "SDK saved-speed reopen child failed: {output}");
     assert!(
         output.contains(VERIFIED),
         "owned child must reach actual acceptance marker: {output}"
     );
-    assert!(
-        std::fs::read_dir(fixture.0.join("home"))
-            .unwrap()
-            .next()
-            .is_none()
-    );
+    assert!(std::fs::read_dir(fixture.0.join("home")).unwrap().next().is_none());
 }
 
 fn profile_image_model_metadata(model: &str) -> trogonai::provider::ModelMetadata {
@@ -881,12 +799,7 @@ fn assert_image_provider_metadata(mode: ProfileProviderMode) {
     std::fs::write(fixture.workspace().join("image.png"), profile_png_bytes()).unwrap();
     let before = snapshot(&fixture.workspace());
     let provider = ProfileProvider::new(ProfileCase::Image, mode, &fixture.0);
-    let system = profile_system(
-        &fixture.workspace(),
-        &fixture.state(),
-        provider.clone(),
-        false,
-    );
+    let system = profile_system(&fixture.workspace(), &fixture.state(), provider.clone(), false);
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
     let session = bounded(system.open()).unwrap();
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
@@ -909,8 +822,7 @@ fn image_provider_without_admitted_metadata_remains_fail_closed() {
 fn assert_mismatched_metadata_is_rejected(metadata_first: bool) {
     let fixture = Fixture::new();
     let before = snapshot(&fixture.workspace());
-    let provider =
-        ProfileProvider::new(ProfileCase::Image, ProfileProviderMode::Forbid, &fixture.0);
+    let provider = ProfileProvider::new(ProfileCase::Image, ProfileProviderMode::Forbid, &fixture.0);
     let host = LocalHost::read_only(fixture.workspace()).unwrap();
     let builder = System::builder()
         .host(host.profile().unwrap())
@@ -925,9 +837,7 @@ fn assert_mismatched_metadata_is_rejected(metadata_first: bool) {
     assert!(
         matches!(
             builder.build(),
-            Err(Error::InvalidInput(
-                "model metadata does not match selected model"
-            ))
+            Err(Error::InvalidInput("model metadata does not match selected model"))
         ),
         "host metadata must never confer image support on a different selected model"
     );
@@ -1006,10 +916,7 @@ fn store_authentic_unadmitted_effort(fixture: &Fixture, id: &SessionId) {
     assert!(state.preferences.effort.is_default());
     assert!(!state.preferences.fast_mode);
     assert!(!state.preferences.service_tier.enabled());
-    assert_eq!(
-        state.workspace_root.as_path(),
-        fixture.workspace().as_path()
-    );
+    assert_eq!(state.workspace_root.as_path(), fixture.workspace().as_path());
     state.preferences.effort = "high".parse().unwrap();
     let mut encoded = String::new();
     encode_state(&mut encoded, &state).unwrap();
@@ -1060,9 +967,7 @@ fn preference_admission_reopen_child() {
     let workspace = PathBuf::from(std::env::var_os(CHILD_WORKSPACE).unwrap());
     let id = SessionId::new(std::env::var(CHILD_ID).unwrap()).unwrap();
     assert!(root.is_absolute() && state.is_absolute() && workspace.is_absolute());
-    assert!(
-        state.starts_with(&root) && workspace.starts_with(&root) && !workspace.starts_with(&state)
-    );
+    assert!(state.starts_with(&root) && workspace.starts_with(&root) && !workspace.starts_with(&state));
     let provider = Arc::new(PreferenceAdmissionProvider {
         calls: AtomicUsize::new(0),
         allow_selected_model: case == "model",
@@ -1082,11 +987,7 @@ fn preference_admission_reopen_child() {
     let before = snapshot(&state);
     let reopened = bounded(system.reopen(&id));
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        snapshot(&state),
-        before,
-        "reopen or refusal must be observational"
-    );
+    assert_eq!(snapshot(&state), before, "reopen or refusal must be observational");
     match reopened {
         Err(Error::Reopen(SessionReopenError::InvalidState)) => {}
         Err(other) => panic!("saved-preference admission requires a typed refusal: {other}"),
@@ -1105,9 +1006,9 @@ fn preference_admission_reopen_child() {
 
 fn preference_admission_child(fixture: &Fixture, id: &SessionId, case: &str) {
     let sequence = NEXT.fetch_add(1, Ordering::SeqCst);
-    let output = fixture.0.join(format!(
-        "preference-admission-{case}-{sequence}.child-output"
-    ));
+    let output = fixture
+        .0
+        .join(format!("preference-admission-{case}-{sequence}.child-output"));
     let file = std::fs::File::create(&output).unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
@@ -1143,20 +1044,12 @@ fn preference_admission_child(fixture: &Fixture, id: &SessionId, case: &str) {
     };
     assert!(std::fs::metadata(&output).unwrap().len() <= 1024 * 1024);
     let output = std::fs::read_to_string(output).unwrap();
-    assert!(
-        exit.success(),
-        "SDK preference-admission child failed: {output}"
-    );
+    assert!(exit.success(), "SDK preference-admission child failed: {output}");
     assert!(
         output.contains(VERIFIED),
         "owned child must reach actual acceptance marker: {output}"
     );
-    assert!(
-        std::fs::read_dir(fixture.0.join("home"))
-            .unwrap()
-            .next()
-            .is_none()
-    );
+    assert!(std::fs::read_dir(fixture.0.join("home")).unwrap().next().is_none());
 }
 
 #[derive(Default)]
@@ -1207,9 +1100,7 @@ fn advertised_fast_admission_reopen_child() {
     let workspace = PathBuf::from(std::env::var_os(CHILD_WORKSPACE).unwrap());
     let id = SessionId::new(std::env::var(CHILD_ID).unwrap()).unwrap();
     assert!(root.is_absolute() && state.is_absolute() && workspace.is_absolute());
-    assert!(
-        state.starts_with(&root) && workspace.starts_with(&root) && !workspace.starts_with(&state)
-    );
+    assert!(state.starts_with(&root) && workspace.starts_with(&root) && !workspace.starts_with(&state));
     let mut metadata = profile_image_model_metadata("gpt-4");
     metadata.supports_fast_mode = true;
     assert!(metadata.supports_fast_mode);
@@ -1230,17 +1121,11 @@ fn advertised_fast_admission_reopen_child() {
     let before = snapshot(&state);
     let reopened = bounded(system.reopen(&id));
     assert_eq!(provider.callbacks.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        snapshot(&state),
-        before,
-        "admission must preserve all canonical bytes"
-    );
+    assert_eq!(snapshot(&state), before, "admission must preserve all canonical bytes");
     match reopened {
         Err(Error::Reopen(SessionReopenError::InvalidState)) => {}
         Err(other) => panic!("unadmitted saved Fast requires a typed refusal: {other}"),
-        Ok(_) => panic!(
-            "Fast capability information is not fresh SDK opt-in authority for a saved Fast preference"
-        ),
+        Ok(_) => panic!("Fast capability information is not fresh SDK opt-in authority for a saved Fast preference"),
     }
     println!("{VERIFIED}");
 }
@@ -1284,20 +1169,12 @@ fn advertised_fast_admission_child(fixture: &Fixture, id: &SessionId) {
     };
     assert!(std::fs::metadata(&output).unwrap().len() <= 1024 * 1024);
     let output = std::fs::read_to_string(output).unwrap();
-    assert!(
-        exit.success(),
-        "SDK advertised Fast admission child failed: {output}"
-    );
+    assert!(exit.success(), "SDK advertised Fast admission child failed: {output}");
     assert!(
         output.contains(VERIFIED),
         "owned child must reach actual acceptance marker: {output}"
     );
-    assert!(
-        std::fs::read_dir(fixture.0.join("home"))
-            .unwrap()
-            .next()
-            .is_none()
-    );
+    assert!(std::fs::read_dir(fixture.0.join("home")).unwrap().next().is_none());
 }
 
 fn denied_profile_drive(session: &trogonai::Session, provider: &ProfileProvider) {
@@ -1345,9 +1222,7 @@ fn denied_profile_drive(session: &trogonai::Session, provider: &ProfileProvider)
                     .expect("answer the actual pending native read question");
                 assert_eq!(receipt.disposition, trogonai::CommandDisposition::Accepted);
             }
-            SessionEvent::ToolFinished {
-                call_id, result, ..
-            } => {
+            SessionEvent::ToolFinished { call_id, result, .. } => {
                 assert_eq!(questions, 1);
                 assert_eq!(call_id.as_str(), "profile-call");
                 if let Some(result) = result {

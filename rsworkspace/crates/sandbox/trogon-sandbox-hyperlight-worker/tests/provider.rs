@@ -3,7 +3,7 @@ mod support;
 use serde_json::{Value, json};
 use support::{Rig, TestResult, component_image, empty_workspace, lease, request, request_with};
 use trogon_sandbox_contract::{LeaseRequest, ProviderKind};
-use trogon_sandbox_protocol::Provider;
+use trogon_sandbox_protocol::{Provider, ProviderError};
 
 async fn refusal(rig: &Rig, request: LeaseRequest) -> Result<String, Box<dyn std::error::Error>> {
     let refused = rig.provider.lease(&request, &lease("l1")).await.err();
@@ -72,6 +72,19 @@ async fn refuses_what_a_sealed_guest_cannot_take() -> TestResult {
     assert_spec_refused(&rig, image(), mount, json!({}), "host_mount").await?;
     let volume = json!({"s3_volume": {"bucket": "b", "prefix": "p", "mode": "read_only"}});
     assert_spec_refused(&rig, image(), volume, json!({}), "s3_volume").await?;
+    assert_eq!(rig.provider.active_lease_count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_for_another_guest_platform_is_refused_before_a_guest_is_built() -> TestResult {
+    let rig = Rig::start().await?;
+    let amd64 = json!({"platform": {"guest": {"os": "linux", "architecture": "amd64"}}});
+    let request = request_with(component_image("echo"), empty_workspace(), amd64)?;
+    let refused = rig.provider.lease(&request, &lease("l1")).await;
+    let error = refused.err().ok_or("granted")?;
+    assert!(matches!(error, ProviderError::GuestUnsupported(_)), "{error}");
+    assert_eq!((rig.hypervisor.builds(), rig.hypervisor.loads()), (0, 0));
     assert_eq!(rig.provider.active_lease_count(), 0);
     Ok(())
 }

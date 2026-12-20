@@ -48,6 +48,7 @@ impl BridgeClient {
     /// A client over the system network, environment and working directory that follows up to 21 redirects and
     /// resolves host names with [`GetAddrInfoResolver`].
     pub fn native() -> reqwest::Result<Self> {
+        trogon_std::install_default_crypto_provider();
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::limited(21))
             .referer(false)

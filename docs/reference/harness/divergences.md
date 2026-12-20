@@ -90,7 +90,11 @@ call. Where the recovery checkpoint is a turn's only record of its calls
 starts and finishes, so a resumed session tells the model which calls finished
 or were refused, which one was still running and may have executed, and that
 the program went no further. A session with a journal records the program's
-answers there instead, and an explicit rerun of the call replays them.
+answers there instead, and an explicit rerun of the call replays them. There, a
+script the model runs again under a new call id also keeps the interrupted
+run's start time, and its MCP idempotency keys while it makes the same calls
+([embedding](embedding.md)); `ask` and the terminal give it a new time and new
+keys.
 
 A program may also call one built-in: the read-only `lsp` tool, through a
 frozen `lsp` global (`lsp.references(path, line, symbol)` and the other

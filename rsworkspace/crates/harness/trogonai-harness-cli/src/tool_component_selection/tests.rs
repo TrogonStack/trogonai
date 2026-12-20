@@ -13,13 +13,12 @@ fn builtin_registry() -> Registry {
     trogonai_harness_tools::builtin_registry("/nonexistent/managed-skills")
 }
 
-/// The directory `mise run harness:components` builds into, when it has been run.
-fn built_components() -> Option<PathBuf> {
-    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/components");
-    TOOL_COMPONENTS
-        .iter()
-        .all(|name| directory.join(name).is_file())
-        .then_some(directory)
+/// The directory of built components, the one the build script checked.
+fn built_components() -> PathBuf {
+    option_env!("TROGONAI_HARNESS_COMPONENTS_DIR").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components"),
+        PathBuf::from,
+    )
 }
 
 /// Bytes no engine accepts, standing in for a built-in set that must not
@@ -165,11 +164,9 @@ fn the_isolated_backend_serves_no_components_even_when_the_binary_carries_them()
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn built_in_components_serve_every_file_tool_when_nothing_is_selected() {
-    let Some(directory) = built_components() else {
-        eprintln!("skipping: needs the tool components; run mise run harness:components");
-        return;
-    };
+    let directory = built_components();
     let compiled = load_selected(&MapEnvironment::new(), Some(built_in_components(&directory)))
         .expect("the built-in components load")
         .expect("the built-in components are selected");
@@ -245,11 +242,9 @@ fn the_isolated_backend_registers_nothing_and_leaves_the_registry_to_it() {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn selected_components_serve_the_file_tools_under_their_names() {
-    let Some(directory) = built_components() else {
-        eprintln!("skipping: needs the tool components; run mise run harness:components");
-        return;
-    };
+    let directory = built_components();
     let compiled =
         compile(&Source::Directory(paths(&directory).expect("the components are there"))).expect("the components load");
     let workspace = std::env::temp_dir().canonicalize().expect("a canonical temp directory");

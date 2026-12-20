@@ -52,12 +52,12 @@ export function ownerOf(file, workspaceRoot) {
   return null;
 }
 
-// scope({files, event, fullLabel, workspaceRoot}) -> {packages, runTests}
+// scope({files, event, fullLabel, workspaceRoot}) -> {packages, checkLockfile}
 // packages is "all", "" (nothing to lint) or space separated package names.
 export function scope({ files, event, fullLabel, workspaceRoot }) {
-  if (event !== 'pull_request' || fullLabel || files === null) return { packages: 'all', runTests: true };
+  if (event !== 'pull_request' || fullLabel || files === null) return { packages: 'all', checkLockfile: true };
   if (files.some((file) => FULL_TRIGGERS.some((trigger) => trigger.test(file)))) {
-    return { packages: 'all', runTests: true };
+    return { packages: 'all', checkLockfile: true };
   }
   const names = new Set();
   for (const file of files) {
@@ -66,7 +66,7 @@ export function scope({ files, event, fullLabel, workspaceRoot }) {
     if (!PACKAGE_NAME.test(name)) throw new Error(`unsafe package name: ${name}`);
     names.add(name);
   }
-  return { packages: [...names].sort().join(' '), runTests: false };
+  return { packages: [...names].sort().join(' '), checkLockfile: false };
 }
 
 // Files a pull request changes, read from the merge commit the checkout holds.
@@ -88,7 +88,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
   const fullLabel = process.env.CI_FULL === 'true';
   const files = event === 'pull_request' && !fullLabel ? changedFiles(root) : [];
   const result = scope({ files, event, fullLabel, workspaceRoot: root });
-  const lines = `packages=${result.packages}\nrun-tests=${result.runTests}\n`;
+  const lines = `packages=${result.packages}\ncheck-lockfile=${result.checkLockfile}\n`;
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, lines);
   process.stdout.write(lines);
 }

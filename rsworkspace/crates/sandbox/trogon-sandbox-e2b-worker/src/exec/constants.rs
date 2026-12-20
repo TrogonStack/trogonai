@@ -21,9 +21,6 @@ pub(crate) const CUSTODY_RECORD_VERSION: u32 = 1;
 /// Length of a launch fingerprint, a hex SHA-256 digest.
 pub(crate) const LAUNCH_FINGERPRINT_HEX_LEN: usize = 64;
 
-/// How often a custody compare-and-swap is retried before the outcome is reported as pending.
-pub(crate) const MAX_CUSTODY_ATTEMPTS: usize = 16;
-
 /// Longest identity, in bytes, a custody owner may carry for the lease or sandbox.
 pub(crate) const MAX_LEASE_IDENTITY_BYTES: usize = 1024;
 pub(crate) const MAX_SANDBOX_IDENTITY_BYTES: usize = 128;
@@ -40,6 +37,12 @@ pub(crate) const FOREGROUND_POLL_INTERVAL: Duration = Duration::from_millis(20);
 /// How long the deadline supervisor waits before retrying an uncertain reconciliation.
 pub(crate) const SUPERVISOR_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
+/// How often the worker tries to settle a launch whose reply it lost.
+pub(crate) const LOST_LAUNCH_ATTEMPTS: usize = 3;
+
+/// How long the worker waits before it tries again to settle a launch whose reply it lost.
+pub(crate) const LOST_LAUNCH_RETRY_INTERVAL: Duration = Duration::from_millis(500);
+
 /// Largest exit marker, in bytes, the worker will read.
 pub(crate) const MAX_EXIT_MARKER_BYTES: usize = 64;
 
@@ -55,10 +58,12 @@ pub(crate) const REMOVE_DIRECTORY_SCRIPT: &str = "rm -rf -- \"$1\"";
 /// Applies a requested file mode after an upload.
 pub(crate) const CHMOD_SCRIPT: &str = "chmod \"$1\" -- \"$2\"";
 
+/// Starts the runner and prints its identity. The command may only start once `launched`, a symlink that names the
+/// runner, exists: a symlink is created whole and only once, so [`SETTLE_LOST_LAUNCH_SCRIPT`] can take its place.
 pub(crate) const LAUNCH_SCRIPT: &str = r#"d=$1; budget=$2; expiry=$3; watchdog=$4; release=$5; shift 5
 set +m
 umask 077
-for tool in bash setsid nohup sleep mkdir mv rm; do command -v "$tool" >/dev/null || exit 126; done
+for tool in bash setsid nohup sleep mkdir mv rm ln readlink; do command -v "$tool" >/dev/null || exit 126; done
 [ -r /proc/self/stat ] || exit 126
 mkdir -- "$d" || exit 1
 nohup setsid bash -c 'd=$1; shift
@@ -92,6 +97,7 @@ if [ "$expiry" != 0 ]; then
   n=0; while [ ! -e "$d/watchdog-ready" ] && [ "$n" -lt 200 ]; do sleep 0.01; n=$((n+1)); done
   [ -e "$d/watchdog-ready" ] || { kill -KILL -- "-$p" 2>/dev/null; exit 1; }
 fi
+ln -s "$p $started" "$d/launched" || { kill -KILL -- "-$p" 2>/dev/null; exit 1; }
 printf '%s %s\n' "$p" "$started"
 [ "$release" = immediate ] && : >"$d/ready"
 exit 0
@@ -137,6 +143,42 @@ while [ "$n" -lt 200 ]; do
   n=$((n+1))
 done
 exit 1
+"#;
+
+/// Settles a launch whose reply was lost. Prints nothing once the command is stopped, or can never start, and its
+/// directory is gone; prints the runner's identity when its group could not be proven gone. Safe to repeat.
+///
+/// A runner that may have been released is stopped only once it can never be: a link to a place that does not exist
+/// takes the name the runner waits for, so [`RELEASE_SCRIPT`] can no longer write it. A released one is left running.
+/// Once that runner's directory is gone nothing shows whether it was released, so the script then fails.
+///
+/// While the launcher may still arrive, an empty file takes the directory's place so that its `mkdir` fails.
+/// The directory is renamed before it is removed, so nothing still running can write into it meanwhile.
+pub(crate) const SETTLE_LOST_LAUNCH_SCRIPT: &str = r#"d=$1; launcher=$2; stop=$3; probe=$4
+umask 077
+rm -rf -- "$d".gone.*
+if [ "$launcher" = ended ]; then
+  [ -d "$d" ] || exit 0
+elif [ "$launcher" = releasing ]; then
+  if ! ln -s withheld/release "$d/ready" 2>/dev/null && [ ! -L "$d/ready" ]; then
+    [ -e "$d/ready" ] && readlink -- "$d/launched"
+    exit
+  fi
+elif (set -C; : >"$d") 2>/dev/null || [ -f "$d" ]; then
+  exit 0
+fi
+ln -s lost "$d/launched" 2>/dev/null
+identity=$(readlink -- "$d/launched") || exit 1
+if [ "$identity" != lost ]; then
+  p=${identity% *}
+  bash -c "$stop" bash "$d" KILL "$p" "${identity#* }" 2>/dev/null
+  found=$(bash -c "$probe" bash "$p"); code=$?
+  # Another start time under the same pid also proves the group ended: a pid is not reused while its group lives.
+  if [ "$code" != 44 ] && { [ "$code" != 0 ] || [ "$found" = "$identity" ]; }; then
+    printf '%s\n' "$identity"; exit 0
+  fi
+fi
+mv -- "$d" "$d.gone.$$" && rm -rf -- "$d.gone.$$"
 "#;
 
 pub(crate) const WATCHDOG_SCRIPT: &str = r#"d=$1; expiry=$2; s=$3; p=$4; expected=$5; delay=${6:-0}

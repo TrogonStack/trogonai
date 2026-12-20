@@ -565,7 +565,7 @@ fn replay_calls_match(fields: &Map<String, Value>, calls: &[trogonai_harness_typ
     }
     ids.iter()
         .zip(calls)
-        .all(|(id, call)| matches!(id, Value::String(text) if text == call.id.as_str()))
+        .all(|(id, call)| matches!(id, Value::String(text) if text == call.wire_id().as_str()))
 }
 
 /// Joins every instruction into one system message.

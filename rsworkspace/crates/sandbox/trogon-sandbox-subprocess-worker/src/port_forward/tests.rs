@@ -1,6 +1,8 @@
 use super::*;
+use std::convert::Infallible;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -31,6 +33,38 @@ async fn registry_with_loopback(id: &str) -> PortForwardRegistry {
         .register(&lease(id), Reach::Connector(Arc::new(Loopback)))
         .await;
     registry
+}
+
+/// [`Loopback`] that also tells when nothing holds it any more.
+struct Watched {
+    _held: oneshot::Sender<Infallible>,
+}
+
+#[async_trait]
+impl Connector for Watched {
+    async fn connect(&self, port: u16) -> io::Result<Box<dyn BridgeIo>> {
+        Loopback.connect(port).await
+    }
+}
+
+/// A registry whose lease has a [`Watched`] connector, and the receiver that ends once it is dropped.
+async fn registry_with_watched_loopback(id: &str) -> (PortForwardRegistry, oneshot::Receiver<Infallible>) {
+    let (held, dropped) = oneshot::channel();
+    let registry = PortForwardRegistry::new();
+    registry
+        .register(&lease(id), Reach::Connector(Arc::new(Watched { _held: held })))
+        .await;
+    (registry, dropped)
+}
+
+/// Waits until the lease's forwards are gone. An accept loop owns its listener and the connector together, so
+/// the connector is dropped only when every listener of the lease is closed.
+///
+/// Connecting to the old endpoint would not show this: once the listener closes, the kernel may give its port
+/// to any other socket on the host, such as one of a test running in parallel.
+async fn assert_forwards_closed(dropped: oneshot::Receiver<Infallible>) {
+    let closed = tokio::time::timeout(Duration::from_secs(5), dropped).await;
+    assert!(closed.is_ok(), "a listener outlived the lease");
 }
 
 async fn echo_server() -> io::Result<u16> {
@@ -175,7 +209,7 @@ async fn a_lease_without_a_namespace_of_its_own_is_unsupported() -> TestResult {
 #[tokio::test]
 async fn releasing_a_lease_closes_its_listener_and_open_bridges() -> TestResult {
     let port = echo_server().await?;
-    let registry = registry_with_loopback("l1").await;
+    let (registry, dropped) = registry_with_watched_loopback("l1").await;
     let endpoint = endpoint(registry.resolve(&lease("l1"), port).await)?;
     // Held open: the echo server only answers at end of input.
     let mut open = TcpStream::connect(&endpoint).await?;
@@ -186,9 +220,7 @@ async fn releasing_a_lease_closes_its_listener_and_open_bridges() -> TestResult 
     let mut buf = Vec::new();
     let ended = tokio::time::timeout(Duration::from_secs(5), open.read_to_end(&mut buf)).await;
     assert!(ended.is_ok(), "the open bridge outlived the lease: {ended:?}");
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let rejected = TcpStream::connect(&endpoint).await;
-    assert!(rejected.is_err(), "the listener outlived the lease");
+    assert_forwards_closed(dropped).await;
     assert_eq!(
         registry.resolve(&lease("l1"), port).await,
         GetSandboxDomainResponse::Denied(LeaseError::LeaseNotFound { lease_id: lease("l1") })
@@ -198,20 +230,19 @@ async fn releasing_a_lease_closes_its_listener_and_open_bridges() -> TestResult 
 
 #[tokio::test]
 async fn a_listener_cannot_be_added_to_a_lease_released_while_resolving() -> TestResult {
-    let registry = registry_with_loopback("l1").await;
-    let resolving = registry.clone();
-    let release = registry.clone();
+    let (registry, dropped) = registry_with_watched_loopback("l1").await;
+    let id = lease("l1");
 
-    let (resolved, _) = tokio::join!(async move { resolving.resolve(&lease("l1"), 8080).await }, async move {
-        release.remove(&lease("l1")).await
-    },);
+    // With the lock held, both calls queue for it in the order they are polled. The release is then already
+    // waiting when the resolve runs, and gets in at any point where the resolve lets go of the lock.
+    let held = registry.leases.lock().await;
+    let (resolved, (), ()) = tokio::join!(registry.resolve(&id, 8080), registry.remove(&id), async move {
+        drop(held);
+    });
 
-    // Whichever ran first, no forward outlives the release.
-    assert!(!registry.holds(&lease("l1")).await);
-    if let GetSandboxDomainResponse::Available { endpoint, .. } = resolved {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(TcpStream::connect(&endpoint).await.is_err());
-    }
+    endpoint(resolved)?;
+    assert!(!registry.holds(&id).await);
+    assert_forwards_closed(dropped).await;
     Ok(())
 }
 

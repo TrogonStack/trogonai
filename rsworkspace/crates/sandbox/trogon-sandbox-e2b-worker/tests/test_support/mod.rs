@@ -5,7 +5,7 @@ use trogon_nats::test_support::JetStreamTestServer;
 
 /// A throwaway JetStream-enabled NATS server and a client connected to it.
 pub struct LocalNats {
-    _server: JetStreamTestServer,
+    server: JetStreamTestServer,
     pub client: async_nats::Client,
 }
 
@@ -13,9 +13,11 @@ impl LocalNats {
     pub async fn start() -> Self {
         let server = JetStreamTestServer::start().await;
         let client = server.client().await;
-        Self {
-            _server: server,
-            client,
-        }
+        Self { server, client }
+    }
+
+    /// The host and port of the server, for a test that puts something in between.
+    pub fn address(&self) -> &str {
+        self.server.address()
     }
 }
