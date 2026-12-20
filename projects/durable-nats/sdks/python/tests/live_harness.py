@@ -667,7 +667,19 @@ def _new_run_id() -> str:
 
 
 def _engine_binary() -> Path:
-    return Path(os.environ.get(BINARY_ENV, str(DEFAULT_BINARY)))
+    # An empty value counts as unset, so it falls back to the default binary.
+    return Path(os.environ.get(BINARY_ENV) or DEFAULT_BINARY)
+
+
+def _child_environment() -> dict[str, str]:
+    """Environment for every process the harness spawns.
+
+    The configured engine binary travels with the child so that anything it
+    starts resolves the same binary rather than the default one.
+    """
+    env = os.environ.copy()
+    env[BINARY_ENV] = str(_engine_binary())
+    return env
 
 
 def _broker_image() -> str:
@@ -1050,6 +1062,7 @@ class LiveHarness:
             self._proc = subprocess.Popen(
                 command,
                 cwd=str(PROJECT_ROOT),
+                env=_child_environment(),
                 stdin=subprocess.DEVNULL,
                 stdout=self._engine_log,
                 stderr=subprocess.STDOUT,
@@ -1104,7 +1117,7 @@ class LiveHarness:
                     str(os.getpid()),
                 ],
                 cwd=str(SDK_ROOT),
-                env=os.environ.copy(),
+                env=_child_environment(),
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,

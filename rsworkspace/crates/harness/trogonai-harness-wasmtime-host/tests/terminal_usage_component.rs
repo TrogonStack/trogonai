@@ -93,7 +93,7 @@ impl HttpTransport for Reports {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-term.wasm")]
 #[tokio::test]
 async fn built_terminal_refreshes_usage_and_keeps_reading_keys_while_the_host_waits() -> anyhow::Result<()> {
-    let path = required_component("trogonai-term.wasm").expect("component required");
+    let path = required_component("trogonai-term.wasm");
     let keys = Keys::default();
     let screen = Screen::default();
     let reports = Arc::new(Reports::default());

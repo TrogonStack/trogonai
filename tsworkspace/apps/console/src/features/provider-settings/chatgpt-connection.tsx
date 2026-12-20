@@ -387,8 +387,8 @@ function PlanAccount({
       )}
       {requiresReconnection && (
         <p role="alert" className="text-danger-ink">
-          This connection was saved before TrogonAI recorded service permissions. Disconnect ChatGPT, then reconnect
-          using the saved registration to grant access.
+          This connection can only be removed. It was saved before TrogonAI recorded service permissions, or an earlier
+          disconnect did not finish. Disconnect ChatGPT, then reconnect using the saved registration to grant access.
         </p>
       )}
       {account?.state === 'active' && !requiresReconnection && (

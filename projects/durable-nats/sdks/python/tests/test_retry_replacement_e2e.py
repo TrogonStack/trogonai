@@ -16,6 +16,7 @@ import time
 
 import pytest
 
+from tests._timeouts import HANG_DEADLINE
 from tests.test_child_suspend_e2e import (
     _E2E_ENABLED,
     _SKIP_MSG,
@@ -109,7 +110,7 @@ class _ChildWorker:
     def __init__(self, process: subprocess.Popen[str]) -> None:
         self.process = process
 
-    async def read_line(self, timeout: float = 20.0) -> str:
+    async def read_line(self, timeout: float = HANG_DEADLINE) -> str:
         assert self.process.stdout is not None
         line = await asyncio.wait_for(
             asyncio.to_thread(self.process.stdout.readline), timeout
@@ -177,7 +178,7 @@ async def test_replacement_worker_continues_the_retained_retry_count(live_engine
             assert await second.read_line() == "ATTEMPT legacy=0 retry=2"
 
             handle = client.promises.handle(task_id, reregister_interval=1.0)
-            assert await asyncio.wait_for(handle.result(), 30.0) == "done"
+            assert await asyncio.wait_for(handle.result(), HANG_DEADLINE) == "done"
         finally:
             await first.kill()
             if second is not None:
@@ -212,12 +213,12 @@ async def test_replacement_exhausts_at_policy_maximum_total_executions(
 
             # One execution in the first worker, two in the replacement:
             # exactly max_attempts total, then the SDK rejects the run.
-            assert await second.read_line(timeout=30.0) == "ATTEMPT legacy=0 retry=1"
+            assert await second.read_line(timeout=HANG_DEADLINE) == "ATTEMPT legacy=0 retry=1"
             assert await second.read_line() == "ATTEMPT legacy=0 retry=2"
 
             handle = client.promises.handle(task_id, reregister_interval=1.0)
             with pytest.raises(ValueError, match="promise rejected"):
-                await asyncio.wait_for(handle.result(), 30.0)
+                await asyncio.wait_for(handle.result(), HANG_DEADLINE)
         finally:
             await first.kill()
             if second is not None:
@@ -247,7 +248,7 @@ async def test_lease_loss_does_not_consume_retry_budget(live_engine):
                 "block",
             )
             assert await second.read_line() == "READY"
-            assert await second.read_line(timeout=30.0) == "ATTEMPT legacy=0 retry=1"
+            assert await second.read_line(timeout=HANG_DEADLINE) == "ATTEMPT legacy=0 retry=1"
             assert await second.read_line() == "BLOCKED"
             await second.kill()
 
@@ -261,10 +262,10 @@ async def test_lease_loss_does_not_consume_retry_budget(live_engine):
                 "continue",
             )
             assert await third.read_line() == "READY"
-            assert await third.read_line(timeout=30.0) == "ATTEMPT legacy=0 retry=1"
+            assert await third.read_line(timeout=HANG_DEADLINE) == "ATTEMPT legacy=0 retry=1"
 
             handle = client.promises.handle(task_id, reregister_interval=1.0)
-            assert await asyncio.wait_for(handle.result(), 30.0) == "done"
+            assert await asyncio.wait_for(handle.result(), HANG_DEADLINE) == "done"
         finally:
             await first.kill()
             if second is not None:

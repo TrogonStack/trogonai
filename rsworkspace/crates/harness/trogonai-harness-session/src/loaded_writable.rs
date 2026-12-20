@@ -252,12 +252,6 @@ impl LoadedWritableSession {
             && self.migration_source.is_none()
     }
 
-    /// Whether the session has to be written down whole before it is closed.
-    #[must_use]
-    pub const fn needs_final_state_replacement(&self) -> bool {
-        false
-    }
-
     /// Whether the view a resume is offered from no longer matches the log.
     #[must_use]
     pub const fn resume_view_stale(&self) -> bool {
