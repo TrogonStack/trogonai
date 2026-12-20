@@ -1,6 +1,10 @@
 defmodule DurableNats.RetryAttemptsTest do
   use ExUnit.Case, async: true
 
+  # Upper bound for events that are expected to arrive. It only caps a hang and
+  # is generous so a starved host does not turn slow into failed.
+  @hang_timeout_ms 30_000
+
   alias DurableNats.{Client, Context, RetryPolicy, Worker}
 
   defmodule FakeNats do
@@ -92,6 +96,29 @@ defmodule DurableNats.RetryAttemptsTest do
     send(worker, {:msg, %{body: body}})
   end
 
+  # Waits until the worker has no handler task left, so a later change to the
+  # fake engine mode cannot race with a task that is still reading it.
+  defp wait_idle(worker) do
+    deadline = System.monotonic_time(:millisecond) + @hang_timeout_ms
+    do_wait_idle(worker, deadline)
+  end
+
+  defp do_wait_idle(worker, deadline) do
+    state = :sys.get_state(worker, @hang_timeout_ms)
+
+    cond do
+      state.running == 0 and map_size(state.monitors) == 0 ->
+        :ok
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        flunk("worker still had running tasks at the deadline")
+
+      true ->
+        Process.sleep(10)
+        do_wait_idle(worker, deadline)
+    end
+  end
+
   defp seen(agent), do: agent |> Agent.get(& &1) |> Enum.reverse()
 
   test "a permanent application failure spends the worker-local budget and rejects" do
@@ -114,17 +141,17 @@ defmodule DurableNats.RetryAttemptsTest do
     started = System.monotonic_time(:millisecond)
 
     execute(worker, "wf", 1)
-    assert_receive {:release, "wf", first_release}, 1_000
+    assert_receive {:release, "wf", first_release}, @hang_timeout_ms
     assert first_release - started >= delay
     assert Worker.retry_attempt(worker, "wf") == 1
 
     execute(worker, "wf", 2)
-    assert_receive {:release, "wf", second_release}, 1_000
+    assert_receive {:release, "wf", second_release}, @hang_timeout_ms
     assert second_release - first_release >= delay
     assert Worker.retry_attempt(worker, "wf") == 2
 
     execute(worker, "wf", 3)
-    assert_receive {:fulfill, "rejected"}, 1_000
+    assert_receive {:fulfill, "rejected"}, @hang_timeout_ms
     refute_receive {:release, _, _}, 50
     assert Worker.retry_attempt(worker, "wf") == 0
     assert seen(attempts_seen) == [0, 1, 2]
@@ -152,27 +179,28 @@ defmodule DurableNats.RetryAttemptsTest do
 
     Agent.update(mode, fn _ -> {:error, :econnrefused} end)
     execute(worker, "wf", 1)
-    assert_receive {:release, "wf", _}, 1_000
+    assert_receive {:release, "wf", _}, @hang_timeout_ms
     assert Worker.retry_attempt(worker, "wf") == 0
 
     Agent.update(mode, fn _ -> {:error, {503, "task.fence", "unavailable"}} end)
     execute(worker, "wf", 2)
-    assert_receive {:release, "wf", _}, 1_000
+    assert_receive {:release, "wf", _}, @hang_timeout_ms
     assert Worker.retry_attempt(worker, "wf") == 0
 
     Agent.update(mode, fn _ -> {:error, {409, "task.fence", "conflict"}} end)
     execute(worker, "wf", 3)
+    wait_idle(worker)
     refute_receive {:release, _, _}, 100
     refute_receive {:fulfill, _}, 100
     assert Worker.retry_attempt(worker, "wf") == 0
 
     Agent.update(mode, fn _ -> :application end)
     execute(worker, "wf", 4)
-    assert_receive {:release, "wf", _}, 1_000
+    assert_receive {:release, "wf", _}, @hang_timeout_ms
     assert Worker.retry_attempt(worker, "wf") == 1
 
     execute(worker, "wf", 5)
-    assert_receive {:fulfill, "rejected"}, 1_000
+    assert_receive {:fulfill, "rejected"}, @hang_timeout_ms
     assert Worker.retry_attempt(worker, "wf") == 0
     assert seen(attempts_seen) == [0, 0, 0, 0, 1]
   end
@@ -198,9 +226,9 @@ defmodule DurableNats.RetryAttemptsTest do
       )
 
     execute(worker_one, "wf", 1)
-    assert_receive {:release, "wf", _}, 1_000
+    assert_receive {:release, "wf", _}, @hang_timeout_ms
     execute(worker_one, "wf", 2)
-    assert_receive {:release, "wf", _}, 1_000
+    assert_receive {:release, "wf", _}, @hang_timeout_ms
 
     assert Worker.retry_attempt(worker_one, "wf") == 2
     assert seen(seen_one) == [0, 1]
@@ -222,11 +250,11 @@ defmodule DurableNats.RetryAttemptsTest do
     assert Worker.retry_attempt(worker_two, "wf") == 0
 
     execute(worker_two, "wf", 1)
-    assert_receive {:release, "wf", _}, 1_000
+    assert_receive {:release, "wf", _}, @hang_timeout_ms
     execute(worker_two, "wf", 2)
-    assert_receive {:release, "wf", _}, 1_000
+    assert_receive {:release, "wf", _}, @hang_timeout_ms
     execute(worker_two, "wf", 3)
-    assert_receive {:fulfill, "resolved"}, 1_000
+    assert_receive {:fulfill, "resolved"}, @hang_timeout_ms
 
     assert seen(seen_two) == [0, 1, 2]
     assert Worker.retry_attempt(worker_one, "wf") == 2
@@ -251,15 +279,15 @@ defmodule DurableNats.RetryAttemptsTest do
       Worker.start_link(client(test_pid, mode_one), %{"wf" => {branch, retry: policy}})
 
     execute(worker_one, "wf", 1)
-    assert_receive {:release, "wf", _}, 1_000
+    assert_receive {:release, "wf", _}, @hang_timeout_ms
     execute(worker_one, "wf", 2)
-    assert_receive {:release, "wf", _}, 1_000
+    assert_receive {:release, "wf", _}, @hang_timeout_ms
 
     {:ok, worker_two} =
       Worker.start_link(client(test_pid, mode_two), %{"wf" => {branch, retry: policy}})
 
     execute(worker_two, "wf", 1)
-    assert_receive {:release, "wf", _}, 1_000
+    assert_receive {:release, "wf", _}, @hang_timeout_ms
 
     assert seen(branches) == [:fresh, :retry, :fresh]
   end

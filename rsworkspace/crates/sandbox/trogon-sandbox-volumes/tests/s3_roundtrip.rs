@@ -5,8 +5,6 @@
 //! ```
 
 use std::error::Error;
-use std::net::TcpListener;
-use std::process::Stdio;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -20,54 +18,47 @@ use trogon_sandbox_volumes::{
     VolumeBackend, VolumeClient, VolumeClientConfig, VolumeEndpoint, VolumeMode, VolumePrefix, VolumeRegion,
     build_changed_manifest,
 };
+use trogon_std::{ContainerFixtureError, DockerContainer};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 const S3_IMAGE: &str = "rustfs/rustfs:latest";
+const S3_PORT: u16 = 9000;
+const BUCKET: &str = "volume-test";
 const ACCESS_KEY: &str = "rustfsadmin";
 const REGION: &str = "us-east-1";
 const READY_ATTEMPTS: u32 = 120;
 
 struct S3Store {
-    port: u16,
-    bucket: String,
-    container_id: String,
+    _container: DockerContainer,
+    endpoint: String,
 }
 
 impl S3Store {
     async fn start() -> Result<Self, Box<dyn Error>> {
-        let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
-        let bucket = format!("volume-test-{port}");
-        let output = Command::new("docker")
-            .args(["run", "-d", "--rm", "-p"])
-            .arg(format!("{port}:9000"))
-            .args(["-e", "RUSTFS_ADDRESS=:9000"])
+        let started = Command::new("docker")
+            .args(["run", "--detach", "--rm", "--publish"])
+            .arg(format!("127.0.0.1::{S3_PORT}"))
+            .args(["-e", &format!("RUSTFS_ADDRESS=:{S3_PORT}")])
             .args(["--entrypoint", "sh", S3_IMAGE, "-c"])
-            .arg(format!("mkdir -p /data/{bucket} && exec /entrypoint.sh /data"))
+            .arg(format!("mkdir -p /data/{BUCKET} && exec /entrypoint.sh /data"))
             .output()
-            .await?;
-        if !output.status.success() {
-            return Err(format!("docker run failed: {}", String::from_utf8_lossy(&output.stderr)).into());
-        }
-        let container_id = String::from_utf8(output.stdout)?.trim().to_string();
+            .await;
+        let container = DockerContainer::from_run("the S3 store", started)?;
+        let endpoint = format!("http://{}", container.published_address(S3_PORT)?);
         let store = Self {
-            port,
-            bucket,
-            container_id,
+            _container: container,
+            endpoint,
         };
         store.wait_until_ready().await?;
         Ok(store)
     }
 
-    fn endpoint(&self) -> String {
-        format!("http://127.0.0.1:{}", self.port)
-    }
-
     fn store(&self) -> Result<impl ObjectStore + use<>, Box<dyn Error>> {
         Ok(AmazonS3Builder::new()
-            .with_bucket_name(&self.bucket)
+            .with_bucket_name(BUCKET)
             .with_region(REGION)
-            .with_endpoint(self.endpoint())
+            .with_endpoint(&self.endpoint)
             .with_allow_http(true)
             .with_access_key_id(ACCESS_KEY)
             .with_secret_access_key(ACCESS_KEY)
@@ -83,26 +74,19 @@ impl S3Store {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        Err(format!("the S3 store did not become ready on port {}", self.port).into())
+        let endpoint = &self.endpoint;
+        Err(ContainerFixtureError::new(format_args!("the S3 store did not become ready at {endpoint}")).into())
     }
 
     fn config(&self) -> Result<VolumeClientConfig, Box<dyn Error>> {
         Ok(VolumeClientConfig {
             backend: VolumeBackend::S3 {
-                bucket: S3BucketName::new(&self.bucket)?,
+                bucket: S3BucketName::new(BUCKET)?,
                 region: VolumeRegion::new(REGION)?,
-                endpoint: Some(VolumeEndpoint::new(self.endpoint())?),
+                endpoint: Some(VolumeEndpoint::new(&self.endpoint)?),
             },
             kms_key_id: None,
         })
-    }
-
-    async fn stop(self) {
-        let _ = Command::new("docker")
-            .args(["stop", &self.container_id])
-            .stdout(Stdio::null())
-            .output()
-            .await;
     }
 }
 
@@ -182,8 +166,6 @@ fn s3_backed_volume_round_trips_in_every_mode() -> TestResult {
         .build()?
         .block_on(async {
             let server = S3Store::start().await?;
-            let outcome = every_mode_round_trips(&server).await;
-            server.stop().await;
-            outcome
+            every_mode_round_trips(&server).await
         })
 }

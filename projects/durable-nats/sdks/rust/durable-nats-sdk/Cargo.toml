@@ -6,6 +6,7 @@ license = "Apache-2.0"
 description = "Durable execution SDK over NATS JetStream: client-side companion to durable-nats server."
 
 [dependencies]
+durable-nats-tracing = { path = "../../../telemetry" }
 anyhow = "1"
 async-nats = "0.42"
 async-trait = "0.1"

@@ -137,40 +137,32 @@ fn path_call(path: &str) -> ToolRoleCall {
     list_call(&serde_json::json!({ "path": path }).to_string())
 }
 
-fn built_tool() -> anyhow::Result<Option<(Engine, Component)>> {
-    let Some(artifact) = required_component("trogonai-list-files-tool.wasm") else {
-        return Ok(None);
-    };
+fn built_tool() -> anyhow::Result<(Engine, Component)> {
+    let artifact = required_component("trogonai-list-files-tool.wasm");
     let engine = engine()?;
     let component = load_tool_component(&engine, &artifact)
         .map_err(|error| anyhow::anyhow!("tool component load refused: {error}"))?;
-    Ok(Some((engine, component)))
+    Ok((engine, component))
 }
 
-async fn run(root: &TempRoot, call: ToolRoleCall) -> anyhow::Result<Option<ToolRoleRun>> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(None);
-    };
-    Ok(Some(describe_and_call(&engine, &component, root.state(), call).await?))
+async fn run(root: &TempRoot, call: ToolRoleCall) -> anyhow::Result<ToolRoleRun> {
+    let (engine, component) = built_tool()?;
+    describe_and_call(&engine, &component, root.state(), call).await
 }
 
-async fn listed(root: &TempRoot, call: ToolRoleCall) -> anyhow::Result<Option<Outcome>> {
-    let Some(run) = run(root, call).await? else {
-        return Ok(None);
-    };
+async fn listed(root: &TempRoot, call: ToolRoleCall) -> anyhow::Result<Outcome> {
+    let run = run(root, call).await?;
     let outcome = run.outcome.expect("guest call succeeds");
     assert!(!outcome.is_error, "{}", outcome.content);
-    Ok(Some(outcome))
+    Ok(outcome)
 }
 
 /// The body the guest answers a correctable call with.
-async fn answered(root: &TempRoot, call: ToolRoleCall) -> anyhow::Result<Option<String>> {
-    let Some(run) = run(root, call).await? else {
-        return Ok(None);
-    };
+async fn answered(root: &TempRoot, call: ToolRoleCall) -> anyhow::Result<String> {
+    let run = run(root, call).await?;
     let outcome = run.outcome.expect("a correctable call is answered");
     assert!(outcome.is_error, "{}", outcome.content);
-    Ok(Some(outcome.content))
+    Ok(outcome.content)
 }
 
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-list-files-tool.wasm")]
@@ -181,9 +173,7 @@ async fn an_omitted_path_lists_the_workspace_root_with_each_entry_marked() -> an
     fs::create_dir(root.path("src"))?;
     std::os::unix::fs::symlink("note.txt", root.path("link"))?;
 
-    let Some(outcome) = listed(&root, list_call("{}")).await? else {
-        return Ok(());
-    };
+    let outcome = listed(&root, list_call("{}")).await?;
 
     assert_eq!(outcome.content, ".:\n- link@\n- note.txt\n- src/\n");
     assert!(outcome.read.is_none() && outcome.coverage.is_none());
@@ -198,9 +188,7 @@ async fn ignored_directories_are_not_listed() -> anyhow::Result<()> {
     fs::create_dir(root.path("node_modules"))?;
     fs::write(root.path("kept.txt"), b"x")?;
 
-    let Some(outcome) = listed(&root, list_call("{}")).await? else {
-        return Ok(());
-    };
+    let outcome = listed(&root, list_call("{}")).await?;
 
     assert_eq!(outcome.content, ".:\n- kept.txt\n");
     Ok(())
@@ -213,9 +201,7 @@ async fn a_subdirectory_is_headed_with_its_workspace_path() -> anyhow::Result<()
     fs::create_dir_all(root.path("src/core"))?;
     fs::write(root.path("src/core/mod.rs"), b"x")?;
 
-    let Some(outcome) = listed(&root, path_call("./src/core/")).await? else {
-        return Ok(());
-    };
+    let outcome = listed(&root, path_call("./src/core/")).await?;
 
     assert_eq!(outcome.content, "src/core:\n- mod.rs\n");
     Ok(())
@@ -227,9 +213,7 @@ async fn an_empty_directory_says_it_is_empty() -> anyhow::Result<()> {
     let root = TempRoot::new("empty");
     fs::create_dir(root.path("empty"))?;
 
-    let Some(outcome) = listed(&root, path_call("empty")).await? else {
-        return Ok(());
-    };
+    let outcome = listed(&root, path_call("empty")).await?;
 
     assert_eq!(outcome.content, "empty:\n(empty)\n");
     Ok(())
@@ -241,9 +225,7 @@ async fn a_hundred_and_one_visible_entries_show_the_first_hundred() -> anyhow::R
     let root = TempRoot::new("hundred");
     root.files("many", 101);
 
-    let Some(outcome) = listed(&root, path_call("many")).await? else {
-        return Ok(());
-    };
+    let outcome = listed(&root, path_call("many")).await?;
 
     assert!(!outcome.content.starts_with(SCAN_NOTICE), "{}", outcome.content);
     assert!(outcome.content.contains("- f099.txt\n"), "{}", outcome.content);
@@ -258,9 +240,7 @@ async fn a_directory_past_the_raw_scan_bound_says_the_scan_was_limited() -> anyh
     let root = TempRoot::new("scan");
     root.files("wide", 201);
 
-    let Some(outcome) = listed(&root, path_call("wide")).await? else {
-        return Ok(());
-    };
+    let outcome = listed(&root, path_call("wide")).await?;
 
     // A cut-short read keeps the directory's order, not name order (the
     // `entries` contract in workspace-files.wit), so no particular file is expected.
@@ -286,9 +266,7 @@ async fn an_entry_whose_contents_cannot_be_read_is_still_listed() -> anyhow::Res
     // Restored before asserting so the fixture can always be removed.
     fs::set_permissions(root.path("restricted/locked.txt"), fs::Permissions::from_mode(0o600))?;
 
-    let Some(outcome) = outcome? else {
-        return Ok(());
-    };
+    let outcome = outcome?;
     assert_eq!(outcome.content, "restricted:\n- locked.txt\n");
     Ok(())
 }
@@ -299,14 +277,10 @@ async fn a_child_too_large_to_snapshot_is_still_listed_and_can_itself_be_listed(
     let root = TempRoot::new("oversized");
     root.files("parent/oversized", 4097);
 
-    let Some(parent) = listed(&root, path_call("parent")).await? else {
-        return Ok(());
-    };
+    let parent = listed(&root, path_call("parent")).await?;
     assert_eq!(parent.content, "parent:\n- oversized/\n");
 
-    let Some(child) = listed(&root, path_call("parent/oversized")).await? else {
-        return Ok(());
-    };
+    let child = listed(&root, path_call("parent/oversized")).await?;
     assert!(child.content.starts_with(SCAN_NOTICE), "{}", child.content);
     assert!(child.content.ends_with(MORE_NOTICE), "{}", child.content);
     Ok(())
@@ -317,9 +291,7 @@ async fn a_child_too_large_to_snapshot_is_still_listed_and_can_itself_be_listed(
 async fn a_missing_directory_is_answered_with_the_path_that_was_sent() -> anyhow::Result<()> {
     let root = TempRoot::new("missing");
 
-    let Some(body) = answered(&root, path_call("missing")).await? else {
-        return Ok(());
-    };
+    let body = answered(&root, path_call("missing")).await?;
 
     assert_eq!(body, "Unable to resolve list root: missing (FileNotFound)");
     Ok(())
@@ -330,9 +302,7 @@ async fn a_missing_directory_is_answered_with_the_path_that_was_sent() -> anyhow
 async fn a_blank_path_is_answered_as_an_invalid_path() -> anyhow::Result<()> {
     let root = TempRoot::new("blank");
 
-    let Some(body) = answered(&root, path_call("  ")).await? else {
-        return Ok(());
-    };
+    let body = answered(&root, path_call("  ")).await?;
 
     // The separating space, the two-space path as it was sent, and the space
     // before the reason.
@@ -346,9 +316,7 @@ async fn a_file_is_answered_as_not_a_directory() -> anyhow::Result<()> {
     let root = TempRoot::new("file");
     fs::write(root.path("note.txt"), b"x")?;
 
-    let Some(body) = answered(&root, path_call("note.txt")).await? else {
-        return Ok(());
-    };
+    let body = answered(&root, path_call("note.txt")).await?;
 
     assert_eq!(body, "Unable to open list directory: note.txt (NotDir)");
     Ok(())
@@ -359,9 +327,7 @@ async fn a_file_is_answered_as_not_a_directory() -> anyhow::Result<()> {
 async fn a_path_outside_the_workspace_is_denied() -> anyhow::Result<()> {
     let root = TempRoot::new("escape");
 
-    let Some(run) = run(&root, path_call("..")).await? else {
-        return Ok(());
-    };
+    let run = run(&root, path_call("..")).await?;
 
     assert!(matches!(run.outcome, Err(CallError::Denied(_))), "{:?}", run.outcome);
     Ok(())
@@ -372,9 +338,7 @@ async fn a_path_outside_the_workspace_is_denied() -> anyhow::Result<()> {
 async fn arguments_that_are_not_an_object_are_an_invalid_request() -> anyhow::Result<()> {
     let root = TempRoot::new("malformed");
 
-    let Some(run) = run(&root, list_call("[]")).await? else {
-        return Ok(());
-    };
+    let run = run(&root, list_call("[]")).await?;
 
     assert!(
         matches!(&run.outcome, Err(CallError::InvalidArguments(reason)) if reason == "list_files arguments must be an object"),
@@ -389,9 +353,7 @@ async fn arguments_that_are_not_an_object_are_an_invalid_request() -> anyhow::Re
 async fn the_definition_is_the_native_read_only_listing() -> anyhow::Result<()> {
     let root = TempRoot::new("definition");
 
-    let Some(run) = run(&root, list_call("{}")).await? else {
-        return Ok(());
-    };
+    let run = run(&root, list_call("{}")).await?;
 
     let definition = run.definition;
     assert_eq!(definition.name, "list_files");
@@ -415,11 +377,9 @@ async fn the_definition_is_the_native_read_only_listing() -> anyhow::Result<()> 
     Ok(())
 }
 
-async fn run_in(state: ToolRoleState, call: ToolRoleCall) -> anyhow::Result<Option<ToolRoleRun>> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(None);
-    };
-    Ok(Some(describe_and_call(&engine, &component, state, call).await?))
+async fn run_in(state: ToolRoleState, call: ToolRoleCall) -> anyhow::Result<ToolRoleRun> {
+    let (engine, component) = built_tool()?;
+    describe_and_call(&engine, &component, state, call).await
 }
 
 /// Each spelling of a path outside the workspace that resolves to `outside`.
@@ -441,9 +401,7 @@ async fn an_approved_directory_outside_the_workspace_is_headed_with_its_canonica
     let target = approved(&outside.0);
 
     for requested in external_spellings(&outside) {
-        let Some(run) = run_in(root.lending(&target), path_call(&requested)).await? else {
-            return Ok(());
-        };
+        let run = run_in(root.lending(&target), path_call(&requested)).await?;
 
         let outcome = run.outcome.expect("guest call succeeds");
         assert!(!outcome.is_error, "{requested}: {}", outcome.content);
@@ -464,9 +422,7 @@ async fn an_external_directory_with_no_approved_target_is_not_listed() -> anyhow
     fs::write(outside.path("never-lent.txt"), b"x")?;
 
     for requested in external_spellings(&outside) {
-        let Some(run) = run_in(root.state(), path_call(&requested)).await? else {
-            return Ok(());
-        };
+        let run = run_in(root.state(), path_call(&requested)).await?;
 
         match run.outcome {
             Err(CallError::Denied(_)) => {}
@@ -489,14 +445,11 @@ async fn an_approved_file_is_answered_as_not_a_directory_by_its_canonical_path()
     fs::write(outside.path("note.txt"), b"x")?;
     let target = approved(&outside.path("note.txt"));
 
-    let Some(run) = run_in(
+    let run = run_in(
         root.lending(&target),
         path_call(&outside.path("note.txt").display().to_string()),
     )
-    .await?
-    else {
-        return Ok(());
-    };
+    .await?;
 
     let outcome = run.outcome.expect("a correctable call is answered");
     assert!(outcome.is_error, "{}", outcome.content);

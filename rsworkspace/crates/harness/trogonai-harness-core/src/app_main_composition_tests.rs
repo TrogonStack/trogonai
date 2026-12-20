@@ -1,20 +1,5 @@
 use super::*;
-use trogonai_harness_types::{HistoryTurn, ToolCallId, ToolName, TurnId, UserTurn};
-
-#[test]
-fn work_item_round_trips_through_cooperative_work() {
-    let item = WorkItem::CompactContext {
-        turn_id: TurnId::new(7),
-        operation_id: None,
-    };
-    match item.as_cooperative_work() {
-        CooperativeWork::CompactContext { turn_id, operation_id } => {
-            assert_eq!(turn_id, TurnId::new(7));
-            assert_eq!(operation_id, None);
-        }
-        CooperativeWork::Prompt(_) => panic!("expected compaction work"),
-    }
-}
+use trogonai_harness_types::{HistoryTurn, ToolCallId, ToolName, UserTurn};
 
 #[test]
 fn resolve_tool_action_display_target_prefers_explicit_path() {

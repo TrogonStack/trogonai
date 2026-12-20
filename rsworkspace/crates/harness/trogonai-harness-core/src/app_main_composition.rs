@@ -3,39 +3,8 @@
 //! Shared runtime modules expose typed contracts; this module coordinates their application-level
 //! ordering without moving those decisions into a lower crate.
 
-use trogonai_harness_agent::app_process_runtime::CooperativeWork;
-use trogonai_harness_agent::prompt_queue::QueuedPrompt;
-use trogonai_harness_output::compaction_activity::OperationId;
 use trogonai_harness_tui::assistant_pacer::FinishResult;
 use trogonai_harness_types::{FinishedPrompt, ProviderId, ToolCall};
-
-/// One queued worker item admitted by the interactive process driver.
-#[allow(clippy::large_enum_variant)]
-pub enum WorkItem {
-    /// A prompt waiting behind the worker queue.
-    Prompt(QueuedPrompt),
-    /// Manual context compaction waiting behind the queue.
-    CompactContext {
-        /// Owning turn id.
-        turn_id: trogonai_harness_types::TurnId,
-        /// Compaction identity, when one was assigned.
-        operation_id: Option<OperationId>,
-    },
-}
-
-impl WorkItem {
-    /// Converts this item into the cooperative driver shape.
-    #[must_use]
-    pub fn as_cooperative_work(&self) -> CooperativeWork<'_> {
-        match self {
-            Self::Prompt(prompt) => CooperativeWork::Prompt(prompt),
-            Self::CompactContext { turn_id, operation_id } => CooperativeWork::CompactContext {
-                turn_id: *turn_id,
-                operation_id: *operation_id,
-            },
-        }
-    }
-}
 
 /// Resolves the display target for one tool action.
 #[must_use]
