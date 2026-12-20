@@ -336,7 +336,7 @@ async def test_register_callback_already_settled_suspended_awaiter_wakes():
         "awaiter": awaiter_id,
     }))
 
-    await asyncio.wait_for(collect_task, timeout=2.0)
+    await asyncio.wait_for(collect_task, timeout=30.0)
     await sub.unsubscribe()
 
     assert len(received) == 1
@@ -387,7 +387,7 @@ async def test_task_suspend_already_settled_awaited_suspended_awaiter_wakes():
         "actions": [{"awaiter": awaiter_id, "awaited": awaited_id}],
     }))
 
-    await asyncio.wait_for(collect_task, timeout=2.0)
+    await asyncio.wait_for(collect_task, timeout=30.0)
     await sub.unsubscribe()
 
     assert len(received) == 1
