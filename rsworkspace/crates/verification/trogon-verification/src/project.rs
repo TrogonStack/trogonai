@@ -1,4 +1,6 @@
 mod route;
+#[cfg(test)]
+mod tests;
 
 use crate::{
     Context, Principal, Stored,
@@ -293,7 +295,7 @@ impl Project {
             key: &d.key,
             command_id: &d.id,
             policy: &self.policy,
-            withdrawn: &self.withdrawn,
+            withdrawn: &self.restrictions(),
         };
         match value {
             Value::ProjectRegistered(p) if d.kind == "project" && d.key == "scope" && current == 0 => {
@@ -305,7 +307,15 @@ impl Project {
             Value::EvidenceWithdrawn(p) if d.kind == "project" && d.key == "scope" => {
                 self.withdrawn.insert(p.target.clone());
             }
-            Value::Proof(p) => self.proofs.apply(&ctx, p).map_err(anyhow::Error::msg)?,
+            Value::Proof(p) => {
+                if matches!(
+                    p.fact,
+                    Some(proof_event::Fact::ClaimAccepted(_) | proof_event::Fact::GuaranteePublished(_))
+                ) {
+                    ensure!(!self.lifecycle.claim_held(ctx.key), "claim under investigation");
+                }
+                self.proofs.apply(&ctx, p).map_err(anyhow::Error::msg)?;
+            }
             Value::RouteAuthorized(p) => {
                 self.validate_route(&ctx, p, &d.pins).map_err(anyhow::Error::msg)?;
                 self.route = Some(p.clone());
