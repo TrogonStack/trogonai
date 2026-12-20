@@ -7,7 +7,9 @@ import textwrap
 import unittest
 
 import repository_explain
+import repository_gap_plan
 import repository_project as project
+from repository_starter import requirements
 from test_repository_project import RepositoryCase
 
 
@@ -31,6 +33,25 @@ class Summary(RepositoryCase):
         for change in ({"stage": "focused"}, {"checks": []}):
             with self.assertRaises(ValueError):
                 repository_explain.markdown({**report, **change})
+
+    def test_work_summary_only_counts_proposals_from_a_full_check(self):
+        private = "[sensitive](https://example.invalid)"
+        report = {
+            "stage": "requirement-plan",
+            "source": "check",
+            "manifest": {"sha256": "f" * 64},
+            "requirements": [private],
+            "human_questions": [{"question": private, "responsible": private}],
+            "engineering_work": [{"kind": "link-implementation", "implementation": private}],
+        }
+        summary = repository_gap_plan.summary(report)
+        self.assertEqual(
+            summary,
+            {"manifest": "f" * 64, "requirements": 1, "questions": 1, "proposals": 1},
+        )
+        for change in ({"source": None}, {"source": "submit"}, {"stage": "requirements"}):
+            with self.assertRaises(ValueError):
+                repository_gap_plan.summary({**report, **change})
 
     @unittest.skipUnless(
         os.environ.get("VERIFY_REPOSITORY_LEAN") == "1", "requires pinned Lean"
@@ -71,7 +92,32 @@ class Summary(RepositoryCase):
         self.assertIn(report["commit"], text)
         self.assertIn(report["checks"][0]["digest"], text)
         self.assertFalse(self.load().session.exists())
+        self.assertNotIn("Requirement work", text)
 
+        rules = requirements(self.load().checks[0])
+        rules["requirements"][0]["given"] = "[private](https://example.invalid)"
+        path = self.config.with_name("requirements.json")
+        path.write_bytes(project.encode(rules))
+        self.commit()
+        result, text = run_step("requirements")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(self.load().commit, text)
+        self.assertIn(project.digest(path.read_bytes()), text)
+        self.assertIn("| 2 | 1 | 4 |", text)
+        self.assertIn("unproved", text)
+        for private in ("example.invalid", "deletion-forbids-resume", "Which production", "Removal.lean"):
+            self.assertNotIn(private, text)
+
+        rules["requirements"][0]["obligations"][0]["statement"] = "True"
+        path.write_bytes(project.encode(rules))
+        self.commit()
+        result, text = run_step("drift")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Verification failed", text)
+        self.assertNotIn("Requirement work", text)
+        self.assertNotIn("passed", text)
+
+        path.unlink()
         source = self.root / "verification/Removal.lean"
         source.write_text(
             source.read_text().replace(".deleted => false", ".deleted => true")
