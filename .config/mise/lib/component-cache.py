@@ -22,6 +22,8 @@ rebuild, never a stale component.
 An entry is a directory renamed into place whole, so a reader sees all of it or
 none of it. `restore` checks each file against the entry's manifest, which also
 catches an entry being pruned while it is copied.
+Then it writes the provenance records again for this checkout: they name the
+commit and digest all of Cargo.toml and Cargo.lock, which the key does not.
 """
 
 import hashlib
@@ -51,6 +53,8 @@ SHARED_INPUTS = (
     'rsworkspace/.cargo',
     'rsworkspace/wit',
     'rsworkspace/wasm-shared',
+    # Crates the guests build from include this one file of the CLI crate.
+    'rsworkspace/crates/harness/trogonai-harness-cli/tool_components/constants.rs',
     '.config/mise/config.toml',
     '.config/mise/lib/component-cache.py',
 )
@@ -256,6 +260,17 @@ def staged_copy(source, parent, prefix, place):
         return place(copy)
 
 
+def record_checkout(directory):
+    """Rewrite each provenance record under `directory` for this checkout, keeping when and from what its artifacts were built."""
+    for record_path in sorted(directory.rglob('provenance.json')):
+        built = json.loads(record_path.read_text())
+        run('mise', 'run', 'harness:component-provenance', '--', '--output-directory', str(record_path.parent),
+            *(str(record_path.parent / name) for name in built['artifacts']))
+        record = json.loads(record_path.read_text())
+        record |= {'built_at': built['built_at'], 'built_from_commit': built['commit']}
+        record_path.write_text(json.dumps(record, indent=2) + '\n')
+
+
 def restore(cache, key):
     entry = cache / key
     if not (entry / MANIFEST).is_file():
@@ -266,6 +281,11 @@ def restore(cache, key):
             print(f'component-cache: entry {key} does not match its manifest; rebuilding', file=sys.stderr)
             return 1
         (copy / MANIFEST).unlink()
+        try:
+            record_checkout(copy)
+        except subprocess.CalledProcessError as error:
+            print(f'component-cache: could not record the provenance of {key}; rebuilding: {error.stderr}', file=sys.stderr)
+            return 1
         shutil.rmtree(OUTPUT, ignore_errors=True)
         copy.rename(OUTPUT)
         # The copy keeps the cached mtimes, and Cargo only reruns a build script

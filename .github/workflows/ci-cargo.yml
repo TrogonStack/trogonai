@@ -54,8 +54,27 @@ jobs:
         with:
           key: wasm-components
 
+      - name: Find the harness components a main run built
+        id: component-cache
+        run: mise run github:workflows:ci-cargo:find-component-cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      # A failed or damaged download is a cache miss, so the build still runs.
+      - name: Download the harness components
+        if: ${{ steps.component-cache.outputs.run-id != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-components-${{ steps.component-cache.outputs.key }}
+          path: ${{ runner.temp }}/component-cache/${{ steps.component-cache.outputs.key }}
+          run-id: ${{ steps.component-cache.outputs.run-id }}
+          github-token: ${{ github.token }}
+
       - name: Build the Wasm components
         run: mise run github:workflows:ci-cargo:wasm-components
+        env:
+          TROGONAI_COMPONENT_CACHE: ${{ runner.temp }}/component-cache
 
       # Before the upload: the components must be the exact product set built
       # from this clean revision.
@@ -69,6 +88,18 @@ jobs:
           path: rsworkspace/target/components
           if-no-files-found: error
           retention-days: 1
+          overwrite: true
+
+      # Only main fills the cache. A build the cache refused to store has no
+      # entry to upload.
+      - name: Upload the harness components for later runs
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.component-cache.outputs.key != '' && steps.component-cache.outputs.run-id == '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-components-${{ steps.component-cache.outputs.key }}
+          path: ${{ runner.temp }}/component-cache/${{ steps.component-cache.outputs.key }}
+          if-no-files-found: warn
+          retention-days: 7
           overwrite: true
 
   # Bazel skips the Wasm host tests that load the built components. This job
