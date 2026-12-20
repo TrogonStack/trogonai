@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock, Weak};
 
 use tokio::sync::Mutex;
-use trogon_sandbox_contract::{LeaseId, ProviderCapabilityProfile, WorkerId};
+use trogon_sandbox_contract::{GuestRuntime, LeaseId, ProviderCapabilityProfile, WorkerId};
 
 use crate::active_lease::ActiveLease;
 use crate::constants::PROFILE_MAX_CONCURRENT_SANDBOXES;
@@ -49,6 +49,8 @@ impl KubeVirtProvider {
         let journal = CustodyJournal::open(state_dir, config.worker_id.clone(), &config.namespace)?;
         let ops = Arc::new(KubeVirtOps::new(client, config.clone()));
         let source: Arc<dyn WarmDiskSource> = snapshots.clone();
+        let mut profile = profile();
+        profile.placement.guest = config.guest_architecture.map(GuestRuntime::native_linux);
         let warm_pool = Arc::new(WarmPoolManager::new(config.warm_pool, ops.clone(), source));
         Ok(Self {
             ops,
@@ -56,7 +58,7 @@ impl KubeVirtProvider {
             warm_pool,
             journal,
             guest_probe: Arc::new(ExecGuestProbe::default()),
-            profile: profile(),
+            profile,
             max_concurrent_leases: PROFILE_MAX_CONCURRENT_SANDBOXES,
             ledger: None,
             active: Mutex::default(),

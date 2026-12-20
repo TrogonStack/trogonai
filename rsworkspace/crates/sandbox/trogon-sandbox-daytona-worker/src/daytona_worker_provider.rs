@@ -4,7 +4,8 @@ use std::sync::{Arc, Weak};
 use async_nats::jetstream;
 use tokio::sync::{Mutex, watch};
 use trogon_sandbox_contract::{
-    LeaseError, LeaseId, NativeHandle, NativeHandleResponse, ProviderKind, SandboxFreezeResponse, WorkerId,
+    GuestRuntime, LeaseError, LeaseId, NativeHandle, NativeHandleResponse, ProviderKind, SandboxFreezeResponse,
+    WorkerId,
 };
 
 use trogon_sandbox_protocol::{AttemptLedger, held_lease_count, lifecycle_subject};
@@ -22,6 +23,7 @@ pub struct DaytonaWorkerProvider {
     pub(crate) api: DaytonaApi,
     pub(crate) default_snapshot: String,
     pub(crate) exec: Arc<DaytonaExec>,
+    pub(crate) guest: Option<GuestRuntime>,
     pub(crate) active: Arc<Mutex<HashMap<String, ActiveLease>>>,
     gates: std::sync::Mutex<HashMap<LeaseId, Weak<Mutex<()>>>>,
     pub(crate) worker_id: std::sync::OnceLock<WorkerId>,
@@ -39,6 +41,7 @@ impl DaytonaWorkerProvider {
             api,
             default_snapshot: default_snapshot.into(),
             exec,
+            guest: None,
             active: Arc::new(Mutex::new(HashMap::new())),
             gates: std::sync::Mutex::new(HashMap::new()),
             worker_id: std::sync::OnceLock::new(),
@@ -52,6 +55,13 @@ impl DaytonaWorkerProvider {
             ledger: std::sync::OnceLock::new(),
             ready: watch::channel(false).0,
         }
+    }
+
+    /// The guest platform of the snapshots this worker starts. Without it every lease that names a guest is refused.
+    #[must_use]
+    pub fn with_guest(mut self, guest: Option<GuestRuntime>) -> Self {
+        self.guest = guest;
+        self
     }
 
     /// Changes how long the worker waits for a sandbox to reach the state a lease needs, and how often it looks.

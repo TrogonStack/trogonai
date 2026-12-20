@@ -41,20 +41,21 @@ fn is_cut_short(error: &Value) -> bool {
 /// Reads a finished Start stream into one result.
 pub(crate) fn parse_process_stream(body: &[u8]) -> Result<ProcessResult, ApiError> {
     let mut result = ProcessResult::default();
+    let mut started = false;
     let mut ended = false;
     for (flags, payload) in split_frames(body)? {
         let value: Value = serde_json::from_slice(payload)
             .map_err(|error| ApiError::Transport(format!("unexpected envd frame: {error}")))?;
         if flags & END_STREAM_FLAG != 0 {
             match value.get("error") {
-                Some(error) if is_cut_short(error) => {
-                    if !ended {
-                        return Err(ApiError::Transport(format!(
-                            "envd {} before a native end event; execution termination is unconfirmed: {}",
-                            error.get("code").and_then(Value::as_str).unwrap_or("unknown"),
-                            error.get("message").and_then(Value::as_str).unwrap_or(""),
-                        )));
-                    }
+                Some(error) if ended && is_cut_short(error) => {}
+                // Once the process started, no error can prove that it did not run.
+                Some(error) if started || is_cut_short(error) => {
+                    return Err(ApiError::Transport(format!(
+                        "envd {} before a native end event; execution termination is unconfirmed: {}",
+                        error.get("code").and_then(Value::as_str).unwrap_or("unknown"),
+                        error.get("message").and_then(Value::as_str).unwrap_or(""),
+                    )));
                 }
                 Some(error) => return Err(trailer_error(error)),
                 None => {}
@@ -64,6 +65,7 @@ pub(crate) fn parse_process_stream(body: &[u8]) -> Result<ProcessResult, ApiErro
         let Some(event) = value.get("event") else {
             continue;
         };
+        started = true;
         if let Some(data) = event.get("data") {
             if let Some(text) = data.get("stdout").and_then(Value::as_str) {
                 result.stdout.extend(decode_b64(text)?);

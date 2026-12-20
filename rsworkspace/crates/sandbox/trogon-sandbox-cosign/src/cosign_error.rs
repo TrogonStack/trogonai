@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use trogon_sandbox_contract::Digest;
 
 /// A signing or verification step failed.
@@ -11,6 +13,8 @@ pub enum CosignError {
     SignFailed(String),
     #[error("cosign verification failed: {0}")]
     VerifyFailed(String),
+    #[error("registry did not return the cosign signature for digest {digest} within {deadline:?}")]
+    VerifyTimedOut { digest: Digest, deadline: Duration },
     #[error("cosign public key: {0}")]
     PublicKey(String),
     #[error("registry: {0}")]

@@ -4,7 +4,7 @@ package trogonai.rex.v1;
 
 import "trogon/error/v1alpha1/options.proto";
 
-// Typed error templates for the ADR 0016 error channel.
+// Typed error templates for the ADR#0016 error channel.
 //
 // These messages are schema-only. What travels is one complete
 // google.rpc.Status whose ErrorInfo uses the declared reason and the

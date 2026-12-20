@@ -32,9 +32,7 @@ use wasmtime_wasi::cli::{IsTerminal, StdinStream};
 )]
 #[tokio::test]
 async fn core_component_initializes_and_shuts_down() -> anyhow::Result<()> {
-    let Some(path) = required_component("trogonai-core.wasm") else {
-        return Ok(());
-    };
+    let path = required_component("trogonai-core.wasm");
     initialize_core(&path).await
 }
 
@@ -47,9 +45,7 @@ async fn core_component_initializes_and_shuts_down() -> anyhow::Result<()> {
 )]
 #[tokio::test]
 async fn terminal_component_links_and_reports_lifecycle() -> anyhow::Result<()> {
-    let Some(path) = required_component("trogonai-term.wasm") else {
-        return Ok(());
-    };
+    let path = required_component("trogonai-term.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, &path)?;
     let linker = terminal_linker(&engine)?;
@@ -87,9 +83,7 @@ async fn terminal_component_links_and_reports_lifecycle() -> anyhow::Result<()> 
 )]
 #[tokio::test]
 async fn terminal_component_validates_the_launch_document_before_the_tty() -> anyhow::Result<()> {
-    let Some(path) = required_component("trogonai-term.wasm") else {
-        return Ok(());
-    };
+    let path = required_component("trogonai-term.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, &path)?;
     let linker = terminal_linker(&engine)?;
@@ -140,9 +134,7 @@ async fn terminal_component_validates_the_launch_document_before_the_tty() -> an
 )]
 #[tokio::test]
 async fn core_component_rejects_duplicate_lifecycle_calls_and_allows_reinitialization() -> anyhow::Result<()> {
-    let Some(path) = required_component("trogonai-core.wasm") else {
-        return Ok(());
-    };
+    let path = required_component("trogonai-core.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, &path)?;
     let linker = core_linker(&engine)?;
@@ -193,9 +185,7 @@ async fn core_component_rejects_duplicate_lifecycle_calls_and_allows_reinitializ
 )]
 #[tokio::test]
 async fn terminal_component_rejects_run_and_shutdown_before_initialize() -> anyhow::Result<()> {
-    let Some(path) = required_component("trogonai-term.wasm") else {
-        return Ok(());
-    };
+    let path = required_component("trogonai-term.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, &path)?;
     let linker = terminal_linker(&engine)?;
@@ -273,9 +263,7 @@ async fn opening_stdin_does_not_claim_that_the_guest_is_parked_on_a_read() {
 )]
 #[tokio::test]
 async fn an_interrupted_core_run_that_waits_on_stdin_comes_down_and_still_shuts_down() -> anyhow::Result<()> {
-    let Some(path) = required_component("trogonai-core.wasm") else {
-        return Ok(());
-    };
+    let path = required_component("trogonai-core.wasm");
     let stdin = SilentStdin::default();
     let wasi = WasiCtx::builder().stdin(stdin.clone()).build();
     let state = HostState::in_memory_with_wasi(wasi);

@@ -83,8 +83,9 @@ upstream client with this bridge.
 
 - Request-scoped native MCP messages (`mcp/message`) are not routed. Preserving
   MCP capability payloads does not implement their lifecycle.
-- Connection-scoped `auth/status_update` push notifications and pre-session
-  elicitation do not have a destination in the session-scoped client routing.
+- Connection-scoped `auth/status_update` and `quota/status_update` push
+  notifications and pre-session elicitation do not have a destination in the
+  session-scoped client routing.
 - Proxy-chain initialization and successor handoff are not supported by this
   agent endpoint.
 - HTTP and WebSocket delivery do not establish full conformance with the

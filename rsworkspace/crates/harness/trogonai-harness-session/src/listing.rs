@@ -231,7 +231,9 @@ pub async fn subagent_control_candidates(store: &SessionStore, host: &SessionHos
 /// migration that runs in pieces does not start over each time. A store that
 /// may write takes that snapshot when there is none to walk; a read-only one
 /// answers from whatever snapshot is already there, because taking one is a
-/// write.
+/// write. An index that names at most one session, with no snapshot taken yet,
+/// is walked where it is, with no lock and no copy: that is every fresh
+/// profile, whose one session is the one asking.
 ///
 /// What comes back never establishes that a session owns anything. It says only
 /// which sessions are worth asking, and the relationship index answers.
@@ -250,6 +252,11 @@ pub async fn relationship_migration_candidates(
     };
     if store.root().mode() == OpenMode::ReadOnly {
         return Ok(summary_index::read_migration_candidate_page(sessions, continuation).await?);
+    }
+    // Anything this cannot read is left to the snapshot path below, which
+    // replaces what it can and refuses what it cannot.
+    if let Ok(Some(page)) = summary_index::read_lone_session_migration_page(sessions, continuation).await {
+        return Ok(page);
     }
 
     let _claim = sessions
@@ -686,6 +693,19 @@ pub async fn latest_workspace_summary(
     let mut scan = scan(store, DiscoveryMode::GlobalReadOnlyLast, host).await;
     retain_workspace(&mut scan.summaries, workspace_root);
     newest(scan)
+}
+
+/// The newest readable session filed under a project, other than `left_out`.
+pub(crate) async fn latest_workspace_summary_except(
+    store: &SessionStore,
+    workspace_root: &WorkspaceRoot,
+    left_out: &SessionId,
+    host: &SessionHost<'_>,
+) -> Option<SessionSummary> {
+    let mut scan = scan(store, DiscoveryMode::GlobalReadOnlyLast, host).await;
+    retain_workspace(&mut scan.summaries, workspace_root);
+    scan.summaries.retain(|summary| summary.id != *left_out);
+    newest(scan).ok()
 }
 
 /// One page of a session's turns, newest turn last.

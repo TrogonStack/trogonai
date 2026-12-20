@@ -18,7 +18,6 @@ use trogonai_harness_contracts::permission::SessionGrant;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::trace_log;
 use trogonai_harness_images::{ImageCatalog, ImageCatalogError, SnapshotDiscarder, discard_unreferenced_snapshots};
-use trogonai_harness_output::compaction_activity::{Feedback, Outcome};
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_permissions::{
     PermissionRequest, PromptAnswer, PromptResponse, RootContextError, RootUserContext,
@@ -34,8 +33,8 @@ use trogonai_harness_types::{ModelId, StepId, ToolCallId, TurnId};
 
 use crate::compaction_trace::{CompactionJournal, trace_compaction_log};
 use crate::prompt_queue::{
-    AgentTurnSettings, BeginPromptWithSkillBindings, ContextCompactionTask, PermissionSnapshot, PromptDelivery,
-    QueuePreview, QueueReviewReason, QueuedPrompt, QueuedPromptDraft, skill_bindings_from_display_spans,
+    AgentTurnSettings, BeginPromptWithSkillBindings, PermissionSnapshot, PromptDelivery, QueuePreview,
+    QueueReviewReason, QueuedPrompt, QueuedPromptDraft, skill_bindings_from_display_spans,
 };
 use crate::snapshot_ownership::ActivePromptSnapshotOwnership;
 use crate::worker_event::{WorkerEvent, WorkerEventBatch};
@@ -280,8 +279,6 @@ pub struct WorkerRuntime {
     pub(crate) signals: TurnSignals,
     pub(crate) queued: Vec<QueuedPrompt>,
     pub(crate) queued_history: Vec<HistoryTurn>,
-    pub(crate) queued_context_compaction: Option<ContextCompactionTask>,
-    pub(crate) active_context_compaction: bool,
     pub(crate) events: Vec<WorkerEvent>,
     pub(crate) processing: bool,
     pub(crate) active_turn_id: Option<TurnId>,
@@ -338,18 +335,6 @@ impl WorkerRuntime {
     /// Refuses any further prompt.
     pub fn request_stop(&mut self) {
         self.stop_requested = true;
-        if let Some(task) = self.queued_context_compaction.take()
-            && let Some(id) = task.operation_id
-        {
-            self.compaction_presentation.settle(
-                id,
-                Feedback {
-                    outcome: Outcome::Cancelled,
-                    ..Feedback::default()
-                },
-                trogonai_harness_types::UnixMillis::new(0),
-            );
-        }
         if self.processing
             && let Some(ref op) = self.compaction_presentation.snapshot.operation
             && op.turn_id.map(TurnId::new) == self.active_turn_id
@@ -511,11 +496,7 @@ impl WorkerRuntime {
             return Err(EnqueueRefusedError::Stopped);
         }
         if prompt.recovery.is_some()
-            && !recovery_continuation_admission(
-                self.processing,
-                self.queued_work_count(),
-                self.recovery_continuation_ready,
-            )
+            && !recovery_continuation_admission(self.processing, self.queued.len(), self.recovery_continuation_ready)
         {
             return Err(EnqueueRefusedError::RecoveryBusy);
         }
@@ -611,7 +592,7 @@ impl WorkerRuntime {
 
     /// Holds turn admission, but only while nothing is running or waiting.
     pub fn try_hold_turn_start(&mut self, tracer: &Tracer) -> bool {
-        if self.processing || self.queued_work_count() > 0 || self.turn_start_held {
+        if self.processing || !self.queued.is_empty() || self.turn_start_held {
             return false;
         }
         self.turn_start_held = true;
@@ -814,7 +795,6 @@ impl WorkerRuntime {
                 }
             }
         }
-        self.active_context_compaction = false;
         self.steering_cancel_turn_id = None;
         self.active_tool_calls.clear();
         self.tool_phase_step_id = None;
@@ -825,22 +805,16 @@ impl WorkerRuntime {
         self.signals.set_connectivity_wait(false);
     }
 
-    pub(crate) fn queued_work_count(&self) -> usize {
-        self.queued.len() + usize::from(self.queued_context_compaction.is_some())
-    }
-
     pub(crate) fn has_active_tool_boundary(&self) -> bool {
         self.tool_phase_step_id.is_some() || !self.active_tool_calls.is_empty()
     }
 
     pub(crate) fn compaction_in_flight(&self) -> bool {
-        self.active_context_compaction
-            || self
-                .compaction_presentation
-                .snapshot
-                .operation
-                .as_ref()
-                .is_some_and(|operation| operation.active())
+        self.compaction_presentation
+            .snapshot
+            .operation
+            .as_ref()
+            .is_some_and(|operation| operation.active())
     }
 
     pub(crate) fn has_steering_wait_boundary(&self) -> bool {
@@ -888,7 +862,7 @@ impl WorkerRuntime {
     /// How many prompts are waiting.
     #[must_use]
     pub fn queued_prompt_count(&self) -> usize {
-        self.queued_work_count()
+        self.queued.len()
     }
 
     /// How many events are waiting to be drawn.
@@ -1000,7 +974,7 @@ impl WorkerRuntime {
         StateSnapshot {
             processing: self.processing,
             active_turn_id: self.active_turn_id,
-            queued_count: self.queued_work_count(),
+            queued_count: self.queued.len(),
             pending_event_count: self.events.len(),
             queue_review_reason: self.queue_admission,
             cancel_requested: self.signals.is_cancel_requested(),

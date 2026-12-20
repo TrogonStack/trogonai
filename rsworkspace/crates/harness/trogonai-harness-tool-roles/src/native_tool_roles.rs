@@ -133,7 +133,7 @@ impl CompiledToolRoles {
             let name = carried.name();
             let component = component.map_err(|error| anyhow::anyhow!("tool component {name} refused: {error}"))?;
             let pre = ToolRolePre::new(&engine, &component)
-                .map_err(|error| anyhow::anyhow!("tool component {name} refused: {error}"))?;
+                .map_err(|error| anyhow::anyhow!("tool component {name} refused: {error:#}"))?;
             let role = describe_role(&roles, name, pre).await?;
             roles.push(role);
         }
@@ -151,7 +151,7 @@ impl CompiledToolRoles {
             let component = load_tool_component(&engine, path.as_path())
                 .map_err(|error| anyhow::anyhow!("tool component {shown} refused: {error}"))?;
             let pre = ToolRolePre::new(&engine, &component)
-                .map_err(|error| anyhow::anyhow!("tool component {shown} refused: {error}"))?;
+                .map_err(|error| anyhow::anyhow!("tool component {shown} refused: {error:#}"))?;
             before_describe(pre.world(), path)?;
             let role = describe_role(&roles, &shown.to_string(), pre).await?;
             roles.push(role);
