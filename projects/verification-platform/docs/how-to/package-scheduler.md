@@ -16,10 +16,10 @@ Set `BUNDLE` to the printed directory. Check the files before loading the archiv
 
 ```sh
 (
-  cd "$BUNDLE"
-  shasum -a 256 -c SHA256SUMS
-  cat BUILD
-  docker image load --input trogon-verification-linux-*.tar
+  cd "${BUNDLE:?Set BUNDLE to the printed directory}" &&
+    shasum -a 256 -c SHA256SUMS &&
+    cat BUILD &&
+    docker image load --input trogon-verification-linux-*.tar
 )
 ```
 
