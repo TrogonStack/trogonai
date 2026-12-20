@@ -1604,6 +1604,10 @@ fn a_lost_direct_start_reply_cannot_orphan_its_real_shell_and_child() {
     let provider = terminal_acceptance::Provider::new(vec![Reply::Text("TROGONAI_PTY_AFTER_LOST_START")]);
     let profile = terminal_acceptance::Profile::new("lost-start", Some(provider.url()), false);
     provider.retain_requests(&profile);
+    // The host ends the terminal as soon as its reply is lost, which can be
+    // before the shell records its PIDs. The reply is therefore held back
+    // until this test has read them and creates the release file.
+    let release_path = profile.home().join("lose-start-reply");
     let terminal = AcceptancePty::start_with_environment(
         TEST,
         &profile,
@@ -1611,6 +1615,10 @@ fn a_lost_direct_start_reply_cannot_orphan_its_real_shell_and_child() {
         &[
             ("TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_POINT", "response_write"),
             ("TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_CORRELATION", "1"),
+            (
+                "TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_RELEASE_PATH",
+                release_path.to_str().expect("the isolated home is UTF-8"),
+            ),
         ],
     );
     terminal.submit("!sleep 30 & child=$!; printf '%s\\n' \"$$\" \"$child\" > lost-start.pids; wait \"$child\"");
@@ -1642,7 +1650,11 @@ fn a_lost_direct_start_reply_cannot_orphan_its_real_shell_and_child() {
         }
         output.extend(read_master_for(&terminal.master, Duration::from_millis(20)));
     };
-    assert_eq!(pids.len(), 2);
+    assert!(
+        pids.iter().all(|pid| find_process_by_pid(*pid).is_some()),
+        "the shell and its child must run until the Start reply is lost: {pids:?}"
+    );
+    std::fs::write(&release_path, b"").expect("the held Start reply is released");
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline && pids.iter().any(|pid| find_process_by_pid(*pid).is_some()) {
         output.extend(read_master_for(&terminal.master, Duration::from_millis(20)));
