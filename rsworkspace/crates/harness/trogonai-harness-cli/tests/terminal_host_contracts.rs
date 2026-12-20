@@ -1543,6 +1543,54 @@ real_host_test! {
 }
 
 real_host_test! {
+    fn arrows_reach_a_program_in_the_cursor_key_mode_it_asked_for() {
+        let home = Home::create("cursor-keys");
+        let workspace = home.workspace();
+        let launcher = HostProcesses::new(&home, &[("TROGONAI_AGENT_TERMINAL_HOST_IDLE_MS", "800")]);
+        let seams = Seams::new(&home);
+        let client = seams.client(&launcher);
+        let mut runtime = Runtime::new(&client);
+
+        let report = |mode: &str, name: &str| {
+            format!("printf '{mode}armed-%s\\n' {name}; head -c 6 | od -An -tx1 | tr -s ' '")
+        };
+        let program = format!(
+            "stty raw -echo; {}; {}; {}; sleep 60",
+            report("", "first"),
+            report("\\033[?1h", "application"),
+            report("\\033[?1l", "normal"),
+        );
+        let started = start(&mut runtime, &workspace, Some(&program), until(matching("armed-first"), 8_000), None);
+        assert_eq!(started.outcome, ReturnOutcome::ConditionMet);
+        // The last pair differs, so that its report cannot be mistaken for the first one.
+        for (keys, received, next) in [
+            ([NamedKey::ArrowUp, NamedKey::ArrowRight], "1b 5b 41 1b 5b 43", Some("armed-application")),
+            ([NamedKey::ArrowUp, NamedKey::ArrowRight], "1b 4f 41 1b 4f 43", Some("armed-normal")),
+            ([NamedKey::ArrowDown, NamedKey::ArrowLeft], "1b 5b 42 1b 5b 44", None),
+        ] {
+            let pressed = write(
+                &mut runtime,
+                &started,
+                WritePayload::keys(keys.to_vec()).expect("bounded"),
+            );
+            let ActionResult::Write(pressed) = success(&pressed) else {
+                panic!("a write answers with a write");
+            };
+            assert_eq!(pressed.accepted_bytes(), 6);
+            assert_eq!(wait_for(&mut runtime, &started, matching(received)), ReturnOutcome::ConditionMet);
+            if let Some(next) = next {
+                assert_eq!(wait_for(&mut runtime, &started, matching(next)), ReturnOutcome::ConditionMet);
+            }
+        }
+
+        let closed = close(&mut runtime, &started, ClosePolicy::Force);
+        assert!(matches!(success(&closed), ActionResult::Close(_)));
+        drop(runtime);
+        assert!(launcher.wait_all_exit(HOST_WAIT));
+    }
+}
+
+real_host_test! {
     fn output_larger_than_a_frame_reads_back_whole_across_raw_segment_pages() {
         let home = Home::create("large-output");
         let workspace = home.workspace();

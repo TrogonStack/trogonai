@@ -1965,6 +1965,10 @@ fn approved_live_acp_permission_approves_exact_echo_and_preserves_reload() {
 enum ShellApprovalAcpInput {
     Exact(Value),
     Input(String),
+    Keys {
+        chars: Option<&'static str>,
+        keys: &'static [&'static str],
+    },
     Stop,
 }
 
@@ -1981,7 +1985,7 @@ impl ShellApprovalAcpCall {
     fn tool_name(&self, request: &Value) -> &'static str {
         let arguments = self.arguments(request);
         let interactive = arguments.as_object().is_some_and(|object| {
-            ["tty", "chars", "shell", "reload", "profile"]
+            ["tty", "chars", "keys", "shell", "reload", "profile"]
                 .iter()
                 .any(|field| object.contains_key(*field))
         });
@@ -2004,6 +2008,13 @@ impl ShellApprovalAcpCall {
         match &self.input {
             ShellApprovalAcpInput::Input(chars) => {
                 json!({"action":"interact","session_id":session,"chars":chars,"yield_time_ms":1000})
+            }
+            ShellApprovalAcpInput::Keys { chars, keys } => {
+                let mut arguments = json!({"action":"interact","session_id":session,"keys":keys,"yield_time_ms":1000});
+                if let Some(chars) = chars {
+                    arguments["chars"] = json!(chars);
+                }
+                arguments
             }
             ShellApprovalAcpInput::Stop => {
                 json!({"action":"stop","session_id":session,"force":true})
@@ -2507,6 +2518,81 @@ fn persistent_shell_approval_acp_tty_state_survives_refusal_dismissal_and_prompt
     for path in [denied, dismissed, cancelled] {
         assert!(!path.exists());
     }
+}
+
+#[test]
+#[cfg(unix)]
+fn persistent_shell_approval_acp_named_keys_reach_the_program_and_ctrl_c_interrupts_it() {
+    let home = ShellApprovalAcp::home("named-keys");
+    let file = |name: &str| home.0.join(format!("{name}.internal.trogonai.md"));
+    let (received, running, status) = (file("received"), file("running"), file("status"));
+    // Reports the bytes it reads in application cursor-key mode, then runs a child until Ctrl-C.
+    let start = r#"file() { printf '%s/%s.internal.trogonai.md' "$HOME" "$1"; }
+trap : INT
+stty raw -echo
+printf '%s\n' "$$" > "$(file tty.pid)"
+printf '\033[?1hTROGONAI_ACP_TTY_READY\r\n'
+head -c 11 | od -An -v -tx1 > "$(file received.part)"
+stty sane
+mv "$(file received.part)" "$(file received)"
+RUNNING="$(file running)" bash -c 'trap "exit 130" INT; : > "$RUNNING"; while :; do sleep 0.1; done'
+printf '%s' "$?" > "$(file status.part)"
+mv "$(file status.part)" "$(file status)"
+while :; do sleep 1; done"#;
+    let mut journey = ShellApprovalAcp::new(
+        home,
+        vec![
+            ShellApprovalAcpCall {
+                id: "acp-keys-start",
+                input: ShellApprovalAcpInput::Exact(
+                    json!({"action":"run","tty":true,"shell":{"kind":"executable","path":"/bin/bash","clean_start":true},"yield_time_ms":1000,"command":start}),
+                ),
+            },
+            ShellApprovalAcpCall {
+                id: "acp-keys-press",
+                input: ShellApprovalAcpInput::Keys {
+                    chars: Some("go"),
+                    keys: &["down", "up", "tab", "enter", "esc"],
+                },
+            },
+            ShellApprovalAcpCall {
+                id: "acp-keys-interrupt",
+                input: ShellApprovalAcpInput::Keys {
+                    chars: None,
+                    keys: &["ctrl-c"],
+                },
+            },
+            ShellApprovalAcpCall {
+                id: "acp-keys-stop",
+                input: ShellApprovalAcpInput::Stop,
+            },
+        ],
+    );
+    let started = journey.approved(3, "acp-keys-start");
+    assert_eq!(started["state"], "running", "{started}");
+    journey.retain_tty_processes();
+
+    journey.approved(4, "acp-keys-press");
+    wait_until("the program to report the keys", &[journey.peer.watch()], || {
+        received.exists()
+    });
+    let bytes = std::fs::read_to_string(&received).unwrap();
+    assert_eq!(
+        bytes.split_whitespace().collect::<Vec<_>>().join(" "),
+        "67 6f 1b 4f 42 1b 4f 41 09 0d 1b"
+    );
+
+    wait_until("the child to run", &[journey.peer.watch()], || running.exists());
+    assert!(!status.exists());
+    // `approved` waits for a permission request, so a key press with no chars is asked about too.
+    journey.approved(5, "acp-keys-interrupt");
+    wait_until("Ctrl-C to end the child", &[journey.peer.watch()], || status.exists());
+    assert_eq!(std::fs::read_to_string(&status).unwrap(), "130");
+    journey.shell_still_live();
+
+    let stopped = journey.approved(6, "acp-keys-stop");
+    assert_eq!(stopped["state"], "stopped", "{stopped}");
+    journey.close();
 }
 
 #[test]
