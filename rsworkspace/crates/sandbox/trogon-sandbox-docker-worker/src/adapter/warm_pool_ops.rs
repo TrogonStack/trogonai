@@ -1,5 +1,6 @@
 use super::deferred_removal::{self, Removal};
 use super::disposal_deadline;
+use super::removal_queue::EngineEvent;
 use super::*;
 
 impl DockerWorkerProvider {
@@ -448,22 +449,22 @@ impl DockerWorkerProvider {
             .wait_until_absent(
                 container_id,
                 || deferred_removal::absent(&self.docker, container_id),
-                || self.engine_removals(),
+                || self.engine_events(),
             )
             .await
     }
 
-    /// One item for each container the engine removes from now on, this worker's or not.
-    fn engine_removals(&self) -> impl futures::Stream<Item = anyhow::Result<()>> {
+    /// The engine's container events from now on, for this worker's containers and all others.
+    fn engine_events(&self) -> impl futures::Stream<Item = anyhow::Result<EngineEvent>> {
         let filters = HashMap::from([("type", vec!["container"])]);
         let options = bollard::query_parameters::EventsOptionsBuilder::new()
             .filters(&filters)
             .build();
-        // Docker reports a removal as `destroy`, Podman as `remove`.
-        self.docker.events(Some(options)).filter_map(|event| {
-            std::future::ready(match event {
-                Ok(event) => matches!(event.action.as_deref(), Some("destroy" | "remove")).then_some(Ok(())),
-                Err(error) => Some(Err(error.into())),
+        self.docker.events(Some(options)).map(|event| {
+            Ok(match event?.action.as_deref() {
+                // Docker reports a removal as `destroy`, Podman as `remove`.
+                Some("destroy" | "remove") => EngineEvent::Removed,
+                _ => EngineEvent::Other,
             })
         })
     }
