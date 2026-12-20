@@ -83,6 +83,7 @@ use trogonai_harness_core::app::{
     SessionResumeError,
 };
 use trogonai_harness_core::app_bootstrap_runtime::BootstrapConfig;
+use trogonai_harness_core::app_pending_submission_runtime::CredentialReadiness;
 use trogonai_harness_core::app_render_runtime::pending_prompt_activity_visible;
 use trogonai_harness_core::background_task::BackgroundTask;
 use trogonai_harness_core::command_effects::{
@@ -4590,10 +4591,14 @@ impl trogonai_harness_core::app_pending_submission_runtime::PendingSubmissionEff
         Ok(true)
     }
 
-    fn collect_pending_prompt_credential(
-        &mut self,
-    ) -> Result<trogonai_harness_core::app_pending_submission_runtime::CredentialReadiness, Self::Error> {
-        Ok(trogonai_harness_core::app_pending_submission_runtime::CredentialReadiness::Current)
+    fn collect_pending_prompt_credential(&mut self) -> Result<CredentialReadiness, Self::Error> {
+        // A read that finds no key is `Current` too: the prompt then fails
+        // where its route is read, naming the key.
+        Ok(if self.runtime.awaiting_prompt_credential() {
+            CredentialReadiness::Pending
+        } else {
+            CredentialReadiness::Current
+        })
     }
 
     fn collect_pending_skill_refresh(
@@ -6026,6 +6031,12 @@ impl NativeAppRuntimeComposition<'_> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_some()
+    }
+
+    /// Whether a prompt has to wait for the stored-credential read: it is still
+    /// running and no sign-in has supplied a credential meanwhile.
+    fn awaiting_prompt_credential(&self) -> bool {
+        self.credential_resolution_pending() && self.startup().is_none_or(|startup| startup.credential.is_none())
     }
 
     /// Installs a finished stored-credential resolution, or leaves it
@@ -8962,6 +8973,20 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             return Ok(true);
         }
         drop(submission);
+        // This prompt cannot wait behind the one already waiting, and has no
+        // route before the key arrives. Refusing it keeps it in the composer.
+        if self.awaiting_prompt_credential() {
+            <Self as trogonai_harness_core::app::AppRuntimeComposition>::write_domain_notice(
+                self,
+                SemanticNotice::new(
+                    "prompt",
+                    trogonai_harness_types::NoticeTone::Warning,
+                    "The provider key is still loading. Send this prompt again in a moment.",
+                ),
+                true,
+            )?;
+            return Ok(false);
+        }
         let queued =
             trogonai_harness_core::app_submission_composition::Runtime::snapshot_and_admit_interactive_prompt_with_skill_bindings(
                 &mut effects,
@@ -9561,7 +9586,7 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
     /// configured provider reads a key and none resolved, naming the key.
     ///
     /// A credential still loading in the background is not a missing one,
-    /// so the prompt goes ahead while that read is pending.
+    /// so the prompt goes ahead and waits for that read once it is submitted.
     async fn ensure_prompt_credential(&self) -> Result<bool, String> {
         if self.credential_resolution_pending() {
             return Ok(true);
