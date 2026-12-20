@@ -190,8 +190,8 @@ defmodule DurableNats.RetryAttemptsTest do
     Agent.update(mode, fn _ -> {:error, {409, "task.fence", "conflict"}} end)
     execute(worker, "wf", 3)
     wait_idle(worker)
-    refute_received {:release, _, _}
-    refute_received {:fulfill, _}
+    refute_receive {:release, _, _}, 100
+    refute_receive {:fulfill, _}, 100
     assert Worker.retry_attempt(worker, "wf") == 0
 
     Agent.update(mode, fn _ -> :application end)
