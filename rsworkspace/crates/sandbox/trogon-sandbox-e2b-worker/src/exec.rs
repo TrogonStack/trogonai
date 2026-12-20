@@ -21,6 +21,7 @@ mod execution;
 mod execution_deadline;
 mod failure;
 mod files;
+mod launch_failure;
 mod launch_fingerprint;
 mod launch_fingerprint_error;
 mod launch_release;

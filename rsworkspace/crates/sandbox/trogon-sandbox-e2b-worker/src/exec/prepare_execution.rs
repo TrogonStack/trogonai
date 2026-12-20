@@ -6,6 +6,7 @@ use super::deadline::Deadline;
 use super::e2b_exec::E2bExec;
 use super::execution::Execution;
 use super::failure::denied;
+use super::launch_failure::LaunchFailure;
 use super::launch_release::LaunchRelease;
 use super::lost_launch::Launcher;
 use crate::LeaseSandbox;
@@ -38,15 +39,15 @@ impl E2bExec {
         request: &RunCommandRequest,
         execution_id: &ExecutionId,
         release: LaunchRelease,
-    ) -> Result<Execution, LeaseError> {
+    ) -> Result<Execution, LaunchFailure> {
         let dir = Execution::directory(execution_id);
         let user = Self::user_of(request);
         let requested = match &request.execution {
             CommandExecution::Detached { deadline, .. } => *deadline,
             CommandExecution::Attached => CommandDeadline::Timeout,
         };
-        let deadline = Deadline::requested(requested, request.timeout_seconds)?;
-        let (budget, expiry) = deadline.launch_args()?;
+        let deadline = Deadline::requested(requested, request.timeout_seconds).map_err(LaunchFailure::NothingLeft)?;
+        let (budget, expiry) = deadline.launch_args().map_err(LaunchFailure::NothingLeft)?;
         let mut args = vec![
             dir.clone(),
             budget,
@@ -83,10 +84,10 @@ impl E2bExec {
                 ),
             },
             Err(error) if error.leaves_outcome_unknown() => (error.to_string(), Launcher::Unconfirmed),
-            Err(error) => return Err(denied(&error)),
+            Err(error) => return Err(LaunchFailure::NothingLeft(denied(&error))),
         };
         let message = match self.settle_lost_launch(sandbox, &user, &dir, launcher).await {
-            Ok(None) => failure,
+            Ok(None) => return Err(LaunchFailure::NothingLeft(LeaseError::Backend { message: failure })),
             Ok(Some(identity)) if release == LaunchRelease::Immediate => {
                 self.remember_execution(sandbox, &request.lease_id, execution_id, execution(identity))
                     .await;
@@ -99,6 +100,6 @@ impl E2bExec {
                 format!("{failure}; the command may still be running")
             }
         };
-        Err(LeaseError::Backend { message })
+        Err(LaunchFailure::Unproven(LeaseError::Backend { message }))
     }
 }

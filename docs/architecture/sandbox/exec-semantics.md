@@ -51,6 +51,12 @@ with the same key replays that result. A new key selects a new launch. Proven
 validation refusals and definite nondelivery allow a same-key retry to
 dispatch again.
 
+The E2B worker also keeps a durable record of each launch that requires
+cancellation. When such a launch fails and the worker has proven that nothing
+of it is left in the sandbox, the record ends as failed: a cancellation answers
+`canceled` without an execution, and a retry with the same key is refused
+because the launch failed. While that is not proven, both answers stay pending.
+
 ## Why the default cwd is not normalized
 
 Each worker keeps its own default directory. Forcing one path, such as
