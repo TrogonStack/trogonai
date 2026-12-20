@@ -7,8 +7,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use support::*;
 use trogon_sandbox_contract::{
-    CapabilitySupport, GetSandboxDomainResponse, LeaseError, LeaseId, LeaseRequest, ProviderCleanupResponse,
-    SnapshotExportError, SnapshotExportOutcome, WorkerId,
+    CapabilitySupport, GetSandboxDomainResponse, GuestArchitecture, GuestRuntime, LeaseError, LeaseId, LeaseRequest,
+    ProviderCleanupResponse, SnapshotExportError, SnapshotExportOutcome, WorkerId,
 };
 use trogon_sandbox_fly_worker::{
     FlyApiError, FlyConfig, FlyConfigError, FlyPreviewNetwork, FlyProvider, FlyProviderError, FlyRegion,
@@ -150,6 +150,10 @@ async fn the_profile_follows_the_worker_settings() -> TestResult {
     assert!(profile.volume.supported_modes.is_empty());
     assert_eq!(profile.performance.max_concurrent_sandboxes, Some(2));
     assert_eq!(profile.placement.regions, vec!["iad".to_owned()]);
+    assert_eq!(
+        profile.placement.guest,
+        Some(GuestRuntime::native_linux(GuestArchitecture::Amd64))
+    );
     assert!(plain.provider.native_volume_bindings().is_empty());
 
     let pooled = Env::with_parts(|parts| {
@@ -789,7 +793,7 @@ async fn release_keeps_the_lease_when_the_machine_cannot_be_destroyed() -> TestR
 #[tokio::test]
 async fn every_lease_the_worker_cannot_honor_is_refused_before_cloud_allocation() -> TestResult {
     let env = Env::start().await?;
-    for case in 0..12 {
+    for case in 0..14 {
         let request = request_with(|wire| match case {
             0 => wire["spec"]["network_policy"] = json!("deny_all"),
             1 => wire["spec"]["privileged"] = json!(true),
@@ -809,6 +813,13 @@ async fn every_lease_the_worker_cannot_honor_is_refused_before_cloud_allocation(
                     json!({"kind": "native_snapshot", "reference": {"provider": "proxmox", "id": "x"}})
             }
             10 => wire["spec"]["platform"] = json!({"git_safe_directories": ["/workspace"]}),
+            11 => wire["spec"]["platform"] = json!({"guest": {"os": "linux", "architecture": "arm64"}}),
+            12 => {
+                wire["spec"]["platform"] = json!({
+                    "guest": {"os": "linux", "architecture": "amd64"},
+                    "git_safe_directories": ["/workspace"],
+                });
+            }
             _ => wire["spec"]["fs_policy"] = json!({"deny_write": [{"path": "/etc"}]}),
         });
         let Ok(request) = request else { continue };
@@ -816,6 +827,19 @@ async fn every_lease_the_worker_cannot_honor_is_refused_before_cloud_allocation(
         assert!(denied.is_err(), "case {case}");
     }
     assert!(env.fly.calls().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_naming_the_advertised_guest_is_served() -> TestResult {
+    let env = Env::start().await?;
+    let request = request_with(|wire| {
+        wire["spec"]["platform"] = json!({"guest": {"os": "linux", "architecture": "amd64"}});
+    })?;
+    let lease = lease_id("amd64");
+    env.provider.lease(&request, &lease).await?;
+    assert_eq!(env.fly.machines().len(), 1);
+    env.provider.cancel(&lease).await?;
     Ok(())
 }
 

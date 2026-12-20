@@ -117,8 +117,12 @@ Provider-wide profile fallback is limited to genuinely unassigned legacy records
   - Darwin advertises the guest it boots.
   - Docker advertises the platform its container engine reports at startup (`/info`), because containers share the engine host's kernel and the engine can be on another machine. An engine on anything but `linux/arm64` or `linux/amd64` leaves it out. An engine with QEMU binfmt handlers can also run other architectures, but it does not report them, so a lease asking for `emulated` finds no Docker worker.
   - Kubernetes advertises `linux` with the architecture set in `SANDBOX_K8S_GUEST_ARCHITECTURE`, and pins its pods to nodes with that `kubernetes.io/arch` label. Unset, the scheduler may pick any node, so the worker leaves the guest out. See [Choose the CPU architecture](../../how-to/sandbox/deploy.md#choose-the-cpu-architecture).
+  - KubeVirt advertises `linux` with the architecture set in `SANDBOX_KUBEVIRT_GUEST_ARCHITECTURE`, and creates its VMs with that `architecture`. Unset, the cluster chooses, so the worker leaves the guest out.
+  - Firecracker advertises `linux` with the architecture of its host, because KVM runs guests natively.
+  - ACA, Fly, Modal and Vercel advertise `linux`/`amd64`. ACA and Fly run nothing else, Modal defaults to it, and the Vercel worker asks for it when it creates a sandbox from an image.
+  - E2B advertises `linux`/`amd64` when it uses E2B's hosted API. A self-hosted E2B API does not say what its nodes are, so the worker leaves the guest out.
 
-  The other container workers (ACA, Daytona, Docker Sandboxes, E2B, Firecracker, Fly, KubeVirt, Modal, Substrate and Vercel) do not advertise one yet, so a lease that names a guest is never placed on them.
+  Daytona, Docker Sandboxes and Substrate do not advertise one, so a lease that names a guest is never placed on them. Daytona runs both architectures and picks one per snapshot or region, Docker does not document the architecture of its cloud sandboxes, and Substrate does not report the architecture of a worker pool.
 - `image_kinds` lists the kinds of registry image the worker boots:
   - `container`, an OCI image the worker pulls: the ACA, Daytona, Docker, Docker Sandboxes, E2B, Firecracker, Fly, Kubernetes, KubeVirt, Modal, Substrate and Vercel workers.
   - `wasm_component`, a Wasm component the worker pulls: the V8, Hyperlight and wasmCloud workers.

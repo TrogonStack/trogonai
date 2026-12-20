@@ -43,6 +43,10 @@ pub(crate) const SUBPROCESS_PLATFORM_ROWS: &[&str] = &[
     "resources.disk_mib",
 ];
 
+/// Rows of both firecracker profiles decided by the architecture the worker was built for, because a KVM guest
+/// runs natively. They render as [`PLATFORM_DEPENDENT`], like [`SUBPROCESS_PLATFORM_ROWS`].
+pub(crate) const FIRECRACKER_PLATFORM_ROWS: &[&str] = &["placement.guest.architecture"];
+
 /// The hyperlight worker's default warm runtime count (`--max-warm-sandboxes`).
 pub(crate) const HYPERLIGHT_MAX_WARM_SANDBOXES: u32 = 4;
 
