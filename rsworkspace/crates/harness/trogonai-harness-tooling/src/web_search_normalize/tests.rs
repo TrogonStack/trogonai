@@ -28,6 +28,7 @@ fn call(name: &str, result: &str) -> ToolCall {
             result: result.to_owned(),
         },
         provisional_id: None,
+        issued_as: None,
         resolved_display_target: None,
     }
 }
@@ -255,6 +256,7 @@ fn an_identity_no_conversation_record_could_hold_is_refused_without_search_resul
                 result: "{\"results\":[]}".to_owned(),
             },
             provisional_id: None,
+            issued_as: None,
             resolved_display_target: None,
         }],
         finish_reason: Some(FinishReason::Stop),

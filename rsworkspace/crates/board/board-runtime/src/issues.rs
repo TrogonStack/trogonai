@@ -1571,7 +1571,7 @@ impl Store {
         {
             return Box::pin(self.recover_issue_root(board, &entry.attempt)).await;
         }
-        self.materialize_issue_conversation(board, issue, false).await
+        Box::pin(self.materialize_issue_conversation(board, issue, false)).await
     }
 
     async fn materialize_issue_conversation(

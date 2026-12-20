@@ -52,7 +52,7 @@ impl Session {
             mutations: None,
             journal: None,
             script_replay: None,
-            turn_source: crate::subagent_adapter::CHILD_TURN_SOURCE,
+            turn_source: trogonai_harness_types::TurnSource::Durable,
             subagent: None,
         }
     }
@@ -112,17 +112,4 @@ fn a_child_keeps_no_grant_and_announces_none() {
     });
 
     assert_eq!(grant, SessionGrant::new("read_file", "/tmp/a"));
-}
-
-#[test]
-fn a_child_call_names_the_run_in_its_mcp_key() {
-    // A child's turn number is fixed and its calls carry the parent's session id, so a key
-    // without the run would match another child turn's `call_0` in any run; see
-    // `CHILD_TURN_SOURCE`.
-    let session = Session::new();
-
-    assert!(
-        session.machine().restart_nonce().is_some(),
-        "a child's MCP key must name the run until child turns are numbered durably"
-    );
 }

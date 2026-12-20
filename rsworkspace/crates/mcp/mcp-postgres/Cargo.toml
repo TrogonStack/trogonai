@@ -22,7 +22,7 @@ serde_json = { workspace = true }
 sqlx = { workspace = true, features = ["tls-rustls-aws-lc-rs"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
-trogon-std = { workspace = true }
+trogon-std = { workspace = true, features = ["tls"] }
 toml = { workspace = true }
 tower-http = { workspace = true, features = ["cors"] }
 tracing = { workspace = true }
@@ -39,6 +39,7 @@ rustls = { workspace = true }
 tempfile = { workspace = true }
 testcontainers-modules = { workspace = true, features = ["postgres"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["tls-test-support"] }
 
 # The watchdog removes this crate's test containers when a test run is killed; it builds only on Unix.
 [target.'cfg(unix)'.dev-dependencies]

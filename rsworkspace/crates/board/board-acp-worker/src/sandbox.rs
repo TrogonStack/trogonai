@@ -321,6 +321,7 @@ impl TaskSandbox {
             }
             match self.bridge.initialize(initialize_request()).await {
                 Ok(agent) => {
+                    self.client.set_agent_info(&agent);
                     info!(lease = %self.lease, agent = ?agent.agent_info, "Connected to the task's agent");
                     return Ok(());
                 }

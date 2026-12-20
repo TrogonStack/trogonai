@@ -21,6 +21,10 @@ enum SessionRequest {
     Stop,
 }
 
+/// Runs on the session thread after it answers a request and before it checks whether the
+/// session was retired. Tests use it to hold the thread in that window.
+type AfterReply = Box<dyn Fn() + Send>;
+
 /// A JS runtime that outlives a single script: globals defined by one `eval` are visible to
 /// the next. The runtime is not `Send`, so it lives on its own thread for the lifetime of
 /// the session and dropping the session ends that thread and frees the isolate.
@@ -39,6 +43,10 @@ pub struct JsSession {
 impl JsSession {
     /// Starts the runtime thread and returns once the isolate exists.
     pub fn start(memory_mib: u32) -> Result<Self, JsRuntimeError> {
+        Self::start_with_after_reply(memory_mib, Box::new(|| {}))
+    }
+
+    fn start_with_after_reply(memory_mib: u32, after_reply: AfterReply) -> Result<Self, JsRuntimeError> {
         let (tx, rx) = mpsc::sync_channel::<SessionRequest>(SESSION_REQUEST_CAPACITY);
         let (handle_tx, handle_rx) = mpsc::sync_channel::<v8::IsolateHandle>(1);
         let retired = Arc::new(AtomicBool::new(false));
@@ -52,7 +60,14 @@ impl JsSession {
             .name("v8-session".to_string())
             .spawn(move || {
                 let _guard = tokio_handle.enter();
-                session_thread(memory_mib, &rx, &handle_tx, &thread_flags.0, &thread_flags.1);
+                session_thread(
+                    memory_mib,
+                    &rx,
+                    &handle_tx,
+                    &thread_flags.0,
+                    &thread_flags.1,
+                    &after_reply,
+                );
             })
             .map_err(JsRuntimeError::ThreadSpawn)?;
         let handle = handle_rx
@@ -108,13 +123,15 @@ impl JsSession {
         let (reply, mut reply_rx) = oneshot::channel();
         let queued = !self.is_retired() && self.tx.send(SessionRequest::Eval { source, reply }).is_ok();
         if !queued {
-            return retired_outcome();
+            return self.unanswered_outcome();
         }
 
+        // Biased so a cancel that is ready together with the reply always wins.
         let stopped: fn(CapturedOutput) -> GuestOutcome = tokio::select! {
-            result = &mut reply_rx => return result.unwrap_or_else(|_| retired_outcome()),
-            () = tokio::time::sleep(timeout) => GuestOutcome::timed_out,
+            biased;
             () = cancel.cancelled() => GuestOutcome::cancelled,
+            result = &mut reply_rx => return result.unwrap_or_else(|_| self.unanswered_outcome()),
+            () = tokio::time::sleep(timeout) => GuestOutcome::timed_out,
         };
 
         // Terminate until the thread answers; one request can be consumed between scripts.
@@ -123,8 +140,19 @@ impl JsSession {
             self.handle.terminate_execution();
             answer = tokio::time::timeout(TERMINATE_RETRY, &mut reply_rx).await.ok();
         }
-        let outcome = answer.and_then(Result::ok).unwrap_or_else(retired_outcome);
+        let outcome = answer.and_then(Result::ok).unwrap_or_else(|| self.unanswered_outcome());
         stopped(outcome.into_output())
+    }
+
+    /// The outcome of a request the runtime thread never answered. A shutdown leaves the
+    /// thread's loop without answering a queued request, and that request was cancelled, not
+    /// a failed script; otherwise the runtime retired itself, for example on its heap ceiling.
+    fn unanswered_outcome(&self) -> GuestOutcome {
+        if self.shutdown_requested.load(Ordering::SeqCst) {
+            GuestOutcome::cancelled(CapturedOutput::default())
+        } else {
+            retired_outcome()
+        }
     }
 }
 
@@ -156,6 +184,7 @@ fn session_thread(
     handle_tx: &mpsc::SyncSender<v8::IsolateHandle>,
     retired: &AtomicBool,
     shutdown_requested: &AtomicBool,
+    after_reply: &AfterReply,
 ) {
     let mut runtime = new_guest_runtime(memory_mib);
     let handle = runtime.v8_isolate().thread_safe_handle();
@@ -182,8 +211,12 @@ fn session_thread(
             GuestOutcome::settle(result, output, reached_limit.then_some(SESSION_MEMORY_MESSAGE))
         };
         drop(reply.send(outcome));
+        after_reply();
         if retired.load(Ordering::SeqCst) {
             break;
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

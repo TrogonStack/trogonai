@@ -118,7 +118,7 @@ fn process_only_schema_omits_explicit_shell_tty_and_interact_chars() {
     assert_eq!(schema["type"], "object");
     assert!(schema.get("oneOf").is_none());
     let advertised = json_names(&schema);
-    for omitted in ["shell", "tty", "reload", "chars"] {
+    for omitted in ["shell", "tty", "reload", "chars", "keys"] {
         assert!(!advertised.iter().any(|name| name == omitted), "{omitted}");
     }
     for kept in ["action", "command", "session_id", "yield_time_ms", "force"] {
@@ -138,4 +138,39 @@ fn shell_session_advertises_the_stop_its_decoder_accepts() {
     let actions = schema["properties"]["action"]["enum"].as_array().expect("action enum");
     assert!(actions.iter().any(|action| action == "stop"));
     assert_eq!(schema["properties"]["force"]["type"], "boolean");
+}
+
+#[test]
+fn shell_session_names_the_keys_it_presses_and_spells_none_of_them_in_chars() {
+    let schema = session_input_schema().to_json();
+    let keys = &schema["properties"]["keys"];
+    assert_eq!(keys["type"], "array");
+    assert_eq!(keys["items"]["type"], "string");
+    assert_eq!(
+        keys["items"]["enum"],
+        serde_json::json!([
+            "enter",
+            "esc",
+            "tab",
+            "backspace",
+            "up",
+            "down",
+            "left",
+            "right",
+            "ctrl-c",
+            "ctrl-d"
+        ])
+    );
+    let described = |name: &str| {
+        schema["properties"][name]["description"]
+            .as_str()
+            .expect("a description")
+            .to_owned()
+    };
+    assert!(described("keys").contains(r#"["down","down","enter"]"#));
+    assert!(described("chars").contains(r#""ledger\n""#));
+    // Models typed these spellings instead of pressing the key (#2827).
+    for spelling in ["U+", "\\u", "\\x", "^C"] {
+        assert!(!schema.to_string().contains(spelling), "{spelling}");
+    }
 }

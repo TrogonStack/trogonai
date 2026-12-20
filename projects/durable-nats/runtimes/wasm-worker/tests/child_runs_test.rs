@@ -829,3 +829,91 @@ fn json_args_encode_each_element_as_one_argument() {
     assert_eq!(args.len(), 2);
     assert_eq!(int(&args[0]), 1);
 }
+
+#[tokio::test]
+async fn component_checkpoint_skips_prefix_live_and_verifies_it_offline() {
+    const GUEST: &str = r#"(component
+      (import "durable:nats/workflow@1.0.0" (instance $workflow
+        (export "now" (func (result s64)))
+        (export "restore-checkpoint" (func (result (option s64))))
+        (export "checkpoint" (func (param "state" s64)))
+        (export "call" (func (param "name" string) (param "arg" s64) (result s64)))))
+      (core module $heap
+        (memory (export "memory") 1)
+        (data (i32.const 32) "double"))
+      (core instance $mem (instantiate $heap))
+      (core func $now (canon lower (func $workflow "now")))
+      (core func $restore (canon lower (func $workflow "restore-checkpoint")
+        (memory (core memory $mem "memory"))))
+      (core func $save (canon lower (func $workflow "checkpoint")))
+      (core func $call (canon lower (func $workflow "call")
+        (memory (core memory $mem "memory"))))
+      (core module $guest
+        (import "heap" "memory" (memory 1))
+        (import "w" "now" (func $now (result i64)))
+        (import "w" "restore" (func $restore (param i32)))
+        (import "w" "save" (func $save (param i64)))
+        (import "w" "call" (func $call (param i32 i32 i64) (result i64)))
+        (func (export "run") (param i64) (result i64)
+          (local $value i64)
+          (call $restore (i32.const 0))
+          (if (i32.load8_u (i32.const 0))
+            (then (local.set $value (i64.load (i32.const 8))))
+            (else
+              (drop (call $now))
+              (local.set $value (i64.const 21))
+              (call $save (local.get $value))))
+          (drop (call $now))
+          (call $call (i32.const 32) (i32.const 6) (local.get $value))))
+      (core instance $guest (instantiate $guest
+        (with "heap" (instance $mem))
+        (with "w" (instance
+          (export "now" (func $now))
+          (export "restore" (func $restore))
+          (export "save" (func $save))
+          (export "call" (func $call))))))
+      (func (export "run") (param "input" s64) (result s64)
+        (canon lift (core func $guest "run"))))"#;
+
+    let h = Harness::new();
+    let worker = h.worker(GUEST);
+    worker.start("checkpoint", "wf", 0).await.unwrap();
+    let mut registry = worker.checkpoint_registry("wf");
+    h.add_functions(&mut registry);
+    let registry = Arc::new(registry);
+    // Abandon the first attempt after the tail child settles.
+    let first = worker
+        .execute(h.context("checkpoint").await, vec![])
+        .await
+        .unwrap();
+    assert_eq!(first.output, 42);
+    let resumed = h
+        .worker(GUEST)
+        .execute(h.context("checkpoint").await, vec![])
+        .await
+        .unwrap();
+    assert_eq!(resumed.output, first.output);
+    assert_eq!(resumed.trace, first.trace[1..]);
+    h.run_task(&registry, "checkpoint").await;
+    assert_eq!(h.doubled.load(Ordering::SeqCst), 1);
+    let root = h.root("checkpoint").await;
+    assert_eq!(int(&root.value), 42);
+    let marker = h.root("checkpoint/0").await;
+    let tail = h.root("checkpoint/1").await;
+    assert_eq!(Batch::of_promise(&marker).unwrap().len(), 1);
+    assert_eq!(Batch::of_promise(&tail).unwrap().len(), 1);
+    let data = json!({
+        "version":1, "origin":"test", "revision":1,
+        "root":root, "children":[marker, tail], "references":[]
+    });
+    let capture = Capture::parse(&serde_json::to_vec(&data).unwrap()).unwrap();
+    let binary = wat::parse_str(GUEST).unwrap();
+    let patch = wat::parse_str(GUEST.replace("i64.const 21", "i64.const 22")).unwrap();
+    let report = capture.replay(&binary, Some(&patch)).await;
+    assert_eq!(report.original.outcome, Outcome::Match, "{report}");
+    assert_eq!(report.original.unused_values, 0);
+    assert_eq!(report.original.denied_writes, 0);
+    assert!(
+        matches!(report.patch.unwrap().outcome, Outcome::Diverged { position, .. } if position == "checkpoint/0")
+    );
+}

@@ -155,7 +155,10 @@ function post(
 ) {
   return sessionFetch('/auth/chatgpt/' + action, {
     method: 'POST',
-    signal: action === 'test' ? signal : AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+    signal:
+      action === 'test'
+        ? signal
+        : AbortSignal.any([signal, AbortSignal.timeout(action === 'disconnect' ? 50_000 : 15_000)]),
     body: new URLSearchParams(params),
     headers: { Accept: action === 'test' ? 'text/event-stream' : 'application/json' },
   });
@@ -191,7 +194,10 @@ export async function clearPlan(
     account.state === 'pending'
       ? await post('cancel', { slot }, signal)
       : await post('disconnect', { slot, connectionId: account.connectionId }, signal);
-  if (response.status !== 204) throw new Error('Could not confirm removal');
+  if (response.status === 204) return 'removed';
+  const failure = z.object({ error: z.string() }).safeParse(await response.json().catch(() => undefined));
+  if (failure.data?.error === 'timeout') return 'removing';
+  throw new Error('Could not confirm removal');
 }
 
 export async function testPlan(

@@ -1,7 +1,10 @@
 //! Conversation frames a session log writes beside its metadata record.
 
+use serde::Deserialize;
 use serde_json::{Map, Value};
-use trogonai_harness_types::chat::{ArgumentIntegrity, ImageAttachment, Provenance, ProviderReplay, ToolCall};
+use trogonai_harness_types::chat::{
+    ArgumentIntegrity, ImageAttachment, IssuedCallId, Provenance, ProviderReplay, ToolCall,
+};
 use trogonai_harness_types::completion::MAX_CONVERSATION_IDENTITY_BYTES;
 use trogonai_harness_types::execution::{ExecutionMemory, FileEvidence, PersistedSteering};
 use trogonai_harness_types::history::{
@@ -104,6 +107,8 @@ pub struct ConversationToolCall {
     pub argument_integrity: ArgumentIntegrity,
     /// The id the call was first announced under.
     pub provisional_id: Option<String>,
+    /// The provider's id for the call, when the runtime renamed it.
+    pub issued_as: Option<IssuedCallId>,
     /// The result the provider returned, when it ran the tool.
     pub provider_result: Option<String>,
     /// Whether the call id on the wire was usable.
@@ -727,6 +732,7 @@ fn conversation_tool_call(call: &ToolCall) -> ConversationToolCall {
         arguments_json: call.arguments_json.clone(),
         argument_integrity: call.argument_integrity(),
         provisional_id: call.provisional_id.as_ref().map(|id| id.as_str().to_owned()),
+        issued_as: call.issued_as.clone(),
         provider_result: call.provider_result().map(str::to_owned),
         final_identity: FinalToolIdentity::Valid,
         provenance: ToolExecutionProvenance::from_call(call),
@@ -906,6 +912,10 @@ fn validate_event_shape(event: &ConversationEvent, schema_version: u8) -> Result
             }
             if let Some(value) = &call.provisional_id {
                 validate_conversation_identity(value)?;
+            }
+            if let Some(issued) = &call.issued_as {
+                validate_conversation_identity(issued.id.as_str())?;
+                validate_conversation_identity(issued.source.model.as_str())?;
             }
             if let Some(value) = &call.provider_result
                 && value.len() > MAX_CONVERSATION_ARGUMENTS_BYTES
@@ -1179,6 +1189,9 @@ fn tool_call_json(call: &ConversationToolCall) -> Value {
             .as_ref()
             .map_or(Value::Null, |id| Value::from(id.as_str())),
     );
+    if let Some(issued) = &call.issued_as {
+        object.insert("issued_as".to_owned(), crate::plain_json::plain_value(issued));
+    }
     object.insert(
         "provider_result".to_owned(),
         call.provider_result
@@ -1539,6 +1552,11 @@ fn parse_tool_call(payload: &Value) -> Result<ConversationToolCall, Conversation
         arguments_json: required_string(object.get("arguments_json"))?,
         argument_integrity: parse_enum(object.get("argument_integrity"))?,
         provisional_id: optional_string(object.get("provisional_id"))?,
+        issued_as: object
+            .get("issued_as")
+            .map(IssuedCallId::deserialize)
+            .transpose()
+            .map_err(|_| ConversationEventError::InvalidFrame)?,
         provider_result: optional_string(object.get("provider_result"))?,
         final_identity: parse_label(object.get("final_identity"), FinalToolIdentity::parse)
             .unwrap_or(FinalToolIdentity::Valid),

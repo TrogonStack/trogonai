@@ -431,7 +431,7 @@ async fn activate(
         broker,
         link: None,
         until,
-        _bus: None,
+        servers: None,
     };
     if !resume && (c.service.active().await != Ok(true) || kind == Provider::OpenRouter && c.verify().await != Ok(true))
     {
