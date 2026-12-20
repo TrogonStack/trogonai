@@ -86,6 +86,44 @@ def response():
     return checked
 
 
+def analysis_response(*, findings=True):
+    checked = response()
+    model = {"eventModel": {
+        "id": native_id("checkout-model"),
+        "members": [{"kind": "ENTITY_KIND_COMMAND_SLICE", "id": native_id("pay", "3")}],
+    }}
+    checked["sources"][0]["entities"].append(model)
+    checked["snapshot_entries"] = snapshot_entries(checked["sources"])
+    checked["schema"] = 3
+    checked["native_analysis"] = {
+        "execution": "executed", "model": native_id("checkout-model"),
+        "input_scope": "exported-closure-only", "type_bindings": "builtin-only",
+        "full_rpc_parity": False, "mathematical_verification": False,
+        "verdict": "findings" if findings else "no-findings",
+        "suites": [
+            {
+                "id": "model-and-strategic", "subjects_examined": 1,
+                "subjects": [{"kind": "ENTITY_KIND_EVENT_MODEL", "id": native_id("checkout-model"), "scenario_ids": []}],
+                "findings": [{
+                    "severity": "SEVERITY_WARNING", "code": "SYNTHETIC_MODEL_FINDING",
+                    "message": "Retain this diagnostic", "subjectField": "members[0]",
+                    "ruleTitle": "Synthetic model observation", "ruleCategory": "model",
+                    "ruleDefaultSeverity": "SEVERITY_WARNING", "acknowledged": True,
+                    "subject": {"kind": "ENTITY_KIND_EVENT_MODEL", "id": native_id("checkout-model")},
+                    "evidence": [{"role": "ROLE_STALE_PIN", "field": "members[0]", "detail": "Retain this cause"}],
+                }] if findings else [],
+            },
+            {
+                "id": "model-local-scenarios", "subjects_examined": 1,
+                "subjects": [{"kind": "ENTITY_KIND_COMMAND_SLICE", "id": native_id("pay", "3"),
+                              "scenario_ids": ["paid", "refused"]}],
+                "findings": [],
+            },
+        ],
+    }
+    return checked
+
+
 class NativeOriginCase(RepositoryCase):
     def setUp(self):
         super().setUp()
@@ -113,6 +151,7 @@ class NativeOriginCase(RepositoryCase):
         self.pin = project.digest(der)
         self.checked = response()
         self.after_inspection = None
+        self.native_arguments = []
 
     def arguments(self, **changes):
         values = {
@@ -122,13 +161,21 @@ class NativeOriginCase(RepositoryCase):
             "slice": "checkout/pay@3", "scenario": "refused",
         }
         values.update(changes)
-        return [part for key, value in values.items() for part in ("--" + key, value)]
+        arguments = []
+        for key, value in values.items():
+            if type(value) is bool:
+                if value:
+                    arguments.append("--" + key)
+            else:
+                arguments.extend(("--" + key, value))
+        return arguments
 
     def command(self, **changes):
         real_run = origin._run
 
         def worker(argv, timeout=120):
             if argv[0] == str(self.inspector):
+                self.native_arguments.append(argv)
                 if self.after_inspection:
                     self.after_inspection(argv)
                 return json.dumps(self.checked).encode()
@@ -344,6 +391,107 @@ class NativeOriginTests(NativeOriginCase):
         with self.assertRaisesRegex(ValueError, "Unsupported native snapshot entity kind"):
             self.command()
 
+    def test_native_analysis_is_explicit_and_findings_cannot_grant_authority(self):
+        default = self.command()
+        self.assertNotIn("--analyze", self.native_arguments[-1])
+        self.assertNotIn("native_analysis", default["origin"])
+        self.checked = analysis_response()
+        self.state.rmdir()
+        with (
+            patch.object(cli, "private", side_effect=AssertionError("created state")),
+            patch.object(cli, "lock", side_effect=AssertionError("created lock")),
+            patch.object(cli.service, "start_service", side_effect=AssertionError("started service")),
+        ):
+            report = self.command(analyze=True)
+        self.assertFalse(self.state.exists())
+        self.assertEqual(report["schema"], 3)
+        self.assertEqual(self.native_arguments[-1][-1], "--analyze")
+        self.assertEqual(report["origin"]["native_model_analysis"], "executed")
+        self.assertEqual(report["origin"]["native_analysis"], self.checked["native_analysis"])
+        self.assertEqual(report["origin"]["native_analysis"]["verdict"], "findings")
+        self.assertEqual(report["approval"], "not-established")
+        self.assertEqual(report["requirement_binding"], "declared-only")
+        self.assertEqual(report["requirement"]["status"], "unproved")
+        self.assertEqual(report["source_correspondence"], "unproved")
+        self.assertFalse(report["mathematical_verification"])
+        self.assertIn("exported closure", report["scope"])
+        self.assertNotIn("No native model analysis", report["scope"])
+        output = StringIO()
+        with redirect_stdout(output):
+            cli.show(report, False)
+        self.assertIn("Retain this diagnostic", output.getvalue())
+        self.assertIn("Retain this cause", output.getvalue())
+
+    def test_analysis_schema_must_match_explicit_selection(self):
+        for analyze, checked in (
+            (False, analysis_response()),
+            (False, dict(response(), native_analysis=analysis_response()["native_analysis"])),
+            (True, response()),
+            (True, {key: value for key, value in analysis_response().items() if key != "native_analysis"}),
+        ):
+            self.checked = checked
+            with self.subTest(analyze=analyze, schema=checked["schema"]), self.assertRaises(ValueError):
+                self.command(analyze=analyze)
+
+    def test_analysis_scope_subjects_findings_and_verdict_are_consistent(self):
+        edits = [
+            lambda report: report["native_analysis"].update(execution="retained"),
+            lambda report: report["native_analysis"].update(model=native_id("checkout-model", "2")),
+            lambda report: report["native_analysis"].update(input_scope="whole-snapshot"),
+            lambda report: report["native_analysis"].update(type_bindings="runtime"),
+            lambda report: report["native_analysis"].update(full_rpc_parity=True),
+            lambda report: report["native_analysis"].update(mathematical_verification=True),
+            lambda report: report["native_analysis"].update(verdict="no-findings"),
+            lambda report: report["native_analysis"].update(verdict="pass"),
+            lambda report: report["native_analysis"]["suites"].pop(),
+            lambda report: report["native_analysis"]["suites"].reverse(),
+            lambda report: report["native_analysis"]["suites"][1].update(id="unknown"),
+            lambda report: report["native_analysis"]["suites"][1].update(subjects_examined=True),
+            lambda report: report["native_analysis"]["suites"][1].update(subjects_examined=0),
+            lambda report: report["native_analysis"]["suites"][1]["subjects"][0]["id"].update(version="2"),
+            lambda report: report["native_analysis"]["suites"][1]["subjects"][0]["scenario_ids"].pop(),
+            lambda report: report["native_analysis"]["suites"][0]["findings"][0].update(approval="approved"),
+            lambda report: report["native_analysis"]["suites"][0]["findings"][0].update(severity=3),
+            lambda report: report["native_analysis"]["suites"][0]["findings"][0].update(evidence=["lost-typed-cause"]),
+            lambda report: report["scope"].update(lens={"namespaces": ["checkout"]}),
+        ]
+        for index, edit in enumerate(edits):
+            checked = analysis_response()
+            edit(checked)
+            with self.subTest(edit=index), self.assertRaises(ValueError):
+                origin._analysis(checked)
+
+    def test_analysis_requires_the_selected_slice_and_scenario_to_be_examined(self):
+        self.checked = analysis_response()
+        self.checked["sources"][0]["entities"][1]["eventModel"]["members"] = []
+        suite = self.checked["native_analysis"]["suites"][1]
+        suite["subjects_examined"], suite["subjects"] = 0, []
+        self.checked["snapshot_entries"] = snapshot_entries(self.checked["sources"])
+        with self.assertRaisesRegex(ValueError, "did not examine the selected"):
+            self.command(analyze=True)
+
+    def test_analysis_retains_unrelated_duplicate_scenario_ids_as_diagnostic_input(self):
+        self.checked = analysis_response()
+        reference = {"kind": "ENTITY_KIND_READ_MODEL_SLICE", "id": native_id("projection")}
+        self.checked["sources"][0]["entities"][1]["eventModel"]["members"].append(reference)
+        self.checked["sources"][0]["entities"].append({"readModelSlice": {
+            "id": reference["id"], "scenarios": [{"id": "repeated"}, {"id": "repeated"}],
+        }})
+        suite = self.checked["native_analysis"]["suites"][1]
+        suite["subjects"].append({**reference, "scenario_ids": ["repeated", "repeated"]})
+        suite["subjects_examined"] = 2
+        self.checked["snapshot_entries"] = snapshot_entries(self.checked["sources"])
+        report = self.command(analyze=True)
+        self.assertEqual(report["origin"]["native_analysis"], self.checked["native_analysis"])
+
+    def test_analysis_with_no_findings_leaves_requirement_implementation_unproved(self):
+        self.checked = analysis_response(findings=False)
+        report = self.command(analyze=True)
+        self.assertEqual(report["origin"]["native_analysis"]["verdict"], "no-findings")
+        self.assertFalse(report["mathematical_verification"])
+        self.assertEqual(report["requirement"], {"id": self.rule["id"], "status": "unproved"})
+        self.assertEqual(report["approval"], "not-established")
+
     def test_wrong_pin_and_unselected_invalid_requirement_fail_before_native_execution(self):
         with patch.object(origin, "_inspect", side_effect=AssertionError("native execution")):
             with self.assertRaisesRegex(ValueError, "does not match"):
@@ -444,3 +592,50 @@ class NativePublicFixtureTests(NativeOriginCase):
         self.assertEqual(result["origin"]["native_verification_execution"], "executed")
         self.assertEqual(result["origin"]["native_model_analysis"], "not-executed")
         self.assertFalse(result["mathematical_verification"])
+
+
+@unittest.skipUnless(
+    os.environ.get("VERIFY_NATIVE_ATLAS_ANALYSIS_INSPECTOR") and os.environ.get("VERIFY_NATIVE_ATLAS_ANALYSIS_FIXTURE_DIR"),
+    "Real native analysis exercise requires the feature-enabled inspector and exported public fixtures",
+)
+class NativeAnalysisPublicFixtureTests(NativeOriginCase):
+    def test_real_native_findings_and_exact_selected_scenario_through_cli(self):
+        folder = Path(os.environ["VERIFY_NATIVE_ATLAS_ANALYSIS_FIXTURE_DIR"])
+        self.inspector = Path(os.environ["VERIFY_NATIVE_ATLAS_ANALYSIS_INSPECTOR"])
+        self.bundle, self.issuer = folder / "bundle.json", folder / "issuer.pem"
+        der = origin._run(["openssl", "pkey", "-pubin", "-in", str(self.issuer), "-outform", "DER"], 10)
+        self.pin = project.digest(der)
+        arguments = self.arguments(analyze=True, decision="checkout/cancelled-payment@1", **{"slice": "checkout/pay@1"})
+        with patch("sys.argv", ["trogon", str(self.root), "verify", "atlas-native-origin", *arguments, "--json"]):
+            report = cli.dispatch(cli.parse())
+        native = json.loads((folder / "analysis-inspection.json").read_bytes())
+        self.assertEqual(report["schema"], 3)
+        self.assertEqual(report["origin"]["native_analysis"], native["native_analysis"])
+        self.assertEqual(report["origin"]["native_analysis"]["verdict"], "findings")
+        self.assertEqual(report["origin"]["native_model_analysis"], "executed")
+        self.assertEqual(report["origin"]["command_slice"], native_id("pay"))
+        self.assertEqual(report["origin"]["scenario"]["id"], "refused")
+        self.assertFalse(report["mathematical_verification"])
+        self.assertEqual(report["requirement_binding"], "declared-only")
+        self.assertEqual(report["approval"], "not-established")
+
+    def test_real_no_findings_analysis_and_default_opt_out_response(self):
+        folder = Path(os.environ["VERIFY_NATIVE_ATLAS_ANALYSIS_FIXTURE_DIR"])
+        self.inspector = Path(os.environ["VERIFY_NATIVE_ATLAS_ANALYSIS_INSPECTOR"])
+        self.bundle, self.issuer = folder / "valid/bundle.json", folder / "valid/issuer.pem"
+        der = origin._run(["openssl", "pkey", "-pubin", "-in", str(self.issuer), "-outform", "DER"], 10)
+        self.pin = project.digest(der)
+        arguments = self.arguments(analyze=True, decision="checkout/cancelled-payment@1", **{"slice": "checkout/pay@1"})
+        with patch("sys.argv", ["trogon", str(self.root), "verify", "atlas-native-origin", *arguments, "--json"]):
+            result = cli.dispatch(cli.parse())
+        expected = json.loads((folder / "valid/analysis-inspection.json").read_bytes())
+        self.assertEqual(result["origin"]["native_analysis"], expected["native_analysis"])
+        self.assertEqual(result["origin"]["native_analysis"]["verdict"], "no-findings")
+        self.assertEqual(result["origin"]["command_slice"], native_id("pay"))
+        self.assertEqual(result["origin"]["scenario"]["id"], "refused")
+        self.assertFalse(result["mathematical_verification"])
+        self.assertEqual(result["requirement"]["status"], "unproved")
+        self.assertEqual(result["approval"], "not-established")
+        default = origin._inspect(self.inspector, folder / "bundle.json", folder / "issuer.pem")
+        self.assertEqual(default["schema"], 2)
+        self.assertNotIn("native_analysis", default)

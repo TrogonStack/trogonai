@@ -16,7 +16,7 @@
 
 [Inspect raw native Atlas manifests](how-to/inspect-native-atlas.md) with the pinned owner parser while retaining file order, repeated inputs and typed entity data. This offline inspection is unattested.
 
-[Inspect a trusted native Atlas origin](how-to/inspect-native-atlas-origin.md) to retain an exact native Decision and scenario beside a declared requirement, with an independently pinned issuer and checked entity-to-SnapshotEntry correspondence.
+[Inspect a trusted native Atlas origin](how-to/inspect-native-atlas-origin.md) to retain an exact native Decision and scenario beside a declared requirement, with an independently pinned issuer and checked entity-to-SnapshotEntry correspondence. Opt in to bounded native model analysis with `--analyze`; the report preserves findings and exact examined scenario subjects.
 
 ## Follow a change from Atlas to production
 

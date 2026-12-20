@@ -62,13 +62,53 @@ selected native Decision and scenario, including ordered inputs, typed
 payloads, emission or rejection outcomes and supported `Any` metadata.
 Unsupported metadata causes a refusal rather than erasure.
 
-Bundle inspection uses response schema `2`. The trusted native inspector
+Default bundle inspection uses response schema `2`. The trusted native inspector
 matches every parsed entity,
 across primary and external manifests, to one SnapshotEntry by its native
 kind, exact identity and owner-computed content hash. Missing, extra or
 duplicate entries, repeated entity identities and mismatched content hashes
 prevent a report. The wrapper rejects older inspector response schemas;
 rebuild the inspector and wrapper together.
+
+## Run native model analysis explicitly
+
+Build an inspector with the optional native analysis feature:
+
+```sh
+mise exec -- cargo build --locked \
+  --manifest-path projects/verification-platform/native-atlas-inspector/Cargo.toml \
+  --features native-analysis \
+  --bin trogon-atlas-inspect
+```
+
+Set `ATLAS_INSPECTOR` to that executable and add `--analyze` to the origin
+command above. The feature is disabled by default, and a feature-enabled
+executable still runs no model analysis unless you pass `--analyze`.
+The wrapper requires response schema `3` and a complete `native_analysis`
+record for an opted-in invocation. A missing, unsolicited or incompatible
+analysis record prevents a report.
+
+The authenticated bundle must contain the exact EventModel named by its
+unrestricted scope. The selected CommandSlice must be a member of that
+model in the same namespace. The analysis record must identify that exact
+slice and selected local scenario among its examined subjects. A matching
+scenario name elsewhere does not establish coverage.
+
+The inspector invokes the pinned owner's model/strategic and model-local
+scenario validators on the exported primary and external entities. The
+report retains each suite's examined subjects and all native
+`ValidationIssue` fields, including rule context, evidence and acknowledged
+status. `verdict: findings` means diagnostics were returned;
+`verdict: no-findings` means those invoked validators returned none. Neither
+verdict establishes implementation correctness, local approval or a waiver.
+Acknowledged native findings remain diagnostic data.
+
+Analysis records `input_scope: exported-closure-only`,
+`type_bindings: builtin-only` and `full_rpc_parity: false`. It does not load
+live namespace type libraries or reproduce every server validation RPC.
+The native analyzer accepts at most 512 exported entities, 256 model
+members and 1,024 examined scenarios. An unsupported or oversized scope
+produces a refusal with no partial analysis report.
 
 ## Try the public synthetic fixture
 
@@ -95,8 +135,9 @@ EXPECTED_ISSUER_DIGEST="$(openssl pkey -pubin -in "$ATLAS_ISSUER" -outform DER \
 Set `REQUIREMENT_ID` to an existing committed requirement before running
 the inspection command above. The fixture supplies public synthetic
 manifest text, snapshot fields and validation records. It is not an actual
-Atlas server export or evidence that native model analysis ran. A
-successful fixture inspection establishes no semantic match to your
+Atlas server export or evidence that native model analysis ran. It lacks
+the native EventModel required by `--analyze`; use it for default origin
+inspection. A successful fixture inspection establishes no semantic match to your
 requirement.
 
 To generate a fresh equivalent fixture instead, use the
@@ -119,6 +160,36 @@ ATLAS_ISSUER="$ATLAS_FIXTURE_DIR/issuer.pem"
 Recompute the fixture issuer digest after selecting the newly generated
 public key.
 
+To exercise actual opted-in analysis, generate complete synthetic model
+fixtures with the feature-enabled native test:
+
+```sh
+ATLAS_ANALYSIS_FIXTURE_DIR="$(mktemp -d)"
+TROGON_NATIVE_ATLAS_ANALYSIS_FIXTURE_DIR="$ATLAS_ANALYSIS_FIXTURE_DIR" \
+  mise exec -- cargo test --locked \
+  --manifest-path projects/verification-platform/native-atlas-inspector/Cargo.toml \
+  --features native-analysis \
+  --test atlas_analysis \
+  exports_actual_native_analysis_fixture \
+  -- --exact
+
+ATLAS_BUNDLE="$ATLAS_ANALYSIS_FIXTURE_DIR/valid/bundle.json"
+ATLAS_ISSUER="$ATLAS_ANALYSIS_FIXTURE_DIR/valid/issuer.pem"
+MODEL_ID=checkout/checkout-model@1
+DECISION_ID=checkout/cancelled-payment@1
+SLICE_ID=checkout/pay@1
+SCENARIO_ID=refused
+```
+
+This exporter runs the real compiled inspector and writes its actual
+`analysis-inspection.json` beside each public bundle and issuer. It creates
+`valid/` and `findings/` variants and asserts their native verdicts instead
+of constructing a successful analysis record. It generates no private key
+file. Select either variant, recompute the local fixture's issuer digest
+and run the origin command with `--analyze`. An existing committed
+requirement is still required; neither fixture establishes its semantic
+applicability.
+
 ## Read the report
 
 The report identifies the repository commit, tree, configuration and
@@ -134,8 +205,7 @@ and implementation inputs you trusted. They do not prove the inspector
 correct. The Python wrapper validates the response shape and mapping
 consistency; entity content hashes are computed by the trusted native
 inspector, not recomputed by Python. `decision_snapshot_entry` and
-`command_slice_snapshot_entry` retain
-the matched owner entry, source role, source entity index and computed
+`command_slice_snapshot_entry` retain the matched owner entry, source role, source entity index and computed
 content hash. The selected scenario belongs to the matched CommandSlice;
 it has no separate SnapshotEntry identity.
 
@@ -144,8 +214,8 @@ it has no separate SnapshotEntry identity.
 The wrapper requires a complete authenticated bundle and unique selected
 identities. A missing Decision subject, an absent or duplicate local
 scenario, an incorrect issuer pin, changed input files, invalid snapshot
-correspondence or unsupported metadata prevents a report. Correct the named input or selector and rerun;
-a refusal supplies no partial association.
+correspondence or unsupported metadata prevents a report. Correct the
+named input or selector and rerun; a refusal supplies no partial association.
 
 Bundle inputs are limited to 4 MiB and issuer public keys to 4 KiB. The
 wrapper also bounds child execution and captured output. Keep the native
@@ -179,10 +249,13 @@ verification opt-out.
 Inspection executes the pinned native owner's trusted signature, digest
 and bundle-consistency checks on this invocation. The report records
 `native_verification_execution: executed`. The bundle's model-validation
-record remains retained input; `native_model_analysis: not-executed`
-records that model analysis was not rerun. Neither operation proves that
-the original Rust implementation satisfies the selected scenario or
-requirement.
+record remains retained input. By default,
+`native_model_analysis: not-executed` records that model analysis was not
+rerun. An explicit `--analyze` invocation records
+`native_model_analysis: executed` and retains the new bounded native
+analysis separately under `native_analysis`. It does not replace the
+bundle's retained validation record. Neither mode proves that the original
+Rust implementation satisfies the selected scenario or requirement.
 
 For unsigned raw manifests, use
 [raw native inspection](inspect-native-atlas.md). For the existing

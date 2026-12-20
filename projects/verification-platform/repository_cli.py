@@ -116,6 +116,10 @@ def parse():
     native.add_argument("--decision", required=True, help="Exact native Decision namespace/slug@positive-version")
     native.add_argument("--slice", required=True, dest="command_slice", help="Exact CommandSlice namespace/slug@positive-version")
     native.add_argument("--scenario", required=True, help="Scenario ID local to the selected CommandSlice")
+    native.add_argument(
+        "--analyze", action="store_true",
+        help="Run bounded native model and scenario analysis with a feature-enabled inspector",
+    )
     graph = command("graph", "List dependencies, consumer checks and missing implications")
     graph.add_argument("--only", metavar="ID", help="Start from one configured check")
     selection = check.add_mutually_exclusive_group()
@@ -333,6 +337,7 @@ def dispatch(args):
         return repository_atlas_native_origin.describe(
             Project.load(root, state, allow_empty_checks=True), args.inspector, args.bundle, args.issuer,
             args.issuer_digest, args.requirement, args.model, args.decision, args.command_slice, args.scenario,
+            analyze=args.analyze,
         )
     if args.action == "graph":
         repo = Project.load(root, state)
