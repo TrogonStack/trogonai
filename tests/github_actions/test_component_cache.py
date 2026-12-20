@@ -31,16 +31,18 @@ def artifact(run_id, branch='main', head_repository=1, expired=False):
 
 
 class FindComponentCacheTest(unittest.TestCase):
-    def find(self, artifacts, key='print("abc")'):
-        """Run the lookup against an API that answers `artifacts`, or an error for None."""
+    def find(self, artifacts, key='print("abc")', missing_bytes=0):
+        """Run the lookup against an API that answers `artifacts` short of `missing_bytes`, or an error for None."""
         requests = []
 
         class Api(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 requests.append(self.path)
+                body = json.dumps({'artifacts': artifacts}).encode()
                 self.send_response(200 if artifacts is not None else 503)
+                self.send_header('Content-Length', str(len(body) + missing_bytes))
                 self.end_headers()
-                self.wfile.write(json.dumps({'artifacts': artifacts}).encode())
+                self.wfile.write(body)
 
             def log_message(self, *_):
                 pass
@@ -76,6 +78,11 @@ class FindComponentCacheTest(unittest.TestCase):
         self.assertIn('::warning', log)
         outputs, requests, log = self.find([artifact(7)], key='raise SystemExit(1)')
         self.assertEqual((outputs, requests), ({'key': '', 'run-id': ''}, []))
+        self.assertIn('::warning', log)
+
+    def test_a_cut_off_answer_warns_and_leaves_the_build_to_run(self):
+        outputs, _, log = self.find([artifact(7)], missing_bytes=1)
+        self.assertEqual(outputs, {'key': 'abc', 'run-id': ''})
         self.assertIn('::warning', log)
 
 
@@ -127,6 +134,23 @@ class RestoreTest(unittest.TestCase):
 
         self.assertEqual(self.restore(fail), 1)
         self.assertFalse(self.cache.OUTPUT.exists())
+
+    def test_a_build_replaces_an_entry_whose_download_was_cut_off_but_not_an_intact_one(self):
+        built = self.cache.OUTPUT
+        built.mkdir(parents=True)
+        (built / 'tool.wasm').write_bytes(b'rebuilt')
+        (built / 'provenance.json').write_text(json.dumps({'artifacts': {'tool.wasm': self.cache.sha256(b'rebuilt')}}))
+
+        def store():
+            with mock.patch.object(self.cache, 'compute_key', lambda: ('key', [], [])), \
+                    mock.patch.object(self.cache, 'dep_info_paths', lambda _: set()):
+                self.assertEqual(self.cache.store(self.store, 'key'), 0)
+            return (self.entry / 'tool.wasm').read_bytes()
+
+        self.assertEqual(store(), b'tool.wasm')
+        (self.entry / self.cache.MANIFEST).unlink()
+        self.assertEqual(store(), b'rebuilt')
+        self.assertTrue(self.cache.intact(self.entry))
 
 
 if __name__ == '__main__':

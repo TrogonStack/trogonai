@@ -62,6 +62,7 @@ jobs:
 
       # A failed or damaged download is a cache miss, so the build still runs.
       - name: Download the harness components
+        id: component-download
         if: ${{ steps.component-cache.outputs.run-id != '' }}
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -91,9 +92,11 @@ jobs:
           overwrite: true
 
       # Only main fills the cache. A build the cache refused to store has no
-      # entry to upload.
+      # entry to upload. An entry that failed to download is uploaded again, and
+      # a failed upload must not stop the jobs that need this run's components.
       - name: Upload the harness components for later runs
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.component-cache.outputs.key != '' && steps.component-cache.outputs.run-id == '' }}
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.component-cache.outputs.key != '' && steps.component-download.outcome != 'success' }}
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: harness-components-${{ steps.component-cache.outputs.key }}

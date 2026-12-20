@@ -12,6 +12,7 @@ uploaded under the same name is never used. A failed lookup only costs a build,
 so it warns and reports no entry.
 """
 
+import http.client
 import json
 import os
 from pathlib import Path
@@ -51,7 +52,8 @@ def main():
             check=True, stdout=subprocess.PIPE, text=True,
         ).stdout.strip()
         run_id = find_run(f'harness-components-{key}')
-    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
+    except (OSError, http.client.HTTPException, subprocess.CalledProcessError,
+            ValueError, KeyError, TypeError) as error:
         print(f'::warning title=Component cache::Could not look up the harness components: {error}')
     print(f'component cache: {key or "no key"}: ' + (f'built by run {run_id}' if run_id else 'no main run has it'))
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:

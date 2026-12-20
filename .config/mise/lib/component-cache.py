@@ -239,6 +239,14 @@ def manifest_of(directory):
     }
 
 
+def intact(entry):
+    """Whether `entry` holds exactly the files its manifest lists."""
+    try:
+        return manifest_of(entry) == json.loads((entry / MANIFEST).read_text())
+    except (OSError, ValueError):
+        return False
+
+
 def matches_provenance(directory):
     """Whether every provenance record under `directory` holds, and every artifact has one."""
     recorded = set()
@@ -277,7 +285,7 @@ def restore(cache, key):
         return 1
 
     def place(copy):
-        if manifest_of(copy) != json.loads((copy / MANIFEST).read_text()):
+        if not intact(copy):
             print(f'component-cache: entry {key} does not match its manifest; rebuilding', file=sys.stderr)
             return 1
         (copy / MANIFEST).unlink()
@@ -314,8 +322,11 @@ def store(cache, key):
         print(f'component-cache: the builds read files the key does not cover; not storing: {unhashed}',
               file=sys.stderr)
         return 0
-    if (cache / key).exists():
+    if intact(cache / key):
         return 0
+    # A cut-off download or a damaged entry would otherwise block this key.
+    if (cache / key).exists():
+        shutil.rmtree(cache / key)
 
     def place(copy):
         if not matches_provenance(copy):

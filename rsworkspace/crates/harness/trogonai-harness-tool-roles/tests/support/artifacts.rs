@@ -242,7 +242,11 @@ pub(crate) fn verify_provenance_at(path: &Path, named: &str, root: &Path) {
     eprintln!(
         "EVIDENCE: {named} built {} from {}{} with {} and {}",
         record["built_at"].as_str().unwrap_or("?"),
-        record["commit"].as_str().unwrap_or("?"),
+        // A restored component names the commit it was built from separately.
+        record["built_from_commit"]
+            .as_str()
+            .or(record["commit"].as_str())
+            .unwrap_or("?"),
         if record["dirty"].as_bool() == Some(true) {
             " (dirty tree)"
         } else {

@@ -302,13 +302,16 @@ test('only a main push that found no harness components uploads them, under the 
   const upload = at((step) => step.with?.name?.startsWith('harness-components-') && step.uses.startsWith('actions/upload-artifact@'));
   assert.ok(find >= 0 && find < download && download < build && build < verify && verify < upload);
   assert.equal(steps[find].id, 'component-cache');
+  assert.equal(steps[download].id, 'component-download');
   assert.equal(steps[download]['continue-on-error'], true);
+  assert.equal(steps[upload]['continue-on-error'], true);
   for (const field of ['name', 'path']) assert.equal(steps[upload].with[field], steps[download].with[field]);
   assert.equal(steps[upload].with.path, `${steps[build].env.TROGONAI_COMPONENT_CACHE}/\${{ steps.component-cache.outputs.key }}`);
-  const found = (key, run) => ({ steps: { 'component-cache': { outputs: { key, 'run-id': run } } } });
-  await assertOnlyMainPushSaves(steps[upload].if, found('abc', ''), true, 'miss');
-  await assertOnlyMainPushSaves(steps[upload].if, found('abc', '7'), false, 'hit');
-  await assertOnlyMainPushSaves(steps[upload].if, found('', ''), false, 'no key');
+  const found = (key, outcome) => ({ steps: { 'component-cache': { outputs: { key } }, 'component-download': { outcome } } });
+  await assertOnlyMainPushSaves(steps[upload].if, found('abc', 'skipped'), true, 'miss');
+  await assertOnlyMainPushSaves(steps[upload].if, found('abc', 'failure'), true, 'failed download');
+  await assertOnlyMainPushSaves(steps[upload].if, found('abc', 'success'), false, 'hit');
+  await assertOnlyMainPushSaves(steps[upload].if, found('', 'skipped'), false, 'no key');
 });
 
 test('every Cargo-only job that loads the Wasm components verifies their provenance first', () => {
