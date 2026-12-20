@@ -61,7 +61,10 @@ async fn wait_for_http(addr: &str) {
 
 impl LiveServer {
     pub async fn start() -> Self {
-        let binary = server_binary();
+        Self::start_with_binary(server_binary()).await
+    }
+
+    pub async fn start_with_binary(binary: std::path::PathBuf) -> Self {
         assert!(
             binary.exists(),
             "durable-nats binary not found at {binary:?}; run `cargo build` in durable-execution or set DURABLE_NATS_BIN"
