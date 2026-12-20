@@ -3,13 +3,14 @@
 On a pull request, the `Bazel PR validation` job loads all Bazel packages with
 `bazel query //...`, runs the workflow linter and builds the crates whose
 manifests changed. The required `Bazel result` check passes only when that job,
-Dylint and the journal source proof succeed. Other source compilation,
-workspace tests, Rust lint and coverage run on pushes to `main`.
+Dylint, the journal source proof and the sandbox file size and ignored-test
+ratchets succeed. Other source compilation, workspace tests, Rust lint and
+coverage run on pushes to `main`.
 
 For full verification before merge, add the `ci:full` label to the PR. Adding it
 starts full verification of the current PR merge commit. Later pushes also get
 full verification while the label is present. The full run covers Bazel coverage and lint, Cargo,
-Dylint, sandbox conformance, Windows and sandbox ratchets in parallel where
+Dylint, sandbox conformance, Windows and the substrate bindings check in parallel where
 their dependencies allow. `Bazel result` requires all selected jobs to pass.
 CodeQL, title validation, DCO and the FOSSA license scan keep their own checks.
 
