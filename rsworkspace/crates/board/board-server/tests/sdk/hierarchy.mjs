@@ -16,11 +16,11 @@ export default async function hierarchy(page) {
   const root = await write(board,"/issues",{channel:"engineering",title:"Release train"});
   const child = await write(remote,"/issues",{channel:"planning",title:"Check the route"});
   const leaf = await write(remote,"/issues",{channel:"planning",title:"Inspect the timetable"});
-  await write(remote,"/issues/" + child.id + "/relationships:change",{setParent:{parent:board + "/" + root.id}});
-  await write(remote,"/issues/" + leaf.id + "/relationships:change",{setParent:{parent:child.id}});
+  await write(remote,"/issues/" + child.id + "/relationships:change",{setParent:{parentIssueId:board + "/" + root.id}});
+  await write(remote,"/issues/" + leaf.id + "/relationships:change",{setParent:{parentIssueId:child.id}});
 
   const closed = await write(remote,"/issues",{channel:"planning",title:"Retired timetable"});
-  await write(remote,"/issues/" + closed.id + "/relationships:change",{setParent:{parent:board + "/" + root.id}});
+  await write(remote,"/issues/" + closed.id + "/relationships:change",{setParent:{parentIssueId:board + "/" + root.id}});
 
   await write(remote,"/issues/" + closed.id + ":close",{reason:"ISSUE_CLOSE_REASON_COMPLETED"});
 

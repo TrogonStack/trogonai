@@ -1,8 +1,9 @@
 use super::*;
+use crate::prompt::mcp_catalog_tests::{BrokeredEcho, ECHO};
 use futures_executor::block_on;
 use trogonai_harness_agent::portable_journal::{InputDisposition, Journal};
 use trogonai_harness_host::journal::JournalId;
-use trogonai_harness_host::memory::MemoryJournalStore;
+use trogonai_harness_host::memory::{MemoryJournalStore, ScriptedAction, ScriptedSandbox};
 
 fn journal_id() -> JournalId {
     JournalId::new("lifecycle").unwrap()
@@ -1057,6 +1058,110 @@ fn restart_after_the_first_of_two_effects_finishes_answers_it_with_its_real_resu
     assert!(ambiguous.output.contains("may have executed"));
 }
 
+/// Every step asks for `effect-1`, as a server that numbers its calls per response does, and the
+/// process dies while the second step's call runs.
+fn restored_after_a_reused_id_was_interrupted(
+    model: Arc<Model>,
+) -> (
+    SessionRuntime<trogonai_harness_host::memory::OfflineTransport>,
+    Arc<Effect>,
+) {
+    let store = IntentStore::new(false);
+    let effect = Effect::new(store.clone());
+    *effect.hold_call.lock().unwrap() = Some(ToolCallId::new("effect-1-r2").unwrap());
+    let reused = || Some(vec![effect_call_named("effect-1")]);
+    let runtime = production_runtime(Model::new([reused(), reused()]), effect.clone());
+    block_on(runtime.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "run effects", &[]));
+    poll_once(&mut task.unwrap());
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 2);
+    drop(runtime);
+    *effect.hold_call.lock().unwrap() = None;
+
+    let restored = production_runtime(model, effect.clone());
+    block_on(restored.attach_journal(store, journal_id())).unwrap();
+    let state = block_on(restored.journal_state()).unwrap();
+    let ambiguous = state.open_turn().unwrap().ambiguous_calls().collect::<Vec<_>>();
+    assert_eq!(ambiguous.len(), 1);
+    assert_eq!(ambiguous[0].id.as_str(), "effect-1-r2");
+    assert_eq!(ambiguous[0].wire_id().as_str(), "effect-1");
+    (restored, effect)
+}
+
+/// The ids a request names its calls by, then the ids its results answer.
+fn ids_on_the_wire(request: &ProviderRequest) -> (Vec<String>, Vec<String>) {
+    let calls = request.messages.iter().flat_map(TranscriptMessage::tool_calls);
+    let results = request.messages.iter().filter_map(|message| match message {
+        TranscriptMessage::ToolResult { tool_call_id, .. } => Some(tool_call_id.to_string()),
+        _ => None,
+    });
+    (calls.map(|call| call.id.to_string()).collect(), results.collect())
+}
+
+#[test]
+fn a_reused_call_id_survives_a_restart_and_the_provider_still_sees_its_own() {
+    let model = Model::new([Some(vec![effect_call_named("effect-1")]), Some(Vec::new())]);
+    let (restored, effect) = restored_after_a_reused_id_was_interrupted(model.clone());
+    let (_, task) = block_on(restored.resume("resume"));
+    block_on(task.unwrap());
+    assert_eq!(
+        restored.result("resume").disposition,
+        Disposition::Accepted,
+        "{:?}",
+        restored.result("resume")
+    );
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 3);
+    let requests = model.requests.lock().unwrap();
+    for (request, steps) in requests.iter().zip([2, 3]) {
+        let (calls, results) = ids_on_the_wire(request);
+        assert_eq!(calls, vec!["effect-1"; steps]);
+        assert_eq!(results, calls);
+    }
+    let state = block_on(restored.journal_state()).unwrap();
+    let recorded = state.history()[0]
+        .execution()
+        .unwrap()
+        .tool_steps
+        .iter()
+        .flat_map(|step| &step.tool_calls)
+        .map(|call| call.id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(recorded, ["effect-1", "effect-1-r2", "effect-1-r3"]);
+    block_on(restored.snapshot_journal()).unwrap();
+}
+
+#[test]
+fn an_explicit_rerun_of_a_renamed_call_keeps_its_id() {
+    let model = Model::new([Some(Vec::new())]);
+    let (restored, effect) = restored_after_a_reused_id_was_interrupted(model.clone());
+    restored.active.settings_mut().permission_rules = trogonai_harness_permissions::rule::PermissionRuleSet::new(vec![
+        trogonai_harness_permissions::rule::PermissionRule::new(
+            "effect",
+            "*",
+            trogonai_harness_contracts::PermissionAction::Allow,
+        ),
+    ]);
+    let renamed = ToolCallId::new("effect-1-r2").unwrap();
+    let (_, task) = block_on(restored.rerun_tool("rerun", &renamed));
+    block_on(task.unwrap());
+    assert_eq!(
+        restored.result("rerun").disposition,
+        Disposition::Accepted,
+        "{:?}",
+        restored.result("rerun")
+    );
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 3);
+    let state = block_on(restored.journal_state()).unwrap();
+    let steps = &state.history()[0].execution().unwrap().tool_steps;
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[1].tool_calls[0].id, renamed);
+    assert_eq!(steps[1].tool_results[0].call, renamed);
+    assert_eq!(
+        ids_on_the_wire(&model.requests.lock().unwrap()[0]),
+        (vec!["effect-1".to_owned(); 2], vec!["effect-1".to_owned(); 2])
+    );
+}
+
 const SMALL_SCREENSHOT: &str = "c2NyZWVuc2hvdC1ieXRlcw==";
 
 fn declare_native_vision(runtime: &SessionRuntime<trogonai_harness_host::memory::OfflineTransport>) {
@@ -1372,6 +1477,65 @@ fn compact_prompt_replaces_model_context_without_erasing_the_canonical_history()
 }
 
 #[test]
+fn compact_prompt_overrides_automatic_retention_for_short_history() {
+    let store = IntentStore::new(false);
+    let model = Model::new((0..3).map(|_| Some(Vec::new())));
+    let runtime = production_runtime(model.clone(), Effect::new(store.clone()));
+    {
+        let mut state = block_on(runtime.state.lock());
+        Rc::get_mut(&mut state.cfg).unwrap().history_strategy =
+            trogonai_harness_agent::runtime_config::HistoryStrategy::Summarize {
+                reserve: 16_384,
+                keep_recent: 20_000,
+            };
+    }
+    block_on(runtime.attach_journal(store, journal_id())).unwrap();
+    for id in ["old", "recent"] {
+        let (_, task) = block_on(runtime.prompt(id, id, &[]));
+        block_on(task.unwrap());
+    }
+    let handles = block_on(runtime.state.lock()).prompt_handles().unwrap();
+    assert!(block_on(crate::prompt::context_compaction::summarize(&handles)).is_err());
+    assert_eq!(model.requests.lock().unwrap().len(), 2);
+
+    let (_, task) = block_on(runtime.prompt("compact", "/compact", &[]));
+    block_on(task.unwrap());
+    assert_eq!(runtime.result("compact").disposition, Disposition::Accepted);
+    let state = runtime.active.runtime.borrow();
+    let visible = &state.history()[state.context_history_start()..];
+    assert_eq!(visible.len(), 2);
+    assert!(matches!(
+        visible[0],
+        trogonai_harness_types::HistoryTurn::CompactedSummary(_)
+    ));
+    assert_eq!(visible[1], state.history()[1]);
+}
+
+#[test]
+fn compact_open_turn_excludes_the_active_request_and_retained_history() {
+    let store = IntentStore::new(false);
+    let model = Model::new([Some(Vec::new()), Some(Vec::new()), Some(vec![effect_call()]), None]);
+    let runtime = production_runtime(model.clone(), Effect::new(store.clone()));
+    block_on(runtime.attach_journal(store, journal_id())).unwrap();
+    for (id, text) in [("old", "OLD_CONTEXT_SENTINEL"), ("recent", "RECENT_CONTEXT_SENTINEL")] {
+        let (_, task) = block_on(runtime.prompt(id, text, &[]));
+        block_on(task.unwrap());
+    }
+    let handles = block_on(runtime.state.lock()).prompt_handles().unwrap();
+    let (_, task) = block_on(runtime.prompt("active", "OPEN_TASK_SENTINEL", &[]));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    assert_eq!(model.requests.lock().unwrap().len(), 4);
+
+    block_on(crate::prompt::context_compaction::summarize_open_turn(&handles)).unwrap();
+    let requests = model.requests.lock().unwrap();
+    let summary = format!("{:?}", requests.last().unwrap().messages);
+    assert!(summary.contains("OLD_CONTEXT_SENTINEL"), "{summary}");
+    assert!(!summary.contains("OPEN_TASK_SENTINEL"), "{summary}");
+    assert!(!summary.contains("RECENT_CONTEXT_SENTINEL"), "{summary}");
+}
+
+#[test]
 fn compact_prompt_repeats_the_last_turn_request_so_the_provider_can_read_it_from_cache() {
     let store = IntentStore::new(false);
     let effect = Effect::new(store.clone());
@@ -1561,4 +1725,313 @@ fn a_prompt_over_an_unresolved_call_after_restart_is_refused_naming_the_call() {
     let message = receipt.message.unwrap_or_default();
     assert!(message.contains("unresolved tool call `effect-1`"), "{message}");
     assert_eq!(effect.calls.load(Ordering::SeqCst), 1);
+}
+
+fn mcp_call(id: &str, tool: &str, arguments: &str) -> ToolCall {
+    ToolCall::local(
+        ToolCallId::new(id).unwrap(),
+        ToolName::new(tool).unwrap(),
+        arguments.to_owned(),
+    )
+}
+
+/// A production runtime whose only tools are `broker`'s, selected by name and always permitted.
+#[expect(
+    clippy::arc_with_non_send_sync,
+    reason = "Registry stores Arc tools on the ACP single-threaded dispatcher"
+)]
+fn brokered_runtime(
+    provider: Arc<Model>,
+    broker: &Arc<BrokeredEcho>,
+) -> SessionRuntime<trogonai_harness_host::memory::OfflineTransport> {
+    let runtime = production_runtime(provider, Effect::new(IntentStore::new(false)));
+    {
+        let mut state = block_on(runtime.state.lock());
+        state.mcp_broker = Some(broker.clone());
+        let select = trogonai_harness_tools::mcp_meta::McpSelectToolTool::new().selecting(broker.clone());
+        Rc::get_mut(&mut state.cfg).unwrap().tool_registry = trogonai_harness_tooling::Registry::new()
+            .with(Arc::new(select))
+            .unwrap();
+    }
+    runtime.active.settings_mut().permission_rules = trogonai_harness_permissions::rule::PermissionRuleSet::new(vec![
+        trogonai_harness_permissions::rule::PermissionRule::new(
+            "*",
+            "*",
+            trogonai_harness_contracts::PermissionAction::Allow,
+        ),
+    ]);
+    runtime
+}
+
+/// The process dies while the server runs a call. The resumed model cannot use that call's id
+/// again, so its new id must not make the server take the retry for another action. Asking once
+/// more after the retry is answered is another action.
+#[test]
+fn a_call_repeated_under_a_new_id_after_a_restart_keeps_the_interrupted_calls_key_once() {
+    let select = |id: &str| mcp_call(id, "mcp_select_tool", &format!(r#"{{"name":"{ECHO}"}}"#));
+    let store = IntentStore::new(false);
+    let broker = Arc::new(BrokeredEcho::default());
+    broker.never_answers.store(true, Ordering::SeqCst);
+    let first = Model::new([
+        Some(vec![select("select-1")]),
+        Some(vec![mcp_call("echo-1", ECHO, r#"{"text":"a","times":1}"#)]),
+    ]);
+    let runtime = brokered_runtime(first, &broker);
+    block_on(runtime.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "echo it", &[]));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    assert_eq!(broker.idempotency_keys.lock().unwrap().len(), 1);
+    drop(task);
+    drop(runtime);
+
+    broker.never_answers.store(false, Ordering::SeqCst);
+    let model = Model::new([
+        Some(vec![select("select-2")]),
+        Some(vec![mcp_call("echo-2", ECHO, r#"{"times": 1, "text": "a"}"#)]),
+        Some(vec![mcp_call("echo-3", ECHO, r#"{"text":"a","times":1}"#)]),
+        Some(Vec::new()),
+    ]);
+    let restored = brokered_runtime(model.clone(), &broker);
+    block_on(restored.attach_journal(store, journal_id())).unwrap();
+    let (_, task) = block_on(restored.resume("resume"));
+    block_on(task.unwrap());
+    assert_eq!(
+        restored.result("resume").disposition,
+        Disposition::Accepted,
+        "{:?}",
+        restored.result("resume")
+    );
+
+    let keys = broker.idempotency_keys.lock().unwrap().clone();
+    let [interrupted, repeated, again] = keys.as_slice() else {
+        panic!("three calls reach the server: {keys:?}");
+    };
+    assert!(interrupted.is_some());
+    assert_eq!(repeated, interrupted, "the retry is the interrupted call's action");
+    assert_ne!(again, interrupted, "a call after the retry is another action");
+
+    let requests = model.requests.lock().unwrap();
+    let answer_to = |id: &str| {
+        requests
+            .last()
+            .unwrap()
+            .messages
+            .iter()
+            .find_map(|message| match message {
+                TranscriptMessage::ToolResult {
+                    tool_call_id, content, ..
+                } if tool_call_id.as_str() == id => Some(content.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(
+        answer_to("echo-2"),
+        format!("{}echoed", trogonai_harness_tooling::mcp_registry::REPEATED_CALL_NOTE)
+    );
+    assert_eq!(answer_to("echo-3"), "echoed");
+}
+
+const SCRIPT_A: &str = r#"{"text":"a"}"#;
+const SCRIPT_B: &str = r#"{"text":"b"}"#;
+
+/// A brokered runtime whose sandbox plays one program: an echo for each of `calls`, in order.
+fn scripted_runtime(
+    provider: Arc<Model>,
+    broker: &Arc<BrokeredEcho>,
+    calls: &[&str],
+) -> SessionRuntime<trogonai_harness_host::memory::OfflineTransport> {
+    let runtime = brokered_runtime(provider, broker);
+    let mut actions: Vec<_> = calls
+        .iter()
+        .map(|arguments| ScriptedAction::Call(trogonai_harness_host::ToolRequest::new(ECHO, *arguments)))
+        .collect();
+    actions.push(ScriptedAction::ReturnAnswers);
+    {
+        let mut state = block_on(runtime.state.lock());
+        let host = Rc::get_mut(&mut state.host).unwrap();
+        host.platform = host
+            .platform
+            .clone()
+            .with_script_sandbox(Arc::new(ScriptedSandbox::new(actions)));
+    }
+    runtime
+}
+
+/// The keys the server sees when the process dies while a script's second call, `b` after `a`,
+/// runs, and the resumed model runs the script again as each of `reruns`, now making `calls`.
+fn keys_of_a_script_rerun_after_a_restart(reruns: &[&str], calls: &[&str]) -> Vec<String> {
+    let script = |id: &str| mcp_call(id, "mcp_run_script", r#"{"code":"return await work()"}"#);
+    let store = IntentStore::new(false);
+    let broker = Arc::new(BrokeredEcho::default());
+    *broker.never_answers_for.lock().unwrap() = Some(SCRIPT_B);
+    let first = Model::new([Some(vec![script("script-1")])]);
+    let runtime = scripted_runtime(first, &broker, &[SCRIPT_A, SCRIPT_B]);
+    block_on(runtime.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "run it", &[]));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    assert_eq!(broker.idempotency_keys.lock().unwrap().len(), 2);
+    drop(task);
+    drop(runtime);
+
+    *broker.never_answers_for.lock().unwrap() = None;
+    let answers = reruns.iter().map(|id| Some(vec![script(id)])).chain([Some(Vec::new())]);
+    let restored = scripted_runtime(Model::new(answers), &broker, calls);
+    block_on(restored.attach_journal(store, journal_id())).unwrap();
+    let (_, task) = block_on(restored.resume("resume"));
+    block_on(task.unwrap());
+    let result = restored.result("resume");
+    assert_eq!(result.disposition, Disposition::Accepted, "{result:?}");
+
+    let keys = broker.idempotency_keys.lock().unwrap();
+    keys.iter()
+        .map(|key| key.clone().expect("every call has a key"))
+        .collect()
+}
+
+/// The process dies during a script's MCP call. The resumed model runs the same script under a
+/// new call id, so the server must see each call it already got as the same action, once.
+#[test]
+fn a_script_rerun_under_a_new_id_after_a_restart_keeps_the_interrupted_scripts_keys_once() {
+    let keys = keys_of_a_script_rerun_after_a_restart(&["script-2", "script-3"], &[SCRIPT_A, SCRIPT_B]);
+    let [a, b, rerun_a, rerun_b, again_a, again_b] = keys.as_slice() else {
+        panic!("three runs of two calls reach the server: {keys:?}");
+    };
+    assert_ne!(a, b);
+    assert_eq!(
+        [rerun_a, rerun_b],
+        [a, b],
+        "the rerun asks for the interrupted script's actions"
+    );
+    assert!(
+        ![a, b].contains(&again_a) && ![a, b].contains(&again_b),
+        "a script run after the rerun is another action: {keys:?}"
+    );
+}
+
+/// A rerun that takes another branch must not send a key the server saw for another action.
+#[test]
+fn a_script_rerun_that_branches_differently_gets_fresh_keys_from_there_on() {
+    let keys = keys_of_a_script_rerun_after_a_restart(&["script-2"], &[SCRIPT_A, r#"{"text":"x"}"#, SCRIPT_B]);
+    let [a, b, rerun_a, rerun_x, rerun_b] = keys.as_slice() else {
+        panic!("a run of two calls and one of three reach the server: {keys:?}");
+    };
+    assert_eq!(rerun_a, a, "the calls before the branch are the interrupted script's");
+    assert!(![a, b].contains(&rerun_x), "{keys:?}");
+    assert!(![a, b, rerun_x].contains(&rerun_b), "{keys:?}");
+}
+
+/// A sandbox whose program passes the time it reads to one echo call.
+struct TimedSandbox;
+
+#[async_trait::async_trait]
+impl trogonai_harness_host::ScriptSandbox for TimedSandbox {
+    async fn start(
+        &self,
+        program: &str,
+        limits: trogonai_harness_host::ScriptLimits,
+        inputs: trogonai_harness_host::ScriptInputs,
+        cancel: trogonai_harness_host::CancelToken,
+    ) -> Result<trogonai_harness_host::ScriptStep, trogonai_harness_host::ScriptStartError> {
+        let at = inputs.started_at().duration_since(std::time::UNIX_EPOCH).unwrap();
+        let arguments = format!(r#"{{"at":{}}}"#, at.as_millis());
+        ScriptedSandbox::new(vec![
+            ScriptedAction::Call(trogonai_harness_host::ToolRequest::new(ECHO, arguments)),
+            ScriptedAction::ReturnAnswers,
+        ])
+        .start(program, limits, inputs, cancel)
+        .await
+    }
+}
+
+/// A brokered runtime that runs [`TimedSandbox`] programs on a host whose clock reads `now`.
+fn timed_runtime(
+    provider: Arc<Model>,
+    broker: &Arc<BrokeredEcho>,
+    now: std::time::Duration,
+) -> SessionRuntime<trogonai_harness_host::memory::OfflineTransport> {
+    let runtime = brokered_runtime(provider, broker);
+    let clock = trogonai_harness_host::memory::FixedClock::new();
+    clock.advance(now);
+    {
+        let mut state = block_on(runtime.state.lock());
+        let host = Rc::get_mut(&mut state.host).unwrap();
+        host.platform = trogonai_harness_host::Host::builder(
+            trogonai_harness_host::Capabilities::SANDBOXED,
+            Arc::new(clock),
+            host.files.clone(),
+            Arc::new(trogonai_harness_host::memory::OfflineTransport),
+            Arc::new(trogonai_harness_host::NoSecretStore),
+            Arc::new(trogonai_harness_host::NoUrlOpener),
+        )
+        .build()
+        .with_script_sandbox(Arc::new(TimedSandbox));
+    }
+    runtime
+}
+
+/// The process dies twice during a script's MCP call whose arguments hold the time. Each resumed
+/// model runs the script again under a new call id, later, and the server must still see one
+/// action. A script run once the rerun is answered reads the new time.
+#[test]
+fn a_script_rerun_under_a_new_id_reads_the_interrupted_scripts_start_time_once() {
+    let script = |id: &str| {
+        Some(vec![mcp_call(
+            id,
+            "mcp_run_script",
+            r#"{"code":"return await work()"}"#,
+        )])
+    };
+    let minutes = |count: u64| std::time::Duration::from_secs(60 * count);
+    let store = IntentStore::new(false);
+    let broker = Arc::new(BrokeredEcho::default());
+    broker.never_answers.store(true, Ordering::SeqCst);
+    let first = timed_runtime(Model::new([script("script-1")]), &broker, minutes(1));
+    block_on(first.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(first.prompt("one", "run it", &[]));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    drop(task);
+    drop(first);
+
+    let second = timed_runtime(Model::new([script("script-2")]), &broker, minutes(2));
+    block_on(second.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(second.resume("resume-1"));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    drop(task);
+    drop(second);
+
+    broker.never_answers.store(false, Ordering::SeqCst);
+    let model = Model::new([script("script-3"), script("script-4"), Some(Vec::new())]);
+    let third = timed_runtime(model, &broker, minutes(3));
+    block_on(third.attach_journal(store, journal_id())).unwrap();
+    let (_, task) = block_on(third.resume("resume-2"));
+    block_on(task.unwrap());
+    let result = third.result("resume-2");
+    assert_eq!(result.disposition, Disposition::Accepted, "{result:?}");
+
+    let asked = broker.arguments.lock().unwrap().clone();
+    assert_eq!(
+        asked,
+        [
+            r#"{"at":60000}"#,
+            r#"{"at":60000}"#,
+            r#"{"at":60000}"#,
+            r#"{"at":180000}"#
+        ]
+    );
+    let keys = broker.idempotency_keys.lock().unwrap().clone();
+    let [interrupted, rerun, rerun_again, another] = keys.as_slice() else {
+        panic!("four runs of one call reach the server: {keys:?}");
+    };
+    assert!(interrupted.is_some());
+    assert_eq!(
+        [rerun, rerun_again],
+        [interrupted, interrupted],
+        "each rerun asks for the interrupted script's action"
+    );
+    assert_ne!(another, interrupted, "a script run after the rerun is another action");
 }

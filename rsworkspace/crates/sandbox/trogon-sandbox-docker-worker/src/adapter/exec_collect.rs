@@ -1,3 +1,5 @@
+use trogon_sandbox_providers::BoundedDocker;
+
 use super::*;
 
 impl DockerWorkerProvider {
@@ -84,7 +86,7 @@ impl DockerWorkerProvider {
         };
         let env_vec: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
         let exec = docker
-            .create_exec(
+            .bounded_create_exec(
                 container_id,
                 CreateExecOptions {
                     cmd: Some(command),
@@ -107,7 +109,7 @@ impl DockerWorkerProvider {
         let mut stdin_task = None;
 
         let started = docker
-            .start_exec(&exec.id, None::<StartExecOptions>)
+            .bounded_start_exec(&exec.id, None::<StartExecOptions>)
             .await
             .context("start_exec failed")?;
         if let Some(callback) = &on_exec_created {
@@ -276,7 +278,10 @@ impl DockerWorkerProvider {
     /// populated the instant the output stream closes.
     pub(super) async fn wait_exec_exit_code(docker: &Docker, exec_id: &str) -> anyhow::Result<i32> {
         for _ in 0..100 {
-            let inspect = docker.inspect_exec(exec_id).await.context("inspect_exec failed")?;
+            let inspect = docker
+                .bounded_inspect_exec(exec_id)
+                .await
+                .context("inspect_exec failed")?;
             if inspect.running == Some(false) {
                 return Ok(inspect.exit_code.unwrap_or(-1) as i32);
             }

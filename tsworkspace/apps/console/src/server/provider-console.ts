@@ -3,12 +3,15 @@ import { request, type IncomingMessage, type RequestListener, type ServerRespons
 import { extname, join } from 'node:path';
 
 import { isDashboardPath } from '../lib/dashboard-path.ts';
+import { composeAuthentication } from './compose-authentication.ts';
 import { checkSession, reportSession, sessionRoutes } from './console-sign-in.ts';
 import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
 import type { localOAuth } from './local-oauth.ts';
+import type { ConsoleAuthMode } from './provider-relay.ts';
 
 const callbacks = new Set(['/auth/callback', '/auth/provider/callback']);
 const workerPosts = new Set(['/auth/chatgpt/workers', '/auth/chatgpt/worker-access']);
+const gets = new Set(['/.well-known/trogonai-authentication', '/auth/config']);
 const localPosts = new Set([
   '/auth/chatgpt/ledger',
   '/auth/provider/ledger',
@@ -52,6 +55,8 @@ const localMarker = '<meta name="trogonai-local-oauth" content="openrouter">';
 const workerMarker = '<meta name="trogonai-worker-access" content="enabled">';
 const signInMarker = '<meta name="trogonai-console-sign-in" content="required">';
 
+const proxyMarker = '<meta name="trogonai-console-sign-in" content="trusted-proxy">';
+
 export function matchesProviderPage(page: string, mode: 'relay' | 'local') {
   const relay = page.includes(relayMarker);
   const local = page.includes(localMarker);
@@ -79,19 +84,21 @@ function consoleScripts(dist: string, relay: boolean) {
 }
 
 // Snapshot a single production build. Request paths never reach the filesystem.
-function settingsFiles(dist: string, local: boolean, compose: boolean) {
+function settingsFiles(dist: string, local: boolean, compose: boolean, proxy: boolean) {
   const { bootstrap, scripts } = consoleScripts(dist, !local);
   const files = new Map<string, { type: string; data: Buffer; protected: boolean }>();
   const html = readFileSync(join(dist, 'index.html'), 'utf8');
   if (
     !html.includes('<head>') ||
-    [localMarker, relayMarker, workerMarker, signInMarker].some((marker) => html.includes(marker))
+    [localMarker, relayMarker, workerMarker, signInMarker, proxyMarker].some((marker) => html.includes(marker))
   ) {
     throw new Error('Expected an unconfigured Console build');
   }
   const page = html.replace(
     '<head>',
-    '<head>' + (local ? localMarker : relayMarker + signInMarker) + (compose ? workerMarker + signInMarker : ''),
+    '<head>' +
+      (local ? localMarker : relayMarker + (proxy ? proxyMarker : signInMarker)) +
+      (compose ? workerMarker + signInMarker : ''),
   );
   const entry = { type: 'text/html; charset=utf-8', data: Buffer.from(page), protected: false };
   files.set('/provider-settings', entry);
@@ -114,20 +121,72 @@ function settingsFiles(dist: string, local: boolean, compose: boolean) {
 const forwarded = [
   'accept',
   'origin',
-  'cookie',
   'content-type',
   'content-length',
   'connect-protocol-version',
   'connect-timeout-ms',
 ];
 
-function forward(req: IncomingMessage, res: ServerResponse, port: number) {
+function proxyAuthorization(req: IncomingMessage) {
+  const values = req.headersDistinct.authorization;
+  if (values?.length === 1 && /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(values[0])) {
+    return values[0];
+  }
+}
+
+// Private chunks need the same verified session as the page, even on a direct asset request.
+async function proxyAssetStatus(req: IncomingMessage, port: number) {
+  const authorization = proxyAuthorization(req);
+  if (!authorization) return 401;
+  try {
+    const reply = await fetch('http://127.0.0.1:' + port + '/auth/session', {
+      headers: { authorization },
+      signal: AbortSignal.timeout(10_000),
+      redirect: 'manual',
+    });
+    await reply.body?.cancel();
+    if (reply.status === 401 || reply.status === 403) return reply.status;
+    return reply.status === 200 && reply.headers.get('content-type')?.split(';', 1)[0] === 'application/json'
+      ? 204
+      : 503;
+  } catch {
+    return 503;
+  }
+}
+
+function forward(req: IncomingMessage, res: ServerResponse, port: number, credentials: ConsoleAuthMode | 'none') {
   const headers: Record<string, string> = {};
   for (const name of forwarded) {
     const values = req.headersDistinct[name];
     if (!values) continue;
     if (values.length !== 1) return res.writeHead(400).end();
     headers[name] = values[0];
+  }
+
+  if (credentials === 'oidc') {
+    const cookies = req.headersDistinct.cookie;
+    if (cookies && cookies.length !== 1) return res.writeHead(400).end();
+    if (cookies) headers.cookie = cookies[0];
+  } else if (credentials === 'trusted-proxy') {
+    // Only the Rust relay verifies the signature and authorizes the subject.
+    const authorization = proxyAuthorization(req);
+    if (!authorization) return res.writeHead(401).end();
+    headers.authorization = authorization;
+    const tags = req.headersDistinct['trogonai-session'];
+    if (req.method === 'POST' && tags) {
+      if (tags.length !== 1 || !/^[A-Za-z0-9_-]+$/.test(tags[0])) {
+        return res.writeHead(409, { 'TrogonAI-Session': 'mismatch' }).end();
+      }
+      headers['trogonai-session'] = tags[0];
+    }
+    if (req.url?.split('?', 1)[0] === '/auth/provider/callback') {
+      const bindings = (req.headers.cookie ?? '')
+        .split(';')
+        .map((pair) => pair.trim())
+        .filter((pair) => pair.startsWith('__Host-trogon_connector_oauth='));
+      if (bindings.length > 1) return res.writeHead(400).end();
+      if (bindings.length) headers.cookie = bindings[0];
+    }
   }
 
   const upstream = request({
@@ -149,8 +208,16 @@ function forward(req: IncomingMessage, res: ServerResponse, port: number) {
   upstream.once('response', (reply) => {
     reply.once('error', fail);
     for (const name of ['content-type', 'location', 'set-cookie']) {
+      if (name === 'set-cookie' && credentials === 'none') continue;
       const value = reply.headers[name];
       if (value !== undefined) res.setHeader(name, value);
+    }
+    if (
+      credentials === 'trusted-proxy' &&
+      reply.statusCode === 409 &&
+      reply.headers['trogonai-session'] === 'mismatch'
+    ) {
+      res.setHeader('TrogonAI-Session', 'mismatch');
     }
     res.writeHead(reply.statusCode ?? 502);
     reply.pipe(res);
@@ -159,18 +226,24 @@ function forward(req: IncomingMessage, res: ServerResponse, port: number) {
 }
 
 type Backend =
-  | { relayPort: number }
+  | { relayPort: number; authMode?: ConsoleAuthMode }
   | {
       localOAuth: Pick<ReturnType<typeof localOAuth>, 'handle' | 'session'>;
       gateway?: string;
+      composeIssuer?: unknown;
       probe?: ReturnType<typeof gatewayProbe>;
     };
 
 export function providerConsole(options: { dist: string; origin: string } & Backend): RequestListener {
   const { origin, dist } = options;
   const url = new URL(origin);
-  if (url.protocol !== 'https:' || url.origin !== origin || !['localhost', '127.0.0.1'].includes(url.hostname)) {
-    throw new Error('Expected a canonical HTTPS loopback origin');
+  const proxy = 'relayPort' in options && options.authMode === 'trusted-proxy';
+  if (
+    url.protocol !== 'https:' ||
+    url.origin !== origin ||
+    (!proxy && !['localhost', '127.0.0.1'].includes(url.hostname))
+  ) {
+    throw new Error('Expected a canonical HTTPS origin, restricted to loopback for direct sign-in');
   }
   if ('relayPort' in options) {
     const { relayPort } = options;
@@ -181,7 +254,8 @@ export function providerConsole(options: { dist: string; origin: string } & Back
   const local = 'localOAuth' in options;
   if (local === 'relayPort' in options) throw new Error('Expected exactly one Console backend');
   const compose = local && !!options.gateway;
-  const files = settingsFiles(dist, local, compose);
+  const discovery = compose ? composeAuthentication(origin, options.composeIssuer) : undefined;
+  const files = settingsFiles(dist, local, compose, proxy);
   const session = local
     ? options.localOAuth.session
     : (req: IncomingMessage) =>
@@ -207,6 +281,9 @@ export function providerConsole(options: { dist: string; origin: string } & Back
     }
     const target = req.url ?? '';
     const path = target.split('?', 1)[0];
+    if (discovery !== undefined && req.method === 'GET' && gets.has(path)) {
+      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(discovery);
+    }
     // Keep the local entry point on the same authenticated Console. Never forward a return URL.
     if (compose && path === '/' && (req.method === 'GET' || req.method === 'HEAD')) {
       return res.writeHead(303, { Location: '/provider-settings?view=personal' }).end();
@@ -225,7 +302,7 @@ export function providerConsole(options: { dist: string; origin: string } & Back
         return res.writeHead(403).end();
     }
     if (dashboard || file?.protected || listener) {
-      const { status } = await session(req);
+      const status = proxy ? await proxyAssetStatus(req, options.relayPort) : (await session(req)).status;
       if (dashboard && (status === 401 || status === 403)) {
         // A validated path fragment stays in this tab and never enters the OIDC flow.
         return res.writeHead(303, { Location: '/provider-settings?view=personal#' + path }).end();
@@ -242,14 +319,20 @@ export function providerConsole(options: { dist: string; origin: string } & Back
       res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
       return res.writeHead(200, { 'Content-Type': file.type }).end(file.data);
     }
+    if (proxy && (path === '/auth/login' || path === '/auth/logout' || path === '/auth/callback')) {
+      return res.writeHead(404).end();
+    }
     const admitted =
       posts.has(target) ||
       (local && localPosts.has(target)) ||
       (compose && workerPosts.has(target)) ||
-      ((!local || compose) && target === '/auth/session');
+      (((!local && !proxy) || compose) && target === '/auth/session');
     if (req.method === 'POST' && admitted) {
       if (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== origin) return res.writeHead(403).end();
-    } else if (req.method !== 'GET' || !callbacks.has(path)) {
+    } else if (
+      req.method !== 'GET' ||
+      (!callbacks.has(path) && !gets.has(path) && !(proxy && target === '/auth/session'))
+    ) {
       return res.writeHead(404).end();
     }
     if (local) {
@@ -262,11 +345,11 @@ export function providerConsole(options: { dist: string; origin: string } & Back
         return res.writeHead(404).end();
       return options.localOAuth.handle(req, res);
     }
-    if (target === '/auth/session') {
+    if (!proxy && target === '/auth/session') {
       if (req.headers['transfer-encoding'] || (req.headers['content-length'] ?? '0') !== '0')
         return res.writeHead(400).end();
       return reportSession(res, await session(req));
     }
-    forward(req, res, options.relayPort);
+    forward(req, res, options.relayPort, gets.has(path) ? 'none' : proxy ? 'trusted-proxy' : 'oidc');
   };
 }

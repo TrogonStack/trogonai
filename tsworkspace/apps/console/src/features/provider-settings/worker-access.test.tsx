@@ -82,8 +82,8 @@ it('loads on demand, confirms one exact grant and waits for readback before show
   expect(screen.queryByText(/provider-demo:codex/)).toBeNull();
   const readback = deferredResponse();
   request.mockResolvedValueOnce(new Response(null, { status: 204 })).mockReturnValueOnce(readback.promise);
-  click('Grant access for worker-a');
-  expect(screen.getByRole('dialog')).toHaveTextContent('Personal account');
+  await user.click(button('Grant access for worker-a'));
+  expect(await screen.findByRole('dialog')).toHaveTextContent('Personal account');
   expect(screen.getByText('GET /v1/models')).toBeVisible();
   change('Permissions', 'responses');
   expect(screen.queryByText('GET /v1/models')).toBeNull();

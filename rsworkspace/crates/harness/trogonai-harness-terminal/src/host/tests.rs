@@ -886,6 +886,88 @@ fn request_failure_is_requested_for_the_matching_point_and_correlation() {
     ));
 }
 
+const FAILURE_RELEASE_PATH: &str = "TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_RELEASE_PATH";
+
+#[test]
+fn an_injected_failure_is_not_held_when_no_release_path_is_named() {
+    futures_executor::block_on(await_test_failure_release(
+        &CancelToken::new(),
+        &MapEnvironment::new(),
+        &MemoryFileSystem::new(),
+        &NoopTimer,
+    ));
+}
+
+#[test]
+fn an_injected_failure_is_held_until_its_release_file_exists() {
+    /// Creates the release file on its third sleep.
+    struct ReleasingTimer<'files> {
+        files: &'files MemoryFileSystem,
+        sleeps: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl Timer for ReleasingTimer<'_> {
+        async fn sleep(&self, _duration: Duration) {
+            if self.sleeps.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
+                self.files
+                    .write(Path::new("/tmp/release"), b"")
+                    .await
+                    .expect("the release file is written");
+            }
+        }
+    }
+
+    let environment = MapEnvironment::new().with(FAILURE_RELEASE_PATH, "/tmp/release");
+    let files = MemoryFileSystem::new().with_directory("/tmp");
+    let timer = ReleasingTimer {
+        files: &files,
+        sleeps: std::sync::atomic::AtomicUsize::new(0),
+    };
+
+    futures_executor::block_on(await_test_failure_release(
+        &CancelToken::new(),
+        &environment,
+        &files,
+        &timer,
+    ));
+
+    assert_eq!(timer.sleeps.into_inner(), 3);
+}
+
+#[test]
+fn a_stopping_host_does_not_wait_for_the_failure_release() {
+    let environment = MapEnvironment::new().with(FAILURE_RELEASE_PATH, "/tmp/never");
+    let stopping = CancelToken::new();
+    stopping.cancel();
+    let timer = RecordingTimer::new();
+
+    futures_executor::block_on(await_test_failure_release(
+        &stopping,
+        &environment,
+        &MemoryFileSystem::new(),
+        &timer,
+    ));
+
+    assert!(timer.durations.into_inner().unwrap().is_empty());
+}
+
+#[test]
+fn an_injected_failure_is_not_held_forever_without_its_release_file() {
+    let environment = MapEnvironment::new().with(FAILURE_RELEASE_PATH, "/tmp/never");
+    let timer = RecordingTimer::new();
+
+    futures_executor::block_on(await_test_failure_release(
+        &CancelToken::new(),
+        &environment,
+        &MemoryFileSystem::new(),
+        &timer,
+    ));
+
+    let held: Duration = timer.durations.into_inner().unwrap().iter().sum();
+    assert_eq!(held, TEST_FAILURE_HOLD_LIMIT);
+}
+
 struct RecordingTimer {
     durations: std::sync::Mutex<Vec<Duration>>,
 }
@@ -1011,7 +1093,7 @@ fn a_host_that_cannot_report_its_ceiling_is_left_with_the_one_it_has() {
 #[test]
 fn note_test_ordered_admission_creates_the_admitted_marker() {
     let environment = MapEnvironment::new().with("TROGONAI_AGENT_TERMINAL_TEST_ORDER_BARRIER", "/tmp/b");
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/tmp");
 
     futures_executor::block_on(note_test_ordered_admission(correlation(7), &environment, &files))
         .expect("write should succeed");
@@ -1064,7 +1146,7 @@ fn await_test_ordered_boundary_stops_waiting_once_cancelled() {
     let environment = MapEnvironment::new()
         .with("TROGONAI_AGENT_TERMINAL_TEST_ORDER_BARRIER", "/tmp/b")
         .with("TROGONAI_AGENT_TERMINAL_TEST_ORDER_HOLD_CORRELATION_2", "3");
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/tmp");
     let cancelled = CancelToken::new();
     cancelled.cancel();
 

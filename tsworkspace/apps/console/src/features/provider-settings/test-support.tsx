@@ -9,10 +9,71 @@ import {
 } from '@trogonai/proto';
 import { vi } from 'vitest';
 
+import { PUBLIC_AUTHENTICATION_PATH, type PublicAuthConfig } from './auth-config';
 import ProviderSettings from './provider-settings';
 
 export const first = 'A'.repeat(43);
 export const second = 'E'.repeat(43);
+
+const publicAuthConfig = {
+  apiVersion: 'trogonai.dev/v1alpha1',
+  kind: 'DashboardAuthentication',
+  metadata: { name: 'console' },
+  spec: {
+    publicOrigin: 'https://console.example',
+    session: { kind: 'gateway', spec: { maxAgeSeconds: 3600, idleTimeoutSeconds: 3600 } },
+    methods: [
+      {
+        id: 'oidc',
+        kind: 'oidc',
+        spec: {
+          issuer: 'https://identity.example',
+          clientId: 'console',
+          callbackPath: '/auth/callback',
+          scopes: ['openid'],
+          scopeSource: 'effective',
+        },
+      },
+    ],
+  },
+} satisfies PublicAuthConfig;
+
+const issuer = 'https://identity.example';
+const method = {
+  id: 'ingress',
+  kind: 'trusted-proxy',
+  spec: {
+    token: { kind: 'oidc-jwt', spec: { issuer, audience: 'console', tokenSource: 'authorization-header' } },
+  },
+} as const;
+export const proxyAuthConfig = {
+  apiVersion: 'trogonai.dev/v1alpha1',
+  kind: 'DashboardAuthentication',
+  metadata: { name: 'console' },
+  spec: {
+    publicOrigin: 'https://console.example',
+    session: { kind: 'external', spec: {} },
+    methods: [method],
+  },
+} satisfies PublicAuthConfig;
+
+export function proxyIdentity() {
+  return {
+    external: true,
+    issuer,
+    subject: 'viewer',
+    displayName: 'Console Viewer',
+    sessionTag: 'opaque-tag',
+    expiresAtMs: Date.now() + 60_000,
+  };
+}
+
+export function stubProviderFetch(request: typeof fetch) {
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+    if (input === PUBLIC_AUTHENTICATION_PATH) return Promise.resolve(Response.json(publicAuthConfig));
+    return request(input, init);
+  });
+}
 
 export function mockSessionChange() {
   let invalidate!: () => void;
@@ -55,11 +116,12 @@ export function failure(status: number, code: string) {
   return Response.json({ code, message: 'private upstream detail' }, { status });
 }
 
-export function setup(provider: 'openai' | 'bedrock' = 'openai') {
+export async function setup(provider: 'openai' | 'bedrock' = 'openai') {
   const user = userEvent.setup();
   const request = vi.fn<typeof fetch>();
-  vi.stubGlobal('fetch', request);
+  stubProviderFetch(request);
   render(<ProviderSettings />);
+  await screen.findByRole('button', { name: 'Sign in' });
   if (provider === 'openai') fireEvent.click(screen.getByRole('button', { name: 'OpenAI Responses' }));
   const project = screen.getByRole('textbox', { name: 'Project ID' });
   const search = async (value = 'project-a') => {

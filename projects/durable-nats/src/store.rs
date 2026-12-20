@@ -170,7 +170,30 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
 impl StoredTask {
+    pub(crate) fn pending(id: String, timeout_at: Option<i64>) -> Self {
+        Self {
+            id,
+            state: "pending".to_owned(),
+            version: 0,
+            resumes: Vec::new(),
+            ttl: None,
+            pid: None,
+            timeout_at,
+            attempt: None,
+            attempt_ended: false,
+            attempt_count: None,
+            policy_id: None,
+            failure_class: None,
+            next_retry_at: None,
+            parked: None,
+        }
+    }
+
     pub fn to_task(&self) -> Task {
         Task {
             id: self.id.clone(),
@@ -621,6 +644,70 @@ pub struct CompensationRecord {
     pub settled_at: Option<i64>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StoredObject {
+    pub version: u64,
+    pub state: Value,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub receipts: HashMap<String, crate::protocol::ObjectReceipt>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ObjectTurn {
+    pub token: String,
+    pub expires_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiter_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ObjectWaiter {
+    // Last durable submission at registration, so neither queue can jump the other.
+    #[serde(default)]
+    pub after_sequence: u32,
+    pub waiter_id: String,
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompletedObjectWaiter {
+    pub token: String,
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct ObjectTurns {
+    pub last_token: u64,
+    pub leases: HashMap<String, HashMap<String, ObjectTurn>>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub queues: HashMap<String, HashMap<String, Vec<ObjectWaiter>>>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub completed: HashMap<String, HashMap<String, HashMap<String, CompletedObjectWaiter>>>,
+}
+
+/// An actor message intent committed with an actor state revision. Delivery is
+/// handled by a later recovery pass and the message ID makes retries safe.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActorMessageIntent {
+    pub message_id: String,
+    pub source_name: String,
+    pub source_key: String,
+    pub target_name: String,
+    pub target_key: String,
+    pub payload: crate::protocol::Value,
+    #[serde(default)]
+    pub delivered: bool,
+}
+
+impl ObjectTurns {
+    fn unused(&self) -> bool {
+        self.last_token == 0
+            && self.leases.is_empty()
+            && self.queues.is_empty()
+            && self.completed.is_empty()
+    }
+}
+
 // ---- OriginState ----
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -636,8 +723,9 @@ pub struct OriginState {
     #[serde(default)]
     pub tasks: HashMap<String, StoredTask>,
     /// Last settlement sequence assigned in this origin. Zero means no
-    /// settlement has been numbered yet.
-    #[serde(default, rename = "lastSettlementSeq")]
+    /// settlement has been numbered yet, and is not stored, so a record
+    /// written before this field existed does not grow when it is saved again.
+    #[serde(default, rename = "lastSettlementSeq", skip_serializing_if = "is_zero")]
     pub last_settlement_seq: u64,
     /// Acquisition start per task, in milliseconds, for tasks acquired while
     /// an execution limit is configured. Absent for unbounded acquisitions so
@@ -659,6 +747,26 @@ pub struct OriginState {
     #[serde(default)]
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub inboxes: HashMap<String, SignalInbox>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub objects: HashMap<String, HashMap<String, StoredObject>>,
+    #[serde(
+        default,
+        rename = "objectTurns",
+        skip_serializing_if = "ObjectTurns::unused"
+    )]
+    pub object_turns: ObjectTurns,
+    #[serde(
+        default,
+        rename = "actorInboxes",
+        skip_serializing_if = "HashMap::is_empty"
+    )]
+    pub actor_inboxes: HashMap<String, HashMap<String, crate::invocations::Inbox>>,
+    #[serde(
+        default,
+        rename = "actorMessages",
+        skip_serializing_if = "HashMap::is_empty"
+    )]
+    pub actor_messages: HashMap<String, ActorMessageIntent>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub cancellations: HashMap<String, CancellationRecord>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
@@ -693,6 +801,10 @@ impl OriginState {
             callbacks: HashMap::new(),
             listeners: HashMap::new(),
             inboxes: HashMap::new(),
+            objects: HashMap::new(),
+            object_turns: ObjectTurns::default(),
+            actor_inboxes: HashMap::new(),
+            actor_messages: HashMap::new(),
             cancellations: HashMap::new(),
             compensations: HashMap::new(),
             messages: Vec::new(),

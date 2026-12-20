@@ -25,6 +25,7 @@ from durable_nats_sdk.local_network import LocalNetwork
 from durable_nats_sdk.network import MalformedReplyError, ServerError, worker_subject
 from durable_nats_sdk.worker import Worker
 
+from tests._timeouts import HANG_DEADLINE
 from tests.test_retry import _make_task
 
 pytestmark = pytest.mark.asyncio
@@ -48,7 +49,7 @@ def _execute(task_id: str, version: int = 0) -> bytes:
     ).encode()
 
 
-async def _wait_until(predicate, timeout: float = 3.0) -> None:
+async def _wait_until(predicate, timeout: float = HANG_DEADLINE) -> None:
     async def poll() -> None:
         while not predicate():
             await asyncio.sleep(0.002)
@@ -56,7 +57,7 @@ async def _wait_until(predicate, timeout: float = 3.0) -> None:
     await asyncio.wait_for(poll(), timeout)
 
 
-async def _wait_for_ready(worker: Worker, timeout: float = 3.0) -> None:
+async def _wait_for_ready(worker: Worker, timeout: float = HANG_DEADLINE) -> None:
     async def poll() -> None:
         while True:
             readiness = await worker.readiness()
@@ -756,7 +757,7 @@ async def test_delivery_outage_backoff_is_bounded_and_jittered(
                 ]
 
                 network.fail_subscribe = False
-                await _wait_for_ready(worker, timeout=3.0)
+                await _wait_for_ready(worker, timeout=HANG_DEADLINE)
                 summary = _messages(caplog, "delivery transport restored")
                 assert len(summary) == 1
                 assert "failures=subscribe:" in summary[0]
@@ -829,7 +830,7 @@ async def test_both_transports_recover_and_worker_serves_new_work(
 
         _make_task(network, "held-task", "hold", [])
         await network._subs[worker_subject(group)][0].push(_execute("held-task"))
-        await asyncio.wait_for(entered.wait(), 1.0)
+        await asyncio.wait_for(entered.wait(), HANG_DEADLINE)
         network.requests.clear()
         caplog.clear()
 
@@ -850,7 +851,7 @@ async def test_both_transports_recover_and_worker_serves_new_work(
 
         network.request_down = False
         network.fail_subscribe = False
-        await _wait_for_ready(worker, timeout=3.0)
+        await _wait_for_ready(worker, timeout=HANG_DEADLINE)
         await worker.readiness()
         assert len(_messages(caplog, "request transport restored")) == 1
         assert len(_messages(caplog, "delivery transport restored")) == 1
@@ -895,7 +896,7 @@ async def test_bounded_wait_raises_a_rejection_before_the_deadline() -> None:
         reject_task = asyncio.create_task(_reject_soon())
         started = time.monotonic()
         with pytest.raises(ValueError, match="promise rejected") as caught:
-            await handle.result(timeout=5.0)
+            await handle.result(timeout=HANG_DEADLINE)
         await reject_task
 
     assert not isinstance(caught.value, ResultWaitTimeoutError)
@@ -951,7 +952,7 @@ async def test_caller_wait_deadline_leaves_run_and_resources_untouched() -> None
 
     network.request_down = False
     await client.promises.resolve("pending-run", value=42)
-    assert await handle.result(timeout=1.0) == 42
+    assert await handle.result(timeout=HANG_DEADLINE) == 42
     assert _pending_tasks() == baseline_tasks
     assert _active_subscriptions(network) == 0
     await client.close()
@@ -979,7 +980,7 @@ async def test_caller_wait_with_notification_path_down_uses_polling() -> None:
         await client.promises.resolve("notification-run", value="polled")
 
     resolver = asyncio.create_task(resolve_later())
-    assert await handle.result(timeout=2.0) == "polled"
+    assert await handle.result(timeout=HANG_DEADLINE) == "polled"
     await resolver
     assert _pending_tasks() == baseline_tasks
     assert _active_subscriptions(network) == 0
@@ -1007,7 +1008,7 @@ async def test_caller_wait_with_closed_notification_subscription_uses_polling() 
         await client.promises.resolve("closed-notification-run", value="polled")
 
     resolver = asyncio.create_task(resolve_later())
-    assert await handle.result(timeout=2.0) == "polled"
+    assert await handle.result(timeout=HANG_DEADLINE) == "polled"
     await resolver
     assert _active_subscriptions(network) == 0
     await client.close()

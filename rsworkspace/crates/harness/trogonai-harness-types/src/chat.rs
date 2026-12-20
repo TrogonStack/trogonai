@@ -1,5 +1,7 @@
 //! Conversation messages exchanged with a provider.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::memory::ToolResultMemory;
@@ -201,10 +203,23 @@ impl ResolvedDisplayTarget {
     }
 }
 
+/// The id a provider gave a call the runtime had to rename, and who gave it.
+///
+/// Some model servers number their calls per response, so a turn's second step reuses its first
+/// step's ids. Only the route that issued the id is ever shown it again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssuedCallId {
+    /// The id as the provider wrote it.
+    pub id: ToolCallId,
+    /// The route that issued it.
+    pub source: ProviderSelection,
+}
+
 /// A tool invocation requested by the model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCall {
-    /// Provider-assigned call identity.
+    /// What the runtime knows the call by: the provider's own id, unless an earlier call of the
+    /// turn already used it.
     pub id: ToolCallId,
     /// Requested tool.
     pub name: ToolName,
@@ -220,6 +235,9 @@ pub struct ToolCall {
     /// call rather than being dropped once the second one arrives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provisional_id: Option<ToolCallId>,
+    /// The provider's id for the call, when [`Self::id`] is not it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issued_as: Option<IssuedCallId>,
     /// What the row names the call after, when the runtime resolved it.
     #[serde(skip)]
     pub resolved_display_target: Option<ResolvedDisplayTarget>,
@@ -235,6 +253,7 @@ impl ToolCall {
             arguments_json,
             provenance: Provenance::Local,
             provisional_id: None,
+            issued_as: None,
             resolved_display_target: None,
         }
     }
@@ -262,8 +281,15 @@ impl ToolCall {
             arguments_json,
             provenance: Provenance::ProviderExecuted { result },
             provisional_id: None,
+            issued_as: None,
             resolved_display_target: None,
         }
+    }
+
+    /// The id the provider that asked for the call knows it by, which its replay documents use.
+    #[must_use]
+    pub fn wire_id(&self) -> &ToolCallId {
+        self.issued_as.as_ref().map_or(&self.id, |issued| &issued.id)
     }
 
     /// Whether the arguments are one complete JSON document.
@@ -618,35 +644,73 @@ impl ProviderReplay {
     /// Whether these parts came from the route about to be asked.
     #[must_use]
     pub fn matches(&self, source: &ProviderSelection) -> bool {
-        self.source.model == source.model && self.source.provider.same_authority(source.provider)
+        self.source.same_route(source)
     }
 }
 
-/// The same history with replay from other routes dropped.
+/// The same history as `source` is sent it: its own call ids back, other routes' replay dropped.
+///
+/// A call the runtime renamed goes out under the id `source` issued, in the call and in what
+/// answers it, so it agrees with the replay parts beside it. Any other route is sent the
+/// runtime's id, which is unique within the turn.
 ///
 /// After a route or model change this edits what earlier requests sent, on
 /// purpose. Those parts are signed for the route that produced them and the
 /// route now asked would refuse them, and the change has already restarted
 /// its cache, so nothing that could still be kept is lost.
 ///
-/// Returns nothing when every replay already came from `source`, which is the common case and
+/// Returns nothing when there is neither to do, which is the common case and
 /// the one where a copy would buy nothing: the caller sends what it already holds.
 #[must_use]
 pub fn project_provider_replay(messages: &[Message], source: &ProviderSelection) -> Option<Vec<Message>> {
-    let mut projected: Option<Vec<Message>> = None;
-    for (index, message) in messages.iter().enumerate() {
-        let Some(replay) = message.provider_replay() else {
-            continue;
-        };
-        if replay.matches(source) {
-            continue;
-        }
-        let owned = projected.get_or_insert_with(|| messages.to_vec());
-        if let Message::Assistant { provider_replay, .. } = &mut owned[index] {
-            *provider_replay = None;
+    let unchanged = messages.iter().all(|message| {
+        message.provider_replay().is_none_or(|replay| replay.matches(source))
+            && message.tool_calls().iter().all(|call| !issued_by(call, source))
+    });
+    if unchanged {
+        return None;
+    }
+    let mut projected = messages.to_vec();
+    let mut issued: HashMap<ToolCallId, ToolCallId> = HashMap::new();
+    for message in &mut projected {
+        match message {
+            Message::Assistant {
+                tool_calls,
+                provider_replay,
+                ..
+            } => {
+                provider_replay.take_if(|replay| !replay.matches(source));
+                for call in tool_calls {
+                    if issued_by(call, source)
+                        && let Some(original) = call.issued_as.take()
+                    {
+                        let renamed = std::mem::replace(&mut call.id, original.id.clone());
+                        issued.insert(renamed, original.id);
+                    } else {
+                        issued.remove(&call.id);
+                    }
+                }
+            }
+            Message::ToolResult { tool_call_id, .. }
+            | Message::PermissionFeedback {
+                tool_call_id: Some(tool_call_id),
+                ..
+            } => {
+                if let Some(original) = issued.get(tool_call_id) {
+                    tool_call_id.clone_from(original);
+                }
+            }
+            _ => {}
         }
     }
-    projected
+    Some(projected)
+}
+
+/// Whether the runtime renamed `call` and `source` is the route that knows its first id.
+fn issued_by(call: &ToolCall, source: &ProviderSelection) -> bool {
+    call.issued_as
+        .as_ref()
+        .is_some_and(|issued| issued.source.same_route(source))
 }
 
 /// Instructions and messages a provider request is built from.

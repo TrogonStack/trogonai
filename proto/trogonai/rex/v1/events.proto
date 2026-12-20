@@ -1,0 +1,189 @@
+edition = "2024";
+
+package trogonai.rex.v1;
+
+import "google/protobuf/timestamp.proto";
+import "trogonai/rex/v1/common.proto";
+
+enum EventSource {
+  EVENT_SOURCE_UNSPECIFIED = 0;
+  REX = 1;
+  ADAPTER = 2;
+  RECONCILIATION = 3;
+}
+
+// EventEnvelope is the durable payload published to REX_EVENTS. The
+// JetStream stream sequence is the authoritative host revision; Core
+// observers must not use this payload for rebuild correctness.
+message EventEnvelope {
+  string event_id = 1;
+  string event_type = 2;
+  string state_epoch = 3;
+  string host_id = 4;
+  string rex_instance_id = 5;
+  uint64 rex_event_seq = 6;
+  uint64 session_revision = 7;
+  google.protobuf.Timestamp observed_at = 8;
+  google.protobuf.Timestamp produced_at = 9;
+  Principal producer = 10;
+  Principal actor = 11;
+  EventSource source = 12;
+  oneof data {
+    SessionViewChanged session_view_changed = 20;
+    BlockCwdChanged block_cwd_changed = 21;
+    ChildExited child_exited = 22;
+    ProgramStatusChanged program_status_changed = 23;
+    ProgramStatusRemoved program_status_removed = 24;
+    AdapterStateReset adapter_state_reset = 25;
+    SessionResyncRequired session_resync_required = 26;
+    AdapterStarted adapter_started = 27;
+    AdapterStopping adapter_stopping = 28;
+    SessionCreated session_created = 29;
+    SessionDestroyed session_destroyed = 30;
+    SessionRenamed session_renamed = 31;
+    WindowCreated window_created = 32;
+    WindowClosed window_closed = 33;
+    WindowRenamed window_renamed = 34;
+    WindowActiveChanged window_active_changed = 35;
+    BlockCreated block_created = 36;
+    BlockClosed block_closed = 37;
+    BlockRenamed block_renamed = 38;
+  }
+}
+
+message AdapterStarted {
+  string adapter_instance = 1;
+  string host_id = 2;
+  string rex_instance_id = 3;
+  string rex_version = 4;
+  uint32 api_revision = 5;
+  ProjectionState projection_state = 6;
+  uint64 host_revision = 7;
+}
+
+message AdapterStateReset {
+  string state_epoch = 1;
+  string reason = 2;
+  bool snapshot_required = 3;
+}
+
+message AdapterStopping {
+  string adapter_instance = 1;
+  string reason = 2;
+}
+
+message SessionCreated {
+  string session_id = 1;
+  string display_name = 2;
+}
+
+message SessionDestroyed {
+  string session_id = 1;
+  string reason = 2;
+}
+
+message SessionRenamed {
+  string session_id = 1;
+  string display_name = 2;
+}
+
+message SessionViewChanged {
+  SessionView view = 1;
+}
+
+message SessionResyncRequired {
+  string session_id = 1;
+  uint64 session_revision = 2;
+}
+
+message WindowCreated {
+  string session_id = 1;
+  string window_id = 2;
+  string display_name = 3;
+  uint64 session_revision = 4;
+}
+
+message WindowClosed {
+  string session_id = 1;
+  string window_id = 2;
+  string reason = 3;
+  uint64 session_revision = 4;
+}
+
+message WindowRenamed {
+  string session_id = 1;
+  string window_id = 2;
+  string display_name = 3;
+  uint64 session_revision = 4;
+}
+
+message WindowActiveChanged {
+  string session_id = 1;
+  string active_window_id = 2;
+  uint64 session_revision = 3;
+}
+
+message BlockCreated {
+  BlockSummary block = 1;
+  uint64 session_revision = 2;
+}
+
+message BlockClosed {
+  string session_id = 1;
+  string block_id = 2;
+  string display_name = 3;
+  string creator_name = 4;
+  string flavor = 5;
+  string reason = 6;
+  uint64 session_revision = 7;
+}
+
+message BlockRenamed {
+  string session_id = 1;
+  string block_id = 2;
+  string display_name = 3;
+  uint64 session_revision = 4;
+}
+
+message BlockCwdChanged {
+  string session_id = 1;
+  string block_id = 2;
+  string pwd = 3;
+  ProcessIdentity reporter = 4;
+}
+
+message ChildExited {
+  string session_id = 1;
+  string block_id = 2;
+  int32 exit_code = 3;
+  string error = 4;
+}
+
+message ProgramStatusChanged {
+  string session_id = 1;
+  string block_id = 2;
+  string record_id = 3;
+  ProgramStatusRecord record = 4;
+  string reason = 5;
+}
+
+message ProgramStatusRemoved {
+  string session_id = 1;
+  string block_id = 2;
+  repeated ProgramStatusKey record_keys = 3;
+  string reason = 4;
+}
+
+// Live-only signals never enter the durable stream.
+message Heartbeat {
+  string adapter_instance = 1;
+  string state_epoch = 2;
+  uint64 host_revision = 3;
+  google.protobuf.Timestamp observed_at = 4;
+}
+
+message ScreenInvalidated {
+  string session_id = 1;
+  string block_id = 2;
+  google.protobuf.Timestamp observed_at = 3;
+}

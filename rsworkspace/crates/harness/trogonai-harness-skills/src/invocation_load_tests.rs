@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use futures_executor::block_on;
 use trogonai_harness_host::memory::MemoryFileSystem;
 
@@ -27,7 +29,7 @@ fn entry(path: &str, name: &str) -> Skill {
 fn plan<'a>(files: &MemoryFileSystem, catalog: Catalog<'a>, name: &str, location: Option<&str>) -> SkillLoad<'a> {
     let location = location.map(Path::new);
     block_on(plan_skill_load(
-        files,
+        SkillHost::new(files, Some(files)),
         &Tracer::disabled(),
         catalog,
         &SymlinkAuthorities::default(),
@@ -66,7 +68,10 @@ fn a_skill_still_where_the_catalog_left_it_is_handed_over_to_be_read() {
     let target = target(plan(&files, catalog, "deploy", None));
 
     assert_eq!(target.skill.name().as_str(), "deploy");
-    assert_eq!(target.directory, Path::new("/work/.trogonai-agent/skills/deploy"));
+    assert_eq!(
+        target.directory.path(),
+        Path::new("/work/.trogonai-agent/skills/deploy")
+    );
     assert_eq!(target.discovery_notice, None);
 }
 
@@ -251,7 +256,7 @@ fn a_caller_that_named_no_cap_gets_a_refusal_written_at_no_length_at_all() {
     let catalog = Catalog::default();
 
     let load = block_on(plan_skill_load(
-        &files,
+        SkillHost::new(&files, Some(&files)),
         &Tracer::disabled(),
         catalog,
         &SymlinkAuthorities::default(),

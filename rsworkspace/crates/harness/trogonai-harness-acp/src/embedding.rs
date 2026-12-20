@@ -813,7 +813,9 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
         store: Arc<dyn trogonai_harness_host::handoff::HandoffStore>,
         claim: trogonai_harness_host::handoff::WorkerClaim,
     ) -> Result<Self, String> {
-        store.check(&claim).map_err(|error| error.to_string())?;
+        let authority = crate::worker_handoff::WorkerAuthority::confirmed(store.clone(), claim.clone())
+            .await
+            .map_err(|error| error.to_string())?;
         let runtime = Self::open_initialized(state, backend, handler, None, Some(identity)).await?;
         runtime
             .apply_preferences(preferences)
@@ -826,8 +828,6 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
             .as_ref()
             .is_some_and(|session| session.revision.is_some());
         if loaded_canonical {
-            let authority = crate::worker_handoff::WorkerAuthority::new(store, claim.clone())
-                .map_err(|_| trogonai_harness_host::journal::JournalStoreError::Fenced.to_string())?;
             runtime.bind_worker(authority.clone()).await;
             let restored = runtime
                 .active
@@ -837,9 +837,7 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
             runtime
                 .restore_journal_receipts(&restored)
                 .map_err(|error| error.to_string())?;
-            authority
-                .check()
-                .map_err(|_| trogonai_harness_host::journal::JournalStoreError::Fenced.to_string())?;
+            authority.confirm().await.map_err(|error| error.to_string())?;
             runtime.confirmed_attachment.replace(Some(authority));
         } else {
             runtime
@@ -857,14 +855,16 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
         claim: trogonai_harness_host::handoff::WorkerClaim,
     ) -> Result<(), trogonai_harness_agent::portable_journal::JournalError> {
         self.active.journal.invalidate_recorded_read();
-        let authority = crate::worker_handoff::WorkerAuthority::new(store, claim.clone())
-            .map_err(|_| trogonai_harness_host::journal::JournalStoreError::Fenced)?;
+        let authority = crate::worker_handoff::WorkerAuthority::confirmed(store, claim.clone())
+            .await
+            .map_err(crate::worker_handoff::journal_error)?;
         self.bind_worker(authority.clone()).await;
         self.attach_journal(Arc::new(authority.clone()), claim.journal_id().clone())
             .await?;
         authority
-            .check()
-            .map_err(|_| trogonai_harness_host::journal::JournalStoreError::Fenced)?;
+            .confirm()
+            .await
+            .map_err(crate::worker_handoff::journal_error)?;
         self.confirmed_attachment.replace(Some(authority));
         Ok(())
     }
@@ -1156,6 +1156,16 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
         self.active.journal.state().await
     }
 
+    /// [`Self::journal_state`], keeping why the stored journal could not be confirmed.
+    pub(crate) async fn confirmed_journal_state(
+        &self,
+    ) -> Result<
+        trogonai_harness_agent::portable_journal::JournalState,
+        trogonai_harness_agent::portable_journal::JournalError,
+    > {
+        self.active.journal.confirmed_state().await
+    }
+
     /// Compacts the acknowledged journal prefix while retaining interrupted work.
     pub async fn snapshot_journal(&self) -> Result<(), trogonai_harness_agent::portable_journal::JournalError> {
         self.active.journal.snapshot().await
@@ -1212,6 +1222,17 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
     /// Installs a source-data observer before any turn begins.
     pub async fn observe(&self, observer: Rc<dyn SessionObserver>) {
         *self.observed.listener.borrow_mut() = Some(observer);
+    }
+
+    /// Model identifier and provider label selected for the opening prompt.
+    /// A closed session has no active route.
+    #[must_use]
+    pub fn opening_model(&self) -> Option<(String, String)> {
+        if self.closed.get() {
+            return None;
+        }
+        let settings = self.active.settings();
+        Some((settings.model.as_str().to_owned(), settings.provider.label().to_owned()))
     }
 
     /// The directory this session keeps its files in, on a host that stores

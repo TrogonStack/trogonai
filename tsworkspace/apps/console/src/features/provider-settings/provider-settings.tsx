@@ -1,5 +1,5 @@
 import { BirdIcon, CheckIcon, CopyIcon, KeyRoundIcon, LockKeyholeIcon, LogOutIcon, SearchIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { ConsoleSignOut, useConsoleSignOut } from '@/components/console-session';
 import { PageHeader } from '@/components/page-header';
@@ -14,6 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import type { SecretRefId } from '@/features/secrets/domain/secret-ref';
 
 import { ActivationControls } from './activation-controls';
+import { useExternalSession, usePublicAuthConfig, type VerifiedSession, type PublicAuthConfig } from './auth-config';
 import { BedrockCredentials } from './bedrock-credentials';
 import { ChatGPTConnection } from './chatgpt-connection';
 import { bedrock, openAI } from './directory';
@@ -212,8 +213,10 @@ function ConnectionStatusCard({ directory }: { directory: ReturnType<typeof useD
   );
 }
 
-export default function ProviderSettings({ local = false }: { local?: boolean }) {
-  if (!local) return <HostedSettings />;
+type HostedSettingsProps = { expectedSession?: PublicAuthConfig['spec']['session']['kind'] };
+
+export default function ProviderSettings(props: { local: true } | ({ local?: false } & HostedSettingsProps)) {
+  if (!props.local) return <HostedSettings expectedSession={props.expectedSession} />;
   return (
     <ThemeProvider>
       <main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
@@ -276,11 +279,64 @@ function LocalAccounts() {
   );
 }
 
-function HostedSettings() {
-  const directory = useDirectory();
+function HostedSettings({ expectedSession }: HostedSettingsProps) {
+  const auth = usePublicAuthConfig();
+  if (auth.kind !== 'loaded') return <AuthenticationStatus state={auth.kind} />;
+  if (expectedSession && auth.config.spec.session.kind !== expectedSession) {
+    return <AuthenticationStatus state="error" />;
+  }
+  const method = auth.config.spec.methods[0];
+  return method.kind === 'trusted-proxy' ? (
+    <ProxySettings config={auth.config} issuer={method.spec.token.spec.issuer} />
+  ) : (
+    <DirectorySettings config={auth.config} />
+  );
+}
+
+function ProxySettings({ config, issuer }: { config: PublicAuthConfig; issuer: string }) {
+  const session = useExternalSession(issuer);
+  if (session.kind !== 'verified') return <AuthenticationStatus state={session.kind} />;
+  return <DirectorySettings config={config} session={session} />;
+}
+
+function AuthenticationStatus({ state }: { state: 'loading' | 'error' | 'unavailable' }) {
+  return (
+    <ThemeProvider>
+      <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
+        <PageHeader eyebrow="Model access" title="Provider settings" />
+        <Card aria-label="Authentication configuration" aria-busy={state === 'loading'}>
+          <CardContent className="py-4 text-sm">
+            {state === 'loading' ? (
+              <p role="status">Checking your sign-in…</p>
+            ) : (
+              <div role="alert" className="flex flex-wrap items-center gap-3">
+                <p>
+                  {state === 'error'
+                    ? 'Authentication configuration is unavailable. The gateway may still be starting.'
+                    : 'The proxy could not verify your session. Reload to sign in again.'}
+                </p>
+                <Button type="button" variant="outline" onClick={() => window.location.reload()}>
+                  Reload
+                </Button>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </main>
+    </ThemeProvider>
+  );
+}
+
+function DirectorySettings({ config, session }: { config: PublicAuthConfig; session?: VerifiedSession }) {
+  const identity = session?.identity;
+  const directory = useDirectory(identity?.sessionTag);
   const sessionLogout = useConsoleSignOut();
   const { state, signedOut, clear, logout, requireSignIn } = directory;
   const signingOut = state.kind === 'signing-out';
+  useEffect(() => {
+    if (signedOut) session?.invalidate();
+  }, [signedOut, session]);
+  if (identity && signedOut) return <AuthenticationStatus state="unavailable" />;
   return (
     <ThemeProvider>
       <div className="border-sidebar-border bg-sidebar/95 border-b">
@@ -292,18 +348,31 @@ function HostedSettings() {
             <span className="text-sm font-semibold tracking-tight">TrogonAi</span>
             <span className="micro text-muted-foreground text-[9.5px]">Console</span>
           </div>
-          {!signingOut ? (
-            <form action="/auth/login" method="post" onSubmit={directory.startSignIn}>
-              <Button type="submit" variant="outline">
-                {sessionLogout || directory.canSwitchAccount ? 'Switch account' : 'Sign in'}
+          {session ? (
+            <>
+              <bdi className="min-w-0 truncate text-sm">
+                {session.identity.displayName?.trim() || session.identity.subject}
+              </bdi>
+              <Button type="button" variant="ghost" onClick={() => session.logout(directory.leaveSession)}>
+                <LogOutIcon /> Sign out
               </Button>
-            </form>
-          ) : null}
-          {!signedOut ? (
-            <Button type="button" variant="ghost" disabled={signingOut} onClick={sessionLogout ?? logout}>
-              <LogOutIcon /> {signingOut ? 'Signing out…' : 'Sign out'}
-            </Button>
-          ) : null}
+            </>
+          ) : (
+            <>
+              {!signingOut ? (
+                <form action="/auth/login" method="post" onSubmit={directory.startSignIn}>
+                  <Button type="submit" variant="outline">
+                    {sessionLogout || directory.canSwitchAccount ? 'Switch account' : 'Sign in'}
+                  </Button>
+                </form>
+              ) : null}
+              {!signedOut ? (
+                <Button type="button" variant="ghost" disabled={signingOut} onClick={sessionLogout ?? logout}>
+                  <LogOutIcon /> {signingOut ? 'Signing out…' : 'Sign out'}
+                </Button>
+              ) : null}
+            </>
+          )}
         </div>
       </div>
       <main className="mx-auto flex max-w-4xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-12">
@@ -312,8 +381,10 @@ function HostedSettings() {
           title="Provider settings"
           description="Connect your own account or use a provider configured for your project."
         />
+        <AuthenticationConfiguration config={config} />
         {state.kind === 'personal' ? (
           <PersonalConnection
+            sessionTag={identity?.sessionTag}
             awaitingConsent={directory.awaitingConsent}
             onBack={() => clear()}
             requireSignIn={requireSignIn}
@@ -327,6 +398,39 @@ function HostedSettings() {
         )}
       </main>
     </ThemeProvider>
+  );
+}
+
+function AuthenticationConfiguration({ config }: { config: PublicAuthConfig }) {
+  const method = config.spec.methods[0];
+  const methodLabel = method.label ?? (method.kind === 'oidc' ? 'OpenID Connect' : 'Trusted proxy');
+  const sessionLabel = config.spec.session.kind === 'gateway' ? 'Gateway session' : 'External session';
+  return (
+    <Card aria-label="Authentication configuration">
+      <CardHeader>
+        <CardTitle>Authentication</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-medium">{methodLabel}</span>
+          <span className="text-muted-foreground">{sessionLabel}</span>
+        </div>
+        {method.kind === 'oidc' ? (
+          <dl className="text-muted-foreground flex flex-col gap-1 text-xs">
+            <div className="flex flex-wrap gap-x-2">
+              <dt>Issuer</dt>
+              <dd className="font-mono break-all">{method.spec.issuer}</dd>
+            </div>
+            <div className="flex flex-wrap gap-x-2">
+              <dt>Client</dt>
+              <dd className="font-mono break-all">{method.spec.clientId}</dd>
+            </div>
+          </dl>
+        ) : (
+          <p className="text-muted-foreground text-xs">Authentication is provided by the configured trusted proxy.</p>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

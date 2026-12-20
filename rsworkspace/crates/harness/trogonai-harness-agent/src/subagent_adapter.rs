@@ -38,7 +38,7 @@ use trogonai_harness_tooling::mutation_apply::CommittedFileHandoff;
 use trogonai_harness_tooling::{AutomaticReview, CallJudgement, CommandHost};
 use trogonai_harness_types::history::HistoryTurn;
 use trogonai_harness_types::lifecycle::TurnPresentationOutcome;
-use trogonai_harness_types::{HttpStatus, Message, ModelId, ToolCall, ToolName, WorkId};
+use trogonai_harness_types::{HttpStatus, Message, ModelId, ToolCall, ToolName, TurnId, TurnSource, WorkId};
 use trogonai_harness_workspace::AccessScope;
 
 use crate::attempt_loop::TurnCredential;
@@ -77,8 +77,8 @@ pub mod permission;
 pub mod steering;
 pub mod tools;
 
+pub use crate::constants::COMMITTED_FILE_HANDOFF_UNPUBLISHED;
 use crate::constants::VISION_TOOL_NAME;
-pub use crate::constants::{CHILD_TURN_ID, CHILD_TURN_SOURCE, COMMITTED_FILE_HANDOFF_UNPUBLISHED};
 use crate::subagent_adapter::constants::AGENT_TURN_FAILED;
 
 /// The MCP servers a child may address, as the model is told about them.
@@ -296,26 +296,41 @@ pub fn turn_settings(configured: AgentTurnSettings, admission: &AdmissionSnapsho
     }
 }
 
+/// What a child's own session gives the turn it runs next.
+#[derive(Debug)]
+pub struct ChildTurnStart {
+    /// The turn's [`TurnContext::turn_id`].
+    pub turn_id: TurnId,
+    /// What the child has said and done so far.
+    pub history: Vec<HistoryTurn>,
+    /// The interrupted turn this one resumes, if any.
+    pub recovery_checkpoint: Option<RecoveryCheckpoint>,
+}
+
 /// What a child's turn is queued as.
 ///
 /// It sets that flag from whether the checkpoint is present, and [`QueuedRecovery`] already
 /// carries the flag inside the checkpoint it is about, so the pair cannot disagree.
 #[must_use]
 pub fn queued_prompt(
+    start: ChildTurnStart,
     message: &QueuedMessage,
     admission: &AdmissionSnapshot,
     route: PromptRoute,
     provider: trogonai_harness_types::ProviderId,
     configured: AgentTurnSettings,
-    history: Vec<HistoryTurn>,
-    recovery_checkpoint: Option<RecoveryCheckpoint>,
 ) -> QueuedPrompt {
+    let ChildTurnStart {
+        turn_id,
+        history,
+        recovery_checkpoint,
+    } = start;
     let mut grants = SessionGrants::new();
     for grant in &admission.grants {
         grants.allow(grant.clone());
     }
     QueuedPrompt {
-        turn_id: CHILD_TURN_ID,
+        turn_id,
         steering_receipt: None,
         prompt: message.content.clone(),
         provider,
@@ -708,14 +723,11 @@ pub async fn run_with_permission_dispatch(
     dispatch: Option<&dyn crate::subagent_execution::tool_host_runtime::permission::ChildDispatchFactory>,
 ) -> Result<RunOutcome, ServiceError> {
     let child_id = turn.child_id().cloned();
-    // What tells this child turn's MCP calls from another child's, and from the parent's, whose
-    // session id and turn number they share.
-    let child_turn = child_id
-        .as_ref()
-        .zip(turn.active_work_id())
-        .map(|(child, work)| trogonai_harness_tooling::mcp_registry::ChildTurn::new(child.clone(), work.clone()));
-    let recovery_checkpoint = turn.snapshot_recovery_checkpoint();
-    let history = turn.session_runtime().snapshot_history();
+    let start = ChildTurnStart {
+        turn_id: turn.turn_id(),
+        history: turn.session_runtime().snapshot_history(),
+        recovery_checkpoint: turn.snapshot_recovery_checkpoint(),
+    };
     let tracer = Arc::clone(turn.tracer());
     let clock = Arc::clone(turn.clock());
     let timer = turn.timer();
@@ -759,8 +771,8 @@ pub async fn run_with_permission_dispatch(
         .map_or_else(PathBuf::new, |root| root.as_path().to_path_buf());
     let subagent_ordinal = tracer.next_subagent();
     let mut scope = Scope::subagent(workspace_root_path);
-    if let Some(id) = child_id {
-        scope = scope.in_session(id);
+    if let Some(id) = &child_id {
+        scope = scope.in_session(id.clone());
     }
     let scope = scope.numbered(subagent_ordinal.get());
 
@@ -789,6 +801,10 @@ pub async fn run_with_permission_dispatch(
         session_tokens: context.config().session_tokens,
         history: crate::runtime_config::HistoryStrategy::default(),
         tool_progress: crate::runtime_config::ToolProgressPolicy::default(),
+        replies: Default::default(),
+        responses: Default::default(),
+        prompt_cache_key: None,
+        tool_errors: Default::default(),
         settings: settled_settings,
         cancel: context.cancel().clone(),
         recovery_pause: None,
@@ -816,13 +832,12 @@ pub async fn run_with_permission_dispatch(
     let vision_tool_registered = offered_tools.iter().any(|spec| spec.name.as_str() == VISION_TOOL_NAME);
 
     let prompt = queued_prompt(
+        start,
         &message,
         context.admission(),
         route,
         context.config().provider,
         configured,
-        history,
-        recovery_checkpoint,
     );
 
     let workspace_root_str = runtime_config.workspace_root().to_str().unwrap_or("");
@@ -876,10 +891,11 @@ pub async fn run_with_permission_dispatch(
         mutations: world.file_mutations,
         journal: world.journal,
         script_replay: None,
-        turn_source: CHILD_TURN_SOURCE,
+        // Every checkpoint of this turn keeps its number: see `TurnContext::turn_id`.
+        turn_source: TurnSource::Durable,
         subagent: Some(ChildCalls {
             ordinal: subagent_ordinal,
-            turn: child_turn.as_ref(),
+            session: child_id.as_ref(),
         }),
     };
     let child_tools = ChildTools::new(&machine, &advertised_dynamic_names)
@@ -1038,6 +1054,7 @@ pub async fn run_with_permission_dispatch(
         subagent_status_renderer: None,
         model_call: None,
         adoptions: None,
+        history_recovery: None,
     };
 
     let turn_run = TurnRun {

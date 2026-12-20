@@ -13,6 +13,7 @@ import time
 
 import pytest
 
+from tests._timeouts import HANG_DEADLINE
 from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = pytest.mark.asyncio
@@ -37,5 +38,5 @@ async def test_connect_rpc_promise_create_resolve_handle(live_engine):
         resolved = await r.promises.resolve(promise_id, value={"result": 99})
         assert resolved.is_resolved
 
-        result = await asyncio.wait_for(handle.result(), timeout=15.0)
+        result = await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE)
         assert result == {"result": 99}

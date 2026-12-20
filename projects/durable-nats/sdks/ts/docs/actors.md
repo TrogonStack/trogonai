@@ -1,5 +1,12 @@
 # Actors
 
+This example rebuilds a conversation by replaying a workflow. To persist
+state under a key independently of a workflow, use [durable objects](../../../docs/durable-objects.md).
+For handlers that wait for the previous turn on the same key, see the
+[exclusive turn example](samples/exclusive-turn.ts). To accept a call before
+a worker starts and recover using explicit checkpoints, see
+[durable actor submissions](api.md#durable-actor-submissions-and-workers).
+
 The actor style people write today looks like this:
 
 ```ts

@@ -2,12 +2,17 @@
 //! and can be resumed like any other session.
 #![allow(clippy::expect_used)]
 
+#[path = "support/event_log_session.rs"]
+mod event_log_session;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
+use event_log_session::write_event_log_session;
 use futures_executor::block_on;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer};
+use trogonai_harness_host::private_state::LeafName;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Clock, Entropy, Mode, Timer};
@@ -120,12 +125,6 @@ impl Harness {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Format {
-    Conversation,
-    EventLog,
-}
-
 struct Conversation {
     home: Arc<MemoryPrivateDir>,
     store: SessionStore,
@@ -139,50 +138,31 @@ fn root(home: &Arc<MemoryPrivateDir>) -> SessionsRoot {
 
 impl Conversation {
     fn new(harness: &Harness, prompts: &[&str]) -> Self {
-        Self::with_format(harness, prompts, Format::Conversation)
+        Self::build(harness, prompts, None)
     }
 
     fn titled(harness: &Harness, prompts: &[&str], title: &str) -> Self {
-        Self::build(harness, prompts, Format::Conversation, Some(title))
+        Self::build(harness, prompts, Some(title))
     }
 
-    fn with_format(harness: &Harness, prompts: &[&str], format: Format) -> Self {
-        Self::build(harness, prompts, format, None)
-    }
-
-    fn build(harness: &Harness, prompts: &[&str], format: Format, title: Option<&str>) -> Self {
+    fn build(harness: &Harness, prompts: &[&str], title: Option<&str>) -> Self {
         let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
         let writer_root = root(&home);
         let id = SessionId::new("fork-source").expect("session id");
         let state = DurableSessionState::new(id.clone(), workspace(), UnixMillis::new(100), preferences());
-        let native = match format {
-            Format::Conversation => {
-                let mut loaded =
-                    block_on(writer_root.start_conversation_session(state, &Options::default(), &harness.host()))
-                        .expect("native conversation");
-                block_on(
-                    trogonai_harness_session::start::attach_loaded_writable_child_capability(
-                        writer_root.display_root(),
-                        &mut loaded,
-                    ),
-                )
-                .expect("managed child capability");
-                if let Some(title) = title {
-                    block_on(loaded.rename_conversation(title)).expect("title");
-                }
-                NativeWritableSession::from_conversation(loaded)
-            }
-            Format::EventLog => {
-                let session = block_on(writer_root.start_writable_session_with_lifecycle(
-                    state,
-                    &Options::default(),
-                    None,
-                    &harness.host(),
-                ))
-                .expect("event log session");
-                NativeWritableSession::from_event_log(session)
-            }
-        };
+        let mut loaded = block_on(writer_root.start_conversation_session(state, &Options::default(), &harness.host()))
+            .expect("native conversation");
+        block_on(
+            trogonai_harness_session::start::attach_loaded_writable_child_capability(
+                writer_root.display_root(),
+                &mut loaded,
+            ),
+        )
+        .expect("managed child capability");
+        if let Some(title) = title {
+            block_on(loaded.rename_conversation(title)).expect("title");
+        }
+        let native = NativeWritableSession::from_conversation(loaded);
         let mut conversation = Self {
             store: SessionStore::new(root(&home), workspace(), Arc::new(Settings)),
             native,
@@ -252,9 +232,8 @@ impl Conversation {
         .map(|fork| fork.forked_session_id)
     }
 
-    fn title_of(&self, id: &SessionId) -> Option<String> {
-        let manifest = self
-            .home
+    fn manifest(&self, id: &SessionId) -> Vec<u8> {
+        self.home
             .dir(Profile::DIR_NAME)
             .expect("profile")
             .dir(Profile::SESSIONS_DIR)
@@ -262,7 +241,11 @@ impl Conversation {
             .dir(id.as_str())
             .expect("session")
             .read(MANIFEST_FILE)
-            .expect("manifest");
+            .expect("manifest")
+    }
+
+    fn title_of(&self, id: &SessionId) -> Option<String> {
+        let manifest = self.manifest(id);
         decode_session_metadata(std::str::from_utf8(&manifest).expect("utf8"))
             .expect("metadata")
             .title
@@ -378,15 +361,49 @@ fn a_prompt_the_session_never_had_is_refused() {
 #[test]
 fn a_session_stored_as_an_event_log_forks_the_same_way() {
     let harness = Harness::new();
-    let conversation = Conversation::with_format(&harness, &PROMPTS, Format::EventLog);
-    let source_before = conversation.log(&conversation.id);
+    let conversation = Conversation::new(&harness, &PROMPTS);
+    let mut state = block_on(conversation.store.load_read_only(
+        &conversation.id,
+        &trogonai_harness_session::store_types::ResumeOptions::default(),
+        &harness.host(),
+    ))
+    .expect("the source reads");
+    state.id = SessionId::new("older-source").expect("session id");
+    let sessions = root(&conversation.home);
+    block_on(async {
+        let directory = sessions
+            .require_writable()
+            .expect("a writable root")
+            .child(&LeafName::from_static("older-source"))
+            .await
+            .expect("a session directory");
+        write_event_log_session(&directory, &state, &harness.entropy).await;
+    });
+    let source_before = conversation.log(&state.id);
 
     let forked = conversation
-        .fork(&conversation.id, 2, &harness)
+        .fork(&state.id, 2, &harness)
         .expect("a fork before the second prompt");
 
-    assert_eq!(conversation.log(&conversation.id), source_before);
+    assert_eq!(conversation.log(&state.id), source_before);
     assert_eq!(conversation.prompts_of(&forked, &harness), vec!["alpha"]);
+}
+
+#[test]
+fn a_fork_is_written_in_the_conversation_format_and_opens() {
+    let harness = Harness::new();
+    let conversation = Conversation::new(&harness, &PROMPTS);
+
+    let forked = conversation
+        .fork(&conversation.id, 3, &harness)
+        .expect("a fork before the third prompt");
+
+    // Read before anything resumes the fork, which would convert an older format.
+    let manifest = conversation.manifest(&forked);
+    let metadata = decode_session_metadata(std::str::from_utf8(&manifest).expect("utf8"))
+        .expect("a fork is written in the conversation format");
+    assert_eq!(metadata.id, forked);
+    assert_eq!(conversation.prompts_of(&forked, &harness), vec!["alpha", "bravo"]);
 }
 
 #[test]

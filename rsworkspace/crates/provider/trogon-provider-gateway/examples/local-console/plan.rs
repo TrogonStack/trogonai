@@ -86,7 +86,7 @@ impl Plan {
         if let Some((_, saved)) = read(storage, index).await.map_err(|_| constants::DOWN)? {
             saved.registration(host).await.map_err(|_| constants::DOWN)?;
             if saved
-                .legacy_revision(host, storage)
+                .removal(host, storage)
                 .await
                 .map_err(|_| constants::DOWN)?
                 .is_some()
@@ -144,13 +144,10 @@ impl Plan {
             return Ok(conflict("reconnect"));
         }
         saved.registration(host).await.map_err(|_| constants::DOWN)?;
-        let legacy = saved
-            .legacy_revision(host, storage)
-            .await
-            .map_err(|_| constants::DOWN)?
-            .is_some();
+        let removal = saved.removal(host, storage).await.map_err(|_| constants::DOWN)?;
+        access.lifetime()?;
         match op {
-            "workers" | "worker-access" if legacy => return Ok(conflict("reconnect")),
+            "workers" | "worker-access" if removal.is_some() => return Ok(conflict("reconnect")),
             "workers" => {
                 form.only(&["slot", "connectionId"])?;
                 let workers = permissions::workers(host, index, &saved.id, &saved.deployment).await?;
@@ -171,39 +168,27 @@ impl Plan {
                     ));
                 }
                 let (_, ledger) = self.ledger.as_ref().ok_or(constants::DOWN)?;
-                return tokio::time::timeout(
-                    Duration::from_secs(10),
-                    Box::pin(async {
-                        if legacy {
-                            ledger.legacy(&saved.id, form.get("cursor")).await
-                        } else {
-                            ledger.read(&saved.id, form.get("cursor")).await
-                        }
-                    }),
-                )
-                .await
-                .map_err(|_| constants::DOWN)?;
+                let legacy = removal.is_some_and(|removal| removal.legacy);
+                return ledger.view(legacy, &saved.id, form.get("cursor")).await;
             }
             "models" | "disconnect" => form.only(&["slot", "connectionId"])?,
             "test" => form.only(&["slot", "connectionId", "model", "prompt"])?,
             _ => return Err(constants::BAD),
         }
-        if legacy {
+        if removal.is_some() {
             if op != "disconnect" {
                 return Ok(conflict("reconnect"));
             }
-            Box::pin(saved.remove_legacy(host, storage, link))
-                .await
-                .map_err(|_| constants::DOWN)?;
-            self.ledger = None;
-            return Ok(Code::NO_CONTENT.into_response());
+            // An attempt that failed before it closed the executor still holds it, and finishes below.
+            if self.runtime.active.is_none() {
+                saved.remove(host, storage, link).await?;
+                self.ledger = None;
+                return Ok(Code::NO_CONTENT.into_response());
+            }
+        } else {
+            self.ensure(host, link, saved).await?;
         }
-        let deadline = saved.until;
-        self.ensure(host, link, saved).await?;
         access.lifetime()?;
-        if deadline <= now().map_err(|_| constants::DOWN)? {
-            return Ok(conflict("reconnect"));
-        }
         Box::pin(self.runtime.operate(op, form, true)).await
     }
 
@@ -225,9 +210,20 @@ impl Plan {
         }
         caller.require_live()?;
         saved.registration(host).await.map_err(|_| constants::DOWN)?;
-        let permission = storage
-            .permissions
-            .authorize(host, caller, index, id, &saved.deployment, &request);
+        let permission = async {
+            if saved
+                .removal(host, storage)
+                .await
+                .map_err(|_| constants::DOWN)?
+                .is_some()
+            {
+                return Err(constants::DENIED);
+            }
+            storage
+                .permissions
+                .authorize(host, caller, index, id, &saved.deployment, &request)
+                .await
+        };
         if let Err(code) = trogon_provider_gateway::llm::telemetry::Stage::Authorize
             .start()
             .check(permission)
@@ -261,6 +257,14 @@ impl Plan {
             .map_err(|_| constants::DOWN)?
             .ok_or(Code::CONFLICT)?;
         saved.registration(host).await.map_err(|_| constants::DOWN)?;
+        if saved
+            .removal(host, storage)
+            .await
+            .map_err(|_| constants::DOWN)?
+            .is_some()
+        {
+            return Err(Code::CONFLICT);
+        }
         Ok((saved.id, saved.deployment))
     }
 }

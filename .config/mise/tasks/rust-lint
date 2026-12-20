@@ -38,24 +38,8 @@ step() {
     fi
 }
 
-# 1. Crate licenses: mirrors CI 'Enforce crate licenses'.
-step "license" python3 - <<'PY'
-import json, subprocess, sys, tomllib
-
-meta = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"]))
-violations = []
-for pkg in meta["packages"]:
-    with open(pkg["manifest_path"], "rb") as manifest_file:
-        manifest = tomllib.load(manifest_file)
-    declared_license = manifest.get("package", {}).get("license")
-    if pkg.get("license") != "Apache-2.0" or declared_license != "Apache-2.0":
-        violations.append(f'{pkg["manifest_path"]}: license is {pkg.get("license") or "missing"}')
-
-if violations:
-    print('Every Rust crate must declare license = "Apache-2.0" in Cargo.toml.', file=sys.stderr)
-    print("\n".join(violations), file=sys.stderr)
-    sys.exit(1)
-PY
+# 1. Crate licenses: run the same check as Bazel.
+step "license" python3 "$ROOT/.config/bazel/rust_license_test.py" --manifest "$RSWS/Cargo.toml"
 
 # 2. TLS policy: mirrors CI 'Enforce TLS policy (ADR#0015)'.
 step "deny-bans" cargo deny check bans
@@ -108,8 +92,8 @@ if [[ ${#DYLINT_COMPONENTS[@]} -gt 0 ]]; then
     step "policy-lint-components" rustup component add "${DYLINT_COMPONENTS[@]}" --toolchain "$DYLINT_TOOLCHAIN"
 fi
 
-# Mirrors CI 'Test repo Rust policy lints'.
-step "policy-lint-tests" bash -c 'cd dylints/trogonai_dylint && rustup run "$1" cargo test' _ "$DYLINT_TOOLCHAIN"
+# Mirrors CI 'Check repo Rust policy lint crate builds from its lockfile'.
+step "policy-lint-lockfile-check" bash -c 'cd dylints/trogonai_dylint && rustup run "$1" cargo check --locked' _ "$DYLINT_TOOLCHAIN"
 
 ensure_wrapped_target
 

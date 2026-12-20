@@ -27,6 +27,7 @@
 //!
 //! ```text
 //! Client (client.rs)
+//!   ├── ObjectHandle (objects.rs)    - keyed state, views and command receipts
 //!   ├── WorkflowClient (client.rs)    - workflows().start() / workflows().get()
 //!   ├── PromiseClient (promises.rs)   - low-level promise CRUD + handle polling/listener
 //!   ├── ScheduleClient (schedules.rs) - cron schedule CRUD
@@ -42,6 +43,7 @@
 //! ```
 
 pub mod cancellation;
+mod canonical;
 pub mod client;
 pub mod codec;
 pub mod connect_network;
@@ -52,6 +54,7 @@ pub mod error;
 pub mod events;
 pub mod local_network;
 pub mod network;
+pub mod objects;
 pub mod promises;
 #[cfg(feature = "payload-protection")]
 pub mod protection;
@@ -88,6 +91,12 @@ pub use events::{
     HandlerOutcome, OwnershipLossReason, WorkerEventObserver, WorkerEventStats,
     WorkerOperationalEvent, DEFAULT_OBSERVER_QUEUE_CAPACITY, OBSERVER_SHUTDOWN_BOUND,
     SUSPENSION_TRACKING_CAPACITY,
+};
+pub use objects::{
+    ActorClient, ActorContext, ActorInvocation, ActorMessage, ActorStatus, ActorWorker,
+    ObjectContext, ObjectDefinition, ObjectHandle, ObjectTurnOptions, ObjectViewContext,
+    OBJECT_INVOKE_CAPABILITY, OBJECT_STATE_CAPABILITY, OBJECT_TURN_CAPABILITY,
+    OBJECT_TURN_FIFO_CAPABILITY,
 };
 #[cfg(feature = "payload-protection")]
 pub use protection::{KeyAlias, KeyEntry, OriginProtection, PayloadCodec, PayloadProtection};

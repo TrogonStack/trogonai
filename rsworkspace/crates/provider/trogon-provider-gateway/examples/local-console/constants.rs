@@ -8,6 +8,7 @@ pub(super) const DOWN: Code = Code::SERVICE_UNAVAILABLE;
 pub(super) const DENIED: Code = Code::FORBIDDEN;
 pub(super) const PREFIX: &str = "policy.egress";
 pub(super) const SESSION: Duration = Duration::from_secs(8 * 3600);
+pub(super) const CLEANUP_FAILED: &str = "Unable to finish provider credential cleanup.";
 pub(super) const NAMES: [&str; 2] = ["personal", "work"];
 pub(super) const ACCOUNTS: [Account; 2] = [
     Account {

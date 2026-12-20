@@ -23,12 +23,15 @@ function App() {
   const local = marker('trogonai-local-oauth');
   const signIn = marker('trogonai-console-sign-in');
   const workers = marker('trogonai-worker-access');
-  if (settings && backend === 'relay' && local === undefined && signIn === 'required' && workers === undefined) {
-    return (
-      <ConsoleSession hosted>
-        <ProviderSettings />
-      </ConsoleSession>
-    );
+  if (settings && backend === 'relay' && local === undefined && workers === undefined) {
+    if (signIn === 'trusted-proxy') return <ProviderSettings expectedSession="external" />;
+    if (signIn === 'required') {
+      return (
+        <ConsoleSession hosted>
+          <ProviderSettings expectedSession="gateway" />
+        </ConsoleSession>
+      );
+    }
   }
   if (
     backend !== undefined ||

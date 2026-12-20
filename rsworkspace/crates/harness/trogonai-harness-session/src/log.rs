@@ -19,7 +19,7 @@ use trogonai_harness_host::trace_log;
 use trogonai_harness_host::{
     CancelToken, Clock, FileKind, HostFailureError, Mode, PrivateDirHandle, PrivateFileHandle, Stat, Timer,
 };
-use trogonai_harness_types::{ContentHash, SessionId};
+use trogonai_harness_types::SessionId;
 
 use crate::durable_state::DurableSessionState;
 use crate::durable_state_codec::encode_state;
@@ -51,40 +51,6 @@ use crate::stored_session::SessionFormatError;
 /// meaningful if the name still means the same moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Boundary {
-    /// The frame is in the log and nothing has been flushed.
-    AfterEventAppend,
-    /// The log has reached storage.
-    AfterEventSync,
-    /// The intent naming the commit about to happen has reached storage.
-    AfterCommitIntentSync,
-    /// The watermark now names the new boundary.
-    AfterWatermarkRename,
-    /// The directory holding the watermark has reached storage.
-    AfterTargetNamespaceSync,
-    /// The commit intent is gone.
-    AfterCommitIntentRemove,
-    /// The intent naming the authority about to be taken has reached storage.
-    AfterAuthorityIntentSync,
-    /// The authority marker now names this run.
-    AfterAuthorityMarkerRename,
-    /// The directory holding the authority marker has reached storage.
-    AfterAuthorityNamespaceSync,
-    /// The authority intent is gone.
-    AfterAuthorityIntentRemove,
-    /// The compacted log has been written to a temporary name.
-    AfterCompactionTempSync,
-    /// The watermark for the compacted log has reached storage.
-    AfterCompactionWatermarkSync,
-    /// The intent naming the compaction has reached storage.
-    AfterCompactionIntentSync,
-    /// The compacted log has taken the live name.
-    AfterCompactionLogRename,
-    /// The directory holding the compacted log has reached storage.
-    AfterCompactionNamespaceSync,
-    /// The compacted log has been confirmed as the live one.
-    AfterCompactionLiveConfirmation,
-    /// The compaction intent is gone.
-    AfterCompactionIntentRemove,
     /// The position being recovered to has not been checked yet.
     BeforeRecoveryProposedValidation,
     /// The position being recovered from has not been checked yet.
@@ -108,23 +74,6 @@ impl Boundary {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::AfterEventAppend => "after_event_append",
-            Self::AfterEventSync => "after_event_sync",
-            Self::AfterCommitIntentSync => "after_commit_intent_sync",
-            Self::AfterWatermarkRename => "after_watermark_rename",
-            Self::AfterTargetNamespaceSync => "after_target_namespace_sync",
-            Self::AfterCommitIntentRemove => "after_commit_intent_remove",
-            Self::AfterAuthorityIntentSync => "after_authority_intent_sync",
-            Self::AfterAuthorityMarkerRename => "after_authority_marker_rename",
-            Self::AfterAuthorityNamespaceSync => "after_authority_namespace_sync",
-            Self::AfterAuthorityIntentRemove => "after_authority_intent_remove",
-            Self::AfterCompactionTempSync => "after_compaction_temp_sync",
-            Self::AfterCompactionWatermarkSync => "after_compaction_watermark_sync",
-            Self::AfterCompactionIntentSync => "after_compaction_intent_sync",
-            Self::AfterCompactionLogRename => "after_compaction_log_rename",
-            Self::AfterCompactionNamespaceSync => "after_compaction_namespace_sync",
-            Self::AfterCompactionLiveConfirmation => "after_compaction_live_confirmation",
-            Self::AfterCompactionIntentRemove => "after_compaction_intent_remove",
             Self::BeforeRecoveryProposedValidation => "before_recovery_proposed_validation",
             Self::BeforeRecoveryPriorValidation => "before_recovery_prior_validation",
             Self::BeforeRecoveryLatestPublication => "before_recovery_latest_publication",
@@ -218,26 +167,11 @@ pub struct Options {
     pub session_lock_deadline: Duration,
     /// How long to wait for the lock held across a single commit.
     pub commit_lock_deadline: Duration,
-    /// How many frames may pass before a checkpoint is written.
-    pub checkpoint_interval: u64,
-    /// How many frames a log may hold before it is compacted.
-    pub compaction_frame_threshold: u64,
-    /// How large a log may grow before it is compacted.
-    pub compaction_byte_threshold: u64,
     /// Whether an authority left half-taken by a previous run is resolved.
     ///
     /// A run that says no is refused rather than resolving it, which is how a
     /// caller inspects such a directory without changing it.
     pub resolve_authority_intent: bool,
-}
-
-impl Options {
-    /// How many frames may pass before a checkpoint is written.
-    pub const DEFAULT_CHECKPOINT_INTERVAL: u64 = 32;
-    /// How many frames a log may hold before it is compacted.
-    pub const DEFAULT_COMPACTION_FRAME_THRESHOLD: u64 = 4096;
-    /// How large a log may grow before it is compacted.
-    pub const DEFAULT_COMPACTION_BYTE_THRESHOLD: u64 = 128 * 1024 * 1024;
 }
 
 impl Default for Options {
@@ -246,9 +180,6 @@ impl Default for Options {
             crash_points: Arc::new(NoCrashPoints),
             session_lock_deadline: Duration::from_millis(LOCK_DEADLINE_MS),
             commit_lock_deadline: Duration::from_millis(LOCK_DEADLINE_MS),
-            checkpoint_interval: Self::DEFAULT_CHECKPOINT_INTERVAL,
-            compaction_frame_threshold: Self::DEFAULT_COMPACTION_FRAME_THRESHOLD,
-            compaction_byte_threshold: Self::DEFAULT_COMPACTION_BYTE_THRESHOLD,
             resolve_authority_intent: true,
         }
     }
@@ -259,9 +190,6 @@ impl fmt::Debug for Options {
         f.debug_struct("Options")
             .field("session_lock_deadline", &self.session_lock_deadline)
             .field("commit_lock_deadline", &self.commit_lock_deadline)
-            .field("checkpoint_interval", &self.checkpoint_interval)
-            .field("compaction_frame_threshold", &self.compaction_frame_threshold)
-            .field("compaction_byte_threshold", &self.compaction_byte_threshold)
             .field("resolve_authority_intent", &self.resolve_authority_intent)
             .finish_non_exhaustive()
     }
@@ -274,43 +202,6 @@ pub enum FailedTailDisposition {
     RetryExpectedTail,
     /// Take it back off the log so the caller may go on with something else.
     RollbackBeforeAdapterContinue,
-}
-
-/// The state replacement a failed tail was carrying.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FailedStateReplacement {
-    /// What the replacement itself is called.
-    pub replacement_id: EventIdentifier,
-    /// The last event the replacement stands for.
-    pub final_event_id: EventIdentifier,
-}
-
-/// What a failed tail was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FailedTailKind {
-    /// A single event.
-    Event(EventIdentifier),
-    /// A replacement of the whole state.
-    StateReplacement(FailedStateReplacement),
-}
-
-/// A tail that reached the log and never became the committed boundary.
-///
-/// It is kept whole, bytes and digest included, because the only safe way out is
-/// for the next attempt to write exactly these bytes again, and the only way to
-/// know it did is to have them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FailedTail {
-    /// The boundary the log was committed to before the tail was written.
-    pub prior: CommitPosition,
-    /// The boundary the tail would have made current.
-    pub proposed: CommitPosition,
-    /// What the tail was.
-    pub kind: FailedTailKind,
-    /// The bytes as they were appended.
-    pub bytes: Vec<u8>,
-    /// What those bytes digest to.
-    pub sha256: ContentHash,
 }
 
 /// Why a session could not be held.
@@ -1235,15 +1126,27 @@ pub async fn recover_manifest_boundary(
         return Err(BoundaryRecoveryError::RecoveryNotNeeded);
     }
 
+    Ok(replay_manifest_boundary(dir, &session_id, &authority).await?)
+}
+
+/// The state the manifest says the log had reached, checked against the log itself.
+///
+/// Reads only and takes no lock: the manifest is replaced whole and the replay has to land on the
+/// exact position it records, so a read that races a writer is an error and never another state.
+pub(crate) async fn replay_manifest_boundary(
+    dir: &dyn PrivateDirHandle,
+    session_id: &SessionId,
+    authority: &AuthorityMarker,
+) -> Result<DurableSessionState, MarkerError> {
     let manifest = load_manifest(dir).await?;
-    if manifest.id != session_id || manifest.authority_id != authority.authority_id {
-        return Err(MarkerError::InvalidFormat.into());
+    if manifest.id != *session_id || manifest.authority_id != authority.authority_id {
+        return Err(MarkerError::InvalidFormat);
     }
 
     let file = open_marker_file(dir, EVENTS_FILE).await?;
     let stat = event_stat(file.as_ref(), manifest.event_log_bytes.get()).await?;
     if is_manifest_stale(&manifest, &stat) {
-        return Err(MarkerError::InvalidFormat.into());
+        return Err(MarkerError::InvalidFormat);
     }
 
     let log = read_log_through(dir, manifest.event_log_bytes).await?;
@@ -1255,7 +1158,7 @@ pub async fn recover_manifest_boundary(
     )?
     .state;
     if !state_matches_manifest(&replayed, &manifest) {
-        return Err(MarkerError::InvalidFormat.into());
+        return Err(MarkerError::InvalidFormat);
     }
     Ok(replayed)
 }
@@ -1528,14 +1431,6 @@ pub async fn load_open_state(
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum DeleteError {
-    #[error(transparent)]
-    Marker(#[from] MarkerError),
-    #[error(transparent)]
-    Interrupted(#[from] InterruptedError),
-}
-
 /// Why the authority a session was started under could not be settled.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AuthorityResolutionError {
@@ -1551,42 +1446,21 @@ pub enum AuthorityResolutionError {
     /// What is written beside the log could not be read or is not the runtime's.
     #[error(transparent)]
     Marker(#[from] MarkerError),
-    /// Something watching the run stopped it.
-    #[error(transparent)]
-    Interrupted(#[from] InterruptedError),
-}
-
-impl From<DeleteError> for AuthorityResolutionError {
-    fn from(error: DeleteError) -> Self {
-        match error {
-            DeleteError::Marker(error) => Self::Marker(error),
-            DeleteError::Interrupted(error) => Self::Interrupted(error),
-        }
-    }
 }
 
 /// Removes a session's own file and makes the removal durable.
 ///
 /// A file that is not there is a removal that already happened, because every
 /// caller here is finishing something a stopped run began.
-pub(crate) async fn delete_and_sync(
-    dir: &dyn PrivateDirHandle,
-    name: &str,
-    crash_points: &dyn CrashPoints,
-    boundary: Option<Boundary>,
-) -> Result<(), DeleteError> {
+pub(crate) async fn delete_and_sync(dir: &dyn PrivateDirHandle, name: &str) -> Result<(), MarkerError> {
     match dir.remove_child(&managed_leaf(name)?).await {
         Ok(()) | Err(HostFailureError::NotFound) => {}
         Err(HostFailureError::WrongKind | HostFailureError::Symlink) => {
-            return Err(MarkerError::PathUnsafe.into());
+            return Err(MarkerError::PathUnsafe);
         }
-        Err(failure) => return Err(MarkerError::Host(failure).into()),
+        Err(failure) => return Err(MarkerError::Host(failure)),
     }
-    if let Some(point) = boundary {
-        crash_points.at(point)?;
-    }
-    sync_dir(dir).await?;
-    Ok(())
+    sync_dir(dir).await
 }
 
 pub(crate) async fn sync_dir(dir: &dyn PrivateDirHandle) -> Result<(), MarkerError> {
@@ -1650,13 +1524,13 @@ pub async fn resolve_authority_intent(
         if entry_exists(dir, AUTHORITY_FILE).await? {
             return Err(AuthorityResolutionError::StartIndeterminate);
         }
-        delete_and_sync(dir, AUTHORITY_INTENT_FILE, options.crash_points.as_ref(), None).await?;
+        delete_and_sync(dir, AUTHORITY_INTENT_FILE).await?;
         return Err(AuthorityResolutionError::NotFound);
     }
 
     validate_authority_target(dir, session_id, &intent).await?;
     let marker = load_authority(dir, session_id).await?;
-    delete_and_sync(dir, AUTHORITY_INTENT_FILE, options.crash_points.as_ref(), None).await?;
+    delete_and_sync(dir, AUTHORITY_INTENT_FILE).await?;
     Ok(marker)
 }
 
@@ -1675,15 +1549,6 @@ pub enum PublicationResolutionError {
     /// The session directory could not be written.
     #[error("the session directory could not be written: {0}")]
     Unavailable(#[from] DurableError),
-}
-
-impl From<DeleteError> for PublicationResolutionError {
-    fn from(error: DeleteError) -> Self {
-        match error {
-            DeleteError::Marker(error) => Self::Marker(error),
-            DeleteError::Interrupted(error) => Self::Interrupted(error),
-        }
-    }
 }
 
 impl From<ReplayError> for PublicationResolutionError {
@@ -1744,7 +1609,6 @@ pub(crate) async fn rollback_publication_to_prior(
     writable: &WritableSessionDir,
     log: &mut dyn PrivateFileHandle,
     prior: CommitPosition,
-    options: &Options,
 ) -> Result<(), PublicationResolutionError> {
     let store = writable.store();
     let dir = store.handle().as_ref();
@@ -1759,7 +1623,7 @@ pub(crate) async fn rollback_publication_to_prior(
     store.replace(&name, bytes.as_bytes()).await?;
     validate_live_position(dir, writable.session_id(), prior).await?;
     if entry_exists(dir, PUBLICATION_INTENT_FILE).await? {
-        delete_and_sync(dir, PUBLICATION_INTENT_FILE, options.crash_points.as_ref(), None).await?;
+        delete_and_sync(dir, PUBLICATION_INTENT_FILE).await?;
     }
     Ok(())
 }
@@ -1828,7 +1692,7 @@ pub async fn resolve_publication_intent(
                             intent.prior.through_seq,
                             intent.prior.through_event_log_bytes
                         );
-                        rollback_publication_to_prior(writable, log.as_mut(), intent.prior, options).await?;
+                        rollback_publication_to_prior(writable, log.as_mut(), intent.prior).await?;
                         return Ok(intent.prior);
                     }
                 }
@@ -1862,11 +1726,11 @@ pub async fn resolve_publication_intent(
     };
 
     sync_dir(dir).await?;
-    delete_and_sync(dir, PUBLICATION_INTENT_FILE, options.crash_points.as_ref(), None).await?;
+    delete_and_sync(dir, PUBLICATION_INTENT_FILE).await?;
     Ok(chosen)
 }
 
-/// What a commit is about to move a session to.
+/// What a start is about to bring a session to.
 ///
 /// Nothing ever picks one of them without the rest, so they travel together.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1881,7 +1745,7 @@ pub struct CommitPreparation {
     pub commit_lock_deadline: Duration,
 }
 
-/// Why something riding along with a commit could not be carried out.
+/// Why the latest pointer could not be moved around a session's start.
 ///
 /// The word is the whole of what a caller does with it, so the word is what this carries.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -1902,54 +1766,6 @@ impl CommitLifecycleError {
     pub fn name(&self) -> &str {
         &self.name
     }
-}
-
-/// Something kept in step with a session's commits.
-///
-/// A commit that has been prepared is either published or aborted, never both and never
-/// neither.
-#[async_trait::async_trait]
-pub trait CommitLifecycle: Send + Sync {
-    /// Readies whatever the commit is about to disturb.
-    ///
-    /// A commit whose preparation fails does not happen.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CommitLifecycleError`] when the side effect cannot be readied.
-    async fn prepare(&mut self, commit: &CommitPreparation) -> Result<(), CommitLifecycleError> {
-        let _ = commit;
-        Ok(())
-    }
-
-    /// Readies the side effect under this operation's cancellation domain.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CommitLifecycleError`] when the side effect cannot be readied.
-    async fn prepare_with_cancel(
-        &mut self,
-        commit: &CommitPreparation,
-        cancel: &CancelToken,
-    ) -> Result<(), CommitLifecycleError> {
-        let _ = cancel;
-        self.prepare(commit).await
-    }
-
-    /// Carries the landed commit through to whatever was readied for it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CommitLifecycleError`] when the side effect could not be
-    /// carried out. The commit has already landed by then, so the caller
-    /// records the failure and carries on.
-    async fn publish(&mut self, state: &DurableSessionState) -> Result<(), CommitLifecycleError> {
-        let _ = state;
-        Ok(())
-    }
-
-    /// Puts back whatever `prepare` disturbed, for a commit that did not land.
-    fn abort(&mut self) {}
 }
 
 /// Whether two sessions would be written down as exactly the same bytes.

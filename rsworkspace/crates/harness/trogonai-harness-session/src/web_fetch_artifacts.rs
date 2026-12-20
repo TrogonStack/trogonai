@@ -10,7 +10,9 @@
 //! A store also has a ceiling, in bytes and in files, and reserving against it
 //! happens before the write rather than after: a fetch that would put the store
 //! over is refused while refusing it is still free, and a write that then fails
-//! gives the reservation back.
+//! gives the reservation back. A write dropped before it finished, or one whose
+//! file may be in place without being confirmed, is settled by counting the
+//! directory again before the next reservation.
 //!
 //! The directory itself is the private-state seam: names are resolved inside the
 //! store's own open handle rather than by building a path, the store is created
@@ -341,15 +343,17 @@ pub enum StoreError {
 /// is [`StoreError::Corrupt`] rather than a directory the runtime writes more into.
 ///
 /// Opening the store makes nothing: a session that never fetches anything has no
-/// `artifacts/` directory. The first write makes the directories and syncs each
-/// into its parent before the file that depends on them is written.
+/// `artifacts/` directory. The first write makes whatever is missing and syncs each
+/// directory into its parent before the file that depends on them is written.
 pub struct Store {
     session_dir: PrivateStore,
     dir: Option<PrivateStore>,
-    /// A directory creation that did not finish, so its names may not be durable yet.
-    creation_interrupted: bool,
+    /// Whether this store has synced the directory names its writes depend on.
+    names_durable: bool,
     display_dir: String,
     quota: Quota,
+    /// Set from before a write's bytes can land until its reservation is known to match the directory.
+    recount_due: bool,
 }
 
 impl Store {
@@ -382,9 +386,10 @@ impl Store {
         let mut store = Self {
             session_dir: session_dir.clone(),
             dir: Self::existing_dir(session_dir).await?,
-            creation_interrupted: false,
+            names_durable: false,
             display_dir: format!("{}/{RELATIVE_DIR}", session_path.trim_end_matches('/')),
             quota: Quota::new(limits),
+            recount_due: false,
         };
         store.reconcile().await?;
         Ok(store)
@@ -403,27 +408,28 @@ impl Store {
             .await?)
     }
 
-    /// The directory a write is about to land in, made and synced into its parent if it is not there yet.
+    /// The directory a write is about to land in, made if missing and synced into its parents.
     ///
-    /// A creation that failed part way left a directory whose name may not have reached storage, and
-    /// asking for it again finds the directory there and does not sync it. So the retry syncs both
-    /// parents itself: a write is never acknowledged on top of a directory nobody confirmed.
-    async fn writable_dir(&mut self) -> Result<&PrivateStore, StoreError> {
-        if let Some(dir) = self.dir.take() {
-            return Ok(self.dir.insert(dir));
+    /// Finding a directory there does not say its name reached storage: a creation that failed, or a
+    /// process that died, between making it and syncing it leaves one that looks complete. So the
+    /// first write through a store syncs both parents whatever it found. A directory opened with the
+    /// store stays the one written into, since its contents are what the quota counted.
+    async fn writable_dir(&mut self) -> Result<PrivateStore, StoreError> {
+        if let Some(dir) = self.dir.as_ref().filter(|_| self.names_durable) {
+            return Ok(dir.clone());
         }
-        let retrying = std::mem::replace(&mut self.creation_interrupted, true);
         let artifacts = self
             .session_dir
             .child(&crate::own_names::fixed_leaf("artifacts"))
             .await?;
-        let dir = artifacts.child(&crate::own_names::fixed_leaf("web-fetch")).await?;
-        if retrying {
-            self.session_dir.sync().await?;
-            artifacts.sync().await?;
-        }
-        self.creation_interrupted = false;
-        Ok(self.dir.insert(dir))
+        let dir = match &self.dir {
+            Some(counted) => counted.clone(),
+            None => artifacts.child(&crate::own_names::fixed_leaf("web-fetch")).await?,
+        };
+        self.session_dir.sync().await?;
+        artifacts.sync().await?;
+        self.names_durable = true;
+        Ok(self.dir.insert(dir).clone())
     }
 
     /// What this store is called where two stores have to be told apart.
@@ -466,9 +472,12 @@ impl Store {
 
     /// Writes fetched bytes under a handle the caller already has.
     ///
-    /// Room is claimed before the write and given back if it does not happen,
-    /// so a fetch that would put the store over is refused while refusing it is
-    /// still free. The bytes land as a whole file or not at all.
+    /// Room is checked before anything is made, so a fetch that would put the
+    /// store over is refused while refusing it is still free. It is claimed once
+    /// the directory is ready, since nothing can land before then, and given back
+    /// if the write does not happen. The bytes land as a whole file or not at
+    /// all. A future dropped while they were landing cannot say whether they did,
+    /// so the next write counts the directory again before claiming room.
     ///
     /// # Errors
     ///
@@ -480,15 +489,24 @@ impl Store {
         mime_type: &str,
         bytes: &[u8],
     ) -> Result<Artifact, StoreError> {
-        self.quota.reserve(bytes.len())?;
-        let written = match self.writable_dir().await {
-            Ok(dir) => dir.replace(&handle.leaf(), bytes).await.map_err(StoreError::Durable),
-            Err(error) => Err(error),
-        };
-        if let Err(error) = written {
-            self.quota.rollback(bytes.len());
-            return Err(error);
+        if self.recount_due {
+            self.reconcile().await?;
+            self.recount_due = false;
         }
+        let mut reserved = self.quota;
+        reserved.reserve(bytes.len())?;
+        let dir = self.writable_dir().await?;
+        self.quota = reserved;
+        self.recount_due = true;
+        let written = dir.replace(&handle.leaf(), bytes).await;
+        // An unconfirmed rename can leave the file in place, so its room stays claimed.
+        if !matches!(written, Err(DurableError::Indeterminate(_))) {
+            self.recount_due = false;
+            if written.is_err() {
+                self.quota.rollback(bytes.len());
+            }
+        }
+        written?;
         Ok(Artifact {
             display_path: self.path_for(&handle),
             mime_type: normalized_mime(mime_type),

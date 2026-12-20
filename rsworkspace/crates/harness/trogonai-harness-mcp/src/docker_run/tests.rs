@@ -54,7 +54,7 @@ fn docker_mcp_launch_preparation_injects_one_private_cidfile() {
 
 #[test]
 fn docker_mcp_cleanup_accepts_only_bounded_hexadecimal_container_ids() {
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/scratch");
     let root = "/scratch";
     let cidfile = format!("{root}/fixture.cid");
 
@@ -92,7 +92,7 @@ impl ProcessSpawn for RecordingProcess {
 
 #[test]
 fn docker_mcp_cleanup_runs_rm_and_logs_success() {
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/tmp");
     let cidfile = "/tmp/trogonai-mcp-deadbeef.cid";
     futures_executor::block_on(async {
         files

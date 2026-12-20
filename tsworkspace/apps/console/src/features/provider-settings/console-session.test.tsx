@@ -48,14 +48,18 @@ function expectKeycloakSignIn({ allowSwitch = false } = {}) {
   expect(form).toHaveAttribute('action', '/auth/login');
   expect(form).toHaveAttribute('method', 'post');
   expect(form).not.toHaveAttribute('target');
-  expect([...new FormData(form, primary)]).toEqual([]);
+  expect([...new FormData(form)]).toEqual([]);
+  expect(primary).not.toHaveAttribute('name');
   expect(screen.getByText(/active Keycloak session/i)).toBeVisible();
   expect(screen.queryByText(/password|copy-password|username/i)).toBeNull();
   expect(form.querySelector('input')).toBeNull();
   if (allowSwitch) {
     const alternate = button(switchAccount);
     expect(alternate).toBeEnabled();
-    expect([...new FormData(form, alternate)]).toEqual([['prompt', 'login']]);
+    expect(alternate.closest('form')).toBe(form);
+    expect(alternate).toHaveAttribute('type', 'submit');
+    expect(alternate).toHaveAttribute('name', 'prompt');
+    expect(alternate).toHaveAttribute('value', 'login');
   } else {
     expect(screen.queryByRole('button', { name: switchAccount })).toBeNull();
   }
@@ -261,7 +265,8 @@ it.each([
   const primary = await screen.findByRole('button', { name: login });
   const form = primary.closest('form')!;
   fireEvent.submit(form);
-  expect([...new FormData(form, primary)]).toEqual([]);
+  expect([...new FormData(form)]).toEqual([]);
+  expect(primary).not.toHaveAttribute('name');
   expect(sessionStorage.getItem('trogonai.console.return-path')).toBe(destination);
 });
 
@@ -274,17 +279,20 @@ it('uses a saved dashboard path once after sign-in, before loading any accounts'
   const request = open(response);
   expect(replace).not.toHaveBeenCalled();
   await act(async () => resolve(auth()));
-  expect(replace).toHaveBeenCalledExactlyOnceWith('/keys/backends/new');
+  expect(replace).toHaveBeenCalledExactlyOnceWith('https://localhost:8444/keys/backends/new');
   expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
   expectHidden();
   expect(request).toHaveBeenCalledTimes(1);
 });
 
-it('discards a tampered return value after successful sign-in', async () => {
-  window.history.replaceState(null, '', '/provider-settings?view=personal');
-  sessionStorage.setItem('trogonai.console.return-path', '//other.test/projects');
-  const request = open(auth()).mockResolvedValueOnce(Response.json(plan));
-  expect(await screen.findByRole('button', { name: 'Manage workers' })).toBeVisible();
-  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
-  expect(request).toHaveBeenCalledTimes(2);
-});
+it.each(['//other.test/projects', 'https://other.test', '/\\other.test', 'javascript:alert(1)', '/projects/%2fother'])(
+  'discards a tampered return value after successful sign-in (%#)',
+  async (destination) => {
+    window.history.replaceState(null, '', '/provider-settings?view=personal');
+    sessionStorage.setItem('trogonai.console.return-path', destination);
+    const request = open(auth()).mockResolvedValueOnce(Response.json(plan));
+    expect(await screen.findByRole('button', { name: 'Manage workers' })).toBeVisible();
+    expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
+    expect(request).toHaveBeenCalledTimes(2);
+  },
+);

@@ -6,7 +6,9 @@ use trogonai_harness_contracts::provider::{DynamicFunctionTool, ProviderOptions,
 use trogonai_harness_contracts::tool::ToolSpec;
 use trogonai_harness_types::chat::Message;
 
-use crate::responses_protocol::{ReplayLimits, ResponsesInputError, write_input, write_tool_choice, write_tools};
+use crate::responses_protocol::{
+    ReplayLimits, ResponsesInputError, write_input_with_options, write_tool_choice, write_tools,
+};
 use crate::wire::{ReasoningRequest, to_value};
 
 /// One Responses request before it is encoded.
@@ -93,7 +95,12 @@ pub fn write_responses_body(
     }
     validate_model(request.model, model_limit)?;
     let instructions = merge_instructions(request.instructions);
-    let input = write_input(request.messages, limits)?;
+    let input = write_input_with_options(
+        request.messages,
+        limits,
+        request.provider_options.tool_errors,
+        &Default::default(),
+    )?;
     let (tools, tool_count) = write_tools(request.tools, request.selected_dynamic);
 
     let mut body = Map::new();

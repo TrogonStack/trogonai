@@ -13,6 +13,7 @@ use axum::http::{HeaderMap, HeaderValue};
 use oidc::Oidc;
 pub use oidc::OidcError;
 use sessions::Sessions;
+use trogon_dashboard_auth::PublicDashboardAuthentication;
 use trogon_identity_types::SubjectPrincipal;
 use trogon_secrets_client::TenantAccount;
 use url::Url;
@@ -65,6 +66,14 @@ impl ConsoleIdentity {
             oidc: Arc::new(oidc),
             sessions: Sessions::default(),
         })
+    }
+
+    pub fn issuer(&self) -> &str {
+        self.oidc.issuer.as_str()
+    }
+
+    pub fn authentication(&self) -> &PublicDashboardAuthentication {
+        &self.oidc.authentication
     }
 
     pub fn begin(&self, headers: &HeaderMap) -> Option<(HeaderValue, Url)> {

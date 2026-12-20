@@ -83,8 +83,8 @@ use trogonai_harness_session::runtime::SessionRuntime;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::store_types::ResumeTarget;
 use trogonai_harness_skills::{
-    Catalog, LoadEnv, PromptSection, SkillExecution, SkillOutput, SkillRequest, build_prompt_section, discovery_notice,
-    explicit_binding_plan, explicit_prompt_section, load_skill,
+    Catalog, LoadEnv, PromptSection, SkillExecution, SkillHost, SkillOutput, SkillRequest, build_prompt_section,
+    discovery_notice, explicit_binding_plan, explicit_prompt_section, load_skill,
 };
 
 use super::skill_call::RetainedStartupSkills;
@@ -402,7 +402,7 @@ pub struct ProcessQueuedPromptError {
     pub(crate) message: String,
 }
 
-/// Decides what happens to a pristine, never-written session on the way out. `SessionStore::discard_pristine_started_session` is async and takes its session by value, so this seam returns a boxed future rather than a bare disposition, the same way `ProcessQueuedPromptFn` and `LoadSkillsFn` do; the default implementation clones the context's (cheaply `Clone`) store and tracer into that future so it does not need to borrow the context past this call.
+/// Decides what happens to a pristine, never-written session on the way out. `SessionStore::discard_pristine_native_session` is async and takes its session by value, so this seam returns a boxed future rather than a bare disposition, the same way `ProcessQueuedPromptFn` and `LoadSkillsFn` do; the default implementation clones the context's (cheaply `Clone`) store and tracer into that future so it does not need to borrow the context past this call.
 pub(crate) type DiscardPristineSessionFn<T> = Rc<
     dyn Fn(
         &AskContext<'_, T>,
@@ -1560,12 +1560,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         self.tool_session_id.borrow().clone()
     }
 
-    /// Writes the session down whole when it still owes a replacement, then retires this run's
-    /// MCP runtime.
+    /// Retires this run's MCP runtime.
     pub async fn shutdown(&mut self) {
         self.clear_subagent_provider_binding();
         self.subagent_host = None;
-        self.flush_final_ask_state().await;
         let mcp = if self.owns_mcp {
             match self.deps.mcp_seams.as_ref() {
                 Some(seams) => seams.replace_runtime(&self.mcp, None),
@@ -1716,30 +1714,6 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         };
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
         trogonai_harness_images::store::cleanup_snapshot_dir(parent, name, &self.tracer).await;
-    }
-
-    /// Writes the whole session down once, when a replacement that never
-    /// landed says it has to be, and otherwise brings the session listing up to
-    /// whatever bookkeeping commits left it behind.
-    ///
-    /// `clear_recovery_checkpoint` is false there and stays false here: a run that is closing must not throw away the checkpoint a `--continue-recovery` would answer from.
-    async fn flush_final_ask_state(&self) {
-        let Some(owes_replacement) = self
-            .writable
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(NativeWritableSession::needs_final_state_replacement)
-        else {
-            return;
-        };
-        if owes_replacement && let Err(error) = self.commit_ask_state_replacement(false).await {
-            self.tracer
-                .log("session", &format!("failed to flush ask session state err={error}"));
-        }
-        // A landed replacement already carried the listing; after a refused one
-        // the bookkeeping commits it left behind are still in the log.
-        self.publish_ask_listing_if_behind().await;
     }
 
     /// Whether this run's cancellation flag has been set.
@@ -2663,7 +2637,7 @@ fn build_native_run_deps(
         Box::pin(async move {
             load_skills(
                 environment.as_ref(),
-                files.as_ref(),
+                SkillHost::new(files.as_ref(), Some(&NativeDirectoryTree::new())),
                 &root,
                 &trogonai_harness_skills::ROOT_POLICY,
                 &authorities,
@@ -3361,7 +3335,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         for binding in &plan {
             let execution = load_skill(
                 LoadEnv {
-                    files: ctx.files.as_ref(),
+                    host: SkillHost::new(ctx.files.as_ref(), ctx.deps.host.directories()),
                     tracer: ctx.tracer.as_ref(),
                     catalog,
                     limits: &ctx.context_limits,

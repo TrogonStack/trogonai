@@ -448,8 +448,12 @@ impl Runtime<'_> {
             context.relationship_authorization = RelationshipAuthorization::Direct;
         }
 
-        self.execute_authorized_command(owner, access, command.clone(), context, &options.defaults)
-            .await
+        let result = self
+            .execute_authorized_command(owner, access, command.clone(), context, &options.defaults)
+            .await;
+        // A human's answer carries the code alone; the reason is not kept past it.
+        drop(self.take_isolation_refusal(operation_id));
+        result
     }
 
     /// Runs one command the model asked for, and answers with the encoded
@@ -583,6 +587,14 @@ impl Runtime<'_> {
             .execute_model_mutation(owner, access, command, &options, &operation_id, identity, worktree_plan)
             .await;
         let outcome = self.finish_model_outcome(&operation_id, outcome).await;
+        // The worktree was refused after the plan was read, so the reason
+        // is told the same way a refused plan's is.
+        if let Some(why) = self.take_isolation_refusal(&operation_id)
+            && let ModelCommandOutcome::Result(Err(failure)) = &outcome
+            && failure.code == FailureCode::IsolationUnavailable
+        {
+            return ModelAnswer::Encoded(isolation_refusal(&operation_id, &why, options.max_result_bytes));
+        }
         match outcome {
             ModelCommandOutcome::Result(result) => ModelAnswer::Result {
                 operation_id,

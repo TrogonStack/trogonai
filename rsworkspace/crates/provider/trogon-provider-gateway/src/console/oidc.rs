@@ -7,6 +7,7 @@ use a2a_auth_callout::{AudienceAccount, jwt::ExternalSubject};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Client, RequestBuilder, StatusCode, header};
 use serde::{Deserialize, de::DeserializeOwned};
+use trogon_dashboard_auth::{DashboardAuthentication, GatewaySessionSpec, OidcSpec, PublicDashboardAuthentication};
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
 use trogon_secrets_client::TenantAccount;
 use url::Url;
@@ -48,7 +49,7 @@ struct TokenResponse {
 
 pub(super) struct Oidc {
     http: Client,
-    issuer: OidcIssuerUrl,
+    pub(super) issuer: OidcIssuerUrl,
     client: OidcClientId,
     account: AudienceAccount,
     callback: Url,
@@ -56,6 +57,7 @@ pub(super) struct Oidc {
     token: Url,
     jwks: Url,
     owner: Option<ExternalSubject>,
+    pub(super) authentication: PublicDashboardAuthentication,
 }
 
 fn transport() -> reqwest::ClientBuilder {
@@ -69,6 +71,30 @@ fn transport() -> reqwest::ClientBuilder {
 }
 
 impl Oidc {
+    fn authentication_contract(
+        issuer: &str,
+        client_id: &str,
+        origin: &str,
+    ) -> Result<DashboardAuthentication, OidcError> {
+        DashboardAuthentication::direct_oidc(
+            "console",
+            "oidc",
+            OidcSpec {
+                issuer: issuer.to_owned(),
+                client_id: client_id.to_owned(),
+                client_secret_ref: None,
+                callback_path: "/auth/callback".to_owned(),
+                scopes: vec!["openid".to_owned()],
+            },
+            origin,
+            GatewaySessionSpec {
+                max_age_seconds: 60 * 60,
+                idle_timeout_seconds: 60 * 60,
+            },
+        )
+        .map_err(|_| OidcError::Configuration)
+    }
+
     pub(super) async fn discover(
         issuer: &str,
         client_id: &str,
@@ -77,6 +103,7 @@ impl Oidc {
         owner: Option<ExternalSubject>,
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
+        let authentication = Self::authentication_contract(issuer, client_id, origin)?.public_view();
         let mut transport = transport();
         if let Some(pem) = ca_pem {
             let roots = reqwest::Certificate::from_pem_bundle(pem).map_err(|_| OidcError::Configuration)?;
@@ -119,6 +146,7 @@ impl Oidc {
             authorization: endpoint(&doc.authorization_endpoint)?,
             token: endpoint(&doc.token_endpoint)?,
             jwks: endpoint(&doc.jwks_uri)?,
+            authentication,
         })
     }
 

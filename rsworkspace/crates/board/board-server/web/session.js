@@ -1,10 +1,12 @@
-// With browser sign-in the page never holds a credential: Board keeps the session behind an HttpOnly cookie.
+// With browser sign-in Board or its ingress keeps the session behind an HttpOnly cookie.
 // Without it there is no cookie. Only a local development gateway then offers a field for pasting a bearer token,
 // which lives only in this variable; any other gateway without sign-in offers no browser access (ADR 0018).
 const signInPath = "/auth/login";
 const signInRequired = "Browser access requires sign-in";
 // Unknown until /auth/session answers; a 404 there means this gateway has browser sign-in turned off.
 let signInEnabled = true;
+// The ingress owns login, refresh and logout in trusted-proxy mode.
+let external = false;
 // Set only when that 404 says the gateway allows the local development token field.
 let tokenEntry = false;
 let token;
@@ -54,6 +56,11 @@ export function adoptToken() {
 }
 
 export function showSignIn() {
+  if (external) {
+    sessionTag = undefined;
+    showUnavailable("Your gateway manages sign-in. Reload to continue.");
+    return;
+  }
   const {identity, signIn, signOut} = controls();
   identity.hidden = true; signOut.hidden = true;
   if (!signInEnabled) { signIn.hidden = true; return; }
@@ -67,6 +74,7 @@ function showUnavailable(message) {
 }
 
 function showIdentity(session) {
+  external = session.external === true;
   sessionTag = session.sessionTag;
   const {identity, signIn, signOut} = controls();
   identity.textContent = session.displayName || session.subject;
@@ -78,9 +86,13 @@ function showSessionChanged() {
   showUnavailable("Signed in again in another tab. Reload to continue.");
 }
 
+function fetchSession() {
+  return fetch("/auth/session", {credentials: "same-origin", cache: "no-store", redirect: "error"});
+}
+
 async function sessionChanged() {
   try {
-    const response = await fetch("/auth/session", {credentials: "same-origin", cache: "no-store", redirect: "error"});
+    const response = await fetchSession();
     return response.ok && (await response.json()).sessionTag !== sessionTag;
   } catch {
     return false;
@@ -96,9 +108,12 @@ function signedOutResponse(message = "Sign in to continue.") {
 
 /** Asks /auth/session once. Resolves when the answer is final (signed in, signed out or no sign-in), rejects otherwise. */
 async function lookup() {
-  const response = await fetch("/auth/session", {credentials: "same-origin", cache: "no-store", redirect: "error"});
+  const response = await fetchSession();
   if (response.ok) showIdentity(await response.json());
-  else if (response.status === 401) showSignIn();
+  else if (response.status === 401) {
+    external = await response.json().then(body => body?.external === true, () => false);
+    showSignIn();
+  }
   else if (response.status === 404) {
     // Anything but an explicit offer keeps the field hidden.
     const offered = await response.json().then(body => body?.tokenEntry === true, () => false);
@@ -159,6 +174,16 @@ export async function mountSession() {
     signOut.disabled = true;
     let outcome = "failed";
     try {
+      if (external) {
+        // Avoid logging a different account out from a stale tab.
+        const response = await fetchSession();
+        if (response.status === 401) { showSignIn(); return; }
+        if (!response.ok) throw new Error("Sign-out unavailable");
+        const current = await response.json();
+        if (current.external !== true || !sessionTag || current.sessionTag !== sessionTag) { showSessionChanged(); return; }
+        location.assign("/oauth/logout");
+        return;
+      }
       const headers = sessionTag ? {"Board-Session": sessionTag} : {};
       const response = await fetch("/auth/logout", {method: "POST", headers, credentials: "same-origin", cache: "no-store", redirect: "error"});
       if (response.ok) outcome = "done";

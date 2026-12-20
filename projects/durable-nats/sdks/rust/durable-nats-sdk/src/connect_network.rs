@@ -316,6 +316,11 @@ fn map_kind_to_endpoint(kind: &str) -> Option<(&'static str, &'static str)> {
         "schedule.create" => Some(("ScheduleService", "Create")),
         "schedule.delete" => Some(("ScheduleService", "Delete")),
         "worker.announce" => Some(("WorkerService", "Announce")),
+        "object.invoke" => Some(("ObjectService", "InvokeObject")),
+        "object.get" => Some(("ObjectService", "GetObject")),
+        "object.commit" => Some(("ObjectService", "CommitObject")),
+        "object.turn" => Some(("ObjectService", "TurnObject")),
+        "object.turn.commit" => Some(("ObjectService", "CommitObjectTurn")),
         "signal.send" => Some(("SignalService", "Send")),
         "signal.receive" => Some(("SignalService", "Receive")),
         "signal.bind" => Some(("SignalService", "Bind")),
@@ -530,6 +535,28 @@ pub fn build_http_body(kind: &str, origin: &str, data: Json) -> Json {
             "origin": origin,
             "id": data["id"],
         }),
+        "object.invoke" => {
+            let mut body = data;
+            if let Some(fields) = body.as_object_mut() {
+                fields.insert("origin".into(), origin.into());
+            }
+            body
+        }
+        "object.get" | "object.commit" | "object.turn.commit" | "object.turn" => {
+            let mut body =
+                serde_json::json!({"origin":origin,"name":data["name"],"key":data["key"]});
+            copy_present(&mut body, &data, &["commandId", "turnToken"]);
+            if kind == "object.turn" {
+                copy_present(&mut body, &data, &["action", "leaseMs", "waiterId"]);
+            } else if kind != "object.get" {
+                copy_present(
+                    &mut body,
+                    &data,
+                    &["expectedVersion", "state", "fingerprint", "result"],
+                );
+            }
+            body
+        }
         "signal.send" => {
             let mut body = serde_json::json!({
                 "origin": origin,
@@ -707,6 +734,23 @@ pub fn reconstruct_response(kind: &str, corr_id: &str, http_status: i32, body: J
                 "reason": crate::wire::VERSION_MISMATCH_CODE,
                 "message": msg,
             })
+        } else if matches!(
+            kind,
+            "object.commit" | "object.turn.commit" | "object.invoke"
+        ) {
+            match msg
+                .strip_prefix(kind)
+                .and_then(|s| s.strip_prefix(": "))
+                .and_then(|s| s.split_once(": "))
+            {
+                Some((
+                    code @ ("command_conflict" | "turn_lost" | "turn_busy" | "invocation_conflict"),
+                    _,
+                )) => {
+                    serde_json::json!({"code":code,"message":msg})
+                }
+                _ => Json::String(msg),
+            }
         } else if kind.starts_with("signal.") {
             match signal_error_code_from_message(kind, &msg) {
                 Some(code) => serde_json::json!({
@@ -1293,6 +1337,18 @@ pub fn build_response_data(kind: &str, corr_id: &str, body: &Json) -> Json {
 
         "schedule.delete" => serde_json::json!({}),
 
+        "object.invoke" => body.clone(),
+        "object.get" | "object.commit" | "object.turn.commit" | "object.turn" => {
+            let mut data = body.clone();
+            for path in ["/version", "/receipt/version"] {
+                if let Some(version @ Json::String(_)) = data.pointer_mut(path) {
+                    if let Some(number) = version.as_str().and_then(|s| s.parse::<u64>().ok()) {
+                        *version = number.into();
+                    }
+                }
+            }
+            data
+        }
         "signal.send" => serde_json::json!({
             "receipt": body.get("receipt").cloned().map(normalize_signal_receipt),
             "duplicate": body.get("duplicate").and_then(Json::as_bool).unwrap_or(false),
@@ -1658,6 +1714,23 @@ mod tests {
     }
 
     // ── map_kind_to_endpoint ─────────────────────────────────────────────────
+
+    #[test]
+    fn endpoint_mapping_object() {
+        for (kind, method) in [
+            ("object.invoke", "InvokeObject"),
+            ("object.get", "GetObject"),
+            ("object.commit", "CommitObject"),
+            ("object.turn", "TurnObject"),
+            ("object.turn.commit", "CommitObjectTurn"),
+        ] {
+            assert_eq!(
+                map_kind_to_endpoint(kind),
+                Some(("ObjectService", method)),
+                "{kind}"
+            );
+        }
+    }
 
     #[test]
     fn endpoint_mapping_promise() {

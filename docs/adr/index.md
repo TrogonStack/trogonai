@@ -112,3 +112,4 @@ future implementation work.
 - [ADR#0111: A Harness Style Is a Separate Binary That Composes the Harness Crates in Code, and Adds No Configuration (Draft)](./0111-harness-styles-are-binaries-composed-in-code.md)
 - [ADR#0113: Trogon Plans Occurrences and JetStream Provides One-Shot Timers (Draft)](./0113-scheduler-recurrence-and-jetstream-wakeups.md)
 - [ADR#0114: Native Model Protocol Passthrough Is the Default (Draft)](./0114-native-model-protocol-passthrough.md)
+- [ADR#0115: Rex Terminal Server NATS Binding (Draft)](./0115-rex-nats-binding.md)

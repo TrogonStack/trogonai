@@ -3,7 +3,18 @@
 use trogonai_harness_output::session_event::{SessionEvent, SessionObserver, TextOrigin};
 use trogonai_harness_types::{SessionId, ToolCallId, ToolName, TurnId, TurnPresentationOutcome};
 
-use super::Observed;
+use std::path::Path;
+
+use futures_executor::block_on;
+use trogonai_harness_host::memory::MemoryFileSystem;
+
+use crate::instructions::{
+    InstructionDiscovery, InstructionGrant, InstructionTrust, InstructionWalk, discover_instructions,
+};
+use crate::opening::{Opening, OpeningFacts, OpeningKind, SkillCollision, compose_opening};
+use crate::style::InstructionPlacement;
+
+use super::{Observed, prompt_with_discovered, prompt_with_opening};
 
 fn session() -> SessionId {
     SessionId::new("style-session").expect("fixed session id")
@@ -96,4 +107,75 @@ fn a_new_prompt_starts_from_nothing() {
     assert_eq!(turn.answer, "");
     assert!(turn.notices.is_empty());
     assert_eq!(turn.failure, None);
+}
+
+#[test]
+fn first_prompt_guidance_is_not_repeated_after_resume() {
+    let files = MemoryFileSystem::new().with_file("/w/AGENTS.md", "Run the tests.\n");
+    let names = ["AGENTS.md", "CLAUDE.md"];
+    let found = block_on(discover_instructions(
+        &files,
+        &InstructionDiscovery::workspace_root(Path::new("/w"), &names),
+    ))
+    .expect("workspace guidance reads");
+    let first = prompt_with_discovered(InstructionPlacement::BeforeFirstPrompt, 0, &found, "Fix the bug.");
+    let after_resume = prompt_with_discovered(InstructionPlacement::BeforeFirstPrompt, 1, &found, "Keep going.");
+
+    assert_eq!(
+        first,
+        "<instructions source=\"AGENTS.md\">\nRun the tests.\n</instructions>\n\nFix the bug."
+    );
+    assert_eq!(after_resume, "Keep going.");
+    assert!(!after_resume.contains("<instructions source="));
+}
+
+#[test]
+fn first_user_opening_is_placed_once_and_not_after_resume() {
+    let files = MemoryFileSystem::new().with_file("/w/AGENTS.md", "Run the tests.\n");
+    let workspace = Path::new("/w");
+    let discovery = InstructionDiscovery {
+        workspace,
+        cwd: Some(workspace),
+        project_root: Some(workspace),
+        user_file: None,
+        agent_dir: None,
+        grant: InstructionGrant::only(workspace),
+        trust: InstructionTrust::Trusted,
+        walk: InstructionWalk::ProjectRootToCwd,
+        project_names: &["AGENTS.md", "CLAUDE.md"],
+        strip_bom: false,
+        shadows: &[],
+    };
+    let opening = Opening {
+        kind: OpeningKind::FirstUser,
+        collision: SkillCollision::LaterWins,
+        max_instruction_chars: Some(40_000),
+        facts: OpeningFacts {
+            cwd: workspace,
+            date: Some("2026-12-13"),
+            os: Some("macos"),
+            arch: Some("aarch64"),
+            shell: Some("zsh"),
+            git_root: Some(workspace),
+            model: None,
+            tools: &["bash"],
+            docs: None,
+            integrations: &[],
+            include_environment: true,
+        },
+        skill_roots: &[],
+        replace_candidates: &[],
+        append_candidates: &[],
+    };
+    let composed = block_on(compose_opening(&files, &discovery, &opening)).expect("opening composes");
+
+    let first = prompt_with_opening(0, Some(&composed), "Fix the bug.");
+    let after_resume = prompt_with_opening(1, Some(&composed), "Keep going.");
+
+    assert!(first.starts_with("<context>"), "{first}");
+    assert!(first.contains("cwd: /w"), "{first}");
+    assert!(first.contains("Run the tests."), "{first}");
+    assert!(first.ends_with("Fix the bug."), "{first}");
+    assert_eq!(after_resume, "Keep going.");
+    assert!(!after_resume.contains("<context>"));
 }

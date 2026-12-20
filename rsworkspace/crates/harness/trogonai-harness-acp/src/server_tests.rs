@@ -500,7 +500,6 @@ fn a_new_connection_is_not_initialized_and_holds_no_session() {
     assert!(!state.initialized());
     assert!(state.active_session.is_none());
     assert!(state.active_prompt.is_none());
-    assert!(!state.terminate_connection);
 }
 
 #[test]
@@ -599,7 +598,7 @@ fn releasing_a_session_with_no_log_has_nothing_to_flush() {
     let mut state = crate::fixture::server_state();
     state.active_session = Some(crate::fixture::active_session());
 
-    block_on(state.release_active_session()).expect("nothing owed");
+    block_on(state.release_active_session());
 
     assert!(state.active_session.is_none());
 }
@@ -608,8 +607,8 @@ fn releasing_a_session_with_no_log_has_nothing_to_flush() {
 fn releasing_with_no_session_is_not_a_failure() {
     let mut state = crate::fixture::server_state();
 
-    block_on(state.release_active_session()).expect("nothing to release");
-    block_on(state.close_active_session()).expect("nothing to close");
+    block_on(state.release_active_session());
+    block_on(state.close_active_session());
 }
 
 #[test]
@@ -1292,25 +1291,6 @@ impl<Transport> SessionBackend<Transport> for InvalidModelCommitBackend {
     }
 }
 
-struct IndeterminateCommitBackend;
-
-#[async_trait(?Send)]
-impl<Transport> SessionBackend<Transport> for IndeterminateCommitBackend {
-    fn unsupported_message(&self) -> &'static str {
-        "Method not found"
-    }
-
-    async fn commit_model(
-        &self,
-        _session: &ActiveSessionState,
-        _host: &ServerHost,
-        _model: &ModelId,
-        _speed: crate::sessions::SessionSpeedSelection,
-    ) -> Result<(), ModelCommitError> {
-        Err(ModelCommitError::Commit(CommitError::Indeterminate))
-    }
-}
-
 #[test]
 fn set_config_option_refuses_missing_params() {
     let sink = Collected::default();
@@ -1489,10 +1469,34 @@ fn set_config_option_model_commits_and_answers_with_config_options() {
 
     block_on(handle_set_config_option(&mut state, &msg, &backend)).expect("answer delivered");
 
-    assert!(!state.terminate_connection);
     let frames = sink.frames();
     let frame: serde_json::Value = serde_json::from_str(frames[0].trim_end()).expect("valid json frame");
     assert!(frame["result"]["configOptions"].is_array());
+}
+
+#[test]
+fn set_config_option_provider_without_its_key_names_the_provider_and_its_variable() {
+    let sink = Collected::default();
+    let mut state = crate::fixture::server_state_writing(sink.clone());
+    state.active_session = Some(crate::fixture::active_session());
+    let backend = OkCommitBackend;
+    let msg = Message {
+        method: "session/set_config_option".to_string(),
+        params: Some(serde_json::json!({ "configId": "provider", "value": "openrouter" })),
+        ..Message::default()
+    };
+
+    block_on(handle_set_config_option(&mut state, &msg, &backend)).expect("answer delivered");
+
+    let frames = sink.frames();
+    let frame: serde_json::Value = serde_json::from_str(frames[0].trim_end()).expect("valid json frame");
+    assert_eq!(frame["error"]["code"], serde_json::json!(error_code::INVALID_REQUEST));
+    assert_eq!(
+        frame["error"]["message"],
+        serde_json::json!(
+            "Provider openrouter has no key. Set OPENROUTER_API_KEY, or save a key with trogonai-agent setup openrouter."
+        )
+    );
 }
 
 /// The `mode` entry of the full option list a config change answers with.
@@ -1577,36 +1581,11 @@ fn set_config_option_model_reports_a_commit_that_rejects_the_model() {
 
     block_on(handle_set_config_option(&mut state, &msg, &backend)).expect("answer delivered");
 
-    assert!(!state.terminate_connection);
     assert_eq!(
         sink.frames(),
         vec![format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{{\"code\":{},\"message\":\"Invalid session model\"}}}}\n",
             error_code::INVALID_PARAMS
-        )]
-    );
-}
-
-#[test]
-fn set_config_option_model_ends_the_connection_on_an_indeterminate_commit() {
-    let sink = Collected::default();
-    let mut state = crate::fixture::server_state_writing(sink.clone());
-    state.active_session = Some(crate::fixture::active_session());
-    let backend = IndeterminateCommitBackend;
-    let msg = Message {
-        method: "session/set_config_option".to_string(),
-        params: Some(serde_json::json!({ "configId": "model", "value": "gpt-5" })),
-        ..Message::default()
-    };
-
-    block_on(handle_set_config_option(&mut state, &msg, &backend)).expect("answer delivered");
-
-    assert!(state.terminate_connection);
-    assert_eq!(
-        sink.frames(),
-        vec![format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{{\"code\":{},\"message\":\"Failed to persist session model\"}}}}\n",
-            error_code::INTERNAL_ERROR
         )]
     );
 }

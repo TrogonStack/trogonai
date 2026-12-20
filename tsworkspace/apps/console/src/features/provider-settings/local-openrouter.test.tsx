@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import ProviderSettings from './provider-settings';
+import { stubProviderFetch } from './test-support';
 
 const accounts = [
   { label: 'Personal', provider: 'OpenRouter', slot: 'default' },
@@ -25,7 +26,7 @@ afterEach(() => {
   window.history.replaceState(null, '', '/provider-settings');
 });
 
-function open(reply: Response, local = true) {
+function open(reply: Response) {
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(reply);
   vi.stubGlobal('fetch', (url: RequestInfo | URL, options?: RequestInit) =>
     url === '/auth/chatgpt/status'
@@ -38,7 +39,7 @@ function open(reply: Response, local = true) {
         )
       : request(url, options),
   );
-  render(<ProviderSettings local={local} />);
+  render(<ProviderSettings local />);
   const expand = screen.queryByRole('button', { name: 'Check OpenRouter access' });
   if (expand) fireEvent.click(expand);
   return request;
@@ -69,9 +70,12 @@ it('offers local OAuth without the hosted directory, then checks and forgets the
   fireEvent.click(button('Check again'));
   fireEvent.click(await screen.findByRole('button', { name: 'Disconnect account' }));
   expect(screen.getByText(/will remain valid/)).toBeVisible();
+  const timeout = vi.spyOn(AbortSignal, 'timeout');
   request.mockResolvedValueOnce(new Response(null, { status: 204 }));
   fireEvent.click(button('Confirm disconnection'));
   expect(await screen.findByText('Disconnected from this browser.')).toBeVisible();
+  expect(timeout).toHaveBeenLastCalledWith(50_000);
+  timeout.mockRestore();
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     '/auth/provider/status',
     '/auth/provider/status',
@@ -153,7 +157,8 @@ it.each([
 
 it('keeps local errors out of the hosted account contract', async () => {
   window.history.replaceState(null, '', '/provider-settings?view=personal');
-  open(Response.json({ ...available, localError: 'denied' }), false);
+  stubProviderFetch(vi.fn().mockResolvedValueOnce(Response.json({ ...available, localError: 'denied' })));
+  render(<ProviderSettings />);
   expect(await screen.findByRole('alert')).toHaveTextContent(/Could not check/);
   expect(button('Back to project credentials')).toBeVisible();
 });

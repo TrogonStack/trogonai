@@ -14,7 +14,7 @@
 //! | publish_outbox    | false while debug mode is active  | false while debug mode active |
 //! | server_url        | serving URL                       | empty                         |
 //! | retry_ttl         | --retry-ttl CLI flag               | --retry-ttl CLI flag          |
-//! | cache             | long-lived per worker             | fresh per request             |
+//! | cache             | executor per worker               | executor per router           |
 //! | error mapping     | NAK for redelivery                | RpcError to the caller        |
 //!
 //! Once a request's state is committed its response stands: an outbox that
@@ -135,6 +135,17 @@ pub(crate) fn stamp<T: Leased>(entries: &mut [T], lease: &OutboxLease, now: i64)
 
 /// Whether a request could claim any outbox entry of `state` at `now`.
 pub(crate) fn has_sendable(state: &crate::store::OriginState, now: i64) -> bool {
+    // Actor message intents are durable work even though their recipient
+    // enqueue happens inside the origin CAS rather than on the NATS outbox.
+    // Include them in recovery scans so a process restart does not require a
+    // fresh client request to deliver a committed message.
+    if state
+        .actor_messages
+        .values()
+        .any(|intent| !intent.delivered)
+    {
+        return true;
+    }
     if crate::timer_migration::pending(state) {
         return true;
     }
@@ -296,6 +307,84 @@ pub async fn execute_request_with_limit(
     .await
 }
 
+/// Each server executor owns its speculative write cache. Requests check out
+/// only their origin, so no lock is held over I/O. Concurrent requests for the
+/// same origin can still run independently and compete through JetStream CAS.
+#[derive(Default)]
+pub(crate) struct RequestExecutor {
+    idle: std::sync::Mutex<Cache>,
+}
+
+impl RequestExecutor {
+    pub(crate) async fn execute(
+        &self,
+        io: NatsIo<'_>,
+        origin: &str,
+        req: &RawRequest,
+        opts: ExecuteOptions<'_>,
+        task_execution_limit: Option<i64>,
+        transport: Transport,
+    ) -> Result<Option<Vec<u8>>, ExecuteError> {
+        self.execute_with_io(
+            &io,
+            Some(io.js),
+            origin,
+            req,
+            opts,
+            task_execution_limit,
+            transport,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_with_io<IO: PipelineIo>(
+        &self,
+        io: &IO,
+        js: Option<&async_nats::jetstream::Context>,
+        origin: &str,
+        req: &RawRequest,
+        opts: ExecuteOptions<'_>,
+        task_execution_limit: Option<i64>,
+        transport: Transport,
+    ) -> Result<Option<Vec<u8>>, ExecuteError> {
+        let mut cache = Cache::new();
+        if let Some((key, entry)) = self.idle.lock().unwrap().remove_entry(origin) {
+            cache.insert(key, entry);
+        }
+        let reply = execute_request_with_io_and_limit_on_transport(
+            io,
+            js,
+            &mut cache,
+            origin,
+            req,
+            opts,
+            task_execution_limit,
+            transport,
+        )
+        .await?;
+        if let Some((key, entry)) = cache.remove_entry(origin) {
+            self.retain(key, entry);
+        }
+        Ok(reply)
+    }
+
+    fn retain(&self, key: String, entry: crate::store::CacheEntry) {
+        // Bound idle state even for origins whose root never settles.
+        const MAX_IDLE_ORIGINS: usize = 64;
+        let mut idle = self.idle.lock().unwrap();
+        if let Some(current) = idle.get(&key) {
+            if current.revision >= entry.revision {
+                return;
+            }
+        } else if idle.len() >= MAX_IDLE_ORIGINS {
+            let victim = idle.keys().next().unwrap().clone();
+            idle.remove(&victim);
+        }
+        idle.insert(key, entry);
+    }
+}
+
 /// Transport-aware form of [`execute_request_with_limit`].
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_request_with_limit_on_transport(
@@ -373,6 +462,22 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
     task_execution_limit: Option<i64>,
     transport: Transport,
 ) -> Result<Option<Vec<u8>>, ExecuteError> {
+    // An unchanged read has no CAS to validate cached state. Start fresh
+    // without bypassing dispatch: even a get can expire tasks or drain intents.
+    if matches!(
+        req.kind.as_str(),
+        "promise.get"
+            | "promise.search"
+            | "task.get"
+            | "task.search"
+            | "schedule.get"
+            | "schedule.search"
+            | "object.get"
+            | "cancel.get"
+            | "compensation.get"
+    ) {
+        cache.remove(origin);
+    }
     let mut state_result = None;
     let mut final_revision: u64 = 0;
     let mut resp: Option<Vec<u8>> = None;
@@ -428,6 +533,11 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
             opts.debug,
             schedule_batch,
         );
+        // Actor checkpoints and completions persist outgoing intents in the
+        // same origin mutation. Accept those intents into recipient inboxes
+        // before the CAS save so a retry can recover exactly the same
+        // messageId without publishing a duplicate.
+        crate::invocations::dispatch_messages(&mut entry.state, now);
         drop(transport_guard);
         let attempt_events = events::end_capture();
 
@@ -497,6 +607,11 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
         pending_tasks: u64::try_from(pending_tasks).unwrap_or(u64::MAX),
     });
 
+    let pending_actor_messages = state
+        .actor_messages
+        .values()
+        .any(|intent| !intent.delivered);
+
     if opts.publish_outbox {
         let delivery =
             publish_claimed(io, cache, origin, &state, final_revision, lease.owner).await;
@@ -510,7 +625,7 @@ async fn execute_request_with_io_and_limit_on_transport<IO: PipelineIo>(
                     || flush_outbox(io, cache, origin, opts.clock).await != OutboxStatus::Stalled
             }
         };
-        if !drained {
+        if !drained || pending_actor_messages {
             opts.recovery.schedule(origin);
         }
     }
@@ -665,6 +780,10 @@ async fn claim_outbox<IO: PipelineIo>(
         let (catching_up, catch_up_events) =
             crate::schedules::resume_catch_up(&mut state, schedule_batch)?;
         let now = clock.now();
+        // A committed actor message may predate the current process. Accept it
+        // into the recipient inbox during recovery even when no NATS outbox
+        // entry was written for the original request.
+        let actor_messages = crate::invocations::dispatch_messages(&mut state, now) > 0;
         let lease = OutboxLease {
             owner: rand::random(),
             until: now + crate::constants::OUTBOX_LEASE_MS,
@@ -672,6 +791,7 @@ async fn claim_outbox<IO: PipelineIo>(
         if stamp(&mut state.messages, &lease, now) + stamp(&mut state.timeouts, &lease, now) == 0
             && !migrating
             && !catching_up
+            && !actor_messages
         {
             let status = if state.messages.is_empty() && state.timeouts.is_empty() {
                 OutboxStatus::Empty

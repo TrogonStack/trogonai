@@ -1,0 +1,7 @@
+{
+  "plugins": ["unicorn", "typescript", "oxc", "import"],
+  "rules": {
+    "import/no-commonjs": "error",
+    "typescript/no-require-imports": "error"
+  }
+}

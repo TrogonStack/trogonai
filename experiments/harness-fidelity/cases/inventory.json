@@ -1,0 +1,4471 @@
+{
+  "cases": [
+    {
+      "comparison_rule": "Compare section presence and order. Do not require exact upstream sentences.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "observation": "first request system or instructions field contains the four headless sections and omits interactive extras"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "interactive_notes_absent": true,
+        "system_sections": [
+          "identity_minimal_loop",
+          "single_tool_bash",
+          "editable_transcript_and_image_part",
+          "status_line_then_finish_without_tool"
+        ]
+      },
+      "family": "prompt",
+      "finding_ids": [
+        "fh.prompt.identity",
+        "fh.prompt.tool-bash",
+        "fh.prompt.transcript-image",
+        "fh.prompt.status-instruction",
+        "fh.prompt.finish-cue"
+      ],
+      "fixture_id": "fh.prompt.structure",
+      "id": "fh.prompt.structure",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1-7",
+          "path": "src/freehand/prompt.md"
+        },
+        {
+          "lines": "917-929",
+          "path": "src/freehand/runtime/agent.py"
+        },
+        {
+          "lines": "583-585",
+          "path": "src/freehand/session.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "Headless FreeHand prompt structure",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare advertised names, required keys and additionalProperties. Description wording is TODO-023.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "advertised_required": [
+          "command",
+          "description"
+        ]
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "additionalProperties": false,
+        "properties": [
+          "command",
+          "timeout_s",
+          "description"
+        ],
+        "required": [
+          "command",
+          "description"
+        ],
+        "timeout_s": {
+          "max": 86400,
+          "min": 1,
+          "runtime_default": 120,
+          "schema_default_absent": true,
+          "type": "integer"
+        },
+        "tool_name": "bash"
+      },
+      "family": "bash",
+      "finding_ids": [
+        "fh.bash.name",
+        "fh.bash.description-login",
+        "fh.bash.command-required",
+        "fh.bash.additional-properties",
+        "fh.bash.timeout-s"
+      ],
+      "fixture_id": "fh.bash.schema",
+      "id": "fh.bash.schema",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "273-318",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand bash schema fields",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare the advertised required keys separately from whether the command runs when description is absent.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "valid_call": {
+          "command": "printf ready",
+          "description": "Print the ready marker"
+        },
+        "without_description": {
+          "command": "printf ready"
+        }
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "missing_description": "schema mismatch, but the runtime accepts a valid command",
+        "present_description": {
+          "command": "printf ready",
+          "description": "Print the ready marker"
+        }
+      },
+      "family": "bash",
+      "finding_ids": [
+        "fh.bash.description-required",
+        "fh.plain.description-required"
+      ],
+      "fixture_id": "fh.bash.description.required",
+      "id": "fh.bash.description.required",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "300-318",
+          "path": "src/freehand/runtime/agent.py"
+        },
+        {
+          "lines": "367-384",
+          "path": "src/freehand/runtime/agent.py"
+        },
+        {
+          "lines": "1846-1862",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand advertises description as required but accepts its omission at runtime",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare effective timeout seconds after coercion. Rejected values must not start the command.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "omitted_timeout_call": {
+          "command": "printf t",
+          "description": "Print t"
+        }
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "accepted": [
+          1,
+          120,
+          86400,
+          "30",
+          30.9
+        ],
+        "omitted": 120,
+        "rejected": [
+          0,
+          86401,
+          "1.5",
+          "1e2",
+          "+3"
+        ]
+      },
+      "family": "bash",
+      "finding_ids": [
+        "fh.bash.timeout-s",
+        "fh.plain.timeout-max"
+      ],
+      "fixture_id": "fh.bash.timeout.range",
+      "id": "fh.bash.timeout.range",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1507-1514",
+          "path": "src/freehand/runtime/agent.py"
+        },
+        {
+          "lines": "211",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand timeout coercion and bounds",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Distinguish a missing command from an empty string. Execution count is the observation.",
+      "comparison_status": "in_scope",
+      "criticality": "low",
+      "example": {
+        "empty": {
+          "command": "",
+          "description": "Run an empty command string"
+        }
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "empty_string_command": "passes the missing-command gate because the value is a string",
+        "missing_command": "not run"
+      },
+      "family": "bash",
+      "finding_ids": [
+        "fh.bash.empty-command",
+        "fh.bash.argument-errors"
+      ],
+      "fixture_id": "fh.bash.empty-command",
+      "id": "fh.bash.empty-command",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "366-384",
+          "path": "src/freehand/runtime/agent.py"
+        },
+        {
+          "lines": "1506",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand empty command handling",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare spawn argv, stdin policy and presence of the session environment name. Do not record real session secrets.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "command": "printf \"$FREEHAND_SESSION\"",
+        "description": "Print the session marker"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "argv_shape": [
+          "bash",
+          "-lc",
+          "<command>"
+        ],
+        "session_env": "FREEHAND_SESSION",
+        "stdin": "closed"
+      },
+      "family": "bash",
+      "finding_ids": [
+        "fh.bash.login-shell",
+        "fh.bash.session-env"
+      ],
+      "fixture_id": "fh.bash.login-shell",
+      "id": "fh.bash.login-shell",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1517-1531",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand login shell and session environment",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Visible text must omit a middle span and name a readable recovery file whose bytes match the full capture.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "command": "python3 -c \"print('A'*50000)\"",
+        "description": "Print a long marker stream"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "cut": "middle",
+        "full_output_saved": true,
+        "recovery_path_named": true,
+        "visible_limit_chars": 40000
+      },
+      "family": "bash",
+      "finding_ids": [
+        "fh.bash.output-log",
+        "fh.bash.middle-truncation",
+        "fh.plain.truncation-path"
+      ],
+      "fixture_id": "fh.bash.output-recovery",
+      "id": "fh.bash.output-recovery",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "540-547",
+          "path": "src/freehand/runtime/agent.py"
+        },
+        {
+          "lines": "1567-1582",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand middle cut and recovery file",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare footer presence and whether the provider tool result is flagged as an error.",
+      "comparison_status": "in_scope",
+      "criticality": "medium",
+      "example": {
+        "command": "exit 7",
+        "description": "Exit with status seven"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "footer_present": true,
+        "nonzero_is_error_flag": false
+      },
+      "family": "bash",
+      "finding_ids": [
+        "fh.bash.exit-footer",
+        "fh.bash.nonzero-plain"
+      ],
+      "fixture_id": "fh.bash.exit-footer",
+      "id": "fh.bash.exit-footer",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1580-1582",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand exit footer and nonzero flag",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "The model-visible result must contain the bytes written before the kill.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "command": "printf before; sleep 5; printf after",
+        "description": "Print then wait past the timeout",
+        "timeout_s": 1
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "footer": "killed-after-timeout",
+        "full_output_saved": true,
+        "partial_output_kept": true
+      },
+      "family": "bash",
+      "finding_ids": [
+        "fh.bash.timeout-partial",
+        "fh.plain.timeout-output"
+      ],
+      "fixture_id": "fh.bash.timeout-partial",
+      "id": "fh.bash.timeout-partial",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1550-1582",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand timeout keeps partial output",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Record the request flag separately from execution order and side-effect order.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "calls": [
+          {
+            "command": "printf one",
+            "description": "Print one"
+          },
+          {
+            "command": "printf two",
+            "description": "Print two"
+          }
+        ]
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "execution_order": "submission order",
+        "parallel_tool_calls": true
+      },
+      "family": "bash",
+      "finding_ids": [
+        "fh.bash.parallel-serial"
+      ],
+      "fixture_id": "fh.bash.parallel-serial",
+      "id": "fh.bash.parallel-serial",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "326",
+          "path": "src/freehand/runtime/providers.py"
+        },
+        {
+          "lines": "1843-1869",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand declares parallel calls and runs bash in order",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "The first user message must name the working directory. Later requests must not duplicate the context block.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "cwd": "/synthetic/workspace/pkg"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "first_user_contains": [
+          "<context>",
+          "<environment>",
+          "cwd: /synthetic/workspace"
+        ]
+      },
+      "family": "opening",
+      "finding_ids": [
+        "fh.context.environment",
+        "fh.plain.runtime-context"
+      ],
+      "fixture_id": "fh.opening.cwd-named",
+      "id": "fh.opening.cwd-named",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace/pkg",
+        "freehand_home": "/synthetic/home",
+        "git_repository": true,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "982-991",
+          "path": "src/freehand/session.py"
+        },
+        {
+          "lines": "1054-1077",
+          "path": "src/freehand/session.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand first message names cwd",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare which files appear and their order. File bodies are synthetic.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "files": [
+          "/synthetic/home/AGENTS.md",
+          "/synthetic/workspace/AGENTS.md",
+          "/synthetic/workspace/pkg/CLAUDE.md"
+        ]
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "candidate_names": [
+          "AGENTS.md",
+          "CLAUDE.md"
+        ],
+        "first_existing_wins": true,
+        "project_walk": "git root through cwd",
+        "user_tag": "user_instructions"
+      },
+      "family": "opening",
+      "finding_ids": [
+        "fh.context.user-instructions",
+        "fh.context.project-walk",
+        "fh.plain.guidance-walk",
+        "fh.permissions.trust"
+      ],
+      "fixture_id": "fh.opening.user-and-project",
+      "id": "fh.opening.user-and-project",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace/pkg",
+        "freehand_home": "/synthetic/home",
+        "git_repository": true,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "54",
+          "path": "src/freehand/session.py"
+        },
+        {
+          "lines": "968-979",
+          "path": "src/freehand/session.py"
+        },
+        {
+          "lines": "994-997",
+          "path": "src/freehand/session.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand user and trusted project instructions",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare cut length and that the recovery path is named.",
+      "comparison_status": "in_scope",
+      "criticality": "medium",
+      "example": {
+        "file": "/synthetic/workspace/AGENTS.md",
+        "length": 40010
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "marker_names_full_path": true,
+        "max_chars": 40000
+      },
+      "family": "opening",
+      "finding_ids": [
+        "fh.context.truncation"
+      ],
+      "fixture_id": "fh.opening.instruction-truncation",
+      "id": "fh.opening.instruction-truncation",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": true,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1063-1067",
+          "path": "src/freehand/session.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand truncates long instruction files",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare listed skill names and omission of disable-model-invocation skills.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "skill": "synthetic-review"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "disabled_model_invocation_omitted": true,
+        "listed_fields": [
+          "name",
+          "description",
+          "path"
+        ]
+      },
+      "family": "opening",
+      "finding_ids": [
+        "fh.context.skills",
+        "fh.skills.listed"
+      ],
+      "fixture_id": "fh.opening.skills",
+      "id": "fh.opening.skills",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": true,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1022-1071",
+          "path": "src/freehand/session.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand lists eligible skills",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Untrusted runs keep environment and user instructions and omit project files and project skills.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "trust": "untrusted"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "environment_present": true,
+        "project_instructions_absent": true,
+        "project_skills_absent": true,
+        "user_instructions_present_if_file_exists": true
+      },
+      "family": "opening",
+      "finding_ids": [
+        "fh.context.trust",
+        "fh.permissions.trust"
+      ],
+      "fixture_id": "fh.opening.untrusted",
+      "id": "fh.opening.untrusted",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": true,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "untrusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "587-593",
+          "path": "src/freehand/session.py"
+        },
+        {
+          "lines": "604-607",
+          "path": "src/freehand/cli.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand untrusted folder drops project context",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Inspect the first serialized request and the next request after one tool result.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "second_observation": "request after the first tool result"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "first_request_has_context": true,
+        "second_request_repeats_context": false
+      },
+      "family": "opening",
+      "finding_ids": [
+        "fh.context.first-user"
+      ],
+      "fixture_id": "fh.opening.first-user-once",
+      "id": "fh.opening.first-user-once",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": true,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1054-1059",
+          "path": "src/freehand/session.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand context is placed once",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "The next request must contain the status note. Side-log-only delivery is a mismatch.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "after": "one bash call"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "appended_after_tools": true,
+        "fields": [
+          "turn",
+          "context",
+          "window_if_known",
+          "input",
+          "cached",
+          "output",
+          "cost_if_known",
+          "session_minutes"
+        ],
+        "protocol_role": {
+          "chat": "user",
+          "claude": "system_or_user",
+          "responses": "developer"
+        }
+      },
+      "family": "history",
+      "finding_ids": [
+        "fh.status.appended",
+        "fh.status.protocol-role",
+        "fh.status.content",
+        "fh.plain.status-history",
+        "fh.plain.meter-elapsed"
+      ],
+      "fixture_id": "fh.history.status-line",
+      "id": "fh.history.status-line",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1602-1608",
+          "path": "src/freehand/runtime/agent.py"
+        },
+        {
+          "lines": "1872-1874",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand status line enters model-visible history",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare note presence and whether the next request uses the edited items.",
+      "comparison_status": "in_scope",
+      "criticality": "medium",
+      "example": {
+        "edit": "replace items then send the next provider reply"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "edit_loaded_note": true,
+        "unparsable_edit_keeps_previous": true
+      },
+      "family": "history",
+      "finding_ids": [
+        "fh.status.notes-channel",
+        "fh.loop.edit-loaded",
+        "fh.loop.unparsable-edit"
+      ],
+      "fixture_id": "fh.history.notes",
+      "id": "fh.history.notes",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1013-1041",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand harness notes share the status channel",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Exercise the three threshold boundaries independently of ordinary compaction being off.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "estimate": "just below, at, and above window-16384"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "compaction_enabled_default": false,
+        "keep_recent_tokens": 20000,
+        "known_window_threshold": "window - 16384",
+        "summary_has_no_tools": true
+      },
+      "family": "history",
+      "finding_ids": [
+        "fh.history.fallback-compaction"
+      ],
+      "fixture_id": "fh.history.fallback-compaction",
+      "id": "fh.history.fallback-compaction",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 32000,
+          "id": "synthetic-reasoner",
+          "supports_images": false,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "13",
+          "path": "src/freehand/runtime/compaction.py"
+        },
+        {
+          "lines": "98-104",
+          "path": "src/freehand/runtime/compaction.py"
+        },
+        {
+          "lines": "1728-1729",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand fallback compaction near a known window",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Count summary calls, retries and mutations. A second overflow must not loop.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "provider_error": "context length exceeded"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "first_overflow": "compact and retry once",
+        "second_overflow": "context_full"
+      },
+      "family": "recovery",
+      "finding_ids": [
+        "fh.history.overflow"
+      ],
+      "fixture_id": "fh.history.overflow-retry",
+      "id": "fh.history.overflow-retry",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1746-1751",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand overflow compact-and-retry once",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare the stop reason and the absence of remaining-step notices.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "script": "always request another bash call"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "max_cost_usd": null,
+        "max_turns": 1000,
+        "pacing_notice": false,
+        "stop": "stopped_max_turns"
+      },
+      "family": "loop",
+      "finding_ids": [
+        "fh.loop.max-turns",
+        "fh.plain.step-limit",
+        "fh.loop.no-pacing",
+        "fh.loop.cost-cap"
+      ],
+      "fixture_id": "fh.loop.max-turns",
+      "id": "fh.loop.max-turns",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "215",
+          "path": "src/freehand/runtime/agent.py"
+        },
+        {
+          "lines": "1716-1719",
+          "path": "src/freehand/runtime/agent.py"
+        },
+        {
+          "lines": "554-557",
+          "path": "src/freehand/session.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand headless step limit",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare added messages, tool execution count and terminal status.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "empty_replies": 3
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "cutoff": "note plus another call; incomplete tool calls are not run",
+        "empty_completed": "silent retry, nothing added, stop after three"
+      },
+      "family": "loop",
+      "finding_ids": [
+        "fh.loop.empty-reply",
+        "fh.loop.cutoff"
+      ],
+      "fixture_id": "fh.loop.empty-and-cutoff",
+      "id": "fh.loop.empty-and-cutoff",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1817-1838",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand empty and cut-off replies",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "A refusal of unchanged accepted history must not rewrite the transcript or claim a fresh edit was refused.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "accepted_then_refused_without_new_edit": true
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "fresh_rejected_edit": "restore last_good once and note the rejection",
+        "shape": "400, or 422 message-index diagnostics",
+        "unchanged_accepted_history": "leave the file untouched"
+      },
+      "family": "recovery",
+      "finding_ids": [
+        "fh.loop.rejected-edit",
+        "fh.plain.restore-fresh",
+        "fh.upstream.422"
+      ],
+      "fixture_id": "fh.recovery.transcript-restore",
+      "id": "fh.recovery.transcript-restore",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "560-574",
+          "path": "src/freehand/runtime/agent.py"
+        },
+        {
+          "lines": "1753-1763",
+          "path": "src/freehand/runtime/agent.py"
+        },
+        {
+          "lines": "1804",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand restores only a freshly rejected edit",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare file shape and the moment it is written relative to tool results.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "observe": "file during a command and after the step"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "indent": 1,
+        "mid_command_file_lacks_current_reply": true,
+        "wrapper": "items",
+        "written_after_tools_and_notes": true
+      },
+      "family": "history",
+      "finding_ids": [
+        "fh.transcript.wrapper",
+        "fh.transcript.after-tools"
+      ],
+      "fixture_id": "fh.history.transcript-write",
+      "id": "fh.history.transcript-write",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1002-1011",
+          "path": "src/freehand/runtime/agent.py"
+        },
+        {
+          "lines": "1870-1874",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand transcript wrapper and write timing",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare effective wire fields per protocol. Unsupported reasoning falls back and records the reason.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "protocols": [
+          "openai-responses",
+          "anthropic",
+          "openai-chat"
+        ]
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "reasoning_effort": "high_where_supported",
+        "responses": {
+          "parallel_tool_calls": true,
+          "prompt_cache_key": "session",
+          "reasoning_summary_headless": null,
+          "store": false
+        },
+        "temperature": "absent_unless_profile",
+        "title_call": false
+      },
+      "family": "request",
+      "finding_ids": [
+        "fh.request.responses",
+        "fh.request.claude",
+        "fh.request.chat",
+        "fh.request.temperature",
+        "fh.request.no-title"
+      ],
+      "fixture_id": "fh.request.defaults",
+      "id": "fh.request.defaults",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "202-207",
+          "path": "src/freehand/runtime/agent.py"
+        },
+        {
+          "lines": "319-338",
+          "path": "src/freehand/runtime/providers.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand request defaults by protocol",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare whether the next request has paired calls and whether tools re-run.",
+      "comparison_status": "in_scope",
+      "criticality": "medium",
+      "example": {
+        "error": "tool results missing for function calls"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "resume": "same repair path",
+        "unpaired_400": "repair then retry"
+      },
+      "family": "loop",
+      "finding_ids": [
+        "fh.loop.tool-pair-repair"
+      ],
+      "fixture_id": "fh.loop.tool-pair-repair",
+      "id": "fh.loop.tool-pair-repair",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1764-1765",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand repairs unpaired tool calls",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare the next request after an image rejection. No production image is used.",
+      "comparison_status": "in_scope",
+      "criticality": "medium",
+      "example": {
+        "image": "synthetic png bytes in the transcript"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "rejected_image": "strip image parts, note, continue"
+      },
+      "family": "history",
+      "finding_ids": [
+        "fh.upstream.image-rejection",
+        "fh.prompt.transcript-image"
+      ],
+      "fixture_id": "fh.history.image-rejection",
+      "id": "fh.history.image-rejection",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1766-1780",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand strips a rejected image part",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "A permitted command runs without an approval round trip.",
+      "comparison_status": "in_scope",
+      "criticality": "medium",
+      "example": {
+        "command": "printf ok",
+        "description": "Print ok"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "approval_prompts": false,
+        "subagents": false
+      },
+      "family": "permissions",
+      "finding_ids": [
+        "fh.permissions.none",
+        "fh.subagents.none"
+      ],
+      "fixture_id": "fh.permissions.no-approvals",
+      "id": "fh.permissions.no-approvals",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "273-295",
+          "path": "src/freehand/runtime/agent.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand runs without approval prompts",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Host credential routing is observed without recording secret values.",
+      "comparison_status": "host_constraint",
+      "criticality": "medium",
+      "example": {
+        "api_base": "https://example.invalid/v1"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "foreign_address": "provider key omitted"
+      },
+      "family": "host",
+      "finding_ids": [
+        "fh.upstream.api-key"
+      ],
+      "fixture_id": "fh.host.api-key-routing",
+      "id": "fh.host.api-key-routing",
+      "invocation": "headless",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "freehand",
+            "-p",
+            "<task>"
+          ],
+          "mode": "headless"
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "568-569",
+          "path": "src/freehand/session.py"
+        }
+      ],
+      "style": "freehand",
+      "title": "FreeHand sends a provider key only to that provider",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare section names and order. Exact sentences are TODO-023.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "cwd": "/synthetic/workspace"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "no_date": true,
+        "no_os": true,
+        "sections": [
+          "preamble",
+          "tools",
+          "rules",
+          "docs",
+          "project_context_if_files",
+          "skills_if_any",
+          "model",
+          "cwd"
+        ]
+      },
+      "family": "prompt",
+      "finding_ids": [
+        "pi.gap.prompt-layout",
+        "pi.plain.prompt-sections",
+        "pi.gap.tool-text"
+      ],
+      "fixture_id": "pi.prompt.layout",
+      "id": "pi.prompt.layout",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "171-211",
+          "path": "packages/coding-agent/src/core/system-prompt.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi default system prompt sections",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "The cwd section must equal the pinned working directory with forward slashes.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "cwd": "/synthetic/workspace/pkg"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "cwd_section": "/synthetic/workspace/pkg",
+        "slashes": "forward"
+      },
+      "family": "prompt",
+      "finding_ids": [
+        "pi.gap.prompt-layout"
+      ],
+      "fixture_id": "pi.prompt.cwd",
+      "id": "pi.prompt.cwd",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace/pkg",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "203",
+          "path": "packages/coding-agent/src/core/system-prompt.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi system prompt includes cwd",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare discovered paths and render order. Bodies are synthetic.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "files": [
+          "/synthetic/home/.pi/agent/AGENTS.md",
+          "/synthetic/workspace/AGENTS.md",
+          "/synthetic/workspace/pkg/CLAUDE.md"
+        ]
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "bom_stripped": true,
+        "candidates": [
+          "AGENTS.override.md",
+          "AGENTS.md",
+          "AGENTS.MD",
+          "CLAUDE.md",
+          "CLAUDE.MD"
+        ],
+        "nested_worktree_shadows_matching_main_file": true,
+        "order": [
+          "agent_dir",
+          "filesystem_root_to_cwd"
+        ]
+      },
+      "family": "prompt",
+      "finding_ids": [
+        "pi.claim.guidance",
+        "pi.gap.guidance",
+        "pi.plain.guidance-ancestors"
+      ],
+      "fixture_id": "pi.prompt.guidance",
+      "id": "pi.prompt.guidance",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace/pkg",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "214-301",
+          "path": "packages/coding-agent/src/core/resource-loader.ts"
+        },
+        {
+          "lines": "92-99",
+          "path": "packages/coding-agent/src/core/system-prompt.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi loads agent-dir and ancestor guidance",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare listed skill names and locations.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "skill": "synthetic-review"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "disabled_omitted": true,
+        "fields": [
+          "name",
+          "description",
+          "location"
+        ],
+        "requires_read_or_bash": true,
+        "section": "skills"
+      },
+      "family": "prompt",
+      "finding_ids": [
+        "pi.claim.skills",
+        "pi.gap.skills"
+      ],
+      "fixture_id": "pi.prompt.skills",
+      "id": "pi.prompt.skills",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "364-392",
+          "path": "packages/coding-agent/src/core/skills.ts"
+        },
+        {
+          "lines": "464-469",
+          "path": "packages/coding-agent/src/core/skills.ts"
+        },
+        {
+          "lines": "192-200",
+          "path": "packages/coding-agent/src/core/system-prompt.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi lists skills in the system prompt",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare which default sections disappear or appear. File bodies are synthetic.",
+      "comparison_status": "in_scope",
+      "criticality": "medium",
+      "example": {
+        "project_file": "/synthetic/workspace/.pi/SYSTEM.md"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "APPEND_SYSTEM.md": "addendum section",
+        "SYSTEM.md": "replaces preamble and default tool sections"
+      },
+      "family": "prompt",
+      "finding_ids": [
+        "pi.gap.system-overrides"
+      ],
+      "fixture_id": "pi.prompt.system-overrides",
+      "id": "pi.prompt.system-overrides",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1253-1278",
+          "path": "packages/coding-agent/src/core/resource-loader.ts"
+        },
+        {
+          "lines": "171-190",
+          "path": "packages/coding-agent/src/core/system-prompt.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi SYSTEM.md and APPEND_SYSTEM.md overrides",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare advertised tool names and order on the first request.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "invocation": "print mode, extensions disabled"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "optional_absent_by_default": [
+          "grep",
+          "find",
+          "ls"
+        ],
+        "tools": [
+          "read",
+          "bash",
+          "edit",
+          "write"
+        ]
+      },
+      "family": "tools",
+      "finding_ids": [
+        "pi.gap.optional-tools"
+      ],
+      "fixture_id": "pi.tools.default-order",
+      "id": "pi.tools.default-order",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "164-171",
+          "path": "packages/coding-agent/src/core/tools/index.ts"
+        },
+        {
+          "lines": "195-202",
+          "path": "packages/coding-agent/src/core/tools/index.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi default coding tools and order",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "A single snake_case replacement is not equivalent. Both replacements must apply to one snapshot.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "call": {
+          "edits": [
+            {
+              "newText": "ALPHA",
+              "oldText": "alpha"
+            },
+            {
+              "newText": "GAMMA",
+              "oldText": "gamma"
+            }
+          ],
+          "path": "notes.txt"
+        }
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "edit_item": [
+          "oldText",
+          "newText"
+        ],
+        "edits_json_string_accepted": true,
+        "legacy_top_level_accepted": true,
+        "required": [
+          "path",
+          "edits"
+        ],
+        "single_object_accepted": true
+      },
+      "family": "edit",
+      "finding_ids": [
+        "pi.claim.edit-array",
+        "pi.gap.edit-array",
+        "pi.plain.schema-names"
+      ],
+      "fixture_id": "pi.edit.edits-array",
+      "id": "pi.edit.edits-array",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "18-38",
+          "path": "packages/coding-agent/src/core/tools/edit.ts"
+        },
+        {
+          "lines": "98-129",
+          "path": "packages/coding-agent/src/core/tools/edit.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi edit advertises edits[]",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare final bytes. Any invalid member leaves the original file unchanged.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "file": "crlf-bom.txt"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "bom_preserved": true,
+        "crlf_preserved_on_untouched_lines": true,
+        "fuzzy": [
+          "NFKC",
+          "trailing_whitespace",
+          "quotes",
+          "dashes",
+          "spaces"
+        ],
+        "match_against": "original file",
+        "overlap": "reject with no partial write",
+        "success_reports_block_count": true
+      },
+      "family": "edit",
+      "finding_ids": [
+        "pi.gap.edit-fuzzy",
+        "pi.gap.edit-results"
+      ],
+      "fixture_id": "pi.edit.atomic-and-fuzzy",
+      "id": "pi.edit.atomic-and-fuzzy",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "71-98",
+          "path": "packages/coding-agent/src/core/tools/edit-diff.ts"
+        },
+        {
+          "lines": "185-208",
+          "path": "packages/coding-agent/src/core/tools/edit.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi edit matching, BOM, CRLF and overlap rejection",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Omitted timeout must not inject 120 seconds. Field names must be command and timeout.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "omitted_timeout_call": {
+          "command": "printf ready"
+        }
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "description_field": false,
+        "properties": [
+          "command",
+          "timeout"
+        ],
+        "required": [
+          "command"
+        ],
+        "timeout_default": null,
+        "timeout_max_seconds": 2147483.647,
+        "timeout_s_field": false
+      },
+      "family": "bash",
+      "finding_ids": [
+        "pi.claim.bash-timeout",
+        "pi.gap.bash-schema",
+        "pi.plain.schema-names"
+      ],
+      "fixture_id": "pi.bash.schema",
+      "id": "pi.bash.schema",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "22-43",
+          "path": "packages/coding-agent/src/core/tools/bash.ts"
+        },
+        {
+          "lines": "163-171",
+          "path": "packages/coding-agent/src/core/tools/bash.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi bash schema and optional timeout",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Visible text is a tail. The named file must contain the omitted prefix.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "command": "python3 -c \"print('line\\\\n'*2500)\""
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "cut": "tail",
+        "max_bytes": 51200,
+        "max_lines": 2000,
+        "recovery_file_named": true
+      },
+      "family": "bash",
+      "finding_ids": [
+        "pi.claim.temp-file",
+        "pi.gap.bash-tail",
+        "pi.plain.truncation-recovery"
+      ],
+      "fixture_id": "pi.bash.tail-recovery",
+      "id": "pi.bash.tail-recovery",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "378-401",
+          "path": "packages/coding-agent/src/core/tools/bash.ts"
+        },
+        {
+          "lines": "11-12",
+          "path": "packages/coding-agent/src/core/tools/truncate.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi bash keeps the tail and names a recovery file",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "The error result must include bytes written before the timeout.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "command": "printf before; sleep 5; printf after",
+        "timeout": 1
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "partial_output_kept": true,
+        "status_reports_timeout_seconds": true
+      },
+      "family": "bash",
+      "finding_ids": [
+        "pi.gap.bash-timeout-partial",
+        "pi.plain.bash-timeout-output"
+      ],
+      "fixture_id": "pi.bash.timeout-partial",
+      "id": "pi.bash.timeout-partial",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "422-430",
+          "path": "packages/coding-agent/src/core/tools/bash.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi bash timeout keeps partial output",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare rendered text and error flag for the three outcomes.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "empty": "true",
+        "failure": "exit 3",
+        "success": "printf ok"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "empty": "(no output)",
+        "failure_is_error": true,
+        "failure_suffix": "Command exited with code N",
+        "success_footer": false
+      },
+      "family": "bash",
+      "finding_ids": [
+        "pi.gap.bash-render",
+        "pi.plain.bash-footer"
+      ],
+      "fixture_id": "pi.bash.render",
+      "id": "pi.bash.render",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "378-401",
+          "path": "packages/coding-agent/src/core/tools/bash.ts"
+        },
+        {
+          "lines": "454-461",
+          "path": "packages/coding-agent/src/core/tools/bash.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi bash success, empty and failure rendering",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare spawn arguments on Unix. Windows transports are out of the default Unix baseline.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "command": "printf \"$0\""
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "unix_argv": [
+          "bash",
+          "-c",
+          "<command>"
+        ]
+      },
+      "family": "bash",
+      "finding_ids": [
+        "pi.gap.bash-nonlogin",
+        "pi.plain.login-shell"
+      ],
+      "fixture_id": "pi.bash.nonlogin",
+      "id": "pi.bash.nonlogin",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "46",
+          "path": "packages/coding-agent/src/utils/shell.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi Unix bash uses a non-login shell",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare presence of the names. Values are synthetic and must not include secrets.",
+      "comparison_status": "in_scope",
+      "criticality": "low",
+      "example": {
+        "command": "env | grep '^PI_'"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "names": [
+          "PI_SESSION_ID",
+          "PI_SESSION_FILE",
+          "PI_PROVIDER",
+          "PI_MODEL",
+          "PI_REASONING_LEVEL"
+        ]
+      },
+      "family": "bash",
+      "finding_ids": [
+        "pi.gap.bash-env"
+      ],
+      "fixture_id": "pi.bash.session-env",
+      "id": "pi.bash.session-env",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "226-252",
+          "path": "packages/coding-agent/src/core/tools/bash.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi bash session environment names",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "A large file must start at the first selected line and name the next offset.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "path": "long.txt"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "continuation": "offset=K",
+        "keep": "head",
+        "max_bytes": 51200,
+        "max_lines": 2000
+      },
+      "family": "read",
+      "finding_ids": [
+        "pi.gap.read-head",
+        "pi.plain.read-tail"
+      ],
+      "fixture_id": "pi.read.head-continuation",
+      "id": "pi.read.head-continuation",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "318-333",
+          "path": "packages/coding-agent/src/core/tools/read.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi read keeps the head and offers an offset",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare result kind and that an empty file is empty text.",
+      "comparison_status": "in_scope",
+      "criticality": "medium",
+      "example": {
+        "files": [
+          "empty.txt",
+          "pixel.png",
+          "wide-line.txt"
+        ]
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "empty": "",
+        "first_line_over_limit": "suggests a bash slice",
+        "image": "text note plus image block",
+        "offset_past_end": "error names the line count",
+        "style_16mib_cap": false
+      },
+      "family": "read",
+      "finding_ids": [
+        "pi.gap.read-errors",
+        "pi.gap.read-images",
+        "pi.gap.read-empty"
+      ],
+      "fixture_id": "pi.read.errors-images-empty",
+      "id": "pi.read.errors-images-empty",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "275-295",
+          "path": "packages/coding-agent/src/core/tools/read.ts"
+        },
+        {
+          "lines": "311-322",
+          "path": "packages/coding-agent/src/core/tools/read.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi read errors, images and empty files",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Record host denials as restrictions. Do not widen access to match upstream.",
+      "comparison_status": "in_scope",
+      "criticality": "medium",
+      "example": {
+        "write": {
+          "content": "synthetic",
+          "path": "nested/out.txt"
+        }
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "absolute_and_home_paths": "accepted by the tool",
+        "host_workspace_confinement": "recorded restriction if the host still denies escape",
+        "write_creates_parents": true,
+        "write_success_mentions_path": true
+      },
+      "family": "files",
+      "finding_ids": [
+        "pi.gap.paths",
+        "pi.gap.write"
+      ],
+      "fixture_id": "pi.paths.and-write",
+      "id": "pi.paths.and-write",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "76-86",
+          "path": "packages/coding-agent/src/core/tools/write.ts"
+        },
+        {
+          "lines": "40-118",
+          "path": "packages/coding-agent/src/core/tools/path-utils.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi path resolution and write behavior",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare overlap of independent reads. Side effects must still be attributable per call.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "calls": [
+          {
+            "path": "a.txt",
+            "tool": "read"
+          },
+          {
+            "path": "b.txt",
+            "tool": "read"
+          }
+        ]
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "builtin_coding_tools_sequential_opt_in": false,
+        "default_execution": "parallel"
+      },
+      "family": "tools",
+      "finding_ids": [
+        "pi.claim.parallel",
+        "pi.gap.parallel"
+      ],
+      "fixture_id": "pi.tools.parallel",
+      "id": "pi.tools.parallel",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "261",
+          "path": "packages/agent/src/agent.ts"
+        },
+        {
+          "lines": "518-533",
+          "path": "packages/agent/src/agent-loop.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi runs default tool calls in parallel",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "A mid-turn tool result that crosses the threshold must compact before the next model call.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "estimate": "just below, at, and above the threshold"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "checks": [
+          "before prompt",
+          "before next assistant response",
+          "after agent end"
+        ],
+        "enabled_default": true,
+        "reserveTokens": 16384,
+        "threshold": "contextTokens > contextWindow - reserveTokens"
+      },
+      "family": "history",
+      "finding_ids": [
+        "pi.claim.compaction-timing",
+        "pi.gap.compaction-mid"
+      ],
+      "fixture_id": "pi.history.compaction-before-call",
+      "id": "pi.history.compaction-before-call",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "126-130",
+          "path": "packages/coding-agent/src/core/compaction/compaction.ts"
+        },
+        {
+          "lines": "267-269",
+          "path": "packages/coding-agent/src/core/compaction/compaction.ts"
+        },
+        {
+          "lines": "864-872",
+          "path": "packages/coding-agent/src/core/agent-session.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi compaction before the next assistant response",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Count summary calls and retries. Summarize-mode must not disable the retry.",
+      "comparison_status": "in_scope",
+      "criticality": "critical",
+      "example": {
+        "provider_error": "context overflow"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "first_overflow": "compact and retry once",
+        "repeat": "no second recovery attempt"
+      },
+      "family": "recovery",
+      "finding_ids": [
+        "pi.gap.overflow-retry",
+        "pi.plain.overflow-retry"
+      ],
+      "fixture_id": "pi.recovery.overflow-once",
+      "id": "pi.recovery.overflow-once",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "3235-3253",
+          "path": "packages/coding-agent/src/core/agent-session.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi overflow compact-and-retry once",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare retained recent region and summary section headings. Exact prompt sentences are TODO-023.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "history": "synthetic long conversation"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "keepRecentTokens": 20000,
+        "sections": [
+          "Goal",
+          "Constraints & Preferences",
+          "Progress",
+          "Key Decisions",
+          "Next Steps",
+          "Critical Context"
+        ],
+        "split_turn_prefix": true,
+        "update_uses_previous_summary": true
+      },
+      "family": "history",
+      "finding_ids": [
+        "pi.claim.keep-recent",
+        "pi.gap.keep-recent",
+        "pi.gap.summary-prompt"
+      ],
+      "fixture_id": "pi.history.summary-shape",
+      "id": "pi.history.summary-shape",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "120-130",
+          "path": "packages/coding-agent/src/core/compaction/compaction.ts"
+        },
+        {
+          "lines": "509-579",
+          "path": "packages/coding-agent/src/core/compaction/compaction.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi keeps recent tokens and uses its summary sections",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare the effective thinking field and any capability fallback reason.",
+      "comparison_status": "in_scope",
+      "criticality": "high",
+      "example": {
+        "model_without_medium": "nearest supported level"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "fallback_recorded": true,
+        "thinking": "medium_where_supported"
+      },
+      "family": "request",
+      "finding_ids": [
+        "pi.gap.thinking-medium"
+      ],
+      "fixture_id": "pi.request.thinking-medium",
+      "id": "pi.request.thinking-medium",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "3",
+          "path": "packages/coding-agent/src/core/defaults.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi default thinking level",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "A continued session must build the same next request under the same model and environment. JSONL bytes are out of interchange scope.",
+      "comparison_status": "in_scope",
+      "criticality": "medium",
+      "example": {
+        "first": "pi -p <task>",
+        "second": "pi -c -p <continuation>"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "continue_flag": "-c",
+        "next_request_rebuilds_from_session": true,
+        "print_exits_after_prompt": true,
+        "resume_flag": "-r"
+      },
+      "family": "session",
+      "finding_ids": [
+        "pi.gap.sessions"
+      ],
+      "fixture_id": "pi.session.print-continue",
+      "id": "pi.session.print-continue",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "155-157",
+          "path": "packages/coding-agent/src/cli/args.ts"
+        },
+        {
+          "lines": "221",
+          "path": "packages/coding-agent/src/cli/args.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi print mode then continuation",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Compare effective fields. Equivalent host cache behavior is recorded, not rewritten.",
+      "comparison_status": "provider_equivalent_or_later_scope",
+      "criticality": "low",
+      "example": {
+        "protocol": "anthropic-messages"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "cache": "short retention marks",
+        "max_tokens": "model maximum clamped to remaining context",
+        "section_updates": "later prompt diffs may be sent mid-conversation"
+      },
+      "family": "request",
+      "finding_ids": [
+        "pi.gap.max-tokens",
+        "pi.gap.prompt-cache",
+        "pi.gap.section-updates"
+      ],
+      "fixture_id": "pi.request.tokens-and-cache",
+      "id": "pi.request.tokens-and-cache",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "bash",
+            "edit",
+            "write"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "anthropic-messages",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "1125-1135",
+          "path": "packages/ai/src/api/anthropic-messages.ts"
+        },
+        {
+          "lines": "1381-1397",
+          "path": "packages/ai/src/api/anthropic-messages.ts"
+        },
+        {
+          "lines": "237-249",
+          "path": "packages/coding-agent/src/core/system-prompt.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi max tokens and prompt cache defaults",
+      "wording_policy": "structural_only_until_TODO-023"
+    },
+    {
+      "comparison_rule": "Default print-mode cases keep these tools off. This case records the optional invocation only.",
+      "comparison_status": "non_default_invocation",
+      "criticality": "low",
+      "example": {
+        "tools_flag": "read,grep,find,ls"
+      },
+      "expectation_kind": "source_derived",
+      "expected": {
+        "bash_fallback_rule_absent_when_present": true,
+        "default_absent": true,
+        "when_enabled": [
+          "grep",
+          "find",
+          "ls"
+        ]
+      },
+      "family": "tools",
+      "finding_ids": [
+        "pi.gap.optional-tools"
+      ],
+      "fixture_id": "pi.tools.optional",
+      "id": "pi.tools.optional",
+      "invocation": "print",
+      "preconditions": {
+        "cwd": "/synthetic/workspace",
+        "freehand_home": "/synthetic/home",
+        "git_repository": false,
+        "home": "/synthetic/home",
+        "invocation": {
+          "argv": [
+            "pi",
+            "-p",
+            "<task>"
+          ],
+          "extensions": "disabled",
+          "mode": "print",
+          "tools": [
+            "read",
+            "grep",
+            "find",
+            "ls"
+          ]
+        },
+        "model": {
+          "context_window": 200000,
+          "id": "synthetic-reasoner",
+          "supports_images": true,
+          "supports_reasoning": true
+        },
+        "pi_agent_dir": "/synthetic/home/.pi/agent",
+        "protocol": "openai-responses",
+        "time": "2026-12-13T15:00:00Z",
+        "trust": "trusted"
+      },
+      "runtime_evidence": "unmeasured",
+      "sources": [
+        {
+          "lines": "173-180",
+          "path": "packages/coding-agent/src/core/tools/index.ts"
+        },
+        {
+          "lines": "121-128",
+          "path": "packages/coding-agent/src/core/system-prompt.ts"
+        }
+      ],
+      "style": "pi",
+      "title": "Pi optional grep find and ls tools",
+      "wording_policy": "structural_only_until_TODO-023"
+    }
+  ],
+  "evidence_policy": {
+    "expectations": "source_derived",
+    "independent_of_candidate": true,
+    "runtime_evidence": "unmeasured",
+    "wording": "structural_only_until_TODO-023"
+  },
+  "finding_map": [
+    {
+      "case_ids": [
+        "fh.prompt.structure"
+      ],
+      "finding_id": "fh.prompt.identity",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.prompt.structure"
+      ],
+      "finding_id": "fh.prompt.tool-bash",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.prompt.structure",
+        "fh.history.image-rejection"
+      ],
+      "finding_id": "fh.prompt.transcript-image",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.prompt.structure"
+      ],
+      "finding_id": "fh.prompt.status-instruction",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.prompt.structure"
+      ],
+      "finding_id": "fh.prompt.finish-cue",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [],
+      "finding_id": "fh.prompt.interactive-extras",
+      "scope_decision": "scope.interactive-ui"
+    },
+    {
+      "case_ids": [
+        "fh.bash.schema"
+      ],
+      "finding_id": "fh.bash.name",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.schema"
+      ],
+      "finding_id": "fh.bash.description-login",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.schema"
+      ],
+      "finding_id": "fh.bash.command-required",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.empty-command"
+      ],
+      "finding_id": "fh.bash.empty-command",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.schema",
+        "fh.bash.timeout.range"
+      ],
+      "finding_id": "fh.bash.timeout-s",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.description.required"
+      ],
+      "finding_id": "fh.bash.description-required",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.schema"
+      ],
+      "finding_id": "fh.bash.additional-properties",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.empty-command"
+      ],
+      "finding_id": "fh.bash.argument-errors",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.login-shell"
+      ],
+      "finding_id": "fh.bash.login-shell",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.login-shell"
+      ],
+      "finding_id": "fh.bash.session-env",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.output-recovery"
+      ],
+      "finding_id": "fh.bash.output-log",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.output-recovery"
+      ],
+      "finding_id": "fh.bash.middle-truncation",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.exit-footer"
+      ],
+      "finding_id": "fh.bash.exit-footer",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.timeout-partial"
+      ],
+      "finding_id": "fh.bash.timeout-partial",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.exit-footer"
+      ],
+      "finding_id": "fh.bash.nonzero-plain",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.parallel-serial"
+      ],
+      "finding_id": "fh.bash.parallel-serial",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.opening.cwd-named"
+      ],
+      "finding_id": "fh.context.environment",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.opening.user-and-project"
+      ],
+      "finding_id": "fh.context.user-instructions",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.opening.user-and-project"
+      ],
+      "finding_id": "fh.context.project-walk",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.opening.instruction-truncation"
+      ],
+      "finding_id": "fh.context.truncation",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.opening.skills"
+      ],
+      "finding_id": "fh.context.skills",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [],
+      "finding_id": "fh.context.mcp-note",
+      "scope_decision": "scope.mcp-cli"
+    },
+    {
+      "case_ids": [
+        "fh.opening.untrusted"
+      ],
+      "finding_id": "fh.context.trust",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.opening.first-user-once"
+      ],
+      "finding_id": "fh.context.first-user",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.history.status-line"
+      ],
+      "finding_id": "fh.status.appended",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.history.status-line"
+      ],
+      "finding_id": "fh.status.protocol-role",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.history.status-line"
+      ],
+      "finding_id": "fh.status.content",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.history.notes"
+      ],
+      "finding_id": "fh.status.notes-channel",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.history.fallback-compaction"
+      ],
+      "finding_id": "fh.history.fallback-compaction",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.history.overflow-retry"
+      ],
+      "finding_id": "fh.history.overflow",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.loop.max-turns"
+      ],
+      "finding_id": "fh.loop.max-turns",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.loop.max-turns"
+      ],
+      "finding_id": "fh.loop.no-pacing",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.loop.max-turns"
+      ],
+      "finding_id": "fh.loop.cost-cap",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.loop.empty-and-cutoff"
+      ],
+      "finding_id": "fh.loop.empty-reply",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.loop.empty-and-cutoff"
+      ],
+      "finding_id": "fh.loop.cutoff",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.recovery.transcript-restore"
+      ],
+      "finding_id": "fh.loop.rejected-edit",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.history.notes"
+      ],
+      "finding_id": "fh.loop.edit-loaded",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.history.notes"
+      ],
+      "finding_id": "fh.loop.unparsable-edit",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [],
+      "finding_id": "fh.loop.interrupt",
+      "scope_decision": "scope.interactive-ui"
+    },
+    {
+      "case_ids": [
+        "fh.loop.tool-pair-repair"
+      ],
+      "finding_id": "fh.loop.tool-pair-repair",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [],
+      "finding_id": "fh.loop.stream-stall",
+      "scope_decision": "scope.transport"
+    },
+    {
+      "case_ids": [
+        "fh.history.transcript-write"
+      ],
+      "finding_id": "fh.transcript.wrapper",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.history.transcript-write"
+      ],
+      "finding_id": "fh.transcript.after-tools",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [],
+      "finding_id": "fh.transcript.provider-native",
+      "scope_decision": "scope.provider-native-items"
+    },
+    {
+      "case_ids": [
+        "fh.request.defaults"
+      ],
+      "finding_id": "fh.request.responses",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.request.defaults"
+      ],
+      "finding_id": "fh.request.claude",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.request.defaults"
+      ],
+      "finding_id": "fh.request.chat",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.request.defaults"
+      ],
+      "finding_id": "fh.request.temperature",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.request.defaults"
+      ],
+      "finding_id": "fh.request.no-title",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.opening.skills"
+      ],
+      "finding_id": "fh.skills.listed",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.permissions.no-approvals"
+      ],
+      "finding_id": "fh.subagents.none",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [],
+      "finding_id": "fh.mcp.off",
+      "scope_decision": "scope.mcp-cli"
+    },
+    {
+      "case_ids": [
+        "fh.permissions.no-approvals"
+      ],
+      "finding_id": "fh.permissions.none",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.opening.user-and-project",
+        "fh.opening.untrusted"
+      ],
+      "finding_id": "fh.permissions.trust",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.recovery.transcript-restore"
+      ],
+      "finding_id": "fh.upstream.422",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [],
+      "finding_id": "fh.upstream.stream-stall",
+      "scope_decision": "scope.transport"
+    },
+    {
+      "case_ids": [],
+      "finding_id": "fh.upstream.cancel-lock",
+      "scope_decision": "scope.interactive-ui"
+    },
+    {
+      "case_ids": [
+        "fh.history.image-rejection"
+      ],
+      "finding_id": "fh.upstream.image-rejection",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.host.api-key-routing"
+      ],
+      "finding_id": "fh.upstream.api-key",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.opening.cwd-named"
+      ],
+      "finding_id": "fh.plain.runtime-context",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.opening.user-and-project"
+      ],
+      "finding_id": "fh.plain.guidance-walk",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.history.status-line"
+      ],
+      "finding_id": "fh.plain.status-history",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.timeout-partial"
+      ],
+      "finding_id": "fh.plain.timeout-output",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.output-recovery"
+      ],
+      "finding_id": "fh.plain.truncation-path",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.description.required"
+      ],
+      "finding_id": "fh.plain.description-required",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.bash.timeout.range"
+      ],
+      "finding_id": "fh.plain.timeout-max",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.loop.max-turns"
+      ],
+      "finding_id": "fh.plain.step-limit",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.recovery.transcript-restore"
+      ],
+      "finding_id": "fh.plain.restore-fresh",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "fh.history.status-line"
+      ],
+      "finding_id": "fh.plain.meter-elapsed",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.edit.edits-array"
+      ],
+      "finding_id": "pi.claim.edit-array",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.bash.schema"
+      ],
+      "finding_id": "pi.claim.bash-timeout",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.bash.tail-recovery"
+      ],
+      "finding_id": "pi.claim.temp-file",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.history.compaction-before-call"
+      ],
+      "finding_id": "pi.claim.compaction-timing",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.history.summary-shape"
+      ],
+      "finding_id": "pi.claim.keep-recent",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.prompt.guidance"
+      ],
+      "finding_id": "pi.claim.guidance",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.prompt.skills"
+      ],
+      "finding_id": "pi.claim.skills",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.tools.parallel"
+      ],
+      "finding_id": "pi.claim.parallel",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.prompt.layout",
+        "pi.prompt.cwd"
+      ],
+      "finding_id": "pi.gap.prompt-layout",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.prompt.guidance"
+      ],
+      "finding_id": "pi.gap.guidance",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.prompt.skills"
+      ],
+      "finding_id": "pi.gap.skills",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.prompt.system-overrides"
+      ],
+      "finding_id": "pi.gap.system-overrides",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.edit.edits-array"
+      ],
+      "finding_id": "pi.gap.edit-array",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.edit.atomic-and-fuzzy"
+      ],
+      "finding_id": "pi.gap.edit-fuzzy",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.edit.atomic-and-fuzzy"
+      ],
+      "finding_id": "pi.gap.edit-results",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.bash.schema"
+      ],
+      "finding_id": "pi.gap.bash-schema",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.bash.tail-recovery"
+      ],
+      "finding_id": "pi.gap.bash-tail",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.bash.timeout-partial"
+      ],
+      "finding_id": "pi.gap.bash-timeout-partial",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.bash.render"
+      ],
+      "finding_id": "pi.gap.bash-render",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.bash.nonlogin"
+      ],
+      "finding_id": "pi.gap.bash-nonlogin",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.bash.session-env"
+      ],
+      "finding_id": "pi.gap.bash-env",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.read.head-continuation"
+      ],
+      "finding_id": "pi.gap.read-head",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.read.errors-images-empty"
+      ],
+      "finding_id": "pi.gap.read-errors",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.read.errors-images-empty"
+      ],
+      "finding_id": "pi.gap.read-images",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.read.errors-images-empty"
+      ],
+      "finding_id": "pi.gap.read-empty",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.paths.and-write"
+      ],
+      "finding_id": "pi.gap.paths",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.paths.and-write"
+      ],
+      "finding_id": "pi.gap.write",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.prompt.layout"
+      ],
+      "finding_id": "pi.gap.tool-text",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.tools.parallel"
+      ],
+      "finding_id": "pi.gap.parallel",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.history.compaction-before-call"
+      ],
+      "finding_id": "pi.gap.compaction-mid",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.recovery.overflow-once"
+      ],
+      "finding_id": "pi.gap.overflow-retry",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.history.summary-shape"
+      ],
+      "finding_id": "pi.gap.keep-recent",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.history.summary-shape"
+      ],
+      "finding_id": "pi.gap.summary-prompt",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.request.thinking-medium"
+      ],
+      "finding_id": "pi.gap.thinking-medium",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.session.print-continue"
+      ],
+      "finding_id": "pi.gap.sessions",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.request.tokens-and-cache"
+      ],
+      "finding_id": "pi.gap.max-tokens",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.request.tokens-and-cache"
+      ],
+      "finding_id": "pi.gap.prompt-cache",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.request.tokens-and-cache"
+      ],
+      "finding_id": "pi.gap.section-updates",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.tools.default-order",
+        "pi.tools.optional"
+      ],
+      "finding_id": "pi.gap.optional-tools",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [],
+      "finding_id": "pi.gap.host-ui",
+      "scope_decision": "scope.pi-host-ui"
+    },
+    {
+      "case_ids": [
+        "pi.read.head-continuation"
+      ],
+      "finding_id": "pi.plain.read-tail",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.bash.timeout-partial"
+      ],
+      "finding_id": "pi.plain.bash-timeout-output",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.bash.tail-recovery"
+      ],
+      "finding_id": "pi.plain.truncation-recovery",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.prompt.layout"
+      ],
+      "finding_id": "pi.plain.prompt-sections",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.prompt.guidance"
+      ],
+      "finding_id": "pi.plain.guidance-ancestors",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.edit.edits-array",
+        "pi.bash.schema"
+      ],
+      "finding_id": "pi.plain.schema-names",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.bash.render"
+      ],
+      "finding_id": "pi.plain.bash-footer",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.bash.nonlogin"
+      ],
+      "finding_id": "pi.plain.login-shell",
+      "scope_decision": null
+    },
+    {
+      "case_ids": [
+        "pi.recovery.overflow-once"
+      ],
+      "finding_id": "pi.plain.overflow-retry",
+      "scope_decision": null
+    }
+  ],
+  "inventory_version": "1.1.0",
+  "pins": {
+    "candidate_baseline": "aaaec9b7709a78d930bfc3311a9cdb019ddfa8f2",
+    "freehand": {
+      "invocation": "headless -p",
+      "sha": "67a968330f376e5b3791e2778caf27cd908c5781"
+    },
+    "pi": {
+      "invocation": "print mode, default coding tools, extensions disabled",
+      "sha": "7cf495dd7a90b837afe3ca5eaf35180f561e4b8f"
+    }
+  },
+  "schema_id": "harness-fidelity.cases.v1"
+}

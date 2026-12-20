@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use trogonai_harness_config::MaxAgentSteps;
 use trogonai_harness_config::context_limits::Limits as ContextLimits;
+use trogonai_harness_contracts::provider::{ResponsesCacheKey, ResponsesPresentation};
 use trogonai_harness_gateway::ChatUrl;
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_permissions::RootUserContext;
@@ -123,6 +124,116 @@ pub enum StepLimitPolicy {
     /// turn completes on that summary, marked as cut short. The step is one of
     /// the budget's, not one beyond it.
     WrapUp,
+    /// End normally with a named limit notice. Token and permission stops still fail.
+    ReturnNotice(&'static str),
+}
+
+/// Actions allowed when a provider ends a step without a usable final answer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReplyPolicy {
+    /// Maximum consecutive completed empty responses to retry.
+    pub empty_retries: u8,
+    /// Cancellable delay between empty attempts.
+    pub retry_delay: std::time::Duration,
+    /// Continue a text cutoff within a finite step budget.
+    pub continue_cutoff: bool,
+}
+
+/// How to separate quoted history from a summarizer's task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SummaryFraming {
+    /// Enclose the conversation in tags before the task.
+    Conversation,
+    /// Introduce the conversation and instructions with separate headings.
+    Headings,
+}
+
+/// How calls and results appear in an active turn's summarization request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SummaryTranscript {
+    /// A separate line per tool call with its original JSON object.
+    JsonArguments,
+    /// One line per assistant batch, with named arguments.
+    NamedArguments,
+}
+
+/// Presentation of a summary that replaces the opening task and older steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SplitSummary {
+    /// How the summarizer sees tool exchanges.
+    pub transcript: SummaryTranscript,
+    /// Text before the validated summary in the continuation.
+    pub prefix: &'static str,
+    /// Text after the validated summary in the continuation.
+    pub suffix: &'static str,
+}
+
+/// Instructions around the runtime's quoted transcript for standalone summaries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SummaryPrompt {
+    /// Optional split-turn layout. Other summaries use the standard quoted handoff.
+    pub split: Option<SplitSummary>,
+    /// Delimiters for the quoted conversation.
+    pub framing: SummaryFraming,
+    /// System instructions for a summarizer with no tools.
+    pub system: &'static str,
+    /// Summary format requested after the quoted conversation.
+    pub task: &'static str,
+}
+
+/// How a tool-free summary uses the configured Responses endpoint.
+/// The model's ceiling and the accepted handoff size remain independent bounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResponsesSummary {
+    /// Optional style wording for a standalone summary.
+    pub prompt: Option<&'static SummaryPrompt>,
+    /// Wording for the beginning of a turn whose later steps remain visible.
+    pub active_prompt: Option<&'static SummaryPrompt>,
+    /// Optional upper bound within the model's output budget.
+    pub ceiling: Option<std::num::NonZeroU32>,
+    /// Whether a summary shares the session's prompt cache.
+    pub share_cache: bool,
+}
+
+/// Independent choices for a turn, resolved against its effective limits.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TurnPolicy {
+    /// Wire choices on a configured Responses route.
+    pub responses: ResponsesPresentation,
+    /// Opt into the model's effort and budget on summary calls.
+    pub responses_summary: Option<ResponsesSummary>,
+    /// How the provider sees errors from executed tools.
+    pub tool_errors: trogonai_harness_contracts::provider::ToolErrorPresentation,
+    /// What to do with an empty or truncated reply.
+    pub replies: ReplyPolicy,
+    /// Whether a finite step bound also sets the allowance for repeated tool evidence.
+    pub stall_until_limit: bool,
+    /// What to do once all steps are spent.
+    pub on_limit: StepLimitPolicy,
+}
+
+impl TurnPolicy {
+    /// Apply the resolved budget. An unlimited turn keeps the ordinary stall guard.
+    pub fn apply(self, config: &mut RuntimeConfig) {
+        config.tool_errors = self.tool_errors;
+        config.responses = self.responses;
+        config.prompt_cache_key = None;
+        config.replies = self.replies;
+        if let MaxAgentSteps::UpTo(limit) = config.steps.limit {
+            if self.stall_until_limit {
+                config.tool_progress = config.tool_progress.with_stall_limit(StalledRoundLimit::new(limit));
+                if config.steps.pacing == StepPacing::Silent {
+                    config.tool_progress = config.tool_progress.without_stall_reminder();
+                }
+            }
+            config.steps.on_limit = self.on_limit;
+            if let StepLimitPolicy::ReturnNotice(label) = self.on_limit {
+                config.steps.notice = format!("{label}={limit} reached");
+            }
+        } else {
+            config.replies.continue_cutoff = false;
+        }
+    }
 }
 
 /// Whether the model is told how many of its steps are left.
@@ -272,13 +383,25 @@ pub enum HistoryStrategy {
     /// tokens of the window free, and drops older turns once when it does not.
     ReserveTokens(u32),
     /// The turn sends the whole conversation and never drops any of it. Once
-    /// a turn has ended, if its last request's input reached the window less
-    /// `reserve` tokens, the session summarizes its older turns the way a
-    /// requested compaction does.
+    /// a request takes more input than the window less `reserve` tokens, the
+    /// session summarizes older turns the way a requested compaction does.
     Summarize {
         /// The tokens of the window the conversation leaves free before it
         /// is summarized.
         reserve: u32,
+        /// Recent tokens kept unsummarized when older history is compacted.
+        keep_recent: u32,
+    },
+    /// The turn sends the whole conversation. When a known window is past
+    /// the reserve mark, older turns are compacted as a fallback even if
+    /// ordinary compaction is off. An eligible overflow compact-and-retries
+    /// once.
+    Fallback {
+        /// The tokens of the window the conversation leaves free before
+        /// fallback compaction runs.
+        reserve: u32,
+        /// Recent tokens kept unsummarized when fallback compaction runs.
+        keep_recent: u32,
     },
 }
 
@@ -303,6 +426,14 @@ pub struct RuntimeConfig {
     pub history: HistoryStrategy,
     /// Bounded observation of tool work, independent of the total step budget.
     pub tool_progress: ToolProgressPolicy,
+    /// Recovery for completed empty and truncated answers.
+    pub replies: ReplyPolicy,
+    /// Presentation of requests to a configured Responses provider.
+    pub responses: ResponsesPresentation,
+    /// A pseudonymous partition for this session on the configured route.
+    pub prompt_cache_key: Option<ResponsesCacheKey>,
+    /// Presentation only, independent of the recorded tool status.
+    pub tool_errors: trogonai_harness_contracts::provider::ToolErrorPresentation,
     /// How the turn answers: how hard, how fast, how much it may be shown.
     pub settings: AgentTurnSettings,
     /// How the person asks the turn to stop.
@@ -356,6 +487,10 @@ impl RuntimeConfig {
             session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
             history: HistoryStrategy::default(),
             tool_progress: ToolProgressPolicy::default(),
+            replies: ReplyPolicy::default(),
+            responses: Default::default(),
+            prompt_cache_key: None,
+            tool_errors: Default::default(),
             settings: AgentTurnSettings::default(),
             cancel,
             recovery_pause: None,

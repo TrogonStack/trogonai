@@ -10,6 +10,7 @@ use buffa::Message;
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
+use trogon_dashboard_auth::{AUTHENTICATION_CONFIG_PATH, WELL_KNOWN_AUTHENTICATION_PATH};
 use trogon_model_access::provider_connection::custody_inventory::{CustodyEntry, ProviderCustodyInventory};
 use trogon_nats::{Location, NKeySeed, NatsAuth, NatsConfig, NatsTls, test_support::TlsTestServer};
 use trogonai_proto::model_access::provider_management::v1alpha1::{
@@ -155,6 +156,7 @@ struct BrowserFixture {
     tenant: TenantAccount,
     client: async_nats::Client,
     subject: String,
+    relay_nats: NatsConfig,
     sessions: ConsoleIdentity,
     app: Router,
 }
@@ -194,6 +196,7 @@ async fn browser_fixture() -> BrowserFixture {
     let client = trogon_provider_gateway::operator::connect_operator(&config(&operator))
         .await
         .unwrap();
+    let relay_nats = config(&relay);
     let app = router(
         Console {
             origin: public_origin(CONSOLE).unwrap(),
@@ -202,11 +205,12 @@ async fn browser_fixture() -> BrowserFixture {
         },
         Relay {
             tenant: tenant.clone(),
-            nats: config(&relay),
+            nats: relay_nats.clone(),
         },
     );
     BrowserFixture {
         _server: server,
+        relay_nats,
         issuer,
         tenant,
         client,
@@ -242,6 +246,37 @@ async fn console_session_requires_same_origin_and_a_live_oidc_login() {
 }
 
 #[tokio::test]
+async fn public_auth_config_returns_only_browser_safe_configuration() {
+    let fixture = browser_fixture().await;
+    for path in [WELL_KNOWN_AUTHENTICATION_PATH, AUTHENTICATION_CONFIG_PATH] {
+        let response = send(
+            &fixture.app,
+            Request::get(path).body(Body::empty()).unwrap(),
+            StatusCode::OK,
+        )
+        .await;
+        let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        let value: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["kind"], "DashboardAuthentication", "{path}");
+        assert_eq!(
+            value["spec"]["methods"][0]["spec"]["issuer"],
+            fixture.sessions.issuer(),
+            "{path}"
+        );
+        assert_eq!(value["spec"]["methods"][0]["kind"], "oidc", "{path}");
+        assert_eq!(value["spec"]["methods"][0]["spec"]["clientId"], CLIENT, "{path}");
+        assert_eq!(
+            value["spec"]["methods"][0]["spec"]["scopeSource"], "effective",
+            "{path}"
+        );
+        assert!(
+            value["spec"]["methods"][0]["spec"].get("clientSecretRef").is_none(),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_pending_replies() {
     let BrowserFixture {
         _server,
@@ -251,6 +286,7 @@ async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_p
         subject,
         sessions,
         app,
+        ..
     } = browser_fixture().await;
     let reference = "A".repeat(43);
     let credential = publish_entry(&inventory(&client).await, &tenant, "project-a", &reference).await;
@@ -343,6 +379,7 @@ async fn switching_oidc_accounts_replaces_directory_access_and_discards_the_prev
         subject,
         sessions,
         app,
+        ..
     } = browser_fixture().await;
     let expected = |subject: &str| {
         TenantMembership::for_oidc_subject(
@@ -449,6 +486,15 @@ mod enrollment;
 )]
 #[path = "browser_tests/oauth_tests.rs"]
 mod oauth_tests;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep browser scenarios grouped under the OIDC browser-test directory"
+    )
+)]
+#[path = "browser_tests/proxy_tests.rs"]
+mod proxy_tests;
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(

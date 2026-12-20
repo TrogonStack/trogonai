@@ -14,6 +14,7 @@ import {
   type RegistrationReceipt,
   type Revocation,
   type SessionAnswer,
+  type SessionRequest,
   type Validation,
   type ValidationReceipt,
   activateConnection,
@@ -25,6 +26,7 @@ import {
   registerConnection,
   revokeConnection,
   runSessionTurn,
+  sessionRequest,
   signOut,
   validDatedModel,
   validPrompt,
@@ -229,7 +231,7 @@ function initialView(): State {
   return { kind: 'idle' };
 }
 
-export function useDirectory() {
+export function useDirectory(sessionTag?: string) {
   const [provider, setProvider] = useState<ProviderScope>(bedrock);
   const [project, setProject] = useState('');
   const [reference, setReference] = useState('');
@@ -332,7 +334,7 @@ export function useDirectory() {
 
   const run = async (
     kind: Operation,
-    operation: (signal: AbortSignal) => Promise<State>,
+    operation: (request: SessionRequest) => Promise<State>,
     failure: (error: unknown) => State,
   ) => {
     current.current?.abort();
@@ -341,7 +343,7 @@ export function useDirectory() {
     setState({ kind });
     let next: State;
     try {
-      next = await operation(request.signal);
+      next = await operation(sessionRequest(request.signal, sessionTag));
     } catch (error) {
       next = failure(error);
     }
@@ -379,9 +381,9 @@ export function useDirectory() {
     if (isBedrock) setConnectionId('');
     return run(
       'loading',
-      async (signal) => ({
+      async (request) => ({
         kind: 'loaded',
-        ...(await listReferences(parentNodeId, provider, signal)),
+        ...(await listReferences(parentNodeId, provider, request)),
         servedModel: '',
       }),
       failed,
@@ -443,7 +445,7 @@ export function useDirectory() {
     }
     return run(
       'registering',
-      async (signal) => ({ kind: 'registered', receipt: await registerConnection(command, signal) }),
+      async (request) => ({ kind: 'registered', receipt: await registerConnection(command, request) }),
       (error) => registrationFailed(error, command),
     );
   };
@@ -456,7 +458,7 @@ export function useDirectory() {
     const turn = { parentNodeId, connectionId, expectedRevision: status.revision, turnId, prompt };
     return run(
       'sending',
-      async (signal) => ({ kind: 'checked', status, answer: await runSessionTurn(turn, signal) }),
+      async (request) => ({ kind: 'checked', status, answer: await runSessionTurn(turn, request) }),
       sessionFailed,
     );
   };
@@ -474,7 +476,7 @@ export function useDirectory() {
     }
     return run(
       'validating',
-      async (signal) => ({ kind: 'validated', receipt: await validateConnection(command, signal) }),
+      async (request) => ({ kind: 'validated', receipt: await validateConnection(command, request) }),
       (error) => stepFailed(error, { kind: 'validation-unconfirmed', command }),
     );
   };
@@ -492,7 +494,7 @@ export function useDirectory() {
     }
     return run(
       'activating',
-      async (signal) => ({ kind: 'activated', revision: await activateConnection(command, signal) }),
+      async (request) => ({ kind: 'activated', revision: await activateConnection(command, request) }),
       (error) => stepFailed(error, { kind: 'activation-unconfirmed', command }),
     );
   };
@@ -520,7 +522,7 @@ export function useDirectory() {
     }
     return run(
       'revoking',
-      async (signal) => ({ kind: 'checked', status: await revokeConnection(command, signal) }),
+      async (request) => ({ kind: 'checked', status: await revokeConnection(command, request) }),
       (error) => revocationFailed(error, command),
     );
   };
@@ -529,7 +531,7 @@ export function useDirectory() {
     if (!canCheck) return;
     return run(
       'checking',
-      async (signal) => ({ kind: 'checked', status: await readConnectionStatus(parentNodeId, connectionId, signal) }),
+      async (request) => ({ kind: 'checked', status: await readConnectionStatus(parentNodeId, connectionId, request) }),
       statusFailed,
     );
   };
@@ -543,9 +545,9 @@ export function useDirectory() {
     if (!canEnroll || !secretRef) return;
     return run(
       'enrolling',
-      async (signal) => {
+      async (request) => {
         try {
-          await enrollReference(parentNodeId, secretRef, signal);
+          await enrollReference(parentNodeId, secretRef, request);
         } catch (error) {
           // A lost response can follow a committed enrollment. Reconcile with a read, never a second write.
           const code = ConnectError.from(error).code;
@@ -557,10 +559,10 @@ export function useDirectory() {
           }
         }
         if (!selectedOption) return { kind: 'enrolled' };
-        signal.throwIfAborted();
+        request.signal.throwIfAborted();
         let entries: CredentialDirectory;
         try {
-          entries = await listReferences(parentNodeId, provider, signal);
+          entries = await listReferences(parentNodeId, provider, request);
         } catch (error) {
           return failed(error);
         }
@@ -593,9 +595,13 @@ export function useDirectory() {
     );
   };
 
-  const logout = async () => {
+  const leaveSession = () => {
     clear();
     channel.current?.postMessage('invalidate');
+  };
+
+  const logout = async () => {
+    leaveSession();
     setState({ kind: 'signing-out' });
     try {
       await signOut();
@@ -649,6 +655,7 @@ export function useDirectory() {
     lookup,
     editReference,
     enroll,
+    leaveSession,
     logout,
   };
 }

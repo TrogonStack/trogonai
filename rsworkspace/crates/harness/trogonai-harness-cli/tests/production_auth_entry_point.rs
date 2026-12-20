@@ -44,6 +44,8 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/private_modes.rs"]
 mod private_modes;
 
@@ -107,7 +109,7 @@ struct Finished {
 /// buffer, so there is no producer/consumer deadlock
 /// to guard against the way `release_binary_pty.rs`'s PTY tests must.
 fn run_trogonai(args: &[&str], home: &Path, env: &[(&str, &str)]) -> Finished {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command.args(args);
     command.env("HOME", home);
     for (key, value) in env {

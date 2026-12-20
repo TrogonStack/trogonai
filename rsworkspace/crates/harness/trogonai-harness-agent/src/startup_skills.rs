@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use trogonai_harness_host::{Environment, FileSystem, profile_home, selected_profile};
 use trogonai_harness_skills::{
-    RootPolicy, Skill, SkillDiagnostic, SymlinkAuthorities, load_visible_skills_with_authorities,
+    RootPolicy, Skill, SkillDiagnostic, SkillHost, SymlinkAuthorities, load_visible_skills_with_authorities,
 };
 use trogonai_harness_types::Profile;
 
@@ -37,7 +37,7 @@ pub async fn resolve_skills_home(environment: &dyn Environment, files: &dyn File
 /// answers with the empty catalog rather than asking the filesystem anything.
 pub async fn load_skills(
     environment: &dyn Environment,
-    files: &dyn FileSystem,
+    host: SkillHost<'_>,
     workspace_root: &Path,
     policy: &RootPolicy<'_>,
     authorities: &SymlinkAuthorities,
@@ -45,7 +45,7 @@ pub async fn load_skills(
     let Some(profile) = selected_profile(environment).ok().flatten() else {
         return LoadedSkills::default();
     };
-    let home = resolve_skills_home(environment, files).await;
+    let home = resolve_skills_home(environment, host.files()).await;
     let profile = if environment
         .var("TROGONAI_AGENT_HOME")
         .is_some_and(|value| !value.is_empty())
@@ -56,7 +56,7 @@ pub async fn load_skills(
     };
     let dir = profile.managed_skills_dir();
     let discovery =
-        load_visible_skills_with_authorities(files, Some(workspace_root), home.as_deref(), &dir, policy, authorities)
+        load_visible_skills_with_authorities(host, Some(workspace_root), home.as_deref(), &dir, policy, authorities)
             .await;
 
     LoadedSkills {

@@ -46,6 +46,7 @@ async function start() {
     localOAuth: backend,
     probe: compose ? gatewayProbe(process.env.TROGONAI_LLM_GATEWAY_PORT, 'host.docker.internal') : undefined,
     gateway: compose ? composeGateway() : undefined,
+    composeIssuer: compose ? config.issuer : undefined,
   });
   const server = createServer(compose ? composeTLS(directory) : localhostTLS(), handler);
   server.once('close', backend.close);

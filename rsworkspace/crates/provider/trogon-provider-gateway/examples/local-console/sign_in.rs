@@ -76,12 +76,31 @@ impl SignIn {
         )
         .await
         .map_err(|_| terminal::error("Console OIDC discovery failed."))?;
+        Self::new(member, login)
+    }
+
+    fn new(member: TenantMembership, login: ConsoleIdentity) -> Result<Self, ()> {
         Ok(Self {
             operator: member.principal().clone(),
             tenant: member.tenant().clone(),
             members: TenantMemberships::new([member]).map_err(|_| ())?,
             login,
         })
+    }
+
+    pub fn issuer(&self) -> &str {
+        self.login.issuer()
+    }
+
+    #[cfg(test)]
+    pub fn for_test(tenant: &TenantAccount, subject: &str, login: ConsoleIdentity) -> Result<Self, ()> {
+        let member = TenantMembership::for_oidc_subject(
+            a2a_auth_callout::TenantAccount::parse(tenant.as_str()).map_err(|_| ())?,
+            &OidcIssuerUrl::parse(login.issuer()).map_err(|_| ())?,
+            &ExternalSubject::new(subject).map_err(|_| ())?,
+        )
+        .map_err(|_| ())?;
+        Self::new(member, login)
     }
 
     pub async fn authorize<'a>(&'a self, headers: &'a HeaderMap) -> Result<Access<'a>, Code> {

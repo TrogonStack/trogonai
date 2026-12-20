@@ -1,12 +1,18 @@
 # durable_nats_sdk (Elixir)
 
-Elixir SDK for the durable-nats engine: durable promises, replayable
-workflows, and schedules.
+The Elixir SDK provides durable promises, replayable workflows, durable
+objects and schedules.
 
-Transport model (same as every SDK in this repo): ordinary RPC requests travel
-over the engine's Connect-RPC HTTP API; NATS is used for work delivery
-(execute/unblock push to workers) and for opt-in engine discovery. Both URLs
-are required at connect. The server must run `durable-nats connect-serve`.
+Ordinary requests use Connect-RPC over HTTP. NATS carries worker deliveries
+and can also carry object requests, signals and engine discovery. Connect
+with both URLs and run the server with `durable-nats connect-serve`.
+
+See [durable objects](docs/objects.md) to keep application state across
+workflow runs, query the latest balance and recover a lost command reply.
+Use [exclusive turns](docs/objects.md#wait-for-an-exclusive-turn) to run one
+handler at a time per key in the order the engine registers callers.
+Use [durable actor invocations](docs/objects.md#submit-a-durable-actor-invocation)
+to queue work before a worker starts and resume from a checkpoint after a crash.
 
 See [error handling and decisions](docs/errors.md) for the safe action after
 each engine error, the exception or return value on each transport, and the

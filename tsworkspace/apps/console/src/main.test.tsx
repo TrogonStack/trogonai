@@ -14,6 +14,7 @@ vi.mock(import('./fake-backend'), async (importOriginal) => {
 
 const local = ['trogonai-local-oauth', 'openrouter'];
 const signIn = ['trogonai-console-sign-in', 'required'];
+const proxy = ['trogonai-console-sign-in', 'trusted-proxy'];
 const relay = ['trogonai-provider-backend', 'relay'];
 const signedIn = () => new Response(null, { status: 204, headers: { 'x-trogonai-session-seconds': '3600' } });
 
@@ -78,10 +79,11 @@ it('only loads the hosted settings directory during a verified relay session', a
 
 it('opens the live directory independently of the demo and all query parameters', async () => {
   configure(relay, signIn);
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(signedIn()));
+  const { stubProviderFetch } = await import('./features/provider-settings/test-support');
+  stubProviderFetch(vi.fn().mockResolvedValueOnce(signedIn()));
   await openConsole('/provider-settings?project=other&demo=true&return_to=https://other.test', async () => {
     expect(await screen.findByRole('heading', { name: 'Provider settings' })).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Project ID' })).toHaveValue('');
+    expect(await screen.findByRole('textbox', { name: 'Project ID' })).toHaveValue('');
     const switchAccount = screen.getByRole('button', { name: 'Switch account' });
     expect(switchAccount).toBeEnabled();
     expect(switchAccount.closest('form')).toHaveAttribute('action', '/auth/login');
@@ -91,8 +93,44 @@ it('opens the live directory independently of the demo and all query parameters'
   });
 });
 
+it('checks the ingress session without starting a direct login in trusted proxy mode', async () => {
+  configure(relay, proxy);
+  const { proxyAuthConfig, proxyIdentity } = await import('./features/provider-settings/test-support');
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(proxyAuthConfig))
+    .mockResolvedValueOnce(Response.json(proxyIdentity()));
+  vi.stubGlobal('fetch', request);
+  await openConsole('/provider-settings', async () => {
+    expect(await screen.findByText('Console Viewer')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Project ID' })).toBeEnabled();
+    expect(document.querySelector('form[action="/auth/login"]')).toBeNull();
+    expect(request.mock.calls.map(([path, init]) => [path, init?.method ?? 'GET'])).toEqual([
+      ['/.well-known/trogonai-authentication', 'GET'],
+      ['/auth/session', 'GET'],
+    ]);
+    expect(loadBackend).not.toHaveBeenCalled();
+  });
+});
+
+it('rejects a direct login configuration on a trusted proxy page', async () => {
+  configure(relay, proxy);
+  const { stubProviderFetch } = await import('./features/provider-settings/test-support');
+  const request = vi.fn();
+  stubProviderFetch(request);
+  await openConsole('/provider-settings?view=personal', async () => {
+    expect(await screen.findByRole('alert')).toHaveTextContent(/authentication configuration is unavailable/i);
+    expect(document.querySelector('form[action="/auth/login"]')).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  });
+});
+
 it.each([
   ['/provider-settings', []],
+  ['/provider-settings', [local, proxy]],
+  ['/provider-settings', [relay, proxy, signIn]],
+  ['/provider-settings', [relay, proxy, ['trogonai-worker-access', 'enabled']]],
+  ['/projects', [relay, proxy]],
   ['/provider-settings', [local]],
   ['/provider-settings', [signIn]],
   ['/provider-settings', [relay]],

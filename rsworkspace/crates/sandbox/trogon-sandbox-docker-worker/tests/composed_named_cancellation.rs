@@ -1,11 +1,16 @@
 //! Named command cancellation through the composed secure stack: a real SpiceDB, a real broker, the actual Docker
 //! worker, and the Rust client SDK, with an independent readonly observer witnessing the native process families.
+
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
+#[path = "composed_named_support/diagnostic_support.rs"]
+mod diagnostic_support;
 #[path = "composed_named_support/native_support.rs"]
 mod native_support;
 #[path = "composed_named_support/process_support.rs"]
 mod process_support;
+use diagnostic_support::*;
 use native_support::*;
 use process_support::*;
 
@@ -53,7 +58,6 @@ use trusted_observer_support::{Identity, Native, Operation, Request, Response, T
 mod trusted_observer_support;
 
 const WAIT: Duration = Duration::from_secs(15);
-const DIAGNOSTIC_BYTES: usize = 8192;
 const CAPTURE_BYTES: usize = 128 * 1024;
 const SPICEDB_IMAGE: &str = "sha256:22e6100cb8fad42d5a052f83c915624e21260ccee71b785a6ab79b6872d7e9d7";
 const WORKLOAD_IMAGE: &str = "docker.io/library/node:22-bookworm-slim";
@@ -74,79 +78,6 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn hex_sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn redact(line: &[u8], secrets: &[String]) -> String {
-    let mut text = String::from_utf8_lossy(line).into_owned();
-    for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
-        text = text.replace(secret, "[redacted]");
-    }
-    let mut diagnostic = text
-        .split_whitespace()
-        .map(|word| {
-            if word.len() >= 32 && word.bytes().filter(|byte| byte.is_ascii_alphanumeric()).count() >= 24 {
-                "[redacted long diagnostic token]"
-            } else {
-                word
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    if diagnostic.len() > DIAGNOSTIC_BYTES {
-        let mut start = diagnostic.len() - DIAGNOSTIC_BYTES;
-        while !diagnostic.is_char_boundary(start) {
-            start += 1;
-        }
-        diagnostic.drain(..start);
-    }
-    diagnostic
-}
-
-fn append_tail(tail: &Arc<Mutex<String>>, line: String) {
-    let mut tail = locked(tail);
-    tail.push_str(&line);
-    tail.push('\n');
-    while tail.len() > DIAGNOSTIC_BYTES {
-        let end = tail.find('\n').map_or(tail.len(), |index| index + 1);
-        tail.drain(..end);
-    }
-}
-
-async fn drain_tail<R: AsyncRead + Unpin>(mut reader: R, tail: Arc<Mutex<String>>, secrets: Vec<String>) {
-    let mut buffer = [0; 2048];
-    let mut line = Vec::new();
-    let mut discarded = false;
-    while let Ok(count) = reader.read(&mut buffer).await {
-        if count == 0 {
-            break;
-        }
-        for byte in &buffer[..count] {
-            if *byte == b'\n' {
-                append_tail(
-                    &tail,
-                    if discarded {
-                        "[oversized diagnostic line omitted]".into()
-                    } else {
-                        redact(&line, &secrets)
-                    },
-                );
-                line.clear();
-                discarded = false;
-            } else if !discarded {
-                if line.len() == DIAGNOSTIC_BYTES {
-                    line.clear();
-                    discarded = true;
-                } else {
-                    line.push(*byte);
-                }
-            }
-        }
-    }
-    if discarded {
-        append_tail(&tail, "[oversized diagnostic line omitted]".into());
-    } else if !line.is_empty() {
-        append_tail(&tail, redact(&line, &secrets));
-    }
 }
 
 #[tokio::test]
@@ -329,13 +260,6 @@ struct Scope<'a> {
     container: &'a str,
 }
 
-fn process_script() -> anyhow::Result<String> {
-    Ok(format!(
-        "{PARENT_HEAD}{}{PARENT_TAIL}",
-        serde_json::to_string(CHILD_SCRIPT)?
-    ))
-}
-
 fn paths_for(root: &str, name: &str) -> [String; 3] {
     [
         format!("{root}/{name}.root.json"),
@@ -347,7 +271,12 @@ fn paths_for(root: &str, name: &str) -> [String; 3] {
 /// A detached named launch of the two-process family script; `strong` asks for an assigned, cancelable launch.
 fn named_launch(lease: &LeaseId, name: &str, paths: &[String; 3], strong: bool) -> anyhow::Result<RunCommandRequest> {
     let options = CommandOptions::default();
-    let mut command = vec!["node".to_owned(), "--input-type=module".to_owned(), "-e".to_owned(), process_script()?];
+    let mut command = vec![
+        "node".to_owned(),
+        "--input-type=module".to_owned(),
+        "-e".to_owned(),
+        process_script()?,
+    ];
     command.extend(paths.iter().cloned());
     command.push(name.to_owned());
     Ok(RunCommandRequest {
@@ -594,7 +523,7 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
 
         report["phase"] = "real_spicedb".into();
         let lifeline_label = trogon_nats::test_support::process_lifeline_label().await;
-        let created = successful(
+        let created = container_fixture(
             Command::new("docker").env("SPICEDB_GRPC_PRESHARED_KEY", &token).args([
                 "run",
                 "--detach",
@@ -614,7 +543,6 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
                 "--grpc-addr",
                 "0.0.0.0:50051",
             ]),
-            None,
         )
         .await?;
         let cid = std::str::from_utf8(&created)?.trim().to_owned();
@@ -627,7 +555,7 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
                 && spice.state.as_ref().and_then(|state| state.running) == Some(true),
             "SpiceDB positive control must belong to the identical native Docker daemon"
         );
-        let port = successful(Command::new("docker").args(["port", &cid, "50051/tcp"]), None).await?;
+        let port = container_fixture(Command::new("docker").args(["port", &cid, "50051/tcp"])).await?;
         let address = std::str::from_utf8(&port)?.trim().to_owned();
         ensure!(address.starts_with("127.0.0.1:"), "real SpiceDB must bind only loopback");
         let schema_path =
@@ -745,7 +673,7 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
         command
             .env("SANDBOX_NATS_URL", &nats_url)
             .env(
-                "SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER",
+                trogon_sandbox_providers::TEST_LIFELINE_CONTAINER_ENV,
                 trogon_nats::test_support::process_lifeline().await,
             )
             .env("SANDBOX_DOCKER_WORKER_OWNER", &owner)

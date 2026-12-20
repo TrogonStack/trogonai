@@ -1,9 +1,15 @@
 load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
+# The components an embedding build carries. Nothing outside this crate builds
+# the library with Bazel, so every Bazel build carries them.
+_COMPONENTS = "//rsworkspace/crates/harness:release_tool_components"
+
 cargo_build_script(
     name = "trogonai-harness-sdk-native_bs",
+    build_script_env = {"TROGONAI_AGENT_EMBED_TOOL_COMPONENTS": "$(execpath {})".format(_COMPONENTS)},
     crate_root = "build.rs",
+    data = [_COMPONENTS],
     srcs = [
         "build.rs",
         "src/constants.rs",
@@ -13,4 +19,8 @@ cargo_build_script(
 
 workspace_crate(
     build_script = ":trogonai-harness-sdk-native_bs",
+    compile_data = [
+        # A unit test includes the shared list of the file-tool components.
+        "//rsworkspace/crates/harness/trogonai-harness-cli:tool_components/constants.rs",
+    ],
 )
