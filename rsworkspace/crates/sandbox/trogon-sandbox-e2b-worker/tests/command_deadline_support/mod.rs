@@ -17,6 +17,7 @@ use url::Url;
 
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+#[derive(Clone)]
 pub struct Request {
     pub method: String,
     pub path: String,
@@ -74,6 +75,13 @@ impl Reply {
         let err = json!({"event": {"data": {"stderr": encode(stderr)}}});
         let end = json!({"event": {"end": {"exited": true, "exitCode": code}}});
         Self::Complete(200, frames(&[(0, out), (0, err), (0, end), (2, json!({}))]))
+    }
+
+    /// A process stream that started and was cut short: its output and exit status never arrive.
+    pub fn cut_short() -> Self {
+        let start = json!({"event": {"start": {"pid": 1}}});
+        let lost = json!({"error": {"code": "canceled", "message": "the reply was lost"}});
+        Self::Complete(200, frames(&[(0, start), (2, lost)]))
     }
 }
 
