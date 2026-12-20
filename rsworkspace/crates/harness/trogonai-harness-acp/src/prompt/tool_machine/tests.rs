@@ -233,26 +233,16 @@ fn writable_native_session(host: &ServerHost) -> crate::active_session::ActiveSe
     let store = PrivateStore::new(dir);
     let sessions_root = std::path::Path::new("/home/ada");
     let root = SessionsRoot::over(store, sessions_root, OpenMode::Writable);
-    let mut writable = block_on(root.start_writable_session(initial_state(), &host.log_options, &host.session_host()))
-        .expect("a fresh session starts writable");
-    // `SessionsRoot::start_writable_session` is the low-level start that
-    // `trogonai_harness_session::start::start_writable_session` builds on; the child
-    // capability install lives in that higher layer's
-    // `attach_writable_child_capability`, which is `pub(crate)` to
-    // trogonai-harness-session and so not reachable from here. Do by hand what it does,
-    // so this fixture carries the same capability a production session
-    // start would install.
-    let display_path = trogonai_harness_session::layout::session_dir(sessions_root, writable.log().session_id());
-    let capability = block_on(trogonai_harness_session::child_store::SessionChildCapability::init(
-        writable.log().store().handle().clone(),
-        display_path.to_string_lossy(),
-        trogonai_harness_session::child_store::Mode::Writable,
-    ))
-    .expect("a fresh session's directory accepts a child capability");
-    writable.install_child_capability(capability);
+    let mut writable =
+        block_on(root.start_conversation_session(initial_state(), &host.log_options, &host.session_host()))
+            .expect("a fresh session starts writable");
+    block_on(trogonai_harness_session::start::attach_loaded_writable_child_capability(sessions_root, &mut writable))
+        .expect("a fresh session's directory accepts a child capability");
     crate::active_session::ActiveSessionState::detached(
         SessionId::new("s1").expect("a session id"),
-        SessionLog::writable(trogonai_harness_session::NativeWritableSession::EventLog(writable)),
+        SessionLog::writable(trogonai_harness_session::NativeWritableSession::from_conversation(
+            writable,
+        )),
         active_session().settings().clone(),
         trogonai_harness_session::runtime::SessionRuntime::new(8),
         Rc::new(mcp_session_seams()),

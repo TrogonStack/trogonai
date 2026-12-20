@@ -77,7 +77,7 @@ impl Drop for Workspace {
 }
 
 fn tool_artifact() -> PathBuf {
-    required_component("trogonai-workspace-read-tool.wasm").expect("component required")
+    required_component("trogonai-workspace-read-tool.wasm")
 }
 
 async fn roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> {
@@ -86,7 +86,7 @@ async fn roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> {
 
 /// The read role beside the HTTP role, which declares that it needs no approval.
 async fn roles_with_http(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> {
-    let http = required_component("trogonai-http-tool.wasm").expect("component required");
+    let http = required_component("trogonai-http-tool.wasm");
     NativeToolRoles::load_admitted(
         &[ToolComponentPath::new(tool_artifact())?, ToolComponentPath::new(http)?],
         Some(&workspace.0),
@@ -227,7 +227,7 @@ async fn drive_turn(choice: PermissionChoice) -> anyhow::Result<Turn> {
 }
 
 async fn drive_turn_with(choice: PermissionChoice, with_http: bool) -> anyhow::Result<Turn> {
-    let embed_path = required_component("trogonai-embed.wasm").expect("component required");
+    let embed_path = required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, embed_path)?;
     let workspace = Workspace::new();
@@ -635,7 +635,7 @@ async fn startup_refuses_two_components_that_provide_the_same_tool() {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core.wasm")]
 #[tokio::test]
 async fn startup_refuses_a_component_that_is_not_a_tool_role() {
-    let core = required_component("trogonai-core.wasm").expect("component required");
+    let core = required_component("trogonai-core.wasm");
     let error = startup_error(NativeBootstrapOptions {
         admit_workspace: true,
         tool_components: components([core]),

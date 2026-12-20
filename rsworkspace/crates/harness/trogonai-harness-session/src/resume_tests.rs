@@ -15,11 +15,12 @@ use trogonai_harness_types::config::ReasoningEffort;
 use trogonai_harness_types::{ModelId, Profile, UnixMillis};
 
 use crate::event_log::EventIdentifier;
+use crate::event_log_session::write_event_log_session;
 use crate::log::{Boundary, CrashPoints, InterruptedError, Options};
 use crate::log_markers::{AUTHORITY_INTENT_FILE, AuthorityIntent, AuthorityKind, MANIFEST_FILE, OpenMode};
 use crate::replay::CommitPosition;
 use crate::root::SessionsRoot;
-use crate::start::{start_legacy_event_log_session, start_writable_session};
+use crate::start::start_writable_session;
 
 use super::*;
 
@@ -197,22 +198,23 @@ fn started(store: &SessionStore, harness: &Harness, id: &str) {
 /// An event-log session, which only sessions an older runtime wrote still use.
 ///
 /// That runtime also named it as its project's latest, so the fixture does too.
-fn started_event_log(store: &SessionStore, harness: &Harness, id: &str) {
-    let session = block_on(start_legacy_event_log_session(
-        store,
-        state(id),
-        &Options::default(),
-        &harness.host(),
-    ))
-    .expect("a fresh session");
+fn started_event_log(store: &SessionStore, harness: &Harness, state: &DurableSessionState) {
+    let directory = block_on(
+        store
+            .root()
+            .require_writable()
+            .expect("a writable root")
+            .child(&LeafName::new(state.id.as_str()).expect("a directory name")),
+    )
+    .expect("a session directory");
+    block_on(write_event_log_session(&directory, state, harness.host().entropy));
     block_on(crate::latest_publish::publish_latest_pointer(
         store,
-        session.state(),
-        crate::summary_scan::initial_index_effect(session.state()),
+        state,
+        crate::summary_scan::initial_index_effect(state),
         &harness.wait(),
     ))
     .expect("the pointer the older runtime left");
-    drop(session);
 }
 
 #[test]
@@ -394,7 +396,7 @@ fn a_session_create_fence_an_older_trogonai_left_standing_is_recognized_and_refu
     let (home, sessions) = home();
     let store = store_in(&home, "/projects/trogonai");
     let harness = Harness::new();
-    started_event_log(&store, &harness, "s1");
+    started_event_log(&store, &harness, &state("s1"));
 
     // An older runtime fenced native creation the same way it fenced a
     // migration: this intent, seen once before with a legacy prior, is
@@ -573,7 +575,7 @@ fn an_admission_for_another_session_is_not_taken_up_as_the_one_asked_for() {
     let (home, _sessions) = home();
     let store = store_in(&home, "/projects/trogonai");
     let harness = Harness::new();
-    started_event_log(&store, &harness, "s1");
+    started_event_log(&store, &harness, &state("s1"));
 
     let admission = block_on(store.admit_resume_view(&ResumeTarget::Last, &harness.host()))
         .expect("the session this project was last in")
@@ -610,7 +612,7 @@ fn an_admitted_session_is_taken_up_where_it_was_left() {
     let (home, _sessions) = home();
     let store = store_in(&home, "/projects/trogonai");
     let harness = Harness::new();
-    started_event_log(&store, &harness, "s1");
+    started_event_log(&store, &harness, &state("s1"));
     let id = SessionId::new("s1").expect("a session id");
 
     let admission = block_on(store.admit_resume_view(&ResumeTarget::Id(id.clone()), &harness.host()))
@@ -635,40 +637,19 @@ fn an_event_log_session_an_older_runtime_left_is_resumed_with_its_history() {
     let (home, _sessions) = home();
     let store = store_in(&home, "/projects/trogonai");
     let harness = Harness::new();
-    let mut session = block_on(start_legacy_event_log_session(
-        &store,
-        state("s1"),
-        &Options::default(),
-        &harness.host(),
-    ))
-    .expect("a session in the event-log format");
-    block_on(session.append_event(
-        crate::event_log::Event::HistoryTurnCommitted(crate::event_log::HistoryTurnCommitted {
-            conversation_language: session.state().conversation_language.clone(),
-            total_input_tokens: 2,
-            total_output_tokens: 3,
-            work_id: None,
-            turn: trogonai_harness_types::HistoryTurn::Assistant(Box::new(
-                trogonai_harness_types::history::AssistantHistoryTurn::new(
-                    trogonai_harness_types::execution::UserTurn::new("what was said"),
-                    "what came back",
-                ),
-            )),
-        }),
-        UnixMillis::new(200),
-        crate::log::FailedTailDisposition::RetryExpectedTail,
-        &Options::default(),
-        &harness.host(),
-    ))
-    .expect("a turn the older runtime committed");
-    block_on(crate::latest_publish::publish_latest_pointer(
-        &store,
-        session.state(),
-        crate::summary_scan::initial_index_effect(session.state()),
-        &harness.wait(),
-    ))
-    .expect("the pointer the older runtime left");
-    drop(session);
+    let mut written = state("s1");
+    written.updated_at = UnixMillis::new(200);
+    written.total_input_tokens = 2;
+    written.total_output_tokens = 3;
+    written
+        .history
+        .push(trogonai_harness_types::HistoryTurn::Assistant(Box::new(
+            trogonai_harness_types::history::AssistantHistoryTurn::new(
+                trogonai_harness_types::execution::UserTurn::new("what was said"),
+                "what came back",
+            ),
+        )));
+    started_event_log(&store, &harness, &written);
 
     let resumed = latest(&store, &harness).expect("the session this project was last in");
 

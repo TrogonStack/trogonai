@@ -1,6 +1,10 @@
 defmodule DurableNats.CancellationContextTest do
   use ExUnit.Case, async: true
 
+  # Upper bound for events that are expected to arrive. It only caps a hang and
+  # is generous so a starved host does not turn slow into failed.
+  @hang_timeout_ms 30_000
+
   alias DurableNats.{
     CleanupHookAlreadyRegisteredError,
     Client,
@@ -97,7 +101,7 @@ defmodule DurableNats.CancellationContextTest do
          lease_version: Keyword.get(opts, :lease_version, 1),
          client: %Client{origin: "test", transport: transport, request_timeout_ms: 100},
          supervisor: supervisor,
-         cleanup_timeout_ms: Keyword.get(opts, :cleanup_timeout_ms, 100),
+         cleanup_timeout_ms: Keyword.get(opts, :cleanup_timeout_ms, @hang_timeout_ms),
          transport: transport,
          owner: owner
        ]},
@@ -179,7 +183,7 @@ defmodule DurableNats.CancellationContextTest do
     end
 
     refute_receive {:context_write, _, _}, 100
-    assert_receive {:ack_request, _}, 1_000
+    assert_receive {:ack_request, _}, @hang_timeout_ms
   end
 
   test "a heartbeat notice without a lease is ignored by a stale worker" do
@@ -255,7 +259,7 @@ defmodule DurableNats.CancellationContextTest do
 
     assert Observer.canceled?(observer)
     assert Observer.parent_id(observer) == "parent-run"
-    assert_receive {:ack_request, ack}, 1_000
+    assert_receive {:ack_request, ack}, @hang_timeout_ms
     assert ack["id"] == "run"
     assert ack["pid"] == "worker"
     assert ack["version"] == 1
@@ -291,7 +295,7 @@ defmodule DurableNats.CancellationContextTest do
       Context.sleep(ctx, 1)
     end
 
-    assert_receive {:ack_request, _}, 1_000
+    assert_receive {:ack_request, _}, @hang_timeout_ms
   end
 
   test "cleanup outcomes are acknowledged once with their effect evidence" do
@@ -300,13 +304,14 @@ defmodule DurableNats.CancellationContextTest do
            "provider receipt"},
           {"failed raise", fn -> raise "boom" end, "failed", "unknown", nil},
           {"failed error", fn -> {:error, :nope} end, "failed", "unknown", nil},
-          {"timed out", fn -> Process.sleep(200) end, "timed_out", "unknown", nil},
+          {"timed out", fn -> Process.sleep(:infinity) end, "timed_out", "unknown", nil},
           {"no effect", fn -> {:none, "provider has no charge"} end, "completed", "none",
            "provider has no charge"}
         ] do
       parent = self()
       transport = transport(parent)
-      observer = start_observer(transport, cleanup_timeout_ms: 20)
+      cleanup_timeout_ms = if name == "timed out", do: 20, else: @hang_timeout_ms
+      observer = start_observer(transport, cleanup_timeout_ms: cleanup_timeout_ms)
 
       if hook do
         :ok = Observer.register_hook(observer, hook)
@@ -315,7 +320,7 @@ defmodule DurableNats.CancellationContextTest do
       observe(observer)
       observe(observer)
 
-      assert_receive {:ack_request, ack}, 1_000
+      assert_receive {:ack_request, ack}, @hang_timeout_ms
 
       assert ack["cleanup"] == %{"outcome" => expected_outcome}, name
       assert ack["effect"]["certainty"] == expected_certainty, name
@@ -339,7 +344,7 @@ defmodule DurableNats.CancellationContextTest do
 
     observe(observer)
 
-    assert_receive {:ack_request, ack}, 1_000
+    assert_receive {:ack_request, ack}, @hang_timeout_ms
     assert ack["cleanup"] == %{"outcome" => "completed"}
     assert ack["effect"]["certainty"] == "unknown"
     assert is_binary(ack["effect"]["evidence"])
@@ -352,7 +357,7 @@ defmodule DurableNats.CancellationContextTest do
 
     observe(observer)
 
-    assert_receive {:ack_request, ack}, 1_000
+    assert_receive {:ack_request, ack}, @hang_timeout_ms
     assert ack["cleanup"] == %{"outcome" => "skipped"}
     assert ack["effect"]["certainty"] == "unknown"
     assert is_binary(ack["effect"]["evidence"])
@@ -376,8 +381,8 @@ defmodule DurableNats.CancellationContextTest do
     observer = start_observer(transport)
     observe(observer)
 
-    assert_receive {:ack_request, first}, 1_000
-    assert_receive {:ack_request, second}, 1_000
+    assert_receive {:ack_request, first}, @hang_timeout_ms
+    assert_receive {:ack_request, second}, @hang_timeout_ms
     assert first == second
     refute_receive {:ack_request, _}, 100
   end
@@ -389,7 +394,7 @@ defmodule DurableNats.CancellationContextTest do
 
     observe(observer)
 
-    assert_receive {:ack_request, _}, 1_000
+    assert_receive {:ack_request, _}, @hang_timeout_ms
     refute_receive {:ack_request, _}, 100
   end
 
@@ -399,7 +404,7 @@ defmodule DurableNats.CancellationContextTest do
     observer = start_observer(transport)
 
     observe(observer)
-    assert_receive {:ack_request, _}, 1_000
+    assert_receive {:ack_request, _}, @hang_timeout_ms
 
     :sys.replace_state(observer, fn state -> %{state | cleanup_done: false} end)
     GenServer.cast(observer, {:cleanup_result, :completed, {:completed, "again"}})
@@ -428,10 +433,10 @@ defmodule DurableNats.CancellationContextTest do
 
     assert Observer.discover(observer) == :observed
     assert Observer.canceled?(observer)
-    assert_receive {:ack_request, _}, 1_000
+    assert_receive {:ack_request, _}, @hang_timeout_ms
 
     assert Observer.discover(observer) == :not_observed
-    assert_receive :cancel_get
+    assert_receive :cancel_get, @hang_timeout_ms
     refute_receive :cancel_get, 100
   end
 
@@ -475,7 +480,7 @@ defmodule DurableNats.CancellationContextTest do
     assert Observer.discover(observer) == :not_observed
     assert Observer.discover(observer) == :not_observed
 
-    assert_receive :cancel_get, 1_000
+    assert_receive :cancel_get, @hang_timeout_ms
     refute_receive :cancel_get, 100
     refute_receive {:ack_request, _}, 100
   end
@@ -497,7 +502,7 @@ defmodule DurableNats.CancellationContextTest do
 
     assert Observer.discover(observer) == :not_observed
 
-    assert_receive :cancel_get, 1_000
+    assert_receive :cancel_get, @hang_timeout_ms
     refute_receive :cancel_get, 100
     refute_receive {:ack_request, _}, 100
   end

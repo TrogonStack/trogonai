@@ -22,6 +22,7 @@ from durable_nats_sdk.network import ServerError, UnknownReplyError
 from durable_nats_sdk.retry import ExponentialRetry
 from durable_nats_sdk.wire import PromiseSettleData
 from durable_nats_sdk.worker import Worker, _heartbeat_loop
+from tests._timeouts import HANG_DEADLINE
 from tests.test_retry import FaultyNetwork, _make_task
 
 pytestmark = pytest.mark.asyncio
@@ -185,7 +186,7 @@ async def test_suspend_conflict_stops_without_release_or_fulfill() -> None:
     worker.register("wf", wf)
     worker.register("child", child)
 
-    await asyncio.wait_for(worker._execute_task("t", 0), timeout=2)
+    await asyncio.wait_for(worker._execute_task("t", 0), timeout=HANG_DEADLINE)
 
     assert _kinds(network).count("task.suspend") == 1
     assert "task.release" not in _kinds(network)
@@ -232,7 +233,7 @@ async def _suspend_ownership_event(error: ServerError) -> asyncio.Event:
         await run_attempt(*args, **kwargs)
 
     worker._execute_attempt = capture  # type: ignore[method-assign]
-    await asyncio.wait_for(worker._execute_task("t", 0), timeout=2)
+    await asyncio.wait_for(worker._execute_task("t", 0), timeout=HANG_DEADLINE)
 
     assert _kinds(network).count("task.suspend") == 1
     assert "task.release" not in _kinds(network)
@@ -295,7 +296,7 @@ async def test_heartbeat_conflict_stops_the_loop(
         heartbeat = asyncio.create_task(
             _heartbeat_loop(network, "p", "t", 1, ttl_ms=20)
         )
-        await asyncio.wait_for(heartbeat, timeout=1)
+        await asyncio.wait_for(heartbeat, timeout=HANG_DEADLINE)
 
     assert _kinds(network).count("task.heartbeat") == 1
     fencing = _records(caplog, "ownership lost")

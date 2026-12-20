@@ -65,14 +65,12 @@ fn read_call(path: &str) -> ToolRoleCall {
     call("read_file", &format!(r#"{{"path":"{path}"}}"#))
 }
 
-fn built_tool() -> anyhow::Result<Option<(Engine, Component)>> {
-    let Some(artifact) = required_component("trogonai-workspace-read-tool.wasm") else {
-        return Ok(None);
-    };
+fn built_tool() -> anyhow::Result<(Engine, Component)> {
+    let artifact = required_component("trogonai-workspace-read-tool.wasm");
     let engine = engine()?;
     let component = load_tool_component(&engine, &artifact)
         .map_err(|error| anyhow::anyhow!("tool component load refused: {error}"))?;
-    Ok(Some((engine, component)))
+    Ok((engine, component))
 }
 
 async fn run(
@@ -111,12 +109,10 @@ fn digest(bytes: &[u8]) -> Vec<u8> {
     trogonai_harness_types::ContentHash::of(bytes).as_bytes().to_vec()
 }
 
-async fn read(root: &TempRoot, call: ToolRoleCall) -> anyhow::Result<Option<Outcome>> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(None);
-    };
+async fn read(root: &TempRoot, call: ToolRoleCall) -> anyhow::Result<Outcome> {
+    let (engine, component) = built_tool()?;
     let run = run(&engine, &component, root.state(WorkspaceFileLimits::default()), call).await?;
-    Ok(Some(run.outcome.expect("guest call succeeds")))
+    Ok(run.outcome.expect("guest call succeeds"))
 }
 
 impl TempRoot {
@@ -182,9 +178,7 @@ impl Drop for TempRoot {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn built_workspace_read_tool_reads_an_admitted_file() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("read");
     fs::write(root.path("note.txt"), b"hello from the role guest")?;
 
@@ -210,9 +204,7 @@ async fn built_workspace_read_tool_reads_an_admitted_file() -> anyhow::Result<()
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn built_workspace_read_tool_refuses_an_escaped_path() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("escape");
     fs::write(root.path("note.txt"), b"inside")?;
 
@@ -234,9 +226,7 @@ async fn built_workspace_read_tool_refuses_an_escaped_path() -> anyhow::Result<(
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn a_file_larger_than_one_host_read_window_is_shown_whole_with_its_full_hash() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("windows");
     let content: String = (1..=300).map(|n| format!("line {n}\n")).collect();
     fs::write(root.path("long.txt"), &content)?;
@@ -261,9 +251,7 @@ async fn a_file_larger_than_one_host_read_window_is_shown_whole_with_its_full_ha
 #[tokio::test]
 async fn a_file_over_the_snapshot_ceiling_reads_as_a_capped_prefix() -> anyhow::Result<()> {
     const SNAPSHOT: usize = 10 * 1024 * 1024;
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("oversize");
     let content = b"x\n".repeat(SNAPSHOT / 2 + 8);
     fs::write(root.path("big.txt"), &content)?;
@@ -300,9 +288,7 @@ async fn a_read_is_clipped_to_fit_the_invocation_result_limit() -> anyhow::Resul
     let mut limited = read_call("note.txt");
     limited.max_result_bytes = 2048;
 
-    let Some(outcome) = read(&root, limited).await? else {
-        return Ok(());
-    };
+    let outcome = read(&root, limited).await?;
 
     assert!(!outcome.is_error);
     assert!(outcome.content.len() <= 2048, "{}", outcome.content.len());
@@ -326,14 +312,11 @@ async fn a_window_shows_the_lines_asked_for_under_their_own_numbers() -> anyhow:
     let root = TempRoot::new("window");
     fs::write(root.path("note.txt"), "one\ntwo\nthree\nfour\n")?;
 
-    let Some(outcome) = read(
+    let outcome = read(
         &root,
         call("read_file", r#"{"path":"note.txt","start_line":2,"line_count":2}"#),
     )
-    .await?
-    else {
-        return Ok(());
-    };
+    .await?;
 
     assert_eq!(
         outcome.content,
@@ -350,9 +333,7 @@ async fn a_window_past_the_end_says_how_long_the_file_is() -> anyhow::Result<()>
     let root = TempRoot::new("past-end");
     fs::write(root.path("note.txt"), "one\ntwo\n")?;
 
-    let Some(outcome) = read(&root, call("read_file", r#"{"path":"note.txt","start_line":9}"#)).await? else {
-        return Ok(());
-    };
+    let outcome = read(&root, call("read_file", r#"{"path":"note.txt","start_line":9}"#)).await?;
 
     assert!(
         outcome
@@ -367,9 +348,7 @@ async fn a_window_past_the_end_says_how_long_the_file_is() -> anyhow::Result<()>
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn a_start_line_of_zero_is_answered_so_the_model_can_correct_it() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("zero");
     fs::write(root.path("note.txt"), "one\n")?;
 
@@ -391,9 +370,7 @@ async fn a_start_line_of_zero_is_answered_so_the_model_can_correct_it() -> anyho
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn a_missing_file_is_answered_with_the_path_that_was_wrong() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("missing");
 
     let run = run(
@@ -414,9 +391,7 @@ async fn a_missing_file_is_answered_with_the_path_that_was_wrong() -> anyhow::Re
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn a_directory_is_answered_as_not_a_regular_file() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("directory");
     fs::create_dir(root.path("src"))?;
 
@@ -439,9 +414,7 @@ async fn a_binary_file_is_named_and_sized_without_its_bytes() -> anyhow::Result<
     let root = TempRoot::new("binary");
     fs::write(root.path("blob.bin"), [0xff_u8, 0xfe, 0xfd, 0, 1, 2, 3, 4])?;
 
-    let Some(outcome) = read(&root, read_call("blob.bin")).await? else {
-        return Ok(());
-    };
+    let outcome = read(&root, read_call("blob.bin")).await?;
 
     assert_eq!(
         outcome.content,
@@ -461,9 +434,7 @@ async fn a_whole_image_is_attached_as_its_raw_bytes() -> anyhow::Result<()> {
     let root = TempRoot::new("image");
     fs::write(root.path("shot.png"), PNG)?;
 
-    let Some(outcome) = read(&root, read_call("shot.png")).await? else {
-        return Ok(());
-    };
+    let outcome = read(&root, read_call("shot.png")).await?;
 
     assert_eq!(
         outcome.content,
@@ -486,9 +457,7 @@ async fn an_image_asked_for_by_lines_is_not_attached() -> anyhow::Result<()> {
     let root = TempRoot::new("image-window");
     fs::write(root.path("shot.png"), PNG)?;
 
-    let Some(outcome) = read(&root, call("read_file", r#"{"path":"shot.png","start_line":1}"#)).await? else {
-        return Ok(());
-    };
+    let outcome = read(&root, call("read_file", r#"{"path":"shot.png","start_line":1}"#)).await?;
 
     assert!(outcome.images.is_empty());
     assert!(
@@ -509,9 +478,7 @@ async fn an_image_larger_than_the_result_limit_is_named_but_not_attached() -> an
     let mut limited = read_call("shot.png");
     limited.max_result_bytes = 2048;
 
-    let Some(outcome) = read(&root, limited).await? else {
-        return Ok(());
-    };
+    let outcome = read(&root, limited).await?;
 
     assert!(outcome.images.is_empty());
     assert!(
@@ -527,9 +494,7 @@ async fn an_image_larger_than_the_result_limit_is_named_but_not_attached() -> an
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn the_definition_offers_the_native_arguments() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("definition");
     fs::write(root.path("note.txt"), "one\n")?;
 
@@ -562,9 +527,7 @@ async fn the_definition_offers_the_native_arguments() -> anyhow::Result<()> {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn a_request_for_another_tool_is_unsupported_even_with_valid_authority() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("authority");
     fs::write(root.path("note.txt"), b"inside")?;
 
@@ -586,9 +549,7 @@ async fn a_request_for_another_tool_is_unsupported_even_with_valid_authority() -
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn the_guest_releases_its_file_handles_after_success_and_after_refusal() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("drop");
     fs::write(root.path("note.txt"), b"inside")?;
     fs::write(root.path("binary.bin"), [0xff_u8, 0xfe, 0xfd])?;
@@ -615,9 +576,7 @@ async fn the_guest_releases_its_file_handles_after_success_and_after_refusal() -
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn a_cancelled_invocation_reaches_the_guest_as_cancelled() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("cancel");
     fs::write(root.path("note.txt"), b"inside")?;
     let state = root.state(WorkspaceFileLimits::default());
@@ -633,9 +592,7 @@ async fn a_cancelled_invocation_reaches_the_guest_as_cancelled() -> anyhow::Resu
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn an_interrupted_store_fails_the_call_and_the_host_stays_usable() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("interrupt");
     fs::write(root.path("note.txt"), b"inside")?;
     let state = root.state(WorkspaceFileLimits::default());
@@ -664,9 +621,7 @@ async fn an_interrupted_store_fails_the_call_and_the_host_stays_usable() -> anyh
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn a_guest_that_cannot_grow_inside_its_budget_traps_and_the_host_stays_usable() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("budget");
     fs::write(root.path("note.txt"), b"inside")?;
     fs::write(root.path("large.txt"), vec![b'y'; 900 * 1024])?;
@@ -773,9 +728,7 @@ async fn a_tool_component_importing_an_unprovided_interface_fails_to_instantiate
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn a_guest_that_traps_while_instantiating_is_an_error_and_the_host_stays_usable() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("trap");
     fs::write(root.path("note.txt"), b"inside")?;
     let trapping = wat_component(
@@ -825,9 +778,7 @@ fn external_spellings(outside: &TempRoot, file: &str) -> [String; 3] {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn an_approved_file_outside_the_workspace_is_read_under_its_canonical_path() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("external-workspace");
     let outside = TempRoot::new("external-home");
     fs::write(outside.path("note.txt"), b"outside the workspace")?;
@@ -854,9 +805,7 @@ async fn an_approved_file_outside_the_workspace_is_read_under_its_canonical_path
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn an_external_path_with_no_approved_target_is_not_read() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("unapproved-workspace");
     let outside = TempRoot::new("unapproved-home");
     fs::write(outside.path("note.txt"), b"never lent")?;
@@ -892,9 +841,7 @@ async fn an_external_path_with_no_approved_target_is_not_read() -> anyhow::Resul
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn an_approved_file_lends_nothing_beside_it() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("beside-workspace");
     let outside = TempRoot::new("beside-home");
     fs::write(outside.path("note.txt"), b"approved")?;
@@ -919,9 +866,7 @@ async fn an_approved_file_lends_nothing_beside_it() -> anyhow::Result<()> {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-workspace-read-tool.wasm")]
 #[tokio::test]
 async fn an_approved_directory_is_answered_as_not_a_regular_file_by_its_canonical_path() -> anyhow::Result<()> {
-    let Some((engine, component)) = built_tool()? else {
-        return Ok(());
-    };
+    let (engine, component) = built_tool()?;
     let root = TempRoot::new("directory-workspace");
     let outside = TempRoot::new("directory-home");
     let target = approved(&outside.0);

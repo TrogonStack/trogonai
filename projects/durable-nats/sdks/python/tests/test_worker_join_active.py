@@ -7,6 +7,7 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from tests._timeouts import HANG_DEADLINE
 
 
 def test_join_active_yields_so_finished_deliveries_leave_the_active_set() -> None:
@@ -42,7 +43,7 @@ def test_join_active_yields_so_finished_deliveries_leave_the_active_set() -> Non
         env=env,
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=HANG_DEADLINE,
     )
     assert completed.returncode == 0, completed.stderr
     assert "JOIN_RETURNED" in completed.stdout
