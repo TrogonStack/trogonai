@@ -171,6 +171,7 @@ fn project<'a>(record: &'a AuditRecord, tenant: &str, target: &str) -> Option<Ac
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn decision(outcome: DecisionOutcome, operation: &str, agent: &str) -> AuditRecord {
         let scope = RecordScope::new(

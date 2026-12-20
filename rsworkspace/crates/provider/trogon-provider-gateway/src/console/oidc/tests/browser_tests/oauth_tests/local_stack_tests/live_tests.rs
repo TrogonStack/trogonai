@@ -5,6 +5,7 @@ use axum::{
     response::{Html, IntoResponse},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::io::AsyncWriteExt as _;
 use trogon_secrets_service::chatgpt::Registration;
 
 const PAGE: &str = r#"<!doctype html>
