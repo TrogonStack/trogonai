@@ -16,7 +16,9 @@
 //! namespace (`killed_run_workloads` in `trogon-sandbox-docker-worker` kills a run and checks this).
 //!
 //! Some containers cannot share the lifeline's PID namespace: a restored process needs one of its own, and a warm-pool
-//! container is reset by killing every process but its PID 1, which there would end the lifeline. They carry the
+//! container is reset by killing every process but its PID 1, which there would end the lifeline. Nor can a container
+//! a test stops while an exec runs in it, such as an open terminal: without its own PID namespace the exec outlives
+//! the container's first process, and Podman 4.9 does not remove a container with a running exec. They carry the
 //! lifeline's label instead, and so does every tied container. The next test process on the host to start a
 //! lifeline removes every labelled container whose lifeline no longer runs ([`reclaim`]), the containers Docker did
 //! not remove on its own included.

@@ -202,7 +202,9 @@ pub use subprocess_sandbox_handle::SubprocessSandboxHandle;
 pub use subprocess_sandbox_provider::SubprocessSandboxProvider;
 pub use tool_selector::ToolSelector;
 pub use tool_spec::ToolSpec;
-pub use trogon_std::docker::{TEST_LIFELINE_CONTAINER_ENV, is_missing_container};
+pub use trogon_std::docker::{
+    TEST_LIFELINE_CONTAINER_ENV, TEST_LIFELINE_LABEL_ONLY_ENV, in_unknown_state, is_missing_container,
+};
 pub use violation_sink_endpoint::ViolationSinkEndpoint;
 pub use violation_sink_endpoint_error::ViolationSinkEndpointError;
 pub use volume_cache_env::VolumeCacheEnv;

@@ -2,7 +2,7 @@ use super::*;
 use trogon_sandbox_protocol::AuthorityHostError;
 use trogon_sandbox_protocol::{AuthorityResourceId, FreezeOutcome, HeldLease, PurgeOutcome, ThawOutcome};
 use trogon_sandbox_providers::BoundedDocker;
-use trogon_sandbox_providers::is_missing_container;
+use trogon_sandbox_providers::{in_unknown_state, is_missing_container};
 
 fn host_failure(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> AuthorityHostError {
     AuthorityHostError::Failed(error.into())
@@ -182,7 +182,7 @@ impl DockerWorkerProvider {
             Ok(_) => {}
             Err(error) if is_missing_container(&error, resource) => {}
             // Podman is already stopping it, so there is nothing to unpause.
-            Err(error) if super::deferred_removal::in_unknown_state(&error) => {}
+            Err(error) if in_unknown_state(&error) => {}
             Err(error) => return Err(host_failure(error)),
         }
         self.terminals.close_lease(&self.js.client(), lease).await;
