@@ -19,7 +19,9 @@
     "check:primitives": {
       "inputs": ["../../pnpm-lock.yaml"]
     },
-    "lint": {},
+    "lint": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.oxlintrc.json"]
+    },
     "dev": {
       "cache": false,
       "persistent": true

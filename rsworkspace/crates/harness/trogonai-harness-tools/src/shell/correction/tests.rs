@@ -127,3 +127,49 @@ fn request_correction_canonicalizes_nested_shell_members() {
     );
     assert!(!omitted.contains("clean_start"));
 }
+
+#[test]
+fn keys_that_are_not_a_list_are_repaired_into_one() {
+    for (keys, repaired) in [
+        (json!("[\"down\",\"enter\"]"), json!(["down", "enter"])),
+        (json!("ctrl-c"), json!(["ctrl-c"])),
+    ] {
+        let body = request_correction(&json!({"action":"interact","session_id":"shell-r","keys":keys}), true);
+        let retry = Value::Object(retry_request(&body));
+        assert_eq!(
+            retry,
+            json!({"action":"interact","session_id":"shell-r","keys":repaired})
+        );
+        super::super::decode::try_decode(&retry).expect("retry decodes");
+    }
+}
+
+#[test]
+fn an_unknown_key_is_refused_with_the_names_that_work() {
+    for keys in [
+        json!(["C-c"]),
+        json!("\u{2193}"),
+        json!(["down", 3]),
+        json!({"key":"up"}),
+    ] {
+        let body = request_correction(&json!({"action":"interact","session_id":"shell-r","keys":keys}), true);
+        assert!(
+            body.contains("keys must be a list of enter, esc, tab, backspace, up, down, left, right, ctrl-c, ctrl-d"),
+            "{body}"
+        );
+        assert!(!body.contains("\"retry_with\""), "{body}");
+    }
+}
+
+#[test]
+fn keys_need_a_saved_session() {
+    let body = request_correction(
+        &json!({"action":"interact","session_id":"shell-r","keys":["enter"]}),
+        false,
+    );
+    assert!(
+        body.contains("Interactive Shell fields require a saved session."),
+        "{body}"
+    );
+    assert!(!body.contains("\"retry_with\""), "{body}");
+}

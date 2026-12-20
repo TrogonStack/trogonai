@@ -882,7 +882,7 @@ export function kindToEndpoint(kind: string): string {
   if (compensationMethod !== undefined) {
     return `CompensationService/${compensationMethod}`;
   }
-  if (kind === "object.turn.commit") return "ObjectService/CommitTurn";
+  if (kind === "object.turn.commit") return "ObjectService/CommitObjectTurn";
   const parts = kind.split(".");
   const service = parts[0]!;
   const method = parts
@@ -905,6 +905,19 @@ export function kindToEndpoint(kind: string): string {
     cancel: "CancelService",
     compensation: "CompensationService",
   };
+  if (service === "object") {
+    const objectMethod =
+      kind === "object.invoke"
+        ? "InvokeObject"
+        : kind === "object.get"
+          ? "GetObject"
+          : kind === "object.commit"
+            ? "CommitObject"
+            : kind === "object.turn"
+              ? "TurnObject"
+              : method;
+    return `${serviceMap.object}/${objectMethod}`;
+  }
   return `${serviceMap[service] ?? service}/${method}`;
 }
 

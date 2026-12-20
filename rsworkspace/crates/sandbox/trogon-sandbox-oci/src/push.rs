@@ -83,8 +83,8 @@ impl OciClient {
         let oci_layers = image_layers(&layers);
         let manifest = artifact_manifest(target.artifact_type, &oci_layers, &annotations);
 
-        self.inner()
-            .push(&reference, &oci_layers, empty_config(), &auth, Some(manifest.clone()))
+        self.pusher()
+            .push(&reference, &oci_layers, empty_config(), &auth, manifest.clone())
             .await?;
 
         self.inner()
@@ -115,13 +115,13 @@ impl OciClient {
             .auth(&staging_reference, &auth, RegistryOperation::Push)
             .await?;
 
-        self.inner()
+        self.pusher()
             .push(
                 &staging_reference,
                 &image_layers(layers),
                 empty_config(),
                 &auth,
-                Some(manifest.clone()),
+                manifest.clone(),
             )
             .await?;
 

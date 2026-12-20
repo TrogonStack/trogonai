@@ -45,14 +45,14 @@ impl Engine {
     }
 
     /// The removal events from now on, one as each container goes.
-    fn removals(&self) -> BoxStream<'static, anyhow::Result<()>> {
+    fn removals(&self) -> BoxStream<'static, anyhow::Result<EngineEvent>> {
         let now = Instant::now();
         let mut upcoming: Vec<Instant> = self.gone_at.values().copied().filter(|at| *at > now).collect();
         upcoming.sort();
         stream::iter(upcoming)
             .then(|at| async move {
                 tokio::time::sleep_until(at).await;
-                Ok(())
+                Ok(EngineEvent::Removed)
             })
             .boxed()
     }
@@ -68,6 +68,15 @@ fn unconfirmed(outcome: &anyhow::Result<()>) -> bool {
     outcome
         .as_ref()
         .is_err_and(|error| error.to_string().contains("absence is unconfirmed"))
+}
+
+/// The message of a wait whose container never goes, on an engine that sends `events`.
+async fn failure<S: Stream<Item = anyhow::Result<EngineEvent>>>(events: impl FnMut() -> S) -> String {
+    let queue = RemovalQueue::default();
+    let outcome = queue
+        .wait_until_absent("stuck", || std::future::ready(Ok(false)), events)
+        .await;
+    outcome.err().map(|error| error.to_string()).unwrap_or_default()
 }
 
 /// Starts a wait for each of [`BURST`] containers at once on a [`SERIAL_REMOVAL`]
@@ -154,6 +163,11 @@ async fn a_stuck_container_on_an_engine_that_keeps_removing_others_fails_at_the_
     let started = Instant::now();
     let outcome = engine.wait(&queue, "stuck").await;
     assert!(unconfirmed(&outcome), "{outcome:?}");
+    let message = outcome.err().map(|error| error.to_string()).unwrap_or_default();
+    assert!(
+        message.contains("the engine was still removing other containers"),
+        "{message}"
+    );
     assert!(started.elapsed() >= REMOVAL_WAIT_CEILING);
     assert!(started.elapsed() < REMOVAL_WAIT_CEILING + Duration::from_secs(1));
 }
@@ -180,7 +194,7 @@ async fn a_failed_event_stream_is_not_progress() {
         .wait_until_absent(
             "stuck",
             || std::future::ready(Ok(false)),
-            || stream::iter([Err(anyhow::anyhow!("events refused")), Ok(())]),
+            || stream::iter([Err(anyhow::anyhow!("events refused")), Ok(EngineEvent::Removed)]),
         )
         .await;
     assert!(unconfirmed(&outcome), "{outcome:?}");
@@ -217,5 +231,96 @@ async fn an_inspection_error_ends_the_wait() {
     assert_eq!(
         outcome.map_err(|error| error.to_string()),
         Err("engine refused".to_owned())
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_wait_says_the_engine_was_busy_but_removed_nothing() {
+    let message = failure(|| {
+        stream::unfold((), |()| async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            Some((Ok(EngineEvent::Other), ()))
+        })
+    })
+    .await;
+    assert!(
+        message.contains("the engine removed no container for 15.0s while its other events kept arriving"),
+        "{message}"
+    );
+    assert!(
+        message.contains("the last inspection still found the container"),
+        "{message}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_wait_says_the_engine_sent_nothing() {
+    let message = failure(stream::pending).await;
+    assert!(
+        message.contains("the engine sent no event at all for 15.0s"),
+        "{message}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_wait_says_its_events_were_not_followed() {
+    // The first subscription breaks after 9 s and the next one, a second later, stays open.
+    let mut first = true;
+    let message = failure(|| {
+        let breaks = std::mem::take(&mut first);
+        stream::once(async move {
+            if !breaks {
+                std::future::pending::<()>().await;
+            }
+            tokio::time::sleep(Duration::from_secs(9)).await;
+            Err(anyhow::anyhow!("connection reset"))
+        })
+    })
+    .await;
+    assert!(
+        message.contains("followed only for the last 5.0s, so earlier removals may have been missed"),
+        "{message}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_short_wait_with_refused_events_does_not_blame_the_engine() {
+    let budget = Instant::now() + Duration::from_millis(1500);
+    let refused = || stream::iter([Err(anyhow::anyhow!("events refused"))]);
+    let message = disposal_deadline::DEADLINE.scope(budget, failure(refused)).await;
+    assert!(
+        message.contains("the engine's events were not being followed"),
+        "{message}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_that_takes_over_the_events_counts_them_as_followed() {
+    let queue = RemovalQueue::default();
+    // The first wait reads the events and is dropped after 9 s; the second then reads them.
+    let first = tokio::time::timeout(
+        Duration::from_secs(9),
+        queue.wait_until_absent("first", || std::future::ready(Ok(false)), stream::pending),
+    );
+    let second = queue.wait_until_absent("second", || std::future::ready(Ok(false)), stream::pending);
+    let (first, second) = futures::future::join(first, second).await;
+    assert!(first.is_err(), "{first:?}");
+    let message = second.err().map(|error| error.to_string()).unwrap_or_default();
+    assert!(
+        message.contains("the engine sent no event at all for 15.0s"),
+        "{message}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_wait_says_its_inspection_was_never_answered() {
+    let queue = RemovalQueue::default();
+    let outcome = queue
+        .wait_until_absent("stuck", std::future::pending, stream::pending)
+        .await;
+    let message = outcome.err().map(|error| error.to_string()).unwrap_or_default();
+    assert!(
+        message.contains("the last inspection got no answer for 15.0s"),
+        "{message}"
     );
 }

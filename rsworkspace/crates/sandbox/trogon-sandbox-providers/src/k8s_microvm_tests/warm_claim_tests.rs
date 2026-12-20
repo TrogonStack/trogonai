@@ -154,3 +154,33 @@ async fn a_receipt_scoped_claim_skips_a_pod_whose_identity_was_never_confirmed()
     assert!(claimed.is_none());
     Ok(())
 }
+
+/// Workers for different architectures can share a namespace, and a lease takes only a pod its worker's architecture
+/// runs. A RuntimeClass may have added its own node labels to the pod.
+#[tokio::test]
+async fn a_worker_claims_only_warm_pods_of_its_architecture() -> TestResult {
+    let mock = MockK8sOps::new(vec![]);
+    let worker = |architecture| {
+        let config = K8sMicroVmConfig::new("default").with_guest_architecture(architecture);
+        K8sMicroVmProvider::new(Arc::clone(&mock) as Arc<dyn K8sOps>, config)
+    };
+    let (amd64, arm64) = (worker(GuestArchitecture::Amd64), worker(GuestArchitecture::Arm64));
+    let name = running_idle_pod(&mock, &amd64).await?;
+    for pod in mock.created_pods.locked().iter_mut() {
+        pod.spec
+            .as_mut()
+            .and_then(|spec| spec.node_selector.as_mut())
+            .ok_or("the warm pod is not pinned")?
+            .insert("example.com/kata".to_string(), "true".to_string());
+    }
+
+    let refused = arm64
+        .claim_warm_pod("sha256:abc", "lease-a", "tenant-a", Duration::ZERO)
+        .await?;
+    assert!(refused.is_none(), "an arm64 worker claimed an amd64 pod");
+    let claimed = amd64
+        .claim_warm_pod("sha256:abc", "lease-a", "tenant-a", Duration::ZERO)
+        .await?;
+    assert_eq!(claimed.map(|claim| claim.name), Some(name));
+    Ok(())
+}

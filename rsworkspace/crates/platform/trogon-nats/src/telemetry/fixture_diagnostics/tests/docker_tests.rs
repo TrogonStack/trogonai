@@ -389,13 +389,20 @@ async fn a_size_inspect_slower_than_a_second_still_reaches_the_failure_evidence(
     peer.finish().await;
 }
 
+/// Marks the container as found, as a snapshot that sees it does.
+fn find_container(diagnostics: &FixtureDiagnostics) {
+    diagnostics.evidence.lock().unwrap().container_id = Some("a".repeat(64));
+}
+
 #[tokio::test(start_paused = true)]
-async fn observer_spreads_snapshots_over_the_start_budget_without_completing() {
+async fn observer_spreads_snapshots_over_the_budget_of_a_created_container() {
     let shared = plain().with_startup_timeout(START_TIMEOUT).startup_timeout();
-    for (startup_timeout, expected) in [
-        (shared, [1_000, 30_000, 120_000, 230_000]),
+    for (startup_timeout, created, expected) in [
+        (shared, 0, &[1_000, 30_000, 120_000, 230_000][..]),
         // testcontainers' own default.
-        (None, [1_000, 7_500, 30_000, 50_000]),
+        (None, 0, &[1_000, 7_500, 30_000, 50_000]),
+        // The looks at 1, 6 and 11 s find no container and the one at 16 s does, so the 60 s budget runs from 11 s.
+        (None, 13_000, &[1_000, 6_000, 11_000, 16_000, 18_500, 41_000, 61_000]),
     ] {
         let diagnostics = FixtureDiagnostics::for_request(&plain()).unwrap();
         // Tying the request to the lifeline can hold the start back; the budget runs from the start.
@@ -404,38 +411,35 @@ async fn observer_spreads_snapshots_over_the_start_budget_without_completing() {
         let calls = std::cell::RefCell::new(Vec::new());
         let connect = || {
             calls.borrow_mut().push(began.elapsed());
+            if began.elapsed() >= Duration::from_millis(created) {
+                find_container(&diagnostics);
+            }
             ready(Err(ClientError::InvalidDockerHost(String::new())))
         };
         let observer = diagnostics.observe_startup(startup_timeout, &connect);
-        tokio::pin!(observer);
-        let expected = expected.map(Duration::from_millis);
-        for offset in expected {
-            assert!(futures::poll!(&mut observer).is_pending());
-            tokio::time::advance(began + offset - Instant::now()).await;
-            // The paused timer fires on the millisecond after a deadline it has not yet passed.
-            tokio::time::advance(Duration::from_millis(1)).await;
-            assert!(futures::poll!(&mut observer).is_pending());
-        }
-        tokio::time::advance(START_TIMEOUT).await;
-        assert!(futures::poll!(&mut observer).is_pending());
-        let millisecond = Duration::from_millis(1);
-        assert_eq!(*calls.borrow(), expected.map(|offset| offset + millisecond));
+        assert!(timeout(START_TIMEOUT * 2, observer).await.is_err());
+        // The paused timer fires a millisecond late, and each poll before the creation adds to that.
+        let calls = calls.borrow();
+        let on_time = calls.iter().zip(expected).all(|(call, &expected)| {
+            let expected = Duration::from_millis(expected);
+            (expected..expected + Duration::from_millis(10)).contains(call)
+        });
+        assert!(
+            on_time && calls.len() == expected.len(),
+            "{calls:?}, not {expected:?} ms"
+        );
     }
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_stalled_snapshot_is_cancelled_so_the_later_ones_still_run() {
     let diagnostics = FixtureDiagnostics::for_request(&plain()).unwrap();
-    let began = Instant::now();
-    let observer = diagnostics.observe_startup(Some(START_TIMEOUT), &pending::<Result<Docker, ClientError>>);
-    tokio::pin!(observer);
-    for seconds in [1, 30, 120, 230] {
-        assert!(futures::poll!(&mut observer).is_pending());
-        tokio::time::advance(began + Duration::from_secs(seconds) - Instant::now()).await;
-        assert!(futures::poll!(&mut observer).is_pending());
-        tokio::time::advance(constants::COLLECTION_BUDGET + Duration::from_millis(1)).await;
-        assert!(futures::poll!(&mut observer).is_pending());
-    }
+    let connect = || {
+        find_container(&diagnostics);
+        pending::<Result<Docker, ClientError>>()
+    };
+    let observer = diagnostics.observe_startup(Some(START_TIMEOUT), &connect);
+    assert!(timeout(START_TIMEOUT * 2, observer).await.is_err());
     assert_eq!(
         observations(&diagnostics.report()),
         vec![json!({"kind":"collection", "operation":"startup_snapshot", "outcome":"collection_timeout"}); 4]

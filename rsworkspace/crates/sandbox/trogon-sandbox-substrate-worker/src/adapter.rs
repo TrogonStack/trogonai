@@ -10,13 +10,13 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 use tracing::{info, warn};
 use trogon_sandbox_actor_agent::BindLeaseRequest;
 use trogon_sandbox_contract::{
-    CancelIntent, GetSandboxDomainResponse, IsolationTier, LeaseId, LeaseRequest, Port, ProviderKind, ProviderLease,
-    SandboxId, SandboxPhase, SandboxSpec, TenantId, WorkerId, WorkspaceSource,
+    CancelIntent, GetSandboxDomainResponse, GuestRuntime, IsolationTier, LeaseId, LeaseRequest, Port, ProviderKind,
+    ProviderLease, SandboxId, SandboxPhase, TenantId, WorkerId,
 };
 use trogon_sandbox_protocol::subjects::evidence_subject;
 use trogon_sandbox_protocol::{
     AuthorityResourceId, AuthorityTaskCompletion, AuthorityTaskScope, LifecycleEmitter, Provider, ProviderError,
-    held_lease_count, lifecycle_subject, run_phase,
+    held_lease_count, lifecycle_subject, reject_unsupported_guest, run_phase,
 };
 
 use crate::actor_index::{ActorClaimId, ActorEntry, ActorIndex, ActorOwner, ActorUid, claim};
@@ -37,6 +37,7 @@ mod retained_snapshot;
 mod substrate_dispatch_error;
 mod substrate_error;
 mod targeted_dispatch;
+mod validate_spec;
 
 pub use active_lease::ActiveLease;
 pub use purge_outcome::PurgeOutcome;
@@ -47,6 +48,7 @@ use constants::RESUME_POLL_INTERVAL;
 use image_reference::image_reference;
 pub(crate) use targeted_dispatch::SubstrateTargetedHost;
 use targeted_dispatch::{TargetedState, actor_address};
+use validate_spec::validate_spec;
 
 /// Builds the per-lease lifecycle emitter.
 ///
@@ -317,6 +319,8 @@ impl SubstrateProvider {
 
     async fn lease_inner(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, SubstrateError> {
         validate_spec(&req.spec)?;
+        let guest = self.config.guest_architecture.map(GuestRuntime::native_linux);
+        reject_unsupported_guest(&req.spec, guest)?;
         self.config.validate()?;
         crate::resources::validate_image_digest(&image_reference(req.spec.image())?)?;
 
@@ -1124,59 +1128,6 @@ impl Provider for SubstrateProvider {
 /// not populated `status` at all (never observed in practice, but `status` is `optional`).
 fn actor_state(actor: &proto::Actor) -> proto::ActorState {
     actor.status.as_ref().map(|status| status.state()).unwrap_or_default()
-}
-
-/// The worker's own copy of the broker's pre-dispatch checks.
-///
-/// Duplicated on purpose. The broker rejects these as `InvalidSpec`, which is what a tenant
-/// should see; by the time a spec reaches here a rejection can only surface as a backend
-/// error. That makes this the wrong place to *report* the problem but the right place to
-/// stop it, because a worker that trusts its input has no defence against a broker bug.
-fn validate_spec(spec: &SandboxSpec) -> Result<(), SubstrateError> {
-    if spec.vcpu_millis().is_some() {
-        return Err(SubstrateError::InvalidSpec(
-            "vcpu_millis is unsupported by the substrate worker; actor CPU capacity is configured by the operator"
-                .into(),
-        ));
-    }
-    if !spec.env().is_empty() {
-        return Err(SubstrateError::InvalidSpec(
-            "spec.env is not supported on the substrate provider".to_string(),
-        ));
-    }
-    if !spec.mounts().is_empty() {
-        return Err(SubstrateError::InvalidSpec(
-            "remote mounts are not supported on the substrate provider: the actor sandbox has no FUSE".to_string(),
-        ));
-    }
-    if !spec.drives().is_empty() {
-        return Err(SubstrateError::InvalidSpec(
-            "persistent drives are not supported on the substrate provider: actor volumes do not outlive the actor"
-                .to_string(),
-        ));
-    }
-    if spec.privileged().is_granted() {
-        return Err(SubstrateError::InvalidSpec(
-            "privileged: true is not supported on the substrate provider: it has no capability plumbing".to_string(),
-        ));
-    }
-    if spec.user().is_some() {
-        return Err(SubstrateError::InvalidSpec(
-            "user overrides are not supported on the substrate provider: the container user is frozen into the actor template".to_string(),
-        ));
-    }
-    if spec.exposed_ports().len() > 1 {
-        return Err(SubstrateError::InvalidSpec(format!(
-            "the substrate provider exposes at most one port per sandbox, {} were requested",
-            spec.exposed_ports().len()
-        )));
-    }
-    if let WorkspaceSource::HostMount { .. } = spec.workspace() {
-        return Err(SubstrateError::InvalidSpec(
-            "host_mount workspaces are not supported on the substrate provider".to_string(),
-        ));
-    }
-    Ok(())
 }
 
 /// Whether a tier is one this provider advertises. Used by the worker's capability replies.

@@ -10,6 +10,7 @@ use trogon_std::env::{ReadEnv, SystemEnv};
 #[tokio::main]
 #[cfg_attr(coverage_nightly, coverage(off))]
 async fn main() -> ExitCode {
+    trogon_std::install_default_crypto_provider();
     let audit = tracing_subscriber::fmt::layer()
         .json()
         .with_ansi(false)

@@ -27,3 +27,28 @@ pub(crate) const POOL_SLOTS: u32 = 256;
 /// own stack, so a call can hold more than one; the pool's stacks cost about
 /// 8 GiB of address space, against its memories' 1 TiB.
 pub(crate) const STACKS_PER_POOL_SLOT: u32 = 16;
+
+/// How many instance pools one process holds at once; an engine built past
+/// this allocates on demand.
+///
+/// Wasmtime protects a guard page below every pooled fiber stack, which
+/// splits the stacks' mapping in two per stack: about 8,192 mappings per pool.
+/// A process that runs out of mappings can no longer start a thread,
+/// grow its heap, or run a guest, so the pools take at most about half of them.
+pub(crate) const MAX_INSTANCE_POOLS: usize = 4;
+
+/// Linux's default `vm.max_map_count`, the most mappings one process may hold.
+const DEFAULT_MAX_MAP_COUNT: usize = 65_530;
+
+const MAPPINGS_PER_POOLED_STACK: usize = 2;
+
+/// What the pools leave for threads, the heap, compiled code, and guests on
+/// the on-demand allocator.
+const MAPPINGS_LEFT_BY_POOLS: usize = 32_000;
+
+const _: () = assert!(
+    MAX_INSTANCE_POOLS * (POOL_SLOTS * STACKS_PER_POOL_SLOT) as usize * MAPPINGS_PER_POOLED_STACK
+        + MAPPINGS_LEFT_BY_POOLS
+        <= DEFAULT_MAX_MAP_COUNT,
+    "the instance pools would take the process to its mapping limit"
+);

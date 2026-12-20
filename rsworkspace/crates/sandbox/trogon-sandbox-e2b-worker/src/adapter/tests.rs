@@ -710,6 +710,21 @@ async fn a_privileged_lease_is_refused_as_unsupported() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_lease_for_another_guest_platform_is_refused_as_unsupported() -> TestResult {
+    let server = MockServer::start().await;
+    let create = created(&server).await;
+    let p = provider(&server)?;
+    let arm64 = serde_json::from_value(json!({"guest": {"os": "linux", "architecture": "arm64"}}))?;
+    let request = request_with(|parts| parts.platform = arm64)?;
+    assert!(matches!(
+        p.lease(&request, &LeaseId::new("g")).await,
+        Err(ProviderError::GuestUnsupported(_))
+    ));
+    assert_eq!(calls(&create).await, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_second_lookup_of_the_same_snapshot_shares_its_gate() -> TestResult {
     let server = MockServer::start().await;
     let p = provider(&server)?;

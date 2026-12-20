@@ -1057,11 +1057,70 @@ fn package_and_mise_walks_do_not_follow_links_out_of_the_workspace() {
             Some(&Known::Unknown),
             "{explicit:?}"
         );
-        assert_eq!(
-            facts.mise_tasks,
-            Known::Names(["build".to_owned(), "lint".to_owned()].into()),
-            "{explicit:?}"
-        );
+        // Nor are the linked task directories, so any task may be defined there.
+        assert_eq!(facts.mise_tasks, Known::Unknown, "{explicit:?}");
+    }
+}
+
+/// Guidance naming a task that the inline `[tasks.build]` does not define.
+fn deploy_workspace() -> MemoryFileSystem {
+    MemoryFileSystem::new()
+        .with_file("/w/AGENTS.md", "Run `mise run deploy`.\n")
+        .with_file("/w/mise.toml", "[tasks.build]\nrun = \"x\"\n")
+}
+
+#[test]
+fn a_task_in_a_task_directory_linked_out_of_the_workspace_is_not_missing() {
+    let fs = deploy_workspace()
+        .with_file("/outside/tasks/deploy", "")
+        .with_link("/w/mise-tasks", "/outside/tasks");
+    assert_eq!(codes(&lint_memory(&fs)), []);
+}
+
+#[test]
+fn a_task_directory_that_is_there_but_not_walked_leaves_the_tasks_unknown() {
+    let linked_below = deploy_workspace()
+        .with_file("/w/mise-tasks/lint", "")
+        .with_file("/outside/tasks/deploy", "")
+        .with_link("/w/mise-tasks/more", "/outside/tasks");
+    let unlistable = deploy_workspace()
+        .with_file("/w/mise-tasks/deploy", "")
+        .with_refused("/w/mise-tasks");
+    let unlistable_below = deploy_workspace()
+        .with_file("/w/mise-tasks/lint", "")
+        .with_file("/w/mise-tasks/more/deploy", "")
+        .with_refused("/w/mise-tasks/more");
+    for (case, fs) in [
+        ("linked below", linked_below),
+        ("unlistable", unlistable),
+        ("unlistable below", unlistable_below),
+    ] {
+        let facts = gather_from(&fs, &[], GatherLimits::default());
+        assert_eq!(facts.mise_tasks, Known::Unknown, "{case}");
+    }
+}
+
+#[test]
+fn a_task_directory_that_is_not_there_hides_no_task() {
+    let absent = deploy_workspace();
+    let a_file = deploy_workspace().with_file("/w/mise-tasks", "");
+    let dangling = deploy_workspace().with_link("/w/mise-tasks", "/outside/gone");
+    let dangling_below = deploy_workspace()
+        .with_file("/w/mise-tasks/build", "")
+        .with_link("/w/mise-tasks/more", "/outside/gone");
+    // Nothing is at `mise/tasks`, though its parent leads outside.
+    let parent_linked_out = deploy_workspace()
+        .with_file("/outside/mise/notes", "")
+        .with_link("/w/mise", "/outside/mise");
+    for (case, fs) in [
+        ("absent", absent),
+        ("a file", a_file),
+        ("dangling", dangling),
+        ("dangling below", dangling_below),
+        ("parent linked out", parent_linked_out),
+    ] {
+        let facts = gather_from(&fs, &[], GatherLimits::default());
+        assert_eq!(facts.mise_tasks, Known::Names(["build".to_owned()].into()), "{case}");
     }
 }
 
