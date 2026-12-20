@@ -10,6 +10,9 @@ data:
 {{- with .Values.snapshot }}
   SANDBOX_DAYTONA_SNAPSHOT: {{ . | quote }}
 {{- end }}
+{{- with .Values.guestArchitecture }}
+  SANDBOX_DAYTONA_GUEST_ARCHITECTURE: {{ . | quote }}
+{{- end }}
 {{- with .Values.global.dispatchAuth }}
   SANDBOX_DISPATCH_VERIFY: {{ .verify | quote }}
 {{- end }}

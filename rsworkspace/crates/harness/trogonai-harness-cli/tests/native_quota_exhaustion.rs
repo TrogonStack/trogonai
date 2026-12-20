@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use serde_json::json;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 use terminal_acceptance_tests::{Profile, Provider, Reply};
@@ -23,7 +25,7 @@ use terminal_acceptance_tests::{Profile, Provider, Reply};
 fn ask(replies: Vec<Reply>) -> (Output, Value, usize) {
     let provider = Provider::new(replies);
     let profile = Profile::new("native-quota", Some(provider.url()), false);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    let mut child = Command::new(agent_binary::path())
         .args(["ask", "--json", "--timeout", "10000", "Answer once."])
         .env_clear()
         .env("HOME", profile.home())

@@ -13,12 +13,22 @@ use testcontainers_modules::testcontainers::{
 };
 
 use super::ConfiguredFixtureStartupError;
-use crate::test_support::{ConfiguredFixtureError, ConfiguredFixtureStartupStageError};
+use crate::test_support::{ConfiguredFixtureError, ConfiguredFixtureStartupStageError, ContainerStartError};
+
+fn startup_error(source: TestcontainersError) -> ConfiguredFixtureStartupError {
+    ContainerStartError { attempts: 10, source }.into()
+}
+
+#[test]
+fn the_message_says_how_many_attempts_were_made() {
+    let error = startup_error(TestcontainersError::other(Error::other(PRIVATE)));
+    assert_eq!(error.to_string(), format!("{} (attempts made: 10)", error.stage));
+}
 
 const PRIVATE: &str = "synthetic-private-startup-payload";
 
 fn assert_safe(error: TestcontainersError, expected: ConfiguredFixtureStartupStageError) {
-    let error = ConfiguredFixtureStartupError::from(error);
+    let error = startup_error(error);
     assert_eq!(error.stage, expected);
     let outer = ConfiguredFixtureError::Startup(error);
     let mut chain: Vec<&(dyn std::error::Error + 'static)> = Vec::new();
@@ -123,7 +133,7 @@ fn unknown_causes_remain_private_and_fail_closed() {
 
 #[test]
 fn original_typed_error_is_retained_privately() {
-    let error = ConfiguredFixtureStartupError::from(TestcontainersError::Io(Error::other(PRIVATE)));
+    let error = startup_error(TestcontainersError::Io(Error::other(PRIVATE)));
     assert!(matches!(error._cause, TestcontainersError::Io(_)));
     assert!(error.source().unwrap().is::<ConfiguredFixtureStartupStageError>());
 }
@@ -133,7 +143,7 @@ fn optional_startup_diagnostic_redacts_split_log_credentials_before_truncation()
     let secret = trogon_std::secret_string::SecretString::new("SyntheticStartupPrivateValue").unwrap();
     let raw = format!("Server setup failed: {} but diagnostic remains useful", secret.as_str());
     let split = raw.find("Private").unwrap();
-    let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
+    let error = startup_error(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
         WaitLogError::EndOfStream(vec![
             Bytes::copy_from_slice(&raw.as_bytes()[..split]),
             Bytes::copy_from_slice(&raw.as_bytes()[split..]),
@@ -153,7 +163,7 @@ fn optional_startup_diagnostic_bounds_text_after_redacting_all_roles() {
     let secrets = ["FirstRolePrivateValue", "SecondRolePrivateValue"]
         .map(|value| trogon_std::secret_string::SecretString::new(value).unwrap());
     let raw = format!("{} {} {}", secrets[0].as_str(), secrets[1].as_str(), "n".repeat(70_000));
-    let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
+    let error = startup_error(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
         WaitLogError::EndOfStream(vec![Bytes::from(raw)]),
     )));
     let logs = error.redacted_startup_logs(&secrets).unwrap();
@@ -166,7 +176,7 @@ fn optional_startup_diagnostic_bounds_text_after_redacting_all_roles() {
 #[test]
 fn optional_startup_diagnostic_redacts_an_incomplete_final_value() {
     let secret = trogon_std::secret_string::SecretString::new("ThirdRolePrivateValue").unwrap();
-    let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
+    let error = startup_error(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
         WaitLogError::EndOfStream(vec![Bytes::from_static(b"failed ThirdRolePri")]),
     )));
     let logs = error.redacted_startup_logs(&[secret]).unwrap();
@@ -175,11 +185,11 @@ fn optional_startup_diagnostic_redacts_an_incomplete_final_value() {
 
 #[test]
 fn optional_startup_diagnostic_rejects_missing_secrets_and_other_causes() {
-    let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
+    let error = startup_error(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
         WaitLogError::EndOfStream(vec![Bytes::from_static(b"private")]),
     )));
     assert!(error.redacted_startup_logs(&[]).is_none());
-    let other = ConfiguredFixtureStartupError::from(TestcontainersError::other(Error::other(PRIVATE)));
+    let other = startup_error(TestcontainersError::other(Error::other(PRIVATE)));
     assert!(
         other
             .redacted_startup_logs(&[trogon_std::secret_string::SecretString::new("private").unwrap()])
@@ -191,7 +201,7 @@ fn optional_startup_diagnostic_rejects_missing_secrets_and_other_causes() {
 fn optional_startup_diagnostic_redacts_the_longest_role_prefix_at_the_tail() {
     let secrets = ["tailFirstRolePrivateValue", "secondPrivateValue"]
         .map(|value| trogon_std::secret_string::SecretString::new(value).unwrap());
-    let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
+    let error = startup_error(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
         WaitLogError::EndOfStream(vec![Bytes::from_static(b"failed secondPrivat")]),
     )));
     assert_eq!(error.redacted_startup_logs(&secrets).unwrap(), "failed [REDACTED]");
@@ -212,9 +222,9 @@ fn optional_startup_diagnostic_refuses_credentials_that_log_formats_can_escape()
         let secret = trogon_std::secret_string::SecretString::new(value).unwrap();
         let encoded = format!("{:?}", secret.as_str());
         let raw = format!("subject {encoded} is not a valid subject");
-        let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(
-            WaitContainerError::WaitLog(WaitLogError::EndOfStream(vec![Bytes::from(raw)])),
-        ));
+        let error = startup_error(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
+            WaitLogError::EndOfStream(vec![Bytes::from(raw)]),
+        )));
         let safe = trogon_std::secret_string::SecretString::new("p0123456789abcdef").unwrap();
         assert!(error.redacted_startup_logs(&[safe, secret]).is_none());
     }
@@ -225,7 +235,7 @@ fn optional_startup_diagnostic_keeps_the_prefixed_hex_role_password_path() {
     let value = format!("p{}", "a1".repeat(32));
     let secret = trogon_std::secret_string::SecretString::new(value.clone()).unwrap();
     let raw = format!("role credential {value} rejected");
-    let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
+    let error = startup_error(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
         WaitLogError::EndOfStream(vec![Bytes::from(raw)]),
     )));
     assert_eq!(
@@ -242,12 +252,12 @@ fn optional_startup_diagnostic_masks_overlapping_partial_tails_before_full_secre
             ("workerPassword9876 failed ", "[REDACTED] failed [REDACTED]"),
         ] {
             let secrets = values.map(|value| trogon_std::secret_string::SecretString::new(value).unwrap());
-            let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(
-                WaitContainerError::WaitLog(WaitLogError::EndOfStream(vec![
+            let error = startup_error(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
+                WaitLogError::EndOfStream(vec![
                     Bytes::from(format!("{prefix}work")),
                     Bytes::from_static(b"erPasswor"),
-                ])),
-            ));
+                ]),
+            )));
             assert_eq!(error.redacted_startup_logs(&secrets).as_deref(), Some(expected));
         }
     }
@@ -256,7 +266,7 @@ fn optional_startup_diagnostic_masks_overlapping_partial_tails_before_full_secre
 #[test]
 fn optional_startup_diagnostic_masks_complete_repetitive_tails() {
     let secrets = ["abab", "ab"].map(|value| trogon_std::secret_string::SecretString::new(value).unwrap());
-    let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
+    let error = startup_error(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
         WaitLogError::EndOfStream(vec![Bytes::from_static(b"failed abab")]),
     )));
     assert_eq!(
@@ -281,12 +291,12 @@ fn optional_startup_diagnostic_masks_intersecting_complete_and_partial_secrets()
             } else {
                 format!("failed {}{}", first, "C".repeat(10))
             };
-            let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(
-                WaitContainerError::WaitLog(WaitLogError::EndOfStream(vec![
+            let error = startup_error(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
+                WaitLogError::EndOfStream(vec![
                     Bytes::copy_from_slice(&raw.as_bytes()[..40]),
                     Bytes::copy_from_slice(&raw.as_bytes()[40..]),
-                ])),
-            ));
+                ]),
+            )));
             assert_eq!(
                 error.redacted_startup_logs(&secrets).as_deref(),
                 Some(if complete {
@@ -307,9 +317,9 @@ fn optional_startup_diagnostic_preserves_disjoint_markers_and_masks_self_overlap
         ("failed ababaOtherSecret then", "failed [REDACTED][REDACTED] then"),
         ("failed ababa OtherSecret then", "failed [REDACTED] [REDACTED] then"),
     ] {
-        let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(
-            WaitContainerError::WaitLog(WaitLogError::EndOfStream(vec![Bytes::from(raw)])),
-        ));
+        let error = startup_error(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
+            WaitLogError::EndOfStream(vec![Bytes::from(raw)]),
+        )));
         assert_eq!(error.redacted_startup_logs(&secrets).as_deref(), Some(expected));
     }
 }

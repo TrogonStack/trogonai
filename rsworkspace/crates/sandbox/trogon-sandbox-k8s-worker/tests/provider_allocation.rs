@@ -2,7 +2,7 @@ mod support;
 
 use serde_json::json;
 use support::*;
-use trogon_sandbox_contract::LeaseError;
+use trogon_sandbox_contract::{GuestArchitecture, LeaseError};
 use trogon_sandbox_k8s_worker::K8sWorkerError;
 use trogon_sandbox_protocol::{Provider, ProviderError};
 use trogon_sandbox_providers::K8sMicroVmConfig;
@@ -50,6 +50,22 @@ async fn requests_the_worker_cannot_honor_are_refused() -> TestResult {
     );
     assert!(!world.provider.holds_lease(&lease).await);
     assert_eq!(world.cluster.state().jobs_created, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_for_another_guest_platform_is_refused_before_a_job_is_created() -> TestResult {
+    let amd64 = lease_request_with(json!({"platform": {"guest": {"os": "linux", "architecture": "amd64"}}}))?;
+    let pinned = K8sMicroVmConfig::new(NAMESPACE).with_guest_architecture(GuestArchitecture::Arm64);
+    for world in [World::start().await?, World::with(pinned, |_| None).await?] {
+        let refused = world.provider.lease(&amd64, &lease_id("lease-guest")).await;
+        let error = refused.err().ok_or("granted")?;
+        assert!(
+            matches!(worker_error(&error), Some(K8sWorkerError::GuestUnsupported(_))),
+            "{error}"
+        );
+        assert_eq!(world.cluster.state().jobs_created, 0);
+    }
     Ok(())
 }
 

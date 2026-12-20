@@ -28,6 +28,7 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros", "net", "time", "sync"] }
 tokio-util = { workspace = true, features = ["rt"] }
 tracing = { workspace = true }
+trogon-std = { workspace = true, features = ["tls"] }
 x509-parser = { workspace = true }
 zeroize = { workspace = true }
 rcgen = { workspace = true, optional = true }
@@ -49,6 +50,6 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util", "io-util"] }
 tokio-rustls = { workspace = true }
 tracing-subscriber = { workspace = true }
-trogon-std = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["test-support", "tls-test-support"] }
 tokio-stream = { workspace = true, features = ["net"] }
 time = { workspace = true }

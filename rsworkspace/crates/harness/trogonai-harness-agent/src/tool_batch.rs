@@ -244,6 +244,8 @@ pub async fn append_permission_feedback_after_tool_result<S: AsRef<str>>(
 pub struct TurnSuffix<'clock> {
     clock: Option<&'clock dyn trogonai_harness_host::Clock>,
     messages: Vec<Message>,
+    /// What the provider ran for attempts of the step in progress, whose answers broke off.
+    attempted_provider_calls: Vec<ToolCall>,
     completed_tool_names: Vec<ToolName>,
     review_feedback_calls: Vec<ToolCallId>,
     progress: ToolProgress,
@@ -255,6 +257,7 @@ impl std::fmt::Debug for TurnSuffix<'_> {
         formatter
             .debug_struct("TurnSuffix")
             .field("messages", &self.messages)
+            .field("attempted_provider_calls", &self.attempted_provider_calls)
             .field("completed_tool_names", &self.completed_tool_names)
             .field("review_feedback_calls", &self.review_feedback_calls)
             .field("progress", &self.progress)
@@ -269,6 +272,7 @@ impl<'clock> TurnSuffix<'clock> {
     pub const fn new() -> Self {
         Self {
             messages: Vec::new(),
+            attempted_provider_calls: Vec::new(),
             completed_tool_names: Vec::new(),
             review_feedback_calls: Vec::new(),
             progress: ToolProgress::new(ToolProgressPolicy::DEFAULT),
@@ -285,6 +289,7 @@ impl<'clock> TurnSuffix<'clock> {
     pub const fn resuming(messages: Vec<Message>) -> Self {
         Self {
             messages,
+            attempted_provider_calls: Vec::new(),
             completed_tool_names: Vec::new(),
             review_feedback_calls: Vec::new(),
             progress: ToolProgress::new(ToolProgressPolicy::DEFAULT),
@@ -348,6 +353,20 @@ impl<'clock> TurnSuffix<'clock> {
     #[must_use]
     pub fn messages(&self) -> &[Message] {
         &self.messages
+    }
+
+    /// The calls the provider ran for earlier attempts of the step in progress.
+    ///
+    /// The next attempt may ask for them again, and they must not be written down twice. A resumed
+    /// turn starts without them, so there a repeat is recognised only by its result as well.
+    #[must_use]
+    pub fn attempted_provider_calls(&self) -> &[ToolCall] {
+        &self.attempted_provider_calls
+    }
+
+    /// Ends the step those attempts belong to, because an answer to it was accepted.
+    pub(crate) fn settle_provider_attempts(&mut self) {
+        self.attempted_provider_calls.clear();
     }
 
     /// Whether this turn has asked for or run a tool so far.
@@ -1044,7 +1063,9 @@ pub fn materialize_confirmed_provider_tools(
         return Ok(());
     }
 
-    suffix.append_assistant_step(None, novel.iter().map(|(call, _)| call.clone()).collect());
+    let calls: Vec<ToolCall> = novel.iter().map(|(call, _)| call.clone()).collect();
+    suffix.attempted_provider_calls.extend_from_slice(&calls);
+    suffix.append_assistant_step(None, calls);
     let mut batch = StepBatch::new();
     for (call, execution) in &novel {
         append_provider_executed_result(suffix, &mut batch, statuses, recording, preparation, call, execution)?;

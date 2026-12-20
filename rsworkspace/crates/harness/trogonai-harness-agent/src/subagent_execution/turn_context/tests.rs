@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use futures_executor::block_on;
 use trogonai_harness_host::clock::Clock;
-use trogonai_harness_host::memory::{FixedClock, FixedTimer};
+use trogonai_harness_host::memory::{FixedClock, FixedTimer, SequentialEntropy};
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Entropy, Mode as FileMode, Timer};
@@ -514,4 +514,63 @@ fn a_recovery_checkpoint_is_written_down_and_read_back_by_the_next_turn() {
 
     assert_eq!(context.snapshot_recovery_checkpoint(), Some(checkpoint()));
     assert_eq!(context.loaded.state().updated_at, UnixMillis::new(300));
+}
+
+/// The number a turn opened over `session` runs as.
+fn turn_id_over(session: &mut LoadedWritableSession, harness: &Harness, host: &SessionHost<'_>) -> TurnId {
+    let write = SessionWrite {
+        options: &Options::default(),
+        host,
+    };
+    TurnContext::new(session, 8, write, harness.tracer())
+        .expect("a turn over the session")
+        .turn_id()
+}
+
+/// The number is all that separates two turns of one child in an MCP call's idempotency key, and
+/// interrupted work can run again from the start under the id it had.
+#[test]
+fn two_turns_that_resume_nothing_have_different_numbers() {
+    let home = home();
+    let store = store_in(&home);
+    let harness = Harness::new();
+    let mut session = opened(&store, &harness, "child");
+    let entropy = SequentialEntropy::new();
+    let host = SessionHost {
+        entropy: &entropy,
+        ..harness.host()
+    };
+
+    let first = turn_id_over(&mut session, &harness, &host);
+    let second = turn_id_over(&mut session, &harness, &host);
+
+    assert_ne!(first.get(), 0, "a checkpoint cannot hold zero");
+    assert_ne!(first, second);
+}
+
+/// Checkpoints written before child turns drew their own number all hold 1.
+#[test]
+fn a_turn_that_resumes_a_checkpoint_keeps_the_number_in_it() {
+    let home = home();
+    let store = store_in(&home);
+    let harness = Harness::new();
+    let host = harness.host();
+
+    for number in [1, u64::MAX] {
+        let mut session = opened(&store, &harness, &format!("child-{number}"));
+        let write = SessionWrite {
+            options: &Options::default(),
+            host: &host,
+        };
+        let mut interrupted =
+            TurnContext::new(&mut session, 8, write, harness.tracer()).expect("a turn over a fresh session");
+        block_on(interrupted.set_recovery_checkpoint(RecoveryCheckpoint {
+            turn_id: NonZeroU64::new(number).expect("a turn"),
+            ..checkpoint()
+        }))
+        .expect("a checkpoint the session takes");
+        drop(interrupted);
+
+        assert_eq!(turn_id_over(&mut session, &harness, &host), TurnId::new(number));
+    }
 }

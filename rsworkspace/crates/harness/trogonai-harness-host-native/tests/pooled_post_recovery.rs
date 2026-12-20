@@ -4,7 +4,7 @@
 
 use std::future::Future;
 use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,6 +15,8 @@ use trogonai_harness_host::{HttpError, HttpRequest, HttpTransport, ResponseBody}
 use trogonai_harness_host_native::{http::NativeHttpTransport, http_pool::HttpPool};
 
 const WAIT: Duration = Duration::from_secs(5);
+/// `/proc/net/tcp` state of a socket that has received its peer's FIN.
+const CLOSE_WAIT: &str = "08";
 
 fn fixture(timeout: Duration) -> (TcpListener, NativeHttpTransport, String) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -52,15 +54,11 @@ fn accept(listener: &TcpListener) -> TcpStream {
 /// closed and is answered with a reset. The test is about the transport
 /// reacting to a FIN it has been given, so it waits for the client socket to
 /// reach CLOSE_WAIT first.
-fn wait_for_client_to_see_fin(client: SocketAddr) {
-    const CLOSE_WAIT: &str = "08";
-    let SocketAddr::V4(client) = client else {
+fn wait_for_client_to_see_fin(client: SocketAddr, server: SocketAddr) {
+    let (SocketAddr::V4(client), SocketAddr::V4(server)) = (client, server) else {
         thread::sleep(Duration::from_millis(250));
         return;
     };
-    // The kernel prints the address as its in-memory u32 in host byte order, so 127.0.0.1 reads 0100007F on
-    // a little-endian host. Reading the octets in native order reproduces that on any host.
-    let local = format!("{:08X}:{:04X}", u32::from_ne_bytes(client.ip().octets()), client.port());
     let start = Instant::now();
     loop {
         let Ok(table) = std::fs::read_to_string("/proc/net/tcp") else {
@@ -68,17 +66,40 @@ fn wait_for_client_to_see_fin(client: SocketAddr) {
             thread::sleep(Duration::from_millis(250));
             return;
         };
-        let state = table.lines().skip(1).find_map(|line| {
-            let mut fields = line.split_whitespace().skip(1);
-            let (local_address, _remote, state) = (fields.next()?, fields.next()?, fields.next()?);
-            (local_address == local).then_some(state)
-        });
+        let state = socket_state(&table, client, server);
         if state == Some(CLOSE_WAIT) {
             return;
         }
-        assert!(start.elapsed() < WAIT, "the client never saw the FIN: {state:?}");
+        assert!(
+            start.elapsed() < WAIT,
+            "the client {client} never saw the FIN from {server}: {state:?}"
+        );
         thread::sleep(Duration::from_millis(1));
     }
+}
+
+/// The state column of the socket whose local end is `local` and remote end is `remote`.
+///
+/// Both ends have to match: Linux lets connections to different destinations share a local address and port.
+fn socket_state(table: &str, local: SocketAddrV4, remote: SocketAddrV4) -> Option<&str> {
+    // The kernel prints the address as its in-memory u32 in host byte order, so 127.0.0.1 reads 0100007F on
+    // a little-endian host. Reading the octets in native order reproduces that on any host.
+    let entry = |address: SocketAddrV4| {
+        format!(
+            "{:08X}:{:04X}",
+            u32::from_ne_bytes(address.ip().octets()),
+            address.port()
+        )
+    };
+    let (local, remote) = (entry(local), entry(remote));
+    table.lines().skip(1).find_map(|line| {
+        let mut fields = line.split_whitespace().skip(1);
+        let (local_address, remote_address, state) = (fields.next()?, fields.next()?, fields.next()?);
+        if remote_address != remote {
+            return None;
+        }
+        (local_address == local).then_some(state)
+    })
 }
 
 fn record_post(stream: &mut TcpStream) {
@@ -137,6 +158,37 @@ fn ambiguous(error: HttpError) {
     );
 }
 
+/// Two connections share one local address and port. Only the first gets a FIN, so a lookup that ignored the
+/// remote end would give both the same answer, and one of the two checks would fail whichever row comes first.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn fin_wait_tells_apart_connections_that_share_a_local_port() {
+    async fn connect(local: SocketAddr, listener: &TcpListener) -> tokio::net::TcpStream {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_reuseaddr(true).unwrap();
+        socket.bind(local).unwrap();
+        socket.connect(listener.local_addr().unwrap()).await.unwrap()
+    }
+
+    let closing_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let open_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let closing_client = connect("127.0.0.1:0".parse().unwrap(), &closing_listener).await;
+    let shared = closing_client.local_addr().unwrap();
+    let open_client = connect(shared, &open_listener).await;
+    assert_eq!(open_client.local_addr().unwrap(), shared);
+    let closing = accept(&closing_listener);
+    let _open = accept(&open_listener);
+
+    closing.shutdown(Shutdown::Both).unwrap();
+    wait_for_client_to_see_fin(shared, closing_listener.local_addr().unwrap());
+
+    let (SocketAddr::V4(local), SocketAddr::V4(remote)) = (shared, open_listener.local_addr().unwrap()) else {
+        panic!("both ends are IPv4");
+    };
+    let table = std::fs::read_to_string("/proc/net/tcp").unwrap();
+    assert_ne!(socket_state(&table, local, remote), Some(CLOSE_WAIT));
+}
+
 #[test]
 fn healthy_reuse_then_idle_fin_recovers_without_duplicate_posts() {
     let (listener, transport, url) = fixture(WAIT);
@@ -151,10 +203,10 @@ fn healthy_reuse_then_idle_fin_recovers_without_duplicate_posts() {
             reply(&mut first);
         }
         close_rx.recv_timeout(WAIT).unwrap();
-        let client = first.peer_addr().unwrap();
+        let (client, server) = (first.peer_addr().unwrap(), first.local_addr().unwrap());
         first.shutdown(Shutdown::Both).unwrap();
         drop(first);
-        wait_for_client_to_see_fin(client);
+        wait_for_client_to_see_fin(client, server);
         closed.send(()).unwrap();
         let mut second = accept(&listener);
         record_post(&mut second);
@@ -169,7 +221,8 @@ fn healthy_reuse_then_idle_fin_recovers_without_duplicate_posts() {
         );
     }
     close.send(()).unwrap();
-    closed_rx.recv_timeout(WAIT).unwrap();
+    // Longer than the server's own guard, so a FIN that never lands fails there, with the socket state.
+    closed_rx.recv_timeout(WAIT * 2).unwrap();
     assert_eq!(
         collect(block_on(transport.send(post(&url))).unwrap().body).unwrap(),
         b"ok"

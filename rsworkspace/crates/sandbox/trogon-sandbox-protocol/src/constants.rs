@@ -488,3 +488,6 @@ pub(crate) const TERMINAL_RECEIPT_PURPOSE: &str = "trogon.sandbox.worker.termina
 /// The `error` code of the reply a worker's verified subscription sends in place of a response when it refuses a
 /// request that is unsigned, signed with the wrong key, expired, or scoped to a different assignment.
 pub const DISPATCH_AUTH_REFUSAL: &str = "dispatch_auth";
+
+/// How often a compare-and-swap of a command launch record is retried before its outcome is reported as pending.
+pub const MAX_CUSTODY_ATTEMPTS: usize = 16;

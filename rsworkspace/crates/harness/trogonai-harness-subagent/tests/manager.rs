@@ -2,7 +2,6 @@
 //! Exercises managed child sessions and their persisted authority.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use futures_executor::block_on;
 use trogonai_harness_contracts::permission::PermissionAction;
@@ -19,13 +18,11 @@ use trogonai_harness_permissions::{PermissionRule, PermissionRuleSet, SessionGra
 use trogonai_harness_session::child_store::{ManagedChildKind, ManagedName, SUBAGENT_RELATIONSHIP_INDEX_FILE};
 use trogonai_harness_session::durable_state::DurableSessionState;
 use trogonai_harness_session::event_log::{Event, HistoryTurnCommitted, PreferencesChanged};
-use trogonai_harness_session::latest_publish::HeldCommitWait;
 use trogonai_harness_session::log::{FailedTailDisposition, Options};
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::relationship_index::page_file_name;
 use trogonai_harness_session::root::SessionsRoot;
-use trogonai_harness_session::start::start_event_log_session;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::store_types::SessionListScope;
 use trogonai_harness_session::summary_index::{MigrationCursor, RELATIONSHIP_MIGRATION_CANDIDATE_LIMIT};
@@ -202,16 +199,9 @@ impl Env {
             .put_dir(Profile::SESSIONS_DIR, FileMode::PRIVATE_DIR);
         let store = Self::store_over(&home);
         for name in names {
-            let started = block_on(start_event_log_session(
-                &store,
+            let started = block_on(store.root().start_writable_session(
                 DurableSessionState::new(session(name), workspace(), UnixMillis::new(1), preferences()),
                 &Options::default(),
-                HeldCommitWait {
-                    within: Duration::from_millis(2000),
-                    clock: Arc::clone(&harness.clock),
-                    timer: Arc::clone(&harness.timer),
-                    cancel: harness.cancel.clone(),
-                },
                 &harness.host(),
             ))
             .expect("a fresh session");

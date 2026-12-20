@@ -10,7 +10,7 @@ use testcontainers_modules::testcontainers::{
     GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
 };
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 const TOKEN: &str = "test-only-token";
 
@@ -45,17 +45,18 @@ fn relationship(kind: &str, id: &str, relation: &str, subject_kind: &str, subjec
 
 #[tokio::test]
 async fn actual_spicedb_enforces_schema_grants_denials_and_subject_types() -> Result<(), Box<dyn StdError>> {
-    let container = GenericImage::new("authzed/spicedb", "v1.53.0")
-        .with_exposed_port(50051.tcp())
-        .with_wait_for(WaitFor::message_on_either_std("grpc server started serving"))
-        .with_startup_timeout(Duration::from_secs(90))
-        .with_cmd(["serve", "--datastore-engine", "memory", "--grpc-preshared-key", TOKEN])
-        .start_tied()
-        .await?;
+    let container = start_tied(|| {
+        GenericImage::new("authzed/spicedb", "v1.53.0")
+            .with_exposed_port(50051.tcp())
+            .with_wait_for(WaitFor::message_on_either_std("grpc server started serving"))
+            .with_startup_timeout(Duration::from_secs(90))
+            .with_cmd(["serve", "--datastore-engine", "memory", "--grpc-preshared-key", TOKEN])
+    })
+    .await?;
     let endpoint = format!(
         "http://{}:{}",
         container.get_host().await?,
-        container.get_host_port_ipv4(50051.tcp()).await?
+        published_port(&container, 50051).await
     );
     let channel = tonic::transport::Channel::from_shared(endpoint.clone())?
         .connect()
