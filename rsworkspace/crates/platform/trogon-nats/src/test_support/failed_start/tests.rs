@@ -61,7 +61,8 @@ async fn a_failed_attempt_of_an_unnamed_server_is_removed_before_the_next() {
     })
     .await;
 
-    assert_eq!(attempts.load(Ordering::Relaxed), 2);
+    // At least: the port the daemon picks for the second attempt can be taken too.
+    assert!(attempts.load(Ordering::Relaxed) >= 2);
     assert_eq!(
         containers(&docker, &owner).await,
         1,
@@ -149,6 +150,7 @@ async fn the_tls_server_retries_a_failed_start() {
     })
     .await;
 
-    assert_eq!(attempts.load(Ordering::Relaxed), 2);
+    // At least: the port the daemon picks for the second attempt can be taken too.
+    assert!(attempts.load(Ordering::Relaxed) >= 2);
     drop(server);
 }

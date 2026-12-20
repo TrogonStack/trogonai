@@ -2,6 +2,7 @@ use super::*;
 use crate::checkpoint::{PROCESS_DIR, checkpoint_layer, filesystem, format::CheckpointFormat};
 use bollard::models::ContainerConfig;
 use bollard::query_parameters::{CommitContainerOptionsBuilder, RemoveImageOptionsBuilder};
+use trogon_sandbox_providers::BoundedDocker;
 use trogon_sandbox_providers::CheckpointCreateSpec;
 
 use super::constants::THAW_ATTEMPTS;
@@ -27,7 +28,7 @@ fn capture_failure(capture: &Option<anyhow::Error>) -> String {
 async fn thaw(docker: &bollard::Docker, container: &str) -> Result<(), bollard::errors::Error> {
     let mut attempt = 1;
     loop {
-        match docker.unpause_container(container).await {
+        match docker.bounded_unpause_container(container).await {
             Err(error) if attempt < THAW_ATTEMPTS => {
                 tracing::warn!(%container, %error, attempt, "retrying checkpoint source thaw");
                 tokio::time::sleep(std::time::Duration::from_millis(200 * u64::from(attempt))).await;
@@ -58,7 +59,7 @@ impl DockerWorkerProvider {
                 checkpoint_id: name.clone(),
                 checkpoint_dir: process.to_str().context("invalid checkpoint directory")?.to_owned(),
             };
-            let source = docker.inspect_container(&container, None).await?;
+            let source = docker.bounded_inspect_container(&container, None).await?;
             // An authority freeze already holds the source still. Capture it as is
             // and leave the thaw to that freeze's owner.
             let already_paused = source.state.and_then(|state| state.paused).unwrap_or(false);
@@ -66,7 +67,7 @@ impl DockerWorkerProvider {
             let parent = filesystem::checkpoint_parent(&docker, &parent).await?;
             if !already_paused {
                 docker
-                    .pause_container(&container)
+                    .bounded_pause_container(&container)
                     .await
                     .context("freeze checkpoint source")?;
             }
@@ -80,7 +81,7 @@ impl DockerWorkerProvider {
                     .pause(false)
                     .build();
                 let image = docker
-                    .commit_container(options, ContainerConfig::default())
+                    .bounded_commit_container(options, ContainerConfig::default())
                     .await
                     .context("commit frozen filesystem")?;
                 anyhow::Ok(image.id)
@@ -96,7 +97,7 @@ impl DockerWorkerProvider {
                 let docker = docker.clone();
                 async move {
                     let options = RemoveImageOptionsBuilder::new().noprune(true).build();
-                    docker.remove_image(&image, Some(options), None).await
+                    docker.bounded_remove_image(&image, Some(options), None).await
                 }
             };
             let image = match (capture, thawed) {

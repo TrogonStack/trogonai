@@ -12,6 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/private_modes.rs"]
 mod private_modes;
 
@@ -191,7 +193,7 @@ impl Profile {
         )
     )]
     fn command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+        let mut command = Command::new(agent_binary::path());
         command
             .env_clear()
             .env("HOME", &self.0)

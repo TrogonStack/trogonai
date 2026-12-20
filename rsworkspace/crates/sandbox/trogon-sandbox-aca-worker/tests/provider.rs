@@ -151,6 +151,26 @@ async fn a_privileged_lease_is_refused_before_anything_is_allocated() -> TestRes
 }
 
 #[tokio::test]
+async fn a_lease_for_another_guest_platform_is_refused_before_anything_is_allocated() -> TestResult {
+    let fixture = Fixture::new()?;
+
+    let error = fixture
+        .provider
+        .lease(&Lease::empty().guest("arm64").build()?, &lease_id("lease-arm64"))
+        .await
+        .err()
+        .ok_or("the lease should have failed")?;
+
+    assert!(matches!(error, ProviderError::GuestUnsupported(_)), "{error:?}");
+    assert!(fixture.emitter.events().is_empty());
+    fixture
+        .provider
+        .lease(&Lease::empty().guest("amd64").build()?, &lease_id("lease-amd64"))
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_lease_that_still_holds_a_session_cannot_be_allocated_again() -> TestResult {
     let fixture = Fixture::new()?;
     fixture

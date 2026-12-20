@@ -19,7 +19,7 @@ use crate::log::{Boundary, CrashPoints, InterruptedError, Options};
 use crate::log_markers::{AUTHORITY_INTENT_FILE, AuthorityIntent, AuthorityKind, MANIFEST_FILE, OpenMode};
 use crate::replay::CommitPosition;
 use crate::root::SessionsRoot;
-use crate::start::{start_event_log_session, start_writable_session};
+use crate::start::{start_legacy_event_log_session, start_writable_session};
 
 use super::*;
 
@@ -195,15 +195,23 @@ fn started(store: &SessionStore, harness: &Harness, id: &str) {
 }
 
 /// An event-log session, which only sessions an older runtime wrote still use.
+///
+/// That runtime also named it as its project's latest, so the fixture does too.
 fn started_event_log(store: &SessionStore, harness: &Harness, id: &str) {
-    let session = block_on(start_event_log_session(
+    let session = block_on(start_legacy_event_log_session(
         store,
         state(id),
         &Options::default(),
-        harness.wait(),
         &harness.host(),
     ))
     .expect("a fresh session");
+    block_on(crate::latest_publish::publish_latest_pointer(
+        store,
+        session.state(),
+        crate::summary_scan::initial_index_effect(session.state()),
+        &harness.wait(),
+    ))
+    .expect("the pointer the older runtime left");
     drop(session);
 }
 
@@ -480,39 +488,6 @@ fn a_session_copied_back_into_place_is_still_the_one_a_latest_resume_opens() {
 }
 
 #[test]
-fn a_run_killed_after_a_bookkeeping_commit_is_still_the_one_a_latest_resume_opens() {
-    let (home, _sessions) = home();
-    let store = store_in(&home, "/projects/trogonai");
-    let harness = Harness::new();
-    started(&store, &harness, "s1");
-    harness.advance(Duration::from_millis(50));
-    let mut session = block_on(start_event_log_session(
-        &store,
-        state("s2"),
-        &Options::default(),
-        harness.wait(),
-        &harness.host(),
-    ))
-    .expect("a fresh session");
-    block_on(session.append_event(
-        crate::event_log::Event::RecoveryCheckpointCleared,
-        UnixMillis::new(900),
-        crate::log::FailedTailDisposition::RetryExpectedTail,
-        &Options::default(),
-        &harness.host(),
-    ))
-    .expect("a bookkeeping commit that lands");
-    // The run is killed here: nothing settles, so the pointer still carries the
-    // time of the last listing commit while the log has moved past it.
-    drop(session);
-
-    let resumed = latest(&store, &harness).expect("the session this project was last in");
-
-    assert_eq!(resumed.state().id.as_str(), "s2");
-    assert_eq!(resumed.state().updated_at, UnixMillis::new(900));
-}
-
-#[test]
 fn a_project_that_has_never_had_a_session_has_none_to_go_back_to() {
     let (home, _sessions) = home();
     let store = store_in(&home, "/projects/trogonai");
@@ -653,6 +628,57 @@ fn an_admitted_session_is_taken_up_where_it_was_left() {
     .expect("the session that was admitted");
 
     assert_eq!(session.state().id, id);
+}
+
+#[test]
+fn an_event_log_session_an_older_runtime_left_is_resumed_with_its_history() {
+    let (home, _sessions) = home();
+    let store = store_in(&home, "/projects/trogonai");
+    let harness = Harness::new();
+    let mut session = block_on(start_legacy_event_log_session(
+        &store,
+        state("s1"),
+        &Options::default(),
+        &harness.host(),
+    ))
+    .expect("a session in the event-log format");
+    block_on(session.append_event(
+        crate::event_log::Event::HistoryTurnCommitted(crate::event_log::HistoryTurnCommitted {
+            conversation_language: session.state().conversation_language.clone(),
+            total_input_tokens: 2,
+            total_output_tokens: 3,
+            work_id: None,
+            turn: trogonai_harness_types::HistoryTurn::Assistant(Box::new(
+                trogonai_harness_types::history::AssistantHistoryTurn::new(
+                    trogonai_harness_types::execution::UserTurn::new("what was said"),
+                    "what came back",
+                ),
+            )),
+        }),
+        UnixMillis::new(200),
+        crate::log::FailedTailDisposition::RetryExpectedTail,
+        &Options::default(),
+        &harness.host(),
+    ))
+    .expect("a turn the older runtime committed");
+    block_on(crate::latest_publish::publish_latest_pointer(
+        &store,
+        session.state(),
+        crate::summary_scan::initial_index_effect(session.state()),
+        &harness.wait(),
+    ))
+    .expect("the pointer the older runtime left");
+    drop(session);
+
+    let resumed = latest(&store, &harness).expect("the session this project was last in");
+
+    assert_eq!(resumed.state().id.as_str(), "s1");
+    assert_eq!(resumed.state().history.len(), 1);
+    assert_eq!(resumed.state().total_input_tokens, 2);
+    assert_eq!(resumed.state().total_output_tokens, 3);
+    drop(resumed);
+    let again = latest(&store, &harness).expect("the session, now in the conversation format");
+    assert_eq!(again.state().history.len(), 1);
 }
 
 #[test]

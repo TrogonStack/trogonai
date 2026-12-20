@@ -530,6 +530,43 @@ impl NativeTurnRuntime {
         transcript.write_transcript(format!("\nError: {error}\n").as_bytes(), true);
     }
 
+    /// Waits until the UI has drawn the card of the prompt just taken.
+    ///
+    /// The card reaches the transcript through a worker event, but streamed
+    /// reply text is appended to it directly. A turn that ran before the UI
+    /// collected the event could leave its reply above its own prompt.
+    fn wait_for_prompt_card(&self, turn: trogonai_harness_types::TurnId, epoch: u64) {
+        let worker = self.worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if worker.pending_event_count() > 0 {
+            let turn_id = turn.get();
+            trace_log!(self.tracer, "worker", "waiting for the prompt card turn_id={turn_id}");
+        }
+        drop(self.wait_while_events_pending(worker, epoch));
+    }
+
+    /// Waits until the UI has collected every worker event, the worker shuts
+    /// down, or the publication epoch is no longer `epoch`.
+    ///
+    /// A session transition replaces the epoch, then waits on this worker from
+    /// the UI thread, so the events of the old epoch are never collected.
+    fn wait_while_events_pending<'a>(
+        &self,
+        mut worker: std::sync::MutexGuard<'a, WorkerRuntime>,
+        epoch: u64,
+    ) -> std::sync::MutexGuard<'a, WorkerRuntime> {
+        while worker.pending_event_count() > 0
+            && !self.worker_shutdown.load(Ordering::SeqCst)
+            && self.publication_generation.load(Ordering::SeqCst) == epoch
+        {
+            worker = self
+                .worker_cv
+                .wait_timeout(worker, Duration::from_millis(50))
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        worker
+    }
+
     pub(super) fn worker_loop(&self) {
         struct SettleOnExit<'a>(&'a NativeTurnRuntime);
         impl Drop for SettleOnExit<'_> {
@@ -571,6 +608,10 @@ impl NativeTurnRuntime {
             let original_epoch = self.take_admitted_prompt_epoch(completed_turn);
             let completed_epoch = original_epoch.as_ref().copied().unwrap_or(u64::MAX);
             self.accept_pending_presented_prompt(prompt.turn_id, completed_epoch);
+            self.wait_for_prompt_card(completed_turn, completed_epoch);
+            if self.worker_shutdown.load(Ordering::SeqCst) {
+                return;
+            }
             let result = original_epoch.and_then(|generation| {
                 self.process_queued_prompt_with_authority(
                     prompt,
@@ -596,14 +637,8 @@ impl NativeTurnRuntime {
                 }
             }
             {
-                let mut worker = self.worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                while worker.pending_event_count() > 0 && !self.worker_shutdown.load(Ordering::SeqCst) {
-                    worker = self
-                        .worker_cv
-                        .wait_timeout(worker, Duration::from_millis(50))
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .0;
-                }
+                let worker = self.worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut worker = self.wait_while_events_pending(worker, completed_epoch);
                 if self.worker_shutdown.load(Ordering::SeqCst) {
                     return;
                 }

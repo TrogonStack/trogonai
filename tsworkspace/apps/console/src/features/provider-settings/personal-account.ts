@@ -109,10 +109,16 @@ const localAccount = account.or(
 export type PersonalAccount = z.infer<typeof localAccount>;
 export type BoundAccount = z.infer<typeof boundAccount>;
 
+// Disconnect answers only once its cleanup is done, so it needs longer than other changes.
+const limits = new Map([
+  ['/auth/provider/test', 90_000],
+  ['/auth/provider/disconnect', 50_000],
+]);
+
 async function post(path: string, signal: AbortSignal, body?: URLSearchParams | string) {
   const response = await sessionFetch(path, {
     method: 'POST',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(path === '/auth/provider/test' ? 90_000 : 15_000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(limits.get(path) ?? 15_000)]),
     headers:
       path === '/auth/provider/status' || path === '/auth/provider/test'
         ? { Accept: 'application/json' }

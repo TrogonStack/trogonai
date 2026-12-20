@@ -179,7 +179,7 @@ impl NativeBackgroundProcesses {
             return Err(first_error.unwrap_or(BackgroundProcessError::ProcessNotFound));
         }
 
-        wait_for_process_tree_exit(root.pid, &descendant_pids, TERMINATION_GRACE);
+        wait_for_process_tree_exit(root.pid, &descendant_pids, TERMINATION_GRACE, std::thread::sleep);
         let mut force_killed = false;
         for target in &descendants {
             if !is_pid_running(target.pid) {
@@ -525,13 +525,16 @@ fn send_to_group(pid: i32, signal: RawSignal, signalled: &mut bool, first_error:
 }
 
 /// Waits until nothing in the tree is running, or until `grace` has passed.
-fn wait_for_process_tree_exit(root: i32, descendants: &[i32], grace: Duration) {
+///
+/// `pause` waits between two looks at the tree. A test passes its own, so it
+/// can count the looks instead of timing them.
+fn wait_for_process_tree_exit(root: i32, descendants: &[i32], grace: Duration, mut pause: impl FnMut(Duration)) {
     let started = Instant::now();
     while started.elapsed() < grace {
         if !any_tree_member_running(root, descendants) {
             return;
         }
-        std::thread::sleep(TREE_POLL_INTERVAL);
+        pause(TREE_POLL_INTERVAL);
     }
 }
 

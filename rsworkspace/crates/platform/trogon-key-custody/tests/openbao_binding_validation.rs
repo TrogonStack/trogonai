@@ -17,7 +17,7 @@ use trogon_decider_runtime::{CommandId, InMemoryStore};
 use trogon_key_management::{KeyCapability, KeyPurpose, KeyRef, KeyState, TenantId};
 use trogon_key_management_openbao::{ClientIdentity, MountError, no_redirect_client};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 use trogonai_proto::platform::key_custody::v1alpha1 as pb;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -632,17 +632,18 @@ async fn dispatch_pause_prevents_any_openbao_validation_call() {
 
 #[tokio::test]
 async fn real_openbao_validation_uses_the_exact_native_key() -> Result<(), Box<dyn std::error::Error>> {
-    let container = GenericImage::new("openbao/openbao", "2.6.2")
-        .with_exposed_port(8200.tcp())
-        .with_wait_for(WaitFor::message_on_stdout("Root Token:"))
-        .with_env_var("BAO_DEV_ROOT_TOKEN_ID", "fixture-token")
-        .with_cmd(["server", "-dev", "-dev-listen-address=0.0.0.0:8200"])
-        .start_tied()
-        .await?;
+    let container = start_tied(|| {
+        GenericImage::new("openbao/openbao", "2.6.2")
+            .with_exposed_port(8200.tcp())
+            .with_wait_for(WaitFor::message_on_stdout("Root Token:"))
+            .with_env_var("BAO_DEV_ROOT_TOKEN_ID", "fixture-token")
+            .with_cmd(["server", "-dev", "-dev-listen-address=0.0.0.0:8200"])
+    })
+    .await?;
     let endpoint = format!(
         "http://{}:{}",
         container.get_host().await?,
-        container.get_host_port_ipv4(8200).await?
+        published_port(&container, 8200).await
     );
     let client = no_redirect_client()?;
     client

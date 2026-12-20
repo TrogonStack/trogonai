@@ -24,6 +24,7 @@ fn resolve_tool_action_display_target_prefers_explicit_path() {
         arguments_json: r#"{"path":"src/main.rs"}"#.to_owned(),
         provenance: trogonai_harness_types::Provenance::Local,
         provisional_id: None,
+        issued_as: None,
         resolved_display_target: None,
     };
     assert_eq!(

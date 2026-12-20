@@ -183,11 +183,9 @@ struct Serving {
 }
 
 impl Serving {
-    /// The session, or `None` when the components were not built and the
-    /// caller asked to skip.
-    async fn new() -> Option<Self> {
-        let write = required_component("trogonai-write-tool.wasm")?;
-        let edit = required_component("trogonai-edit-tool.wasm")?;
+    async fn new() -> Self {
+        let write = required_component("trogonai-write-tool.wasm");
+        let edit = required_component("trogonai-edit-tool.wasm");
         let roots = Roots::new();
         let roles = NativeToolRoles::load(
             &[
@@ -198,14 +196,14 @@ impl Serving {
         )
         .await
         .expect("the write and edit components load");
-        Some(Self {
+        Self {
             roots,
             roles: Rc::new(roles),
             service: StagedMutations::new(),
             registry: InvocationRegistry::default(),
             authority: authority(),
             sequence: Cell::new(0),
-        })
+        }
     }
 
     fn next(&self) -> u64 {
@@ -303,11 +301,10 @@ impl MutationAdmission for PeopleOnly {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_staged_write_lands_only_once_it_is_committed() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     let lease = session
         .lease(
             "write_file",
@@ -324,11 +321,10 @@ async fn a_staged_write_lands_only_once_it_is_committed() {
     assert_eq!(session.roots.read("result.txt"), "approved");
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn an_approved_edit_replaces_the_previewed_text() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     session.roots.write("notes.txt", "one two three");
     let lease = session
         .lease(
@@ -343,11 +339,10 @@ async fn an_approved_edit_replaces_the_previewed_text() {
     assert_eq!(session.roots.read("notes.txt"), "one 2 three");
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn an_approved_multi_edit_commits_every_replacement_in_order() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     session.roots.write("notes.txt", "one two three");
     let lease = session
         .lease(
@@ -371,11 +366,10 @@ fn twelve_mebibytes() -> String {
     text
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_file_past_the_old_component_bound_is_edited_as_natively() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     let before = twelve_mebibytes();
     session.roots.write("large.txt", &before);
     let lease = session
@@ -391,11 +385,10 @@ async fn a_file_past_the_old_component_bound_is_edited_as_natively() {
     assert_eq!(session.roots.read("large.txt"), before.replace("marker", "edited"));
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_large_file_is_replaced_by_the_largest_write_native_accepts() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     session.roots.write("large.txt", &twelve_mebibytes());
     let content = "b".repeat(trogonai_harness_tooling::mutation_arguments::MAX_ARGUMENT_CONTENT_BYTES);
     let lease = session
@@ -408,11 +401,10 @@ async fn a_large_file_is_replaced_by_the_largest_write_native_accepts() {
     assert_eq!(session.roots.read("large.txt"), content);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_file_past_the_native_bound_is_refused_in_the_native_words() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     let mut oversized = "a".repeat(MAX_MUTATION_CONTENT_BYTES);
     oversized.push_str("marker");
     session.roots.write("oversized.txt", &oversized);
@@ -435,11 +427,10 @@ async fn a_file_past_the_native_bound_is_refused_in_the_native_words() {
 
 // The bound is inclusive: a file of exactly the preparation limit is the
 // largest one an edit may change, one byte short of the refusal above.
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn an_edit_of_a_file_exactly_at_the_preparation_bound_is_accepted() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     let mut before = "a".repeat(MAX_MUTATION_CONTENT_BYTES - "marker".len());
     before.push_str("marker");
     assert_eq!(before.len(), 16 * 1024 * 1024);
@@ -457,11 +448,10 @@ async fn an_edit_of_a_file_exactly_at_the_preparation_bound_is_accepted() {
     assert_eq!(session.roots.read("ceiling.txt"), before.replace("marker", "edited"));
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_denied_change_leaves_the_file_as_it_was() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     session.roots.write("kept.txt", "before");
     let arguments = serde_json::json!({"path":"kept.txt","content":"after"});
 
@@ -496,11 +486,10 @@ async fn a_denied_change_leaves_the_file_as_it_was() {
 // One case per way a commit finds the preview out of date: the edit no longer
 // applies, it still applies to other contents, the file a write would replace
 // was rewritten, and a file appeared where a write would create one.
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_change_between_stage_and_commit_is_refused_as_stale() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     let edit = |path: &str| serde_json::json!({"path":path,"old_string":"previewed","new_string":"edited"});
     let write = |path: &str| serde_json::json!({"path":path,"content":"written"});
 
@@ -575,11 +564,10 @@ impl StagedMutationRunner for ChangesFirst {
 // component stages its write. Nothing was written, so the refusal is a
 // definite one that says the file changed, not an indeterminate outcome or an
 // out-of-workspace denial.
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_change_inside_the_commit_window_is_refused_as_stale() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     let edit = |path: &str| serde_json::json!({"path":path,"old_string":"previewed","new_string":"edited"});
     let write = |path: &str| serde_json::json!({"path":path,"content":"written"});
 
@@ -666,11 +654,10 @@ impl StagedMutationRunner for Fails {
 // A component only reaches the file through a write accepted for staging, so
 // one that fails without any wrote nothing: a definite failure that keeps the
 // component's own words, not "indeterminate".
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_component_failure_before_staging_a_write_is_not_applied() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     session.roots.write("untouched.txt", "previewed");
     let runner = Rc::new(Fails {
         roles: session.roles.clone(),
@@ -697,11 +684,10 @@ async fn a_component_failure_before_staging_a_write_is_not_applied() {
 
 // A write that was staged may have landed before the failure, so that stays
 // indeterminate.
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_component_failure_after_staging_a_write_stays_indeterminate() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     session.roots.write("staged.txt", "previewed");
     let runner = Rc::new(Fails {
         roles: session.roles.clone(),
@@ -746,11 +732,10 @@ impl StagedMutationRunner for WritesElse {
 // refused wrote no file, but it did change the tree: the host's refusal says
 // the directory exists, and is not mistaken for a changed file.
 #[cfg(unix)]
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_component_failure_after_creating_the_directory_says_it_exists() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     let lease = session
         .lease_through(
             Rc::new(WritesElse(session.roles.clone())),
@@ -793,8 +778,8 @@ impl StagedMutationRunner for EndsWith {
 
 async fn commit_ending_with(
     ending: RoleCallError,
-) -> Option<(Result<trogonai_harness_contracts::ToolOutcome, ToolError>, bool)> {
-    let session = Serving::new().await?;
+) -> (Result<trogonai_harness_contracts::ToolOutcome, ToolError>, bool) {
+    let session = Serving::new().await;
     let lease = session
         .lease_through(
             Rc::new(EndsWith(session.roots.path("missing/deeper"), ending)),
@@ -804,16 +789,15 @@ async fn commit_ending_with(
         )
         .await;
     let ended = commit(&lease).await;
-    Some((ended, session.roots.path("missing/deeper").is_dir()))
+    (ended, session.roots.path("missing/deeper").is_dir())
 }
 
 // A denial keeps its own text for the model, and says the directory it left.
 #[cfg(unix)]
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_component_denial_after_creating_the_directory_says_it_exists() {
-    let Some((denied, made)) = commit_ending_with(RoleCallError::Denied).await else {
-        return;
-    };
+    let (denied, made) = commit_ending_with(RoleCallError::Denied).await;
 
     assert!(made, "the component made the chain");
     assert!(
@@ -827,11 +811,10 @@ async fn a_component_denial_after_creating_the_directory_says_it_exists() {
 // The directory the component made is not a change by anyone else, so a
 // failure keeps its own text instead of being reported as a changed file.
 #[cfg(unix)]
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_component_failure_after_creating_the_directory_is_not_a_changed_file() {
-    let Some((failed, made)) = commit_ending_with(RoleCallError::Failed).await else {
-        return;
-    };
+    let (failed, made) = commit_ending_with(RoleCallError::Failed).await;
 
     assert!(made, "the component made the chain");
     assert!(
@@ -844,21 +827,19 @@ async fn a_component_failure_after_creating_the_directory_is_not_a_changed_file(
 
 // A cancellation has no text, so it stays a bare cancellation.
 #[cfg(unix)]
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_component_cancellation_after_creating_the_directory_stays_cancelled() {
-    let Some((cancelled, made)) = commit_ending_with(RoleCallError::Cancelled).await else {
-        return;
-    };
+    let (cancelled, made) = commit_ending_with(RoleCallError::Cancelled).await;
 
     assert!(made, "the component made the chain");
     assert!(matches!(cancelled, Err(ToolError::Cancelled)), "{cancelled:?}");
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_previewed_file_that_can_no_longer_be_reached_is_refused_as_stale() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
 
     for (path, parent_becomes_a_file) in [("deleted.txt", false), ("folder/inner.txt", true)] {
         if parent_becomes_a_file {
@@ -889,11 +870,10 @@ async fn a_previewed_file_that_can_no_longer_be_reached_is_refused_as_stale() {
 }
 
 // Nothing establishes that an unreadable file changed, so it is not said to have.
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_previewed_file_that_can_no_longer_be_read_says_so() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     session.roots.write("opaque.txt", "previewed");
     let lease = session
         .lease(
@@ -913,11 +893,10 @@ async fn a_previewed_file_that_can_no_longer_be_read_says_so() {
     assert_eq!(std::fs::read(session.roots.path("opaque.txt")).unwrap(), [0xff]);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_second_commit_is_refused() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     let lease = session
         .lease("write_file", &serde_json::json!({"path":"once.txt","content":"first"}))
         .await;
@@ -951,11 +930,10 @@ async fn a_second_commit_is_refused() {
 }
 
 #[cfg(unix)]
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn a_missing_parent_chain_is_created_once() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     let first = session
         .lease(
             "write_file",
@@ -979,11 +957,10 @@ async fn a_missing_parent_chain_is_created_once() {
 }
 
 #[cfg(unix)]
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn an_external_target_is_refused() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     let escaping = session.roots.outside.join("escaped.txt");
     for path in [
         "../outside/escaped.txt".to_owned(),
@@ -1006,11 +983,10 @@ async fn an_external_target_is_refused() {
     assert_eq!(session.service.retained(), 0);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[tokio::test]
 async fn an_unstaged_direct_call_is_denied() {
-    let Some(session) = Serving::new().await else {
-        return;
-    };
+    let session = Serving::new().await;
     // The role trusts its caller to have approved the exact change, so a host
     // refuses every file tool a direct call; only a staged commit reaches it.
     for name in ["write_file", "edit_file"] {

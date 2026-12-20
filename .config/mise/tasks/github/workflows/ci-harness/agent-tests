@@ -5,13 +5,12 @@ set -euo pipefail
 
 # Run component-backed agent and CLI tests when harness sources change. Required
 # fixtures fail the build when missing, so these tests cannot silently skip.
-umask 0022
 root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+source "$root/.config/mise/lib/test-umask.sh"
 cd "$root/rsworkspace"
 export TROGONAI_REQUIRE_TOOL_COMPONENTS=1
-# The stack Bazel gives the harness tests in their BUILD.bazel env; these drive
-# the whole agent on one thread.
-export RUST_MIN_STACK=67108864
+# These tests drive the whole agent on one thread; rsworkspace/.cargo/config.toml
+# gives them the stack that Bazel does.
 checks=(--config 'profile.test.debug-assertions=true' --config 'profile.test.overflow-checks=true')
 cargo test --locked --no-fail-fast -p trogonai-harness-agent --all-features "${checks[@]}" -- "$@"
 # The CLI's other targets need every component, which this job does not build;

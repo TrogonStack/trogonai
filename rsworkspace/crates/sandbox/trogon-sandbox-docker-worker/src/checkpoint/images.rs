@@ -16,6 +16,7 @@ use bollard::Docker;
 use bollard::query_parameters::{ListImagesOptionsBuilder, RemoveImageOptionsBuilder};
 use tokio::sync::OnceCell;
 use trogon_sandbox_contract::Digest;
+use trogon_sandbox_providers::BoundedDocker;
 
 use super::constants::{DOCKER_HUB_LIBRARY_PREFIX, TEMPORARY_REPOSITORY};
 
@@ -59,7 +60,7 @@ impl ImageLoads {
         let prefix = format!("{TEMPORARY_REPOSITORY}:{scope}-");
         let filters = HashMap::from([("reference".to_owned(), vec![format!("{prefix}*")])]);
         let images = docker
-            .list_images(Some(ListImagesOptionsBuilder::new().filters(&filters).build()))
+            .bounded_list_images(Some(ListImagesOptionsBuilder::new().filters(&filters).build()))
             .await?;
         let mut removed = 0;
         for tag in images
@@ -68,7 +69,7 @@ impl ImageLoads {
             .filter(|tag| has_scope_prefix(tag, &prefix))
         {
             let options = RemoveImageOptionsBuilder::new().build();
-            match docker.remove_image(&tag, Some(options), None).await {
+            match docker.bounded_remove_image(&tag, Some(options), None).await {
                 Ok(_) => removed += 1,
                 Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
                 Err(error) => tracing::warn!(%tag, %error, "could not remove leftover checkpoint image"),
@@ -115,7 +116,7 @@ impl TemporaryTag {
     /// place and visible rather than leaving an untagged image behind.
     async fn remove(docker: Docker, tag: String) {
         let options = RemoveImageOptionsBuilder::new().build();
-        match docker.remove_image(&tag, Some(options), None).await {
+        match docker.bounded_remove_image(&tag, Some(options), None).await {
             Ok(_) | Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
             Err(error) => tracing::warn!(%tag, %error, "could not remove checkpoint image"),
         }

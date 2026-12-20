@@ -1,5 +1,7 @@
+use trogon_sandbox_contract::GuestArchitecture;
+
 use crate::OrdinaryCommandRuntimeError;
-use crate::guest_architecture::GuestArchitecture;
+use crate::guest_architecture::architecture_from_node;
 use crate::guest_platform_wire::GuestPlatformWire;
 
 /// A sandbox that can run the bridge: Linux with Node 22.7 or newer, on a known architecture.
@@ -18,7 +20,7 @@ impl GuestPlatform {
             return Err(OrdinaryCommandRuntimeError::GuestUnsupported);
         }
         Ok(Self {
-            architecture: GuestArchitecture::from_node(&wire.architecture)?,
+            architecture: architecture_from_node(&wire.architecture)?,
         })
     }
 }
