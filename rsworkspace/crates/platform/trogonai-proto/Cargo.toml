@@ -39,6 +39,9 @@ files = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "d
 # Agent Vault contracts (ADR 0116): four event envelopes and four state snapshots, with
 # event and snapshot codecs for the decider runtime. No chrono: events carry no timestamps.
 agent-vault = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
+# Project membership contracts (ADR 0066, ADR 0117): the policy plane's per-project membership
+# events, state and service requests, with event and snapshot codecs for the decider runtime.
+project-memberships = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
 runtime-snapshot = ["schedules", "dep:trogon-decider-runtime"]
 runtime-host = ["schedules", "dep:trogon-decider-runtime"]
 decider = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "chrono"]

@@ -59,5 +59,8 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 trogon-agent-vault-service = { path = ".", features = ["fake-processors"] }
 trogon-decider-runtime = { workspace = true, features = ["test-support"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-project-membership-domain = { workspace = true }
+trogon-project-membership-service = { workspace = true }
 trogon-secret-store = { workspace = true, features = ["test-support"] }
+trogonai-proto = { workspace = true, features = ["decider", "agent-vault", "project-memberships"] }
 wiremock = { workspace = true }

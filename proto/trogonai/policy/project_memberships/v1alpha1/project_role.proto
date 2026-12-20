@@ -1,0 +1,16 @@
+edition = "2024";
+
+package trogonai.policy.project_memberships.v1alpha1;
+
+// ProjectRole is what a principal holds on one project. ADMINISTRATOR is the
+// only role other services act on (the Agent Vault revokes grants and closes
+// vaults for it, ADR#0116 section 8); MEMBER admits the principal to a
+// MEMBERS_ONLY project and grants nothing else.
+//
+// A new role is a new value, never a reshape. An unspecified or unknown value
+// is rejected, never read as MEMBER.
+enum ProjectRole {
+  PROJECT_ROLE_UNSPECIFIED = 0;
+  PROJECT_ROLE_ADMINISTRATOR = 1;
+  PROJECT_ROLE_MEMBER = 2;
+}

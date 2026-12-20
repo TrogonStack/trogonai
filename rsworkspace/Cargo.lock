@@ -12405,6 +12405,8 @@ dependencies = [
  "trogon-decider-runtime",
  "trogon-identity-types",
  "trogon-nats",
+ "trogon-project-membership-domain",
+ "trogon-project-membership-service",
  "trogon-secret-store",
  "trogon-std",
  "trogonai-proto",
@@ -12424,8 +12426,11 @@ dependencies = [
  "bytes",
  "clap",
  "futures",
+ "hex",
  "reqwest 0.12.28",
+ "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -12434,8 +12439,10 @@ dependencies = [
  "tracing-subscriber",
  "trogon-agent-vault-domain",
  "trogon-agent-vault-service",
+ "trogon-decider-nats",
  "trogon-nats",
  "trogon-secret-store",
+ "trogon-std",
  "trogonai-proto",
  "url",
  "uuid",
@@ -13396,6 +13403,44 @@ dependencies = [
  "thiserror 2.0.21",
  "trogon-decider-runtime",
  "trogon-std",
+ "trogonai-proto",
+]
+
+[[package]]
+name = "trogon-project-membership-domain"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "serde",
+ "thiserror 2.0.21",
+ "trogon-decider",
+ "trogon-decider-runtime",
+ "trogonai-proto",
+]
+
+[[package]]
+name = "trogon-project-membership-service"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "buffa",
+ "buffa-types",
+ "bytes",
+ "clap",
+ "futures",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "trogon-decider",
+ "trogon-decider-nats",
+ "trogon-decider-nats-server",
+ "trogon-decider-runtime",
+ "trogon-identity-types",
+ "trogon-nats",
+ "trogon-project-membership-domain",
  "trogonai-proto",
 ]
 
@@ -15637,6 +15682,7 @@ dependencies = [
  "tracing-subscriber",
  "trogon-semconv",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

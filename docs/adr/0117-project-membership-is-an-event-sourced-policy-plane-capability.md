@@ -1,0 +1,62 @@
+---
+number: "0117"
+slug: project-membership-is-an-event-sourced-policy-plane-capability
+status: draft
+date: 2026-12-20
+---
+
+# ADR#0117: Project Membership Is an Event-Sourced Policy-Plane Capability Projected to PROJECT_MEMBERSHIPS
+
+## Context
+
+The Agent Vault service asks, live, whether a principal is an administrator of a
+project (ADR 0116). It reads the `PROJECT_MEMBERSHIPS` KV bucket, but nothing
+wrote it, so every check answered no. ADR 0066 gives "current access, members,
+grants" to the policy plane, not to the projects domain. The projects domain
+has only protos: `CreateProject` and `ProjectCreated` carry no creator, and
+ADR 0069 (draft) would record the actor in the event envelope instead.
+
+## Decision
+
+- Project membership is an event-sourced capability of the policy plane, in
+  the proto package `trogonai.policy.project_memberships.*`, with two crates
+  under `rsworkspace/crates/policy/`: `trogon-project-membership-domain` (the
+  pure decider) and `trogon-project-membership-service` (NATS endpoint,
+  projector and binary). It reuses the projects domain's `ProjectId`.
+- One stream per project. Events: `ProjectMembershipEstablished`,
+  `ProjectRoleGranted`, `ProjectRoleRevoked`. The roles are `administrator`
+  and `member`.
+- Commands and rules:
+  - `EstablishProjectMembership` names the first administrator. It is accepted
+    only from a service principal, once per project.
+  - `GrantProjectRole` and `RevokeProjectRole` are accepted only from a person
+    who is a current administrator of the project and who is the acting person
+    of the request (the principal in the subject, ADR 0082).
+  - Revoking, or demoting, the last administrator is refused. Granting the
+    role a principal already holds is refused. A grant replaces a different
+    role.
+- All three commands write with `StreamUnchanged`, so a second establish is
+  refused by the domain (`MEMBERSHIP_ALREADY_ESTABLISHED`) and not as a write
+  conflict.
+- The stream subject token is the lowercase hex of the project id, because a
+  project id may contain dots or wildcards.
+- A projector keeps `PROJECT_MEMBERSHIPS` in the format the vault reads: key
+  `{hex(project)}.{hex(principal)}`, value the role text. A grant or
+  establish is a put and a revoke is a delete. It resumes from a checkpoint in
+  `PROJECT_MEMBERSHIP_CHECKPOINTS`. A service runs the projector on a tick and
+  once after each accepted command, so a command's effect is visible to the
+  vault when the reply is sent. A failure of that extra pass is logged, and
+  the tick catches up.
+- The service creates the bucket (history 5). The vault never does.
+
+## Consequences
+
+- The vault's administrator checks become real once a project's membership is
+  established.
+- The creator of a project is not yet an administrator. The projects domain
+  records no creator, so the establish command cannot be derived from
+  `ProjectCreated` alone. The process that applies `ProjectCreated` must read
+  the actor from the event envelope (ADR 0069) and send the establish command
+  as a service principal. That process does not exist yet.
+- The connector control `RoleReader` is a synchronous, tenant-scoped seam over
+  admin actions and does not map onto this bucket cleanly. It stays open work.
