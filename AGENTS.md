@@ -50,3 +50,9 @@ Shared agent skills live in `.agents/skills`, and `.claude/skills` links to it.
 Add one with `mise run skills:add <source> <skill>`, which records it in
 `skills-lock.json`; commit both, and never edit an added skill by hand. Name
 personal skills `internal-*` so git ignores them.
+
+JavaScript and TypeScript across this repository are ESM-only: never add `.cjs`
+or `.cts` files, `require()`, or `module.exports`; set `"type": "module"` in
+every `package.json`; and pass `--input-type=module` for inline `node -e`
+snippets that use `import`. Pin Node.js and pnpm versions only in
+`.config/mise/config.toml` and install them in workflows via `jdx/mise-action`.
