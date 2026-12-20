@@ -5150,14 +5150,15 @@ fn stale_resume_views_are_written_for_current_and_parked_owners() {
                 cancel: &cancel,
                 tracer: &tracer,
             };
-            *runtime.writable.lock().unwrap() = Some(trogonai_harness_session::NativeWritableSession::from_event_log(
-                block_on(runtime.session_store.root().start_writable_session(
-                    state,
-                    &SessionLogOptions::default(),
-                    &host,
-                ))
-                .unwrap(),
-            ));
+            *runtime.writable.lock().unwrap() =
+                Some(trogonai_harness_session::NativeWritableSession::from_conversation(
+                    block_on(runtime.session_store.root().start_conversation_session(
+                        state,
+                        &SessionLogOptions::default(),
+                        &host,
+                    ))
+                    .unwrap(),
+                ));
             runtime
                 .transcript
                 .lock()

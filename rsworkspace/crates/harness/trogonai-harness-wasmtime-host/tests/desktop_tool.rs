@@ -121,23 +121,17 @@ fn call(input_json: &str) -> ToolRoleCall {
     }
 }
 
-fn built() -> anyhow::Result<Option<(Engine, Component)>> {
-    let Some(path) = required_component("trogonai-desktop-tool.wasm") else {
-        return Ok(None);
-    };
+fn built() -> anyhow::Result<(Engine, Component)> {
+    let path = required_component("trogonai-desktop-tool.wasm");
     let engine = engine()?;
     let component =
         load_tool_component(&engine, &path).map_err(|error| anyhow::anyhow!("tool component load refused: {error}"))?;
-    Ok(Some((engine, component)))
+    Ok((engine, component))
 }
 
-async fn run(state: ToolRoleState, path: &str) -> anyhow::Result<Option<ToolRoleRun>> {
-    let Some((engine, component)) = built()? else {
-        return Ok(None);
-    };
-    Ok(Some(
-        describe_and_call(&engine, &component, state, call(&input(path))).await?,
-    ))
+async fn run(state: ToolRoleState, path: &str) -> anyhow::Result<ToolRoleRun> {
+    let (engine, component) = built()?;
+    describe_and_call(&engine, &component, state, call(&input(path))).await
 }
 
 fn failure(run: ToolRoleRun) -> CallError {
@@ -149,9 +143,7 @@ fn failure(run: ToolRoleRun) -> CallError {
 async fn the_desktop_role_describes_the_open_file_contract() -> anyhow::Result<()> {
     let root = TempRoot::new("describe");
     let opener = Recorder::new(LaunchOutcome::Opened);
-    let Some(described) = run(root.approving(&opener), "note.txt").await? else {
-        return Ok(());
-    };
+    let described = run(root.approving(&opener), "note.txt").await?;
     let definition = described.definition;
     assert_eq!(definition.name, NAME);
     assert!(matches!(definition.risk, Risk::Reversible));
@@ -172,9 +164,7 @@ async fn the_desktop_role_describes_the_open_file_contract() -> anyhow::Result<(
 async fn an_approved_workspace_path_is_opened_as_its_resolved_absolute_path() -> anyhow::Result<()> {
     let root = TempRoot::new("path");
     let opener = Recorder::new(LaunchOutcome::Opened);
-    let Some(run) = run(root.approving(&opener), "note.txt").await? else {
-        return Ok(());
-    };
+    let run = run(root.approving(&opener), "note.txt").await?;
     let outcome = run.outcome.expect("opened");
     assert!(!outcome.is_error);
     assert_eq!(outcome.content, "opened note.txt");
@@ -188,9 +178,7 @@ async fn external_and_home_paths_resolve_the_way_the_native_tool_does() -> anyho
     let root = TempRoot::new("external");
     for (path, expected) in [("../outside.txt", "outside.txt"), ("~/outside.txt", "outside.txt")] {
         let opener = Recorder::new(LaunchOutcome::Opened);
-        let Some(run) = run(root.approving(&opener), path).await? else {
-            return Ok(());
-        };
+        let run = run(root.approving(&opener), path).await?;
         run.outcome.expect("opened");
         assert_eq!(opener.seen(), [root.canonical(expected)], "{path}");
     }
@@ -203,9 +191,7 @@ async fn an_approved_http_or_https_url_is_opened_unchanged() -> anyhow::Result<(
     let root = TempRoot::new("url");
     for url in ["https://example.com/a?b=1", "http://localhost:3000/"] {
         let opener = Recorder::new(LaunchOutcome::Opened);
-        let Some(run) = run(root.approving(&opener), url).await? else {
-            return Ok(());
-        };
+        let run = run(root.approving(&opener), url).await?;
         run.outcome.expect("opened");
         assert_eq!(opener.seen(), [url], "{url}");
     }
@@ -225,9 +211,7 @@ async fn other_schemes_and_malformed_urls_are_refused_before_any_launch() -> any
         "https://",
     ] {
         let opener = Recorder::new(LaunchOutcome::Opened);
-        let Some(run) = run(root.approving(&opener), target).await? else {
-            return Ok(());
-        };
+        let run = run(root.approving(&opener), target).await?;
         assert!(matches!(failure(run), CallError::InvalidArguments(_)), "{target}");
         assert!(opener.seen().is_empty(), "{target}");
     }
@@ -239,9 +223,7 @@ async fn other_schemes_and_malformed_urls_are_refused_before_any_launch() -> any
 async fn a_missing_path_is_a_failure_and_launches_nothing() -> anyhow::Result<()> {
     let root = TempRoot::new("missing");
     let opener = Recorder::new(LaunchOutcome::Opened);
-    let Some(run) = run(root.approving(&opener), "missing.txt").await? else {
-        return Ok(());
-    };
+    let run = run(root.approving(&opener), "missing.txt").await?;
     assert!(matches!(failure(run), CallError::Failed(_)));
     assert!(opener.seen().is_empty());
     Ok(())
@@ -253,35 +235,26 @@ async fn a_target_the_host_does_not_authorize_is_denied_and_never_launched() -> 
     let root = TempRoot::new("unauthorized");
     let opener = Recorder::new(LaunchOutcome::Opened);
     let state = root.state_with(&opener, |_| false);
-    let Some(run) = run(state, "note.txt").await? else {
-        return Ok(());
-    };
-    assert!(matches!(failure(run), CallError::Denied(_)));
+    let refused = run(state, "note.txt").await?;
+    assert!(matches!(failure(refused), CallError::Denied(_)));
     assert!(opener.seen().is_empty());
 
     let other = Recorder::new(LaunchOutcome::Opened);
     let state = root.state_with(&other, |request| request.target == "other.txt");
-    let run = run_again(state, "note.txt").await?;
+    let run = run(state, "note.txt").await?;
     assert!(matches!(failure(run), CallError::Denied(_)));
     assert!(other.seen().is_empty());
     Ok(())
 }
 
-async fn run_again(state: ToolRoleState, path: &str) -> anyhow::Result<ToolRoleRun> {
-    Ok(run(state, path).await?.expect("built above"))
-}
-
 #[cfg_attr(trogonai_skip_component_tests, ignore = "needs trogonai-desktop-tool.wasm")]
 #[tokio::test]
 async fn a_state_with_no_grant_denies_every_open() -> anyhow::Result<()> {
-    let Some(run) = run(
+    let run = run(
         ToolRoleState::new(WorkspaceFileLimits::default()),
         "https://example.com",
     )
-    .await?
-    else {
-        return Ok(());
-    };
+    .await?;
     assert!(matches!(failure(run), CallError::Denied(_)));
     Ok(())
 }
@@ -291,13 +264,11 @@ async fn a_state_with_no_grant_denies_every_open() -> anyhow::Result<()> {
 async fn a_launcher_that_cannot_open_is_reported_without_hiding_the_cause() -> anyhow::Result<()> {
     let root = TempRoot::new("launcher");
     let unsupported = Recorder::new(LaunchOutcome::Unsupported);
-    let Some(run) = run(root.approving(&unsupported), "note.txt").await? else {
-        return Ok(());
-    };
-    assert!(matches!(failure(run), CallError::Failed(message) if message == "open_file not supported on this OS"));
+    let refused = run(root.approving(&unsupported), "note.txt").await?;
+    assert!(matches!(failure(refused), CallError::Failed(message) if message == "open_file not supported on this OS"));
 
     let missing = Recorder::new(LaunchOutcome::NotLaunched);
-    let run = run_again(root.approving(&missing), "note.txt").await?;
+    let run = run(root.approving(&missing), "note.txt").await?;
     assert!(matches!(failure(run), CallError::Failed(message) if message.starts_with("failed to open")));
     assert_eq!(missing.seen().len(), 1);
     Ok(())
@@ -310,9 +281,7 @@ async fn a_cancellation_before_the_call_never_launches() -> anyhow::Result<()> {
     let opener = Recorder::new(LaunchOutcome::Opened);
     let state = root.approving(&opener);
     state.cancellation().cancel();
-    let Some(run) = run(state, "note.txt").await? else {
-        return Ok(());
-    };
+    let run = run(state, "note.txt").await?;
     assert!(matches!(failure(run), CallError::Cancelled));
     assert!(opener.seen().is_empty());
     Ok(())
@@ -322,9 +291,7 @@ async fn a_cancellation_before_the_call_never_launches() -> anyhow::Result<()> {
 #[tokio::test]
 async fn malformed_arguments_and_foreign_tool_names_are_refused() -> anyhow::Result<()> {
     let root = TempRoot::new("arguments");
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     let opener = Recorder::new(LaunchOutcome::Opened);
     for bad in [
         "{",
@@ -350,9 +317,7 @@ async fn malformed_arguments_and_foreign_tool_names_are_refused() -> anyhow::Res
 async fn the_guest_cannot_open_twice_in_one_call() -> anyhow::Result<()> {
     let root = TempRoot::new("twice");
     let opener = Recorder::new(LaunchOutcome::Opened);
-    let Some(run) = run(root.approving(&opener), "note.txt").await? else {
-        return Ok(());
-    };
+    let run = run(root.approving(&opener), "note.txt").await?;
     run.outcome.expect("opened");
     assert_eq!(opener.seen().len(), 1);
     Ok(())
