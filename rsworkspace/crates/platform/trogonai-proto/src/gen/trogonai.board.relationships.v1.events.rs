@@ -995,27 +995,31 @@ pub struct ChildPlaced {
     /// Field 1: `child`
     #[serde(rename = "child", with = "::buffa::json_helpers::proto_string")]
     pub child: ::buffa::alloc::string::String,
-    /// Field 2: `parent`
-    #[serde(rename = "parent", with = "::buffa::json_helpers::proto_string")]
-    pub parent: ::buffa::alloc::string::String,
+    /// Field 2: `parent_issue_id`
+    #[serde(
+        rename = "parentIssueId",
+        alias = "parent_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub parent_issue_id: ::buffa::alloc::string::String,
     /// Field 3: `before`
     #[serde(rename = "before", skip_serializing_if = "::core::option::Option::is_none")]
     pub before: ::core::option::Option<::buffa::alloc::string::String>,
-    /// Field 4: `previous_parent`
+    /// Field 4: `previous_parent_issue_id`
     #[serde(
-        rename = "previousParent",
-        alias = "previous_parent",
+        rename = "previousParentIssueId",
+        alias = "previous_parent_issue_id",
         skip_serializing_if = "::core::option::Option::is_none"
     )]
-    pub previous_parent: ::core::option::Option<::buffa::alloc::string::String>,
+    pub previous_parent_issue_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for ChildPlaced {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("ChildPlaced")
             .field("child", &self.child)
-            .field("parent", &self.parent)
+            .field("parent_issue_id", &self.parent_issue_id)
             .field("before", &self.before)
-            .field("previous_parent", &self.previous_parent)
+            .field("previous_parent_issue_id", &self.previous_parent_issue_id)
             .finish()
     }
 }
@@ -1039,12 +1043,12 @@ impl ChildPlaced {
     }
     #[must_use = "with_* setters return `self` by value; assign or chain the result"]
     #[inline]
-    ///Sets [`Self::previous_parent`] to `Some(value)`, consuming and returning `self`.
-    pub fn with_previous_parent(
+    ///Sets [`Self::previous_parent_issue_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_previous_parent_issue_id(
         mut self,
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
-        self.previous_parent = Some(value.into());
+        self.previous_parent_issue_id = Some(value.into());
         self
     }
 }
@@ -1069,11 +1073,11 @@ impl ::buffa::Message for ChildPlaced {
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.child) as u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.parent) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.parent_issue_id) as u64;
         if let Some(ref v) = self.before {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
-        if let Some(ref v) = self.previous_parent {
+        if let Some(ref v) = self.previous_parent_issue_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
         ::buffa::saturate_size(size)
@@ -1086,11 +1090,11 @@ impl ::buffa::Message for ChildPlaced {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         ::buffa::types::put_string_field(1u32, &self.child, buf);
-        ::buffa::types::put_string_field(2u32, &self.parent, buf);
+        ::buffa::types::put_string_field(2u32, &self.parent_issue_id, buf);
         if let Some(ref v) = self.before {
             ::buffa::types::put_string_field(3u32, v, buf);
         }
-        if let Some(ref v) = self.previous_parent {
+        if let Some(ref v) = self.previous_parent_issue_id {
             ::buffa::types::put_string_field(4u32, v, buf);
         }
     }
@@ -1117,7 +1121,7 @@ impl ::buffa::Message for ChildPlaced {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.parent, buf)?;
+                ::buffa::types::merge_string(&mut self.parent_issue_id, buf)?;
             }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -1136,7 +1140,7 @@ impl ::buffa::Message for ChildPlaced {
                 )?;
                 ::buffa::types::merge_string(
                     self
-                        .previous_parent
+                        .previous_parent_issue_id
                         .get_or_insert_with(::buffa::alloc::string::String::new),
                     buf,
                 )?;
@@ -1149,9 +1153,9 @@ impl ::buffa::Message for ChildPlaced {
     }
     fn clear(&mut self) {
         self.child.clear();
-        self.parent.clear();
+        self.parent_issue_id.clear();
         self.before = ::core::option::Option::None;
-        self.previous_parent = ::core::option::Option::None;
+        self.previous_parent_issue_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ChildPlaced {
@@ -1181,15 +1185,19 @@ pub struct ChildRemoved {
     /// Field 1: `child`
     #[serde(rename = "child", with = "::buffa::json_helpers::proto_string")]
     pub child: ::buffa::alloc::string::String,
-    /// Field 2: `parent`
-    #[serde(rename = "parent", with = "::buffa::json_helpers::proto_string")]
-    pub parent: ::buffa::alloc::string::String,
+    /// Field 2: `parent_issue_id`
+    #[serde(
+        rename = "parentIssueId",
+        alias = "parent_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub parent_issue_id: ::buffa::alloc::string::String,
 }
 impl ::core::fmt::Debug for ChildRemoved {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("ChildRemoved")
             .field("child", &self.child)
-            .field("parent", &self.parent)
+            .field("parent_issue_id", &self.parent_issue_id)
             .finish()
     }
 }
@@ -1221,7 +1229,7 @@ impl ::buffa::Message for ChildRemoved {
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.child) as u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.parent) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.parent_issue_id) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -1232,7 +1240,7 @@ impl ::buffa::Message for ChildRemoved {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         ::buffa::types::put_string_field(1u32, &self.child, buf);
-        ::buffa::types::put_string_field(2u32, &self.parent, buf);
+        ::buffa::types::put_string_field(2u32, &self.parent_issue_id, buf);
     }
     fn merge_field(
         &mut self,
@@ -1257,7 +1265,7 @@ impl ::buffa::Message for ChildRemoved {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.parent, buf)?;
+                ::buffa::types::merge_string(&mut self.parent_issue_id, buf)?;
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
@@ -1267,7 +1275,7 @@ impl ::buffa::Message for ChildRemoved {
     }
     fn clear(&mut self) {
         self.child.clear();
-        self.parent.clear();
+        self.parent_issue_id.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ChildRemoved {

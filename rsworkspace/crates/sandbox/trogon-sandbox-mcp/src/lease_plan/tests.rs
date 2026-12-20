@@ -63,12 +63,9 @@ fn the_caller_overrides_the_defaults() -> TestResult {
 }
 
 #[test]
-fn the_image_shorthand_asks_for_a_worker_that_boots_containers() -> TestResult {
+fn the_image_shorthand_leaves_the_image_kind_to_the_caller() -> TestResult {
     let plain = request(json!({"image": "python:3-slim"}))?;
-    assert_eq!(plain["required_capabilities"]["image_kind"], json!("container"));
-    let with_needs = request(json!({"image": "alpine", "required_capabilities": {"needs_browser": true}}))?;
-    assert_eq!(with_needs["required_capabilities"]["image_kind"], json!("container"));
-    assert_eq!(with_needs["required_capabilities"]["needs_browser"], json!(true));
+    assert!(plain["required_capabilities"]["image_kind"].is_null());
     let wasm = request(json!({"image": "js", "required_capabilities": {"image_kind": "wasm_component"}}))?;
     assert_eq!(wasm["required_capabilities"]["image_kind"], json!("wasm_component"));
     Ok(())

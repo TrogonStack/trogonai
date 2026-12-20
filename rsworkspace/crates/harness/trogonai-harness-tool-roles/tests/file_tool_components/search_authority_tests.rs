@@ -135,9 +135,9 @@ impl PermissionGate for OnceGate {
 
 /// Asks a person about a grep of `pkg` through the real prompting rung, has
 /// them answer Once, and runs the call under the authority that answer gave.
-fn approved_search(files: MemoryFileSystem, swap: bool) -> Option<DispatchOutcome> {
+fn approved_search(files: MemoryFileSystem, swap: bool) -> DispatchOutcome {
     let fixture = Fixture::new(files.clone());
-    let registry = fixture.registry("grep_files")?;
+    let registry = fixture.registry("grep_files");
     let context = ToolContext {
         mode: PermissionMode::Ask,
         ..fixture.context()
@@ -219,14 +219,10 @@ fn approved_search(files: MemoryFileSystem, swap: bool) -> Option<DispatchOutcom
     };
     let dispatcher = Dispatcher::new(registry, Arc::new(gate));
     let invocation = fixture.invocation(&call);
-    Some(block_on(dispatcher.dispatch_tool_with_invocation(
-        &call,
-        &context,
-        tool.as_ref(),
-        Some(invocation),
-    )))
+    block_on(dispatcher.dispatch_tool_with_invocation(&call, &context, tool.as_ref(), Some(invocation)))
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_once_approval_reads_descendants_but_a_target_deny_still_holds() {
     let files = MemoryFileSystem::new()
@@ -234,9 +230,7 @@ fn a_once_approval_reads_descendants_but_a_target_deny_still_holds() {
         .with_file("/w/pkg/private/secret.txt", "needle forbidden subtree\n")
         .with_file("/w/outside/secret.txt", "needle unapproved link\n")
         .with_link("/w/pkg/alias.txt", "/w/outside/secret.txt");
-    let Some(result) = approved_search(files, false) else {
-        return;
-    };
+    let result = approved_search(files, false);
     assert!(result.is_success(), "{}", result.content);
     assert!(
         result.content.contains("needle approved descendant"),
@@ -249,14 +243,13 @@ fn a_once_approval_reads_descendants_but_a_target_deny_still_holds() {
     assert!(result.content.contains(INCOMPLETE), "{}", result.content);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn swapping_the_root_while_the_prompt_waits_cannot_widen_a_once_approval() {
     let files = MemoryFileSystem::new()
         .with_file("/w/pkg/original.txt", "needle original scope\n")
         .with_file("/w/replacement/secret.txt", "needle substituted scope\n");
-    let Some(result) = approved_search(files, true) else {
-        return;
-    };
+    let result = approved_search(files, true);
     // The root the approval held is gone, and the one now at its path was never
     // approved: neither is read, and the call is refused rather than answered
     // with an empty page that reads as "nothing matches".
@@ -300,17 +293,15 @@ impl ReadHook for RefuseContent {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_gate_without_resolved_reads_refuses_before_reading_any_content() {
     let files = MemoryFileSystem::new().with_file("/w/target.txt", "needle unsupported gate secret\n");
     let hook = Arc::new(RefuseContent::default());
-    let Some(result) = Fixture::new(files)
+    let result = Fixture::new(files)
         .observed(hook.clone())
         .gated(Arc::new(AllowWithoutResolvedRead), PermissionMode::Ask)
-        .run("grep_files", json!({"pattern":"needle", "context_lines":1}))
-    else {
-        return;
-    };
+        .run("grep_files", json!({"pattern":"needle", "context_lines":1}));
     // The gate cannot say whether a file may be read, so no file is: the call
     // fails rather than standing as an empty page that reads as a negative.
     assert_eq!(hook.reads.load(Ordering::SeqCst), 0, "{}", result.content);
@@ -324,6 +315,7 @@ fn a_gate_without_resolved_reads_refuses_before_reading_any_content() {
     assert!(!result.content.contains("unsupported gate secret"));
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn an_exact_root_grant_keeps_descendants_searchable_without_overriding_a_deny() {
     let files = MemoryFileSystem::new()
@@ -335,12 +327,10 @@ fn an_exact_root_grant_keeps_descendants_searchable_without_overriding_a_deny() 
     assert!(grants.allows(&name, "/w/pkg"));
     assert!(!grants.allows(&name, "/w/pkg/local.txt"));
     let gate = rules(&files, ask_with_private_deny()).with_grants(grants);
-    let Some(result) = Fixture::new(files).gated(Arc::new(gate), PermissionMode::Ask).run(
+    let result = Fixture::new(files).gated(Arc::new(gate), PermissionMode::Ask).run(
         "grep_files",
         json!({"pattern":"needle", "path":"pkg", "context_lines":1}),
-    ) else {
-        return;
-    };
+    );
     assert!(result.is_success(), "{}", result.content);
     assert!(
         result
@@ -358,7 +348,7 @@ fn an_exact_root_grant_keeps_descendants_searchable_without_overriding_a_deny() 
     assert!(result.content.contains(INCOMPLETE), "{}", result.content);
 }
 
-fn denied_everywhere(mode: PermissionMode) -> Option<DispatchOutcome> {
+fn denied_everywhere(mode: PermissionMode) -> DispatchOutcome {
     let files = MemoryFileSystem::new()
         .with_file("/w/pkg/local.txt", "needle declared full access local\n")
         .with_file("/w/pkg/actual.txt", "needle declared full access linked\n")
@@ -375,11 +365,10 @@ fn denied_everywhere(mode: PermissionMode) -> Option<DispatchOutcome> {
 // Yolo is full access by the person's own choice: a configured deny does not
 // apply to it, so nothing is left out file by file either. A linked file is
 // shown under whichever name reaches it; what matters is that its text is.
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_yolo_search_bypasses_configured_rules_and_omits_no_file() {
-    let Some(result) = denied_everywhere(PermissionMode::Yolo) else {
-        return;
-    };
+    let result = denied_everywhere(PermissionMode::Yolo);
     assert!(result.is_success(), "{}", result.content);
     assert!(
         result
@@ -396,12 +385,11 @@ fn a_yolo_search_bypasses_configured_rules_and_omits_no_file() {
     assert!(!result.content.contains(INCOMPLETE), "{}", result.content);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn ask_and_auto_searches_refuse_the_same_configured_deny() {
     for mode in [PermissionMode::Ask, PermissionMode::Auto] {
-        let Some(result) = denied_everywhere(mode) else {
-            return;
-        };
+        let result = denied_everywhere(mode);
         assert_eq!(result.status, ToolStatus::Denied, "{mode:?}: {}", result.content);
         assert!(!result.content.contains("declared full access"));
     }

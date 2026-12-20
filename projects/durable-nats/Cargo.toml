@@ -17,6 +17,7 @@ name = "durable-nats"
 path = "src/main.rs"
 
 [dependencies]
+durable-nats-tracing = { path = "telemetry", features = ["otlp"] }
 anyhow = "1"
 async-nats = "0.42"
 axum = "0.8"
@@ -48,6 +49,9 @@ validator = { version = "0.18", features = ["derive"] }
 connectrpc-build = "=0.8.0"
 
 [dev-dependencies]
+durable-nats-sdk = { path = "sdks/rust/durable-nats-sdk" }
+opentelemetry = "=0.33.1"
+opentelemetry_sdk = { version = "=0.33.1", features = ["testing"] }
 connectrpc = { version = "=0.8.1", features = ["client"] }
 reqwest = { version = "0.12", features = ["json"] }
 tokio = { version = "1", features = ["full", "test-util"] }
@@ -58,6 +62,12 @@ trogon-nats = { path = "../../rsworkspace/crates/platform/trogon-nats", features
 # A dev-dependency only, so the `dev` command keeps its own shutdown.
 [target.'cfg(unix)'.dev-dependencies]
 testcontainers = { version = "0.27", features = ["watchdog"] }
+
+# For the build cache, not speed: below 3, aws-lc-sys's build script leaves the
+# registry source path in its C objects, so mbx cannot reuse them in a checkout
+# at another path. See the same override in rsworkspace/Cargo.toml (#3586).
+[profile.dev.package.aws-lc-sys]
+opt-level = 3
 
 # ---- Interop tests --------------------------------------------------------
 

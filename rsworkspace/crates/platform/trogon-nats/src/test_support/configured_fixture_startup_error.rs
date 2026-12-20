@@ -7,18 +7,23 @@ use testcontainers_modules::testcontainers::core::{
     logs::WaitLogError,
 };
 
-use super::ConfiguredFixtureStartupStageError;
+use super::{ConfiguredFixtureStartupStageError, ContainerStartError};
 
 #[derive(thiserror::Error)]
-#[error("{stage}")]
+#[error("{stage} (attempts made: {attempts})")]
 pub struct ConfiguredFixtureStartupError {
     #[source]
     stage: ConfiguredFixtureStartupStageError,
+    attempts: u32,
     // Docker errors can contain credentials and complete container logs.
     _cause: TestcontainersError,
 }
 
 impl ConfiguredFixtureStartupError {
+    pub(super) const fn stage(&self) -> &ConfiguredFixtureStartupStageError {
+        &self.stage
+    }
+
     pub(super) fn redacted_startup_logs(&self, secrets: &[SecretString]) -> Option<String> {
         const RAW_LIMIT: usize = 65_536;
         const TEXT_LIMIT: usize = 16_384;
@@ -103,11 +108,12 @@ impl ConfiguredFixtureStartupError {
     }
 }
 
-impl From<TestcontainersError> for ConfiguredFixtureStartupError {
-    fn from(cause: TestcontainersError) -> Self {
+impl From<ContainerStartError> for ConfiguredFixtureStartupError {
+    fn from(error: ContainerStartError) -> Self {
         Self {
-            stage: ConfiguredFixtureStartupStageError::from(&cause),
-            _cause: cause,
+            stage: ConfiguredFixtureStartupStageError::from(&error.source),
+            attempts: error.attempts,
+            _cause: error.source,
         }
     }
 }
@@ -117,6 +123,7 @@ impl fmt::Debug for ConfiguredFixtureStartupError {
         formatter
             .debug_struct("ConfiguredFixtureStartupError")
             .field("stage", &self.stage)
+            .field("attempts", &self.attempts)
             .finish_non_exhaustive()
     }
 }

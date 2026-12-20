@@ -21,6 +21,7 @@ fn converts_at_and_every_schedules_to_proto() {
     let at_proto = v1::Schedule::try_from(&ScheduleEventSchedule::At { at: at() }).unwrap();
     let every_proto = v1::Schedule::try_from(&ScheduleEventSchedule::Every {
         every: EveryDuration::new(std::time::Duration::from_secs(30)).unwrap(),
+        starts_at: None,
     })
     .unwrap();
 
@@ -78,4 +79,37 @@ fn converts_cron_and_rrule_schedules_to_proto() {
     );
     assert_eq!(inner.rdate.len(), 1);
     assert_eq!(inner.exdate.len(), 1);
+}
+
+#[test]
+fn every_starts_at_is_carried_to_proto_and_absent_stays_absent() {
+    let anchored = v1::Schedule::try_from(&ScheduleEventSchedule::Every {
+        every: EveryDuration::new(std::time::Duration::from_secs(30)).unwrap(),
+        starts_at: Some(EveryStartsAt::new(at()).unwrap()),
+    })
+    .unwrap();
+    let plain = v1::Schedule::try_from(&ScheduleEventSchedule::Every {
+        every: EveryDuration::new(std::time::Duration::from_secs(30)).unwrap(),
+        starts_at: None,
+    })
+    .unwrap();
+
+    let anchored = expect_schedule_kind!(anchored.kind.unwrap(), v1::schedule::Kind::Every, "expected every");
+    let plain = expect_schedule_kind!(plain.kind.unwrap(), v1::schedule::Kind::Every, "expected every");
+    assert_eq!(anchored.starts_at.as_option().unwrap().seconds, 1_767_225_600);
+    assert!(plain.starts_at.as_option().is_none());
+}
+
+#[test]
+fn every_starts_at_range_is_the_protobuf_timestamp_range() {
+    let min = chrono::DateTime::from_timestamp(-62_135_596_800, 0).unwrap();
+    let max = chrono::DateTime::from_timestamp(253_402_300_799, 999_999_999).unwrap();
+    let below = chrono::DateTime::from_timestamp(-62_135_596_801, 0).unwrap();
+    let above = chrono::DateTime::from_timestamp(253_402_300_800, 0).unwrap();
+
+    assert!(EveryStartsAt::new(min).is_ok());
+    assert!(EveryStartsAt::new(max).is_ok());
+    assert!(EveryStartsAt::new(below).is_err());
+    assert!(EveryStartsAt::new(above).is_err());
+    assert!(crate::commands::domain::Schedule::every_from(std::time::Duration::from_secs(60), above).is_err());
 }

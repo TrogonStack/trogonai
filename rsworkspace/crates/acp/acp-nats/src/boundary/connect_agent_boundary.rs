@@ -18,6 +18,9 @@ async fn handle_client_dispatch<A: AgentHandler + Send + Sync + 'static>(
                 Some(ClientRequest::AuthStatusRequest(req)) => {
                     respond_in_task(&cx, responder, async move { agent.auth_status(req).await })
                 }
+                Some(ClientRequest::QuotaStatusRequest(req)) => {
+                    respond_in_task(&cx, responder, async move { agent.quota_status(req).await })
+                }
                 Some(ClientRequest::ArchiveSessionRequest(req)) => {
                     respond_in_task(&cx, responder, async move { agent.archive_session(req).await })
                 }

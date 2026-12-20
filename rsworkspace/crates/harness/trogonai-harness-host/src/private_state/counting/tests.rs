@@ -111,3 +111,19 @@ fn a_move_between_two_wrapped_directories_reaches_the_host() {
 
     assert_eq!(root.dir("to").expect("is there").read("y"), Some(b"x".to_vec()));
 }
+
+#[test]
+fn a_move_from_an_unwrapped_directory_into_a_wrapped_one_reaches_the_host() {
+    let root = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    let from = root.put_dir("from", Mode::PRIVATE_DIR);
+    from.put_file("x", b"x".to_vec(), Mode::PRIVATE_FILE);
+    from.put_file("y", b"y".to_vec(), Mode::PRIVATE_FILE);
+    let once = CountingPrivateDir::wrap(root.clone());
+    let twice = CountingPrivateDir::wrap(once.clone());
+
+    block_on(from.rename_child_into(&leaf("x"), once.as_ref(), &leaf("x"))).expect("moves through one wrapper");
+    block_on(from.rename_child_into(&leaf("y"), twice.as_ref(), &leaf("y"))).expect("moves through two wrappers");
+
+    assert_eq!(root.read("x"), Some(b"x".to_vec()));
+    assert_eq!(root.read("y"), Some(b"y".to_vec()));
+}

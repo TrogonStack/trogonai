@@ -8,10 +8,9 @@ use trogonai_harness_host::{Tracer, trace_log};
 use trogonai_harness_images::ImageAdmission;
 use trogonai_harness_input::SkillToken;
 use trogonai_harness_interaction::input_submit_runtime::{
-    BuildPendingPromptDraftError, CompactionOperationId, PendingPhase, PendingPhaseError, PendingPromptDraft,
-    PendingSkillRefresh, PendingSubmission, State, build_pending_prompt_draft,
+    BuildPendingPromptDraftError, PendingPhase, PendingPhaseError, PendingPromptDraft, PendingSkillRefresh,
+    PendingSubmission, State, build_pending_prompt_draft,
 };
-use trogonai_harness_output::compaction_activity::{self, Feedback, Outcome};
 use trogonai_harness_types::chat::ImageAttachment;
 use trogonai_harness_types::{NoticeTone, SemanticNotice, TurnId};
 
@@ -33,7 +32,7 @@ pub enum PendingSnapshotCleanup {
     Preserve,
 }
 
-/// Credential readiness for a pending prompt or compaction admission.
+/// Credential readiness for a pending prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CredentialReadiness {
     /// Credential collection is still in flight.
@@ -140,40 +139,8 @@ pub trait PendingSubmissionEffects {
     /// Clears queued prompts during a session transition, retaining one turn.
     fn clear_queued_prompts_for_session_transition(&mut self, turn_id: TurnId, retained_images: &[ImageAttachment]);
 
-    /// Cancels in-flight prompt credential refresh.
-    fn cancel_prompt_credential_refresh(&mut self);
-
     /// Cancels in-flight provider preparation.
     fn cancel_provider_preparation(&mut self);
-
-    /// Whether manual compaction has anything to compact.
-    fn has_context_to_compact(&self) -> bool {
-        false
-    }
-
-    /// Whether a compaction operation is already active.
-    fn compaction_activity_active(&self) -> bool {
-        false
-    }
-
-    /// Begins one manual compaction activity and returns its identity.
-    fn begin_compaction_activity(&mut self) -> Option<CompactionOperationId> {
-        None
-    }
-
-    /// Rejects a compaction attempt with a terminal outcome.
-    fn reject_compaction_activity(&mut self, _outcome: Outcome) {}
-
-    /// Settles one compaction activity.
-    fn settle_compaction_activity(&mut self, operation: CompactionOperationId, feedback: Feedback) {
-        let _ = (operation, feedback);
-    }
-
-    /// Enqueues context compaction after credentials admit it.
-    fn enqueue_context_compaction(&mut self, operation: CompactionOperationId) -> Result<bool, Self::Error> {
-        let _ = operation;
-        Ok(false)
-    }
 }
 
 /// Cross-subsystem runtime for pending prompt orchestration.
@@ -253,14 +220,13 @@ impl AppPendingSubmissionRuntime {
         }
     }
 
-    /// Collects pending lifecycle facts and manual compaction admission.
+    /// Collects pending lifecycle facts.
     pub fn collect_pending_submission_facts<E: PendingSubmissionEffects>(
         submission: &mut State,
         effects: &mut E,
         tracer: &Tracer,
         admission: &dyn ImageAdmission,
     ) {
-        collect_context_compaction(submission, effects, tracer);
         let Some(pending) = submission.pending.as_mut() else {
             return;
         };
@@ -365,7 +331,7 @@ impl AppPendingSubmissionRuntime {
         Ok(())
     }
 
-    /// Cancels pending submission or manual compaction from ctrl-c.
+    /// Cancels pending submission from ctrl-c.
     #[must_use]
     pub fn cancel_pending_submission<E: PendingSubmissionEffects>(
         submission: &mut State,
@@ -373,11 +339,6 @@ impl AppPendingSubmissionRuntime {
         tracer: &Tracer,
         admission: &dyn ImageAdmission,
     ) -> bool {
-        if submission.compaction_pending {
-            clear_context_compaction(submission, effects, tracer, "cancelled");
-            effects.request_footer_render();
-            return true;
-        }
         let Some(pending) = submission.pending.as_ref() else {
             return false;
         };
@@ -424,7 +385,6 @@ impl AppPendingSubmissionRuntime {
         admission: &dyn ImageAdmission,
         reason: &str,
     ) {
-        clear_context_compaction(submission, effects, tracer, reason);
         let snapshot_cleanup = if transfer_pending_image_snapshots_to_composer_history(submission, effects) {
             PendingSnapshotCleanup::Preserve
         } else {
@@ -440,7 +400,6 @@ impl AppPendingSubmissionRuntime {
         tracer: &Tracer,
         admission: &dyn ImageAdmission,
     ) {
-        clear_context_compaction(submission, effects, tracer, "session_transition");
         effects.cancel_provider_preparation();
         let Some(pending) = submission.pending.as_ref() else {
             effects.clear_queued_prompts(&[]);
@@ -477,44 +436,6 @@ impl AppPendingSubmissionRuntime {
                 PendingSnapshotCleanup::Discard
             },
         );
-    }
-
-    /// Marks that auth completion should resume the pending prompt.
-    pub const fn request_prompt_retry_after_auth(submission: &mut State) {
-        submission.retry_after_auth = true;
-    }
-
-    /// Requests manual context compaction when the worker is idle.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first application effect error from compaction admission.
-    pub fn request_context_compaction<E: PendingSubmissionEffects>(
-        submission: &mut State,
-        effects: &mut E,
-        tracer: &Tracer,
-    ) -> Result<(), E::Error> {
-        if submission.compaction_pending || effects.compaction_activity_active() {
-            return Ok(());
-        }
-        if !effects.has_context_to_compact() {
-            effects.reject_compaction_activity(Outcome::NoOp);
-            return Ok(());
-        }
-        if submission.pending.is_some() || effects.active_turn_id().is_some() || !effects.pending_install_available() {
-            effects.reject_compaction_activity(Outcome::Busy);
-            return Ok(());
-        }
-        let Some(operation) = effects.begin_compaction_activity() else {
-            return Ok(());
-        };
-        submission.compaction_operation = Some(operation);
-        submission.compaction_pending = true;
-        collect_context_compaction(submission, effects, tracer);
-        if submission.compaction_pending {
-            trace_log!(tracer, INPUT_TRACE_SCOPE, "manual_compaction_auth_pending");
-        }
-        Ok(())
     }
 }
 
@@ -562,7 +483,6 @@ fn admit_pending_credentials<E: PendingSubmissionEffects>(
             if let Some(pending) = submission.pending.as_mut() {
                 let _ = pending.mark_awaiting_auth();
             }
-            AppPendingSubmissionRuntime::request_prompt_retry_after_auth(submission);
             trace_log!(
                 tracer,
                 INPUT_TRACE_SCOPE,
@@ -647,127 +567,6 @@ fn clear_pending_submission_with_snapshots<E: PendingSubmissionEffects>(
         reason,
         pending_phase_label(pending.phase())
     );
-}
-
-fn collect_context_compaction<E: PendingSubmissionEffects>(submission: &mut State, effects: &mut E, tracer: &Tracer) {
-    if !submission.compaction_pending {
-        return;
-    }
-    if let Err(error) = admit_context_compaction(submission, effects, tracer) {
-        let feedback = if is_worker_busy(&error) {
-            Feedback {
-                outcome: Outcome::Busy,
-                ..Feedback::default()
-            }
-        } else {
-            compaction_activity::failure(
-                compaction_activity::CompactionError::CompactionAuthenticationRejected,
-                compaction_activity::Stage::Preparation,
-                false,
-            )
-        };
-        if let Some(operation) = submission.compaction_operation {
-            effects.settle_compaction_activity(operation, feedback);
-        }
-        clear_context_compaction(submission, effects, tracer, "admission_failed");
-        submission.retry_after_auth = false;
-        trace_log!(
-            tracer,
-            INPUT_TRACE_SCOPE,
-            "manual compaction admission failed err={}",
-            error_name(&error)
-        );
-        effects.request_footer_render();
-    }
-}
-
-fn admit_context_compaction<E: PendingSubmissionEffects>(
-    submission: &mut State,
-    effects: &mut E,
-    tracer: &Tracer,
-) -> Result<(), CompactionAdmissionError<E::Error>> {
-    match effects.collect_pending_prompt_credential()? {
-        CredentialReadiness::Pending => return Err(CompactionAdmissionError::Pending),
-        CredentialReadiness::Rejected => {
-            return Err(CompactionAdmissionError::Rejected);
-        }
-        CredentialReadiness::Current => {}
-    }
-    let operation = submission
-        .compaction_operation
-        .ok_or(CompactionAdmissionError::MissingOperation)?;
-    let queued = effects.enqueue_context_compaction(operation)?;
-    if !queued && let Some(operation) = submission.compaction_operation {
-        effects.settle_compaction_activity(
-            operation,
-            Feedback {
-                outcome: Outcome::Busy,
-                ..Feedback::default()
-            },
-        );
-    }
-    submission.compaction_pending = false;
-    submission.compaction_operation = None;
-    effects.request_footer_render();
-    let _ = tracer;
-    Ok(())
-}
-
-fn clear_context_compaction<E: PendingSubmissionEffects>(
-    submission: &mut State,
-    effects: &mut E,
-    tracer: &Tracer,
-    reason: &str,
-) {
-    if !submission.compaction_pending {
-        return;
-    }
-    if let Some(operation) = submission.compaction_operation {
-        effects.settle_compaction_activity(
-            operation,
-            Feedback {
-                outcome: Outcome::Cancelled,
-                ..Feedback::default()
-            },
-        );
-    }
-    submission.compaction_pending = false;
-    submission.compaction_operation = None;
-    effects.cancel_prompt_credential_refresh();
-    trace_log!(
-        tracer,
-        INPUT_TRACE_SCOPE,
-        "manual compaction intent cleared reason={reason}"
-    );
-}
-
-#[derive(Debug)]
-enum CompactionAdmissionError<E: std::fmt::Display> {
-    Pending,
-    Rejected,
-    MissingOperation,
-    Effect(E),
-}
-
-impl<E: std::fmt::Display> From<E> for CompactionAdmissionError<E> {
-    fn from(error: E) -> Self {
-        Self::Effect(error)
-    }
-}
-
-impl<E: std::fmt::Display> std::fmt::Display for CompactionAdmissionError<E> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Pending => f.write_str("pending"),
-            Self::Rejected => f.write_str("rejected"),
-            Self::MissingOperation => f.write_str("missing operation"),
-            Self::Effect(error) => write!(f, "{error}"),
-        }
-    }
-}
-
-fn is_worker_busy<E: std::fmt::Display>(error: &CompactionAdmissionError<E>) -> bool {
-    matches!(error, CompactionAdmissionError::Effect(_))
 }
 
 fn pending_phase_label(phase: PendingPhase) -> &'static str {

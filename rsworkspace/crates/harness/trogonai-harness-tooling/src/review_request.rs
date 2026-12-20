@@ -8,6 +8,7 @@ use trogonai_harness_permissions::classification::{
 use trogonai_harness_permissions::prior_tool_results::PriorToolResults;
 use trogonai_harness_permissions::target::CallTargets;
 use trogonai_harness_types::ToolCall;
+use trogonai_harness_types::command_tool::{carries_shell_input, is_shell_tool};
 
 use crate::call_target::{CallJudgement, CallTargetError};
 use crate::command_admission::CommandContext;
@@ -234,12 +235,10 @@ impl ReviewSubject {
 ///
 /// Registration is established by the caller before this helper is reached.
 /// Only the shell tools count, so another terminal-shaped tool is not
-/// classified as shell input.
+/// classified as shell input. A call that leaves out `action` counts too: only
+/// `interact` takes input, so that is the action the shell infers for it.
 fn is_shell_input_call(call: &ToolCall, arguments: &serde_json::Value) -> bool {
-    trogonai_harness_types::command_tool::is_shell_tool(call.name.as_str())
-        && arguments.get("action").and_then(serde_json::Value::as_str) == Some("interact")
-        && arguments
-            .get("chars")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|chars| !chars.is_empty())
+    is_shell_tool(call.name.as_str())
+        && arguments.get("action").is_none_or(|action| action == "interact")
+        && carries_shell_input(arguments)
 }

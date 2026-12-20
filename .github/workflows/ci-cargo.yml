@@ -50,28 +50,32 @@ jobs:
           persist-credentials: false
 
       - name: Setup Rust
-        uses: ./.github/actions/setup-rust
+        uses: ./.github/actions/setup-cargo-only
         with:
-          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:bytecodealliance/wac github:WebAssembly/wasi-sdk
-
-      - name: Choose the cache writer
-        id: cache-writer
-        env:
-          CI_REF: ${{ github.ref }}
-          CI_EVENT_NAME: ${{ github.event_name }}
-          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: mise run --skip-tools github:workflows:ci-cargo:cache-writer
-
-      - name: Cache dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: v1-cargo
           key: wasm-components
-          workspaces: rsworkspace -> target
-          save-if: ${{ steps.cache-writer.outputs.save }}
+
+      - name: Find the harness components a main run built
+        id: component-cache
+        run: mise run github:workflows:ci-cargo:find-component-cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      # A failed or damaged download is a cache miss, so the build still runs.
+      - name: Download the harness components
+        id: component-download
+        if: ${{ steps.component-cache.outputs.run-id != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-components-${{ steps.component-cache.outputs.key }}
+          path: ${{ runner.temp }}/component-cache/${{ steps.component-cache.outputs.key }}
+          run-id: ${{ steps.component-cache.outputs.run-id }}
+          github-token: ${{ github.token }}
 
       - name: Build the Wasm components
         run: mise run github:workflows:ci-cargo:wasm-components
+        env:
+          TROGONAI_COMPONENT_CACHE: ${{ runner.temp }}/component-cache
 
       # Before the upload: the components must be the exact product set built
       # from this clean revision.
@@ -85,6 +89,20 @@ jobs:
           path: rsworkspace/target/components
           if-no-files-found: error
           retention-days: 1
+          overwrite: true
+
+      # Only main fills the cache. A build the cache refused to store has no
+      # entry to upload. An entry that failed to download is uploaded again, and
+      # a failed upload must not stop the jobs that need this run's components.
+      - name: Upload the harness components for later runs
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.component-cache.outputs.key != '' && steps.component-download.outcome != 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-components-${{ steps.component-cache.outputs.key }}
+          path: ${{ runner.temp }}/component-cache/${{ steps.component-cache.outputs.key }}
+          if-no-files-found: warn
+          retention-days: 7
           overwrite: true
 
   # Bazel skips the Wasm host tests that load the built components. This job
@@ -104,26 +122,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup Rust
-        uses: ./.github/actions/setup-rust
+        uses: ./.github/actions/setup-cargo-only
         with:
-          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:bytecodealliance/wac github:WebAssembly/wasi-sdk
-
-      - name: Choose the cache writer
-        id: cache-writer
-        env:
-          CI_REF: ${{ github.ref }}
-          CI_EVENT_NAME: ${{ github.event_name }}
-          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: mise run --skip-tools github:workflows:ci-cargo:cache-writer
-
-      - name: Cache dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: v1-cargo
           key: component-tests
           add-job-id-key: false
-          workspaces: rsworkspace -> target
-          save-if: ${{ steps.cache-writer.outputs.save }}
 
       - name: Download the Wasm components
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -158,25 +160,9 @@ jobs:
           persist-credentials: false
 
       - name: Setup Rust
-        uses: ./.github/actions/setup-rust
+        uses: ./.github/actions/setup-cargo-only
         with:
-          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:bytecodealliance/wac github:WebAssembly/wasi-sdk
-
-      - name: Choose the cache writer
-        id: cache-writer
-        env:
-          CI_REF: ${{ github.ref }}
-          CI_EVENT_NAME: ${{ github.event_name }}
-          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: mise run --skip-tools github:workflows:ci-cargo:cache-writer
-
-      - name: Cache dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: v1-cargo
           key: manual-tests-${{ matrix.shard }}
-          workspaces: rsworkspace -> target
-          save-if: ${{ steps.cache-writer.outputs.save }}
 
       - name: Download the Wasm components
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -220,22 +206,15 @@ jobs:
           persist-credentials: false
 
       - name: Setup Rust
-        uses: ./.github/actions/setup-rust
+        uses: ./.github/actions/setup-cargo-only
         with:
-          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:bytecodealliance/wac github:WebAssembly/wasi-sdk
-
-      - name: Cache dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: v1-cargo
-          # Restores what component-tests saved and saves nothing: the demo and
-          # the tests share most dependencies, and one copy keeps the
+          # Restores what component-tests saves and never saves itself: the demo
+          # and the tests share most dependencies, and one copy keeps the
           # repository's cache budget. rust-cache adds the job id to the key
           # unless told not to, so both jobs turn that off.
           key: component-tests
           add-job-id-key: false
-          workspaces: rsworkspace -> target
-          save-if: false
+          save: false
 
       - name: Download the Wasm components
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -319,7 +298,7 @@ jobs:
   docker-execution:
     name: Docker execution tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -328,6 +307,8 @@ jobs:
       # Installs mise, which every task below runs through.
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
+        with:
+          install-args: rust node pnpm
 
       - name: Require Docker
         run: mise run --skip-tools github:workflows:ci-cargo:docker-require
@@ -348,3 +329,8 @@ jobs:
           # Keep scratch space under the runner's temp directory so the bind
           # mounts the tests hand the daemon resolve.
           TMPDIR: ${{ runner.temp }}
+
+      # Bazel declares no test target for an example, so nothing else compiles
+      # or runs these.
+      - name: Run the local Console example tests
+        run: mise run --skip-tools github:workflows:ci-cargo:provider-console-tests

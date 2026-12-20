@@ -9,6 +9,8 @@ use trogonai_harness_mcp::project_config::{parse_choices, parse_workspace_json};
 
 use terminal_acceptance_tests::private_modes;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/pty_harness.rs"]
 mod pty_harness_tests;
 #[path = "support/terminal_acceptance.rs"]
@@ -87,7 +89,7 @@ fn approval_snapshot_preserves_rejections_and_profile_precedence_without_expandi
 }
 
 fn approve(profile: &terminal_acceptance_tests::Profile) -> trogonai_harness_mcp::project_config::ProjectMcpChoices {
-    let output = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    let output = Command::new(agent_binary::path())
         .args(["mcp", "trust", "approve-all"])
         .env_clear()
         .env("HOME", profile.home())

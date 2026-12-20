@@ -5,13 +5,13 @@ use trogonai_harness_host::trace_log;
 
 use crate::child_store::{ChildStoreError, Mode, SessionChildCapability};
 use crate::constants::WRITABLE_TRACE_SCOPE as TRACE_SCOPE;
-use crate::latest_publish::{HeldCommitWait, latest_cache_lifecycle};
+use crate::latest_publish::{HeldCommitWait, start_latest_pointer};
 use crate::layout;
 use crate::loaded_writable::LoadedWritableSession;
-use crate::log::{CommitLifecycle, CommitPreparation, Options, SessionOpenError};
+use crate::log::{CommitPreparation, Options, SessionOpenError};
 use crate::store::SessionStore;
 use crate::summary_scan::initial_index_effect;
-use crate::writable::{SessionHost, SessionStartError, WritableSession};
+use crate::writable::{SessionHost, SessionStartError};
 
 /// Why a session could not be started in this store.
 #[derive(Debug, thiserror::Error)]
@@ -46,12 +46,8 @@ pub async fn start_writable_session(
     )
 }
 
-/// Starts a child session, written in the conversation format from the start.
-///
-/// A child is opened again right after it is made, and a session written in the
-/// older event-log format would be imported into the conversation format on
-/// that first open. A child never names the project's latest session, so it
-/// needs none of the latest-pointer upkeep that format carries along.
+/// Starts a child session, which never names the project's latest session and so
+/// needs none of the latest-pointer upkeep.
 ///
 /// # Errors
 ///
@@ -80,11 +76,10 @@ pub struct StartedSession {
 
 /// Starts a session in the conversation format and makes it its project's latest.
 ///
-/// The pointer is moved once, around the start, the same way a commit moves
-/// it: the pending pointer is written before the directory exists, so a run
-/// that dies in between leaves readers waiting at the barrier and walking the
-/// directories rather than trusting the pointer it had. Later commits leave
-/// the pointer alone. Each changes the session's `updated_at`, so the pointer
+/// The pointer is moved once, around the start: the pending pointer is written
+/// before the directory exists, so a run that dies in between leaves readers
+/// waiting at the barrier and walking the directories rather than trusting the
+/// pointer it had. Later commits leave the pointer alone. Each changes the session's `updated_at`, so the pointer
 /// stops matching and taking the latest session up again finds it by walking
 /// the directories, as for any session the conversation format has written.
 ///
@@ -99,9 +94,9 @@ pub async fn start_writable_session_observing_latest(
 ) -> Result<StartedSession, StartError> {
     let observation = std::sync::Arc::new(std::sync::OnceLock::new());
     let effect = initial_index_effect(&initial_state);
-    let mut lifecycle = latest_cache_lifecycle(store, effect, wait)?.observing_prior_latest(observation.clone());
+    let mut lifecycle = start_latest_pointer(store, effect, wait)?.observing_prior_latest(observation.clone());
     lifecycle
-        .prepare_with_cancel(
+        .prepare(
             &CommitPreparation {
                 session_id: initial_state.id.clone(),
                 previous_workspace_root: initial_state.workspace_root.clone(),
@@ -140,49 +135,11 @@ pub async fn start_writable_session_observing_latest(
     })
 }
 
-/// Starts a session in the older event-log format, with the latest pointer
-/// riding along on each of its commits.
-///
-/// New sessions are never written this way; [`start_writable_session`] is.
-/// This stays for tests and fixtures that stand in for a session an older
-/// runtime left behind, until that format is read only through its import.
-///
-/// # Errors
-/// See [`start_writable_session`].
-pub async fn start_event_log_session(
-    store: &SessionStore,
-    initial_state: crate::durable_state::DurableSessionState,
-    options: &Options,
-    wait: HeldCommitWait,
-    host: &SessionHost<'_>,
-) -> Result<WritableSession, StartError> {
-    let lifecycle = latest_cache_lifecycle(store, initial_index_effect(&initial_state), wait)?;
-    let mut session = store
-        .root()
-        .start_writable_session_with_lifecycle(initial_state, options, Some(Box::new(lifecycle)), host)
-        .await?;
-    attach_writable_child_capability(store.root().display_root(), &mut session).await?;
-    Ok(session)
-}
-
-/// Gives a started session the hold it writes its managed children through.
+/// Gives a loaded conversation session the hold it writes its managed children through.
 ///
 /// The path is spelled from the sessions directory rather than asked of the handle, because
 /// what it is for is telling a person where a file is, and a directory that has been replaced
 /// under an open handle still answers with the name it had.
-pub(crate) async fn attach_writable_child_capability(
-    sessions_display_root: &std::path::Path,
-    session: &mut WritableSession,
-) -> Result<(), ChildStoreError> {
-    let display_path = layout::session_dir(sessions_display_root, session.log().session_id());
-    let handle: &std::sync::Arc<dyn PrivateDirHandle> = session.log().store().handle();
-    let capability =
-        SessionChildCapability::init(handle.clone(), display_path.to_string_lossy(), Mode::Writable).await?;
-    session.install_child_capability(capability);
-    Ok(())
-}
-
-/// Gives a loaded conversation session the hold it writes its managed children through.
 pub async fn attach_loaded_writable_child_capability(
     sessions_display_root: &std::path::Path,
     session: &mut LoadedWritableSession,

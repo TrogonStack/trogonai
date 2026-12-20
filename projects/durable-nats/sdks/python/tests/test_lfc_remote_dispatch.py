@@ -17,6 +17,7 @@ import pytest
 
 from durable_nats_sdk.client import Client
 from durable_nats_sdk.context import Context
+from tests._timeouts import HANG_DEADLINE
 
 pytestmark = pytest.mark.asyncio
 
@@ -52,7 +53,7 @@ async def test_lfc_run_dispatches_to_registered_function() -> None:
         assert promise.is_pending
 
         handle = r.promises.handle(promise_id)
-        result = await asyncio.wait_for(handle.result(), timeout=10.0)
+        result = await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE)
 
         # alpha-fn(5) calls beta-fn(5+1=6), beta-fn returns 6*2=12
         assert result == 12

@@ -12,6 +12,7 @@ use lock_observer::{AppendGate, Probe};
 struct RegistrationStore {
     inner: Arc<DurableJournalStore>,
     gate: Arc<AppendGate>,
+    checks: AtomicUsize,
 }
 #[async_trait]
 impl JournalStore for RegistrationStore {
@@ -48,9 +49,11 @@ impl HandoffStore for RegistrationStore {
         self.inner.start(claim).await
     }
     fn check(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
+        self.checks.fetch_add(1, Ordering::SeqCst);
         self.inner.check(claim)
     }
     fn check_journal(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
+        self.checks.fetch_add(1, Ordering::SeqCst);
         self.inner.check_journal(claim)
     }
     async fn confirm_claim(&self, claim: &WorkerClaim, access: ClaimAccess) -> Result<(), HandoffError> {
@@ -457,6 +460,7 @@ async fn actual_registration_lock_contention_keeps_the_admitted_tool_future_and_
     let registration = Arc::new(RegistrationStore {
         inner: observed_store(&directory.0, registration_probe.clone()).store,
         gate: work.gate.clone(),
+        checks: AtomicUsize::new(0),
     });
     let mut harness = harness(EffectHost {
         activity: Arc::new(Activity::default()),
@@ -588,6 +592,59 @@ async fn completed_host_effect_keeps_its_exact_success_across_real_claim_storage
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[1].messages.iter().filter(|message|matches!(message,trogonai_harness_types::chat::Message::ToolResult{content,..} if content.as_str()==RESULT)).count(),1);
     }
+    worker.resource_drop_async(&mut harness.store).await.unwrap();
+    session.resource_drop_async(&mut harness.store).await.unwrap();
+}
+
+/// Every authority check is a durable write under the journal lock, so a guest that
+/// spends them while it only waits starves the tool's own journal writes.
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-durable-embed.wasm")]
+#[tokio::test(flavor = "current_thread")]
+async fn a_guest_waiting_for_its_tool_spends_no_authority_checks() {
+    const QUIET: Duration = Duration::from_millis(200);
+    const WINDOWS: usize = 50;
+
+    let directory = Directory::new();
+    let storage = native_store(&directory.0);
+    let first = claim(storage.as_ref(), None, "first").await;
+    let counted = Arc::new(RegistrationStore {
+        inner: storage.store.clone(),
+        gate: Arc::new(AppendGate::new()),
+        checks: AtomicUsize::new(0),
+    });
+    let mut harness = Harness::new(None, false).await;
+    let (session, id) = harness.open().await;
+    let grant = JournalGrant::new(counted.clone(), harness.scope.clone(), id, journal_id(), first)
+        .unwrap()
+        .with_wait_context(storage.clock.clone(), storage.timer.clone());
+    harness.store.data_mut().grant_durable_journal(grant).unwrap();
+    let worker = harness.attach(session).await.unwrap();
+    harness.prompt(session).await;
+    harness.pending(session).await;
+
+    let spent = harness
+        .store
+        .run_concurrent(async |_accessor| {
+            let mut spent = Vec::new();
+            while spent.last() != Some(&0) && spent.len() < WINDOWS {
+                let before = counted.checks.load(Ordering::SeqCst);
+                tokio::time::sleep(QUIET).await;
+                spent.push(counted.checks.load(Ordering::SeqCst) - before);
+            }
+            spent
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        harness.activity.live.load(Ordering::SeqCst),
+        1,
+        "the tool is still running"
+    );
+    assert_eq!(
+        spent.last(),
+        Some(&0),
+        "the waiting guest never stopped checking its claim; checks in each {QUIET:?}: {spent:?}"
+    );
     worker.resource_drop_async(&mut harness.store).await.unwrap();
     session.resource_drop_async(&mut harness.store).await.unwrap();
 }
