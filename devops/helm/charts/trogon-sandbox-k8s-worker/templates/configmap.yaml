@@ -21,6 +21,9 @@ data:
   {{- end }}
   SANDBOX_IMAGE: {{ .Values.image | quote }}
   SANDBOX_POD_RUNTIME_CLASS: {{ .Values.runtimeClass | quote }}
+  {{- with .Values.guestArchitecture }}
+  SANDBOX_K8S_GUEST_ARCHITECTURE: {{ . | quote }}
+  {{- end }}
   SANDBOX_SERVICE_ACCOUNT: {{ .Values.serviceAccountName | quote }}
   SANDBOX_SNAPSHOT_REGISTRY: {{ include "trogon-sandbox-k8s-worker.registryUrl" . | quote }}
   SANDBOX_OCI_INSECURE_REGISTRIES: {{ include "trogon-sandbox-k8s-worker.registryUrl" . | quote }}

@@ -36,6 +36,7 @@ fn proto_job_created(id: &str) -> v1::ScheduleCreated {
                         seconds: 30,
                         ..Default::default()
                     }),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),

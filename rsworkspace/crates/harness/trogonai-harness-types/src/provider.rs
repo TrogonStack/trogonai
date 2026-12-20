@@ -341,6 +341,15 @@ pub struct ProviderSelection {
     pub model: ModelId,
 }
 
+impl ProviderSelection {
+    /// Whether both reach the same model through the same authority, so one can read state the
+    /// other wrote.
+    #[must_use]
+    pub fn same_route(&self, other: &Self) -> bool {
+        self.model == other.model && self.provider.same_authority(other.provider)
+    }
+}
+
 /// One value held per built-in route, with no route left out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ByProvider<T> {

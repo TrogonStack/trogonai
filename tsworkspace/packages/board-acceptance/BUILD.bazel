@@ -57,6 +57,7 @@ oxlint_bin.oxlint_test(
         "test/run.mjs",
         ":sources",
         ":unit_tests",
+        "//tsworkspace:oxlint_config",
     ],
 )
 

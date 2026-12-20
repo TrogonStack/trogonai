@@ -1,6 +1,6 @@
 //! Advisory repair for calls the executable decode path refused.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use trogonai_harness_contracts::failure::FieldCorrection;
 use trogonai_harness_text::prefix_by_bytes;
@@ -8,7 +8,7 @@ use trogonai_harness_tooling::tool_args::is_null_placeholder_text;
 
 use super::arguments::{argument_problem, bounded_yield_time};
 use super::fields::{ShellSurface, correction, elide_known_nulls, names_interactive_field};
-use super::input::{Action, Input, PUBLIC_FIELD_NAMES, ShellInput};
+use super::input::{Action, Input, Key, PUBLIC_FIELD_NAMES, ShellInput};
 
 mod constants;
 use constants::{
@@ -34,7 +34,7 @@ struct CorrectionError<'a> {
 /// [`request_correction`] for a call to the tool offering `surface`.
 ///
 /// A call to `shell` that names a field only `shell_session` takes is pointed at
-/// `shell_session` with nothing to retry: dropping `tty` or `chars` would run something else.
+/// `shell_session` with nothing to retry: dropping `tty`, `chars` or `keys` would run something else.
 /// Every other call reads the same under both tools.
 #[must_use]
 pub fn request_correction_for(surface: ShellSurface, arguments: &Value, supports_tty: bool) -> String {
@@ -142,7 +142,10 @@ fn request_correction_instructed(arguments: &Value, supports_tty: bool, instruct
             let Some(Value::String(_command)) = object.get("command") else {
                 return correction_json(&problems, None);
             };
-            if object.contains_key("session_id") || object.contains_key("chars") || object.contains_key("force") {
+            if ["session_id", "chars", "keys", "force"]
+                .iter()
+                .any(|name| object.contains_key(*name))
+            {
                 return correction_json(&problems, None);
             }
             object.insert("action".to_owned(), Value::String("run".to_owned()));
@@ -174,7 +177,9 @@ fn request_correction_instructed(arguments: &Value, supports_tty: bool, instruct
     }
 
     if !supports_tty
-        && (canonical.contains_key("tty") || canonical.contains_key("shell") || canonical.contains_key("chars"))
+        && ["tty", "shell", "chars", "keys"]
+            .iter()
+            .any(|name| canonical.contains_key(*name))
     {
         problems.push("Interactive Shell fields require a saved session.".to_owned());
         repairable = false;
@@ -236,6 +241,7 @@ fn build_canonical(object: &Map<String, Value>, action: Action) -> (Map<String, 
             "command" | "cwd" | "session_id" | "chars" | "path" => {
                 normalize_string_field(name, &mut value, &mut problems)
             }
+            "keys" => normalize_keys_field(&mut value, &mut problems),
             "profile" => normalize_profile_field(&mut value, &mut problems),
             "shell" => normalize_shell_field(&mut value, &mut problems, &mut repairable),
             "kind" => false,
@@ -292,6 +298,25 @@ fn normalize_string_field(name: &str, value: &mut Value, problems: &mut Vec<Stri
     false
 }
 
+/// Reads a list written as text, or a key named on its own, as the list it stands for.
+fn normalize_keys_field(value: &mut Value, problems: &mut Vec<String>) -> bool {
+    if let Value::String(text) = value {
+        *value = match serde_json::from_str(text) {
+            Ok(list @ Value::Array(_)) => list,
+            _ => Value::Array(vec![Value::String(std::mem::take(text))]),
+        };
+    } else if parse_keys(value) {
+        return false;
+    }
+    let names = Key::ALL.map(Key::label).join(", ");
+    problems.push(format!("keys must be a list of {names}; put other text in chars."));
+    true
+}
+
+fn parse_keys(value: &Value) -> bool {
+    Vec::<Key>::deserialize(value).is_ok()
+}
+
 fn normalize_profile_field(value: &mut Value, problems: &mut Vec<String>) -> bool {
     if value.is_string() && is_null_placeholder_text(value.as_str().unwrap_or_default()) {
         *value = Value::Null;
@@ -342,6 +367,7 @@ fn try_parse_field(name: &str, value: &Value, _action: Action) -> Result<(), ()>
             Value::Number(number) => number.as_u64().ok_or(()).map(|_| ()),
             _ => Err(()),
         },
+        "keys" => parse_keys(value).then_some(()).ok_or(()),
         "tty" | "force" | "reload" => value.as_bool().ok_or(()).map(|_| ()),
         "profile" => {
             if value.is_null() {

@@ -24,6 +24,7 @@ fn schedule() -> v1::Schedule {
                     nanos: 0,
                     ..Default::default()
                 }),
+                starts_at: MessageField::none(),
             }
             .into(),
         ),
@@ -341,6 +342,7 @@ fn evolve_created_resets_progress_and_stashes_schedule() {
                     nanos: 0,
                     ..Default::default()
                 }),
+                starts_at: MessageField::none(),
             }
             .into(),
         ),

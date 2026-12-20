@@ -1,11 +1,11 @@
 use wasmtime::component::Component;
-use wasmtime::{Config, Engine, InstanceAllocationStrategy};
+use wasmtime::{Config, Engine, InstanceAllocationStrategy, PoolingAllocationConfig};
 
-use super::{POOL_SLOTS, engine_config, pool_admission, pooled_engine, pooling_config};
+use super::{InstancePools, POOL_SLOTS, engine_config, pool_admission, pooling_config};
 
-/// An engine on a few slots of the production pool, so a test that needs a
-/// pool fails rather than passing on the on-demand allocator.
-fn small_pool() -> Engine {
+/// The production pool with a few slots, so a test that needs a pool fails
+/// rather than passing on the on-demand allocator.
+fn small_pooling() -> PoolingAllocationConfig {
     let mut pooling = pooling_config();
     pooling
         .total_component_instances(2)
@@ -13,8 +13,13 @@ fn small_pool() -> Engine {
         .total_tables(2)
         .total_core_instances(2)
         .total_stacks(2);
+    pooling
+}
+
+/// An engine on a small pool this crate does not know about.
+fn small_pool() -> Engine {
     let mut config: Config = engine_config();
-    config.allocation_strategy(InstanceAllocationStrategy::Pooling(pooling));
+    config.allocation_strategy(InstanceAllocationStrategy::Pooling(small_pooling()));
     let engine = Engine::new(&config).expect("a two-slot pool fits");
     assert!(
         engine.pooling_allocator_metrics().is_some(),
@@ -23,23 +28,37 @@ fn small_pool() -> Engine {
     engine
 }
 
+fn engine_in(pools: &InstancePools) -> Engine {
+    pools.engine(engine_config(), small_pooling()).expect("engine")
+}
+
 #[test]
 fn one_crate_pool_admits_every_component_through_one_semaphore() {
-    let pooled = pooled_engine(engine_config()).expect("engine");
-    let Some(first) = pool_admission(&pooled) else {
-        // The pool could not be reserved here, so the engine fell back.
-        assert!(pooled.pooling_allocator_metrics().is_none());
-        return;
-    };
-    let again = pool_admission(&pooled.clone()).expect("the same engine admits");
+    let pools = InstancePools::new(2);
+    let pooled = engine_in(&pools);
+    let first = pools.admission(&pooled).expect("a pooled engine admits");
+    let again = pools.admission(&pooled.clone()).expect("the same engine admits");
     assert!(std::sync::Arc::ptr_eq(&first, &again));
     assert_eq!(first.available_permits(), POOL_SLOTS as usize);
 
-    let other = pooled_engine(engine_config()).expect("engine");
-    // A second pool may not fit where the first did; that engine falls back.
-    if let Some(separate) = pool_admission(&other) {
-        assert!(!std::sync::Arc::ptr_eq(&first, &separate));
-    }
+    let separate = pools.admission(&engine_in(&pools)).expect("the second pool admits");
+    assert!(!std::sync::Arc::ptr_eq(&first, &separate));
+}
+
+#[test]
+fn an_engine_past_the_pool_limit_allocates_on_demand_until_a_pool_is_dropped() {
+    let pools = InstancePools::new(2);
+    let first = engine_in(&pools);
+    let second = engine_in(&pools);
+    assert!(first.pooling_allocator_metrics().is_some());
+    assert!(second.pooling_allocator_metrics().is_some());
+
+    let past_the_limit = engine_in(&pools);
+    assert!(past_the_limit.pooling_allocator_metrics().is_none());
+    assert!(pools.admission(&past_the_limit).is_none(), "it has no pool to wait for");
+
+    drop(first);
+    assert!(engine_in(&pools).pooling_allocator_metrics().is_some());
 }
 
 #[test]
