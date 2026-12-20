@@ -867,6 +867,9 @@ local browser session cannot be imported. Do not configure the placeholder
 
 ### Serve signed-in Provider Settings locally
 
+These steps use direct OIDC. If Envoy handles login, follow
+[the ingress setup](#let-the-ingress-handle-console-login) instead.
+
 Use a separate development provider app that accepts a loopback HTTPS
 callback. The local HTTPS server serves the built settings page and forwards
 only the [allowed routes](#connect-signed-in-provider-settings) to the
@@ -1525,8 +1528,10 @@ Strip `Cookie` and `Authorization` from these requests and preserve
 both paths on the public origin return the `DashboardAuthentication` JSON
 document without a session or a redirect.
 
-For the following routes, forward requests to the same loopback relay and
-preserve the browser's Origin and cookie headers.
+For direct login, forward the following routes to the same loopback relay
+and preserve the browser's Origin and cookie headers. For ingress login,
+replace the first three routes with `GET /auth/session` and follow the
+credential forwarding rules below.
 
 - `POST /auth/login`
 - `GET /auth/callback`
@@ -1549,7 +1554,7 @@ For writes and probes the browser waits up to 45 seconds, the relay up to
 in the browser, 70 seconds in the relay and 65 seconds in the worker. Disable
 automatic retries at the proxy. A timeout can occur after a paid request.
 
-Register a public OIDC client with the exact callback URI
+For direct login, register a public OIDC client with the exact callback URI
 `https://console.example/auth/callback`, substituting the deployed origin.
 The issuer must advertise code flow and S256 PKCE. Its authorization, token
 and JWKS endpoints must share the issuer's HTTPS origin. Use the person ID
@@ -1581,6 +1586,52 @@ trogon-provider-gateway serve-provider-console \
   --origin https://console.example --issuer "$OIDC_ISSUER" \
   --client-id "$OIDC_CLIENT_ID" --tenant "$TENANT_ACCOUNT" --port 8081
 ```
+
+#### Let the ingress handle Console login
+
+Use this mode when an ingress such as Envoy already signs users in with
+Keycloak. Keep the tenant and NATS permissions above. Run the relay with
+one expected access token audience in place of the direct client ID.
+
+```sh
+trogon-provider-gateway serve-provider-console \
+  --origin https://console.example --issuer "$OIDC_ISSUER" \
+  --proxy-audience "$OIDC_PROXY_AUDIENCE" --tenant "$TENANT_ACCOUNT" --port 8081
+```
+
+1. Register the ingress callback with the issuer. Use authorization code
+   flow with PKCE and a Secure, HttpOnly, SameSite session cookie.
+   In Keycloak, include the relay's audience in the signed access token.
+   In Envoy's OAuth2 filter,
+   enable `forward_bearer_token` and handle `GET /oauth/logout` at the edge.
+   The ingress owns login, refresh and logout.
+2. Set `TROGONAI_CONSOLE_AUTH_MODE=trusted-proxy` for the Console server and
+   the `pnpm run serve:relay` wrapper if used. Set `VITE_PROVIDER_CONSOLE_ORIGIN`
+   to the public HTTPS origin, `TROGONAI_PROVIDER_RELAY_PORT` to the Rust
+   listener port and `TROGONAI_CONSOLE_LISTEN_PORT` to a separate loopback
+   HTTPS port. Keep both listeners private. Set `OIDC_PROXY_AUDIENCE` only
+   for the relay and leave `OIDC_CLIENT_ID` unset. For personal connections,
+   keep the provider policy and workers from the
+   [direct setup](#serve-signed-in-provider-settings-locally).
+   Start the web listener with `pnpm run serve:settings` using the certificate
+   and key file settings from that guide.
+3. Preserve the public Host and the original Origin. Strip incoming credentials
+   before the ingress sets one Bearer access token in `Authorization` on
+   protected requests. Keep discovery public and credential-free. Preserve
+   the provider consent cookie on `/auth/provider/callback`. The Console
+   forwards the session tag on writes to detect a tab showing a prior login.
+4. Verify discovery reports `external` sessions and a `trusted-proxy` method.
+   After login, `GET /auth/session` returns a public identity with
+   `external: true`. A missing, expired or invalid token returns `401`.
+   **Find credentials** still requires a directory grant for the verified
+   person and project. Without that grant the request returns `403`.
+
+The relay verifies the signature, issuer, audience, subject and expiry.
+It ignores forwarded usernames and local sign-in cookies. A signed `sid`
+keeps an in-progress provider consent bound to the same login across token
+refreshes. Without it, a changed token requires starting consent again.
+
+#### Check access to Provider Settings
 
 For OpenAI, open `/provider-settings`, sign in, choose OpenAI, enter the project ID and select
 **Find credentials** to list eligible OpenAI references. To enroll a staged

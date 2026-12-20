@@ -39,8 +39,26 @@ export type CredentialOption = {
 
 export type CredentialDirectory = { references: SecretRefId[]; options: CredentialOption[] };
 
-export const sessionFetch: typeof fetch = (url, init) =>
-  fetch(url, { ...init, credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store' });
+export type SessionRequest = { signal: AbortSignal; headers?: Record<string, string> };
+
+// Bind a request to the session that presented its form, including across tab changes.
+export function sessionRequest(signal: AbortSignal, sessionTag?: string): SessionRequest {
+  return sessionTag ? { signal, headers: { 'TrogonAI-Session': sessionTag } } : { signal };
+}
+
+export const sessionFetch: typeof fetch = async (url, init) => {
+  const response = await fetch(url, {
+    ...init,
+    credentials: 'same-origin',
+    mode: 'same-origin',
+    redirect: 'error',
+    cache: 'no-store',
+  });
+  if (response.status === 409 && response.headers.get('TrogonAI-Session') === 'mismatch') {
+    throw new ConnectError('Session changed', Code.Unauthenticated);
+  }
+  return response;
+};
 
 const transport = createConnectTransport({
   baseUrl: window.location.origin,
@@ -87,8 +105,8 @@ export function validPrompt(prompt: string) {
   return !!prompt.trim() && !/\p{Cs}/u.test(prompt) && new TextEncoder().encode(prompt).length <= promptByteLimit;
 }
 
-export async function runSessionTurn(turn: SessionTurn, signal: AbortSignal): Promise<SessionAnswer> {
-  const reply = await sessions.runSessionTurn(turn, { signal, timeoutMs: 75_000 });
+export async function runSessionTurn(turn: SessionTurn, request: SessionRequest): Promise<SessionAnswer> {
+  const reply = await sessions.runSessionTurn(turn, { ...request, timeoutMs: 75_000 });
   const { model, text } = reply;
   const encoder = new TextEncoder();
   if (
@@ -120,8 +138,8 @@ function matchesCommand(command: CommandScope, reply: CommandScope): boolean {
   );
 }
 
-export async function validateConnection(command: Validation, signal: AbortSignal): Promise<ValidationReceipt> {
-  const reply = await validations.validateConnection(command, { signal, timeoutMs: 45_000 });
+export async function validateConnection(command: Validation, request: SessionRequest): Promise<ValidationReceipt> {
+  const reply = await validations.validateConnection(command, { ...request, timeoutMs: 45_000 });
   if (
     !matchesCommand(command, reply) ||
     reply.revision !== command.expectedRevision ||
@@ -137,8 +155,8 @@ export async function validateConnection(command: Validation, signal: AbortSigna
   };
 }
 
-export async function activateConnection(command: Activation, signal: AbortSignal): Promise<bigint> {
-  const reply = await activations.activateConnection(command, { signal, timeoutMs: 45_000 });
+export async function activateConnection(command: Activation, request: SessionRequest): Promise<bigint> {
+  const reply = await activations.activateConnection(command, { ...request, timeoutMs: 45_000 });
   if (
     !matchesCommand(command, reply) ||
     reply.validationId !== command.validationId ||
@@ -162,8 +180,8 @@ export function validDatedModel(model: string): boolean {
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === date;
 }
 
-export async function registerConnection(command: Registration, signal: AbortSignal): Promise<RegistrationReceipt> {
-  const reply = await registrations.registerConnection(command, { signal, timeoutMs: 45_000 });
+export async function registerConnection(command: Registration, request: SessionRequest): Promise<RegistrationReceipt> {
+  const reply = await registrations.registerConnection(command, { ...request, timeoutMs: 45_000 });
   const { bindingId, revision, servedModel } = reply;
   if (
     !matchesCommand(command, reply) ||
@@ -177,8 +195,8 @@ export async function registerConnection(command: Registration, signal: AbortSig
   return { bindingId, revision, servedModel };
 }
 
-export async function revokeConnection(command: Revocation, signal: AbortSignal): Promise<ConnectionStatus> {
-  const reply = await revocations.revokeConnection(command, { signal, timeoutMs: 45_000 });
+export async function revokeConnection(command: Revocation, request: SessionRequest): Promise<ConnectionStatus> {
+  const reply = await revocations.revokeConnection(command, { ...request, timeoutMs: 45_000 });
   if (!matchesCommand(command, reply) || !validRevision(reply.revision) || reply.revision <= command.expectedRevision) {
     throw new ConnectError('Invalid revocation receipt', Code.DataLoss);
   }
@@ -188,9 +206,9 @@ export async function revokeConnection(command: Revocation, signal: AbortSignal)
 export async function readConnectionStatus(
   parentNodeId: string,
   connectionId: string,
-  signal: AbortSignal,
+  request: SessionRequest,
 ): Promise<ConnectionStatus> {
-  const reply = await connections.getConnectionStatus({ parentNodeId, connectionId }, { signal });
+  const reply = await connections.getConnectionStatus({ parentNodeId, connectionId }, request);
   const { revision, lifecycle } = reply;
   if (reply.parentNodeId !== parentNodeId || reply.connectionId !== connectionId || !validRevision(revision)) {
     throw new ConnectError('Invalid connection status', Code.DataLoss);
@@ -210,20 +228,23 @@ export async function readConnectionStatus(
 export async function enrollReference(
   parentNodeId: string,
   secretRef: SecretRefId,
-  signal: AbortSignal,
+  request: SessionRequest,
 ): Promise<void> {
-  const reply = await enrollment.enrollApprovedCredential({ parentNodeId, secretRef }, { signal, timeoutMs: 45_000 });
+  const reply = await enrollment.enrollApprovedCredential(
+    { parentNodeId, secretRef },
+    { ...request, timeoutMs: 45_000 },
+  );
   if (reply.secretRef !== secretRef) throw new ConnectError('Enrollment reference mismatch', Code.DataLoss);
 }
 
 export async function listReferences(
   parentNodeId: string,
   { providerId, baseUrl }: ProviderScope,
-  signal: AbortSignal,
+  request: SessionRequest,
 ): Promise<CredentialDirectory> {
   const { secretRefs, credentialOptions } = await directory.listEligibleCredentials(
     { parentNodeId, providerId, baseUrl },
-    { signal },
+    request,
   );
   const references = new Set<SecretRefId>();
   for (const value of secretRefs) {

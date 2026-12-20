@@ -43,6 +43,7 @@ Set these variables using the service environment or credential manager.
 | `BOARD_LIVE_RUN_DETAILS` | Stores checkout paths, machine names, terminal IDs, diff paths and result references in run events. Defaults to `false`. |
 | `BOARD_STORE_PEERS` | Optional JSON array mapping board IDs to independent stores in the same tenant |
 | `BOARD_OIDC_ISSUER`, `BOARD_OIDC_AUDIENCE` | Trusted OIDC issuer and audience |
+| `BOARD_AUTH_MODE` | Set `trusted-proxy` for ingress login or `oidc` for Board login. Unset keeps automatic detection of Board login from its client settings. |
 | `BOARD_PUBLIC_URL` | Origin browsers use to reach the gateway, such as `https://board.example.com`; enables browser sign-in together with the client settings |
 | `BOARD_OIDC_CLIENT_ID` | OIDC client ID the gateway signs browsers in with |
 | `BOARD_OIDC_CLIENT_SECRET_FILE` | Path to a file holding that client's secret |
@@ -98,6 +99,43 @@ Disabling writes does not remove records already committed. A build that
 predates the event types cannot safely replay a stream containing them.
 
 ### Sign in from a browser
+
+Choose which service runs the OIDC flow. Both modes use the issuer, subject
+and tenant to identify the person. SpiceDB checks their permissions on each
+request.
+
+#### Let the ingress handle login
+
+1. Configure the ingress for authorization code flow with PKCE and a
+   Secure, HttpOnly, SameSite session cookie. For Envoy with Keycloak,
+   add the Board audience to the access token, enable `forward_bearer_token`
+   on the OAuth2 filter and register the filter's exact callback URI.
+   Handle `GET /oauth/logout` at the ingress to clear its session.
+2. Restrict access to the Board listener to the ingress. Strip client-supplied
+   credentials before injecting one signed access token in `Authorization`
+   with the Bearer scheme. Preserve the browser's `Origin`. Keep cookies,
+   tokens and callback query strings out of logs.
+3. Set `BOARD_AUTH_MODE=trusted-proxy`, `BOARD_PUBLIC_URL`,
+   `BOARD_OIDC_ISSUER` and `BOARD_OIDC_AUDIENCE`. In Helm, set
+   `board.signIn.mode` to `trusted-proxy` and `board.signIn.publicUrl` to
+   the public HTTPS origin. Keep the issuer and audience in `board.oidc`.
+   Leave the client ID, secret, token authentication method, session lifetime
+   and local token entry unset.
+4. Check `GET /.well-known/trogonai-authentication`. Expect
+   `spec.session.kind` to be `external` and the method to be `trusted-proxy`.
+   After login, `GET /auth/session` should return `200` with `external: true`.
+   A missing or invalid token returns `401`. A signed-in person without a
+   membership receives `403` from `GET /v1/boards`.
+
+Board verifies the signature, issuer, audience, subject and expiry. It
+ignores forwarded usernames and local session cookies in this mode. Writes
+require the exact public origin. A signed `sid` keeps the page bound to one
+login across token refreshes. Without it, refresh changes the session tag
+and an old page must reload. Use a separate workload endpoint for connector
+inbox and watcher polling, GitHub Actions tokens, bearer handles and unattended
+writes. NATS services continue using their own workload identity.
+
+#### Let Board handle login
 
 The issue UI and inspector sign people in through the gateway. The gateway
 runs the OIDC authorization code flow with PKCE as a confidential client, then
@@ -179,7 +217,7 @@ bounds this exception; do not set it on a deployed gateway.
 Inbox routes for connector workloads accept only bearer tokens, never the
 session cookie, because claiming inbox work changes state on a `GET`.
 
-The gateway serves these routes:
+Board serves these routes for direct login.
 
 | Route | Purpose |
 | --- | --- |

@@ -69,9 +69,9 @@ impl Disk {
     pub async fn roles(&self) -> anyhow::Result<Arc<NativeToolRoles>> {
         Ok(Arc::new(
             NativeToolRoles::load(
-                &[ToolComponentPath::new(
-                    super::support::required_component("trogonai-write-tool.wasm").expect("write component required"),
-                )?],
+                &[ToolComponentPath::new(super::support::required_component(
+                    "trogonai-write-tool.wasm",
+                ))?],
                 Some(&self.workspace),
             )
             .await?,
@@ -189,10 +189,7 @@ pub async fn reopen_core(
     prompt: Option<&str>,
 ) -> anyhow::Result<Vec<serde_json::Value>> {
     let engine = engine()?;
-    let component = Component::from_file(
-        &engine,
-        super::support::required_component("trogonai-core.wasm").expect("core component required"),
-    )?;
+    let component = Component::from_file(&engine, super::support::required_component("trogonai-core.wasm"))?;
     let input = Input::default();
     let output = MemoryOutputPipe::new(512 * 1024);
     let stderr = MemoryOutputPipe::new(128 * 1024);

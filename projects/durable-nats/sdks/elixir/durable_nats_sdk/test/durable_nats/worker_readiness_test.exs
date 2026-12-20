@@ -119,6 +119,27 @@ defmodule DurableNats.WorkerReadinessTest do
     assert :sys.get_state(worker).probe_interval_ms == max(1_000, div(10_000, 2))
   end
 
+  test "a stray probe trigger while a probe runs does not arm the timer before the first result" do
+    %{worker: worker, transport_agent: agent} = start_worker(ttl: 1_000)
+    :ok = set_probe_gate(agent, self())
+
+    assert Worker.readiness(worker) == %{state: :startup}
+
+    send(worker, :run_request_probe)
+    assert_receive {:probe_started, probe}, @receive_timeout
+    assert wait_until(fn -> :sys.get_state(worker).probe_pid == probe end)
+
+    send(worker, :run_request_probe)
+
+    state = :sys.get_state(worker)
+    assert state.request == :unknown
+    assert state.probe_pid == probe
+    assert state.probe_timer == nil
+
+    send(probe, :release_probe)
+    assert wait_until(fn -> :sys.get_state(worker).probe_timer != nil end)
+  end
+
   test "a running request probe is not started a second time" do
     %{worker: worker, transport_agent: agent} = start_worker(ttl: 1_000)
     :ok = set_probe_gate(agent, self())
