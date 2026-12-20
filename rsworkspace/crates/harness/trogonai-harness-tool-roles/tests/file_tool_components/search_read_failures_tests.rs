@@ -43,6 +43,7 @@ fn locked_beside_visible() -> MemoryFileSystem {
         .with_file("/w/visible.txt", "alpha visible\n")
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn an_unreadable_file_in_a_directory_keeps_the_readable_hits_and_marks_the_page_incomplete() {
     for (mode, expected) in [
@@ -58,6 +59,7 @@ fn an_unreadable_file_in_a_directory_keeps_the_readable_hits_and_marks_the_page_
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_directory_whose_every_file_is_unreadable_is_not_a_complete_negative() {
     let files = MemoryFileSystem::new()
@@ -70,6 +72,7 @@ fn a_directory_whose_every_file_is_unreadable_is_not_a_complete_negative() {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn an_unreadable_named_file_is_an_error_in_every_mode() {
     let files = MemoryFileSystem::new()
@@ -81,6 +84,7 @@ fn an_unreadable_named_file_is_an_error_in_every_mode() {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn an_unreadable_search_root_is_an_error_not_an_empty_page() {
     let files = MemoryFileSystem::new()
@@ -95,6 +99,7 @@ fn an_unreadable_search_root_is_an_error_not_an_empty_page() {
     assert!(!result.content.contains("a.txt"), "{}", result.content);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn an_unreadable_subdirectory_keeps_the_other_hits_and_marks_the_page_incomplete() {
     let files = MemoryFileSystem::new()
@@ -156,6 +161,7 @@ fn interrupted() -> (Fixture, Arc<FailingLaterWindow>) {
 // The first window's match was found before the file failed; keeping it would
 // answer from a file the search never finished reading, so it is taken back
 // along with what it added to the counts and the file list.
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_failed_later_window_takes_back_the_matches_counts_and_file_entry_it_had_found() {
     for (mode, expected) in [

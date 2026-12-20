@@ -1,10 +1,12 @@
 use std::path::{Path, PathBuf};
 
+use trogon_sandbox_contract::NetworkPolicy;
 use trogon_sandbox_egress_proxy::ingress::ListenAddress;
 use trogon_sandbox_protocol::RegistryHandoff;
 use trogon_std::env::SystemEnv;
 
-use super::{BrokerEndpoint, CaFilePaths, LeaseProxyExtras, LeaseProxyToken, ProxyPaths, proxy_command};
+use super::{BrokerEndpoint, CaFilePaths, LeaseProxy, LeaseProxyExtras, LeaseProxyToken, ProxyPaths, proxy_command};
+use crate::constants::READY_TIMEOUT;
 
 fn paths() -> ProxyPaths {
     ProxyPaths {
@@ -81,5 +83,31 @@ fn the_broker_creds_file_reaches_the_proxy_as_a_path() -> Result<(), Box<dyn std
     assert!(
         envs.contains(&"\"EGRESS_PROXY_CREDENTIAL_BROKER_NATS_CREDS_FILE\"=Some(\"/creds/worker.creds\")".to_string())
     );
+    Ok(())
+}
+
+/// The clock is paused, so it jumps ahead whenever the test waits and the limit passes in an instant.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_hung_proxy_fails_at_the_ready_timeout() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let hung = dir.path().join("proxyd");
+    // A shell writes it: a descriptor open for writing here could leak into a concurrent spawn and make it busy.
+    let written = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            r##"printf "#!/bin/sh\nexec sleep 300\n" > "$0" && chmod 700 "$0""##,
+        ])
+        .arg(&hung)
+        .status()?;
+    assert!(written.success(), "{written}");
+
+    let started = tokio::time::Instant::now();
+    let Err(error) = LeaseProxy::spawn(&hung, &NetworkPolicy::DenyAll).await else {
+        return Err("a proxy that only sleeps was taken as serving".into());
+    };
+    assert!(error.to_string().contains("did not start serving"), "{error:#}");
+    // The real moments its few instructions waited for a CPU are excused; the rest of the ceiling is not.
+    assert!(started.elapsed() < READY_TIMEOUT * 2, "{:?}", started.elapsed());
     Ok(())
 }
