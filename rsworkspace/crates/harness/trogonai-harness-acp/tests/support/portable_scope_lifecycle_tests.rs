@@ -1,5 +1,7 @@
 use super::*;
+use futures_util::future::{Either, select};
 use trogonai_harness_acp::worker_scheduler::{SchedulerBounds, WorkerScheduler};
+use trogonai_harness_host::clock::Timer as _;
 use trogonai_harness_host::scope_lifecycle::{
     ScopeAdmin, ScopeAdminError, ScopeChange, ScopeChangeId, ScopeDisposition, ScopeGeneration,
 };
@@ -180,12 +182,15 @@ fn stop_fences_an_existing_real_worker_and_explicit_resume_requires_a_new_invoca
         change(&fixture, "stop-running", 1, ScopeDisposition::Stopped)
             .await
             .unwrap();
-        assert!(matches!(
-            task.as_mut().poll(&mut Context::from_waker(waker)),
-            Poll::Ready(Err(WorkerError::Handoff(HandoffError::Fenced)))
-        ));
-        drop(task);
+        // The native store looks for a stop on a timer, so the worker has to be woken to see one.
+        let deadline = BlockingTimer.sleep(Duration::from_secs(10));
+        let fenced = match select(task, deadline).await {
+            Either::Left((result, _)) => result,
+            Either::Right(_) => panic!("a recorded stop never fenced the running worker"),
+        };
+        assert!(matches!(fenced, Err(WorkerError::Handoff(HandoffError::Fenced))));
         drop(worker);
+        assert_eq!(fixture.factory.model.requests.load(Ordering::SeqCst), 1);
         assert_eq!(fixture.factory.model.live_streams.load(Ordering::SeqCst), 0);
         change(&fixture, "explicit-resume", 2, ScopeDisposition::Active)
             .await

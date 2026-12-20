@@ -22,6 +22,7 @@ from durable_nats_sdk.network import (
 from durable_nats_sdk.worker import TaskDelivery, Worker, WorkerSubscription
 from durable_nats_sdk.wire import WorkerFunction
 
+from tests._timeouts import HANG_DEADLINE
 from tests.test_retry import _make_task
 
 pytestmark = pytest.mark.asyncio
@@ -45,7 +46,7 @@ class _RecordingNetwork(LocalNetwork):
         return await super().subscribe(subject, queue_group)
 
 
-async def _wait_until(predicate, timeout: float = 2.0) -> None:
+async def _wait_until(predicate, timeout: float = HANG_DEADLINE) -> None:
     async def poll() -> None:
         while not predicate():
             await asyncio.sleep(0.005)

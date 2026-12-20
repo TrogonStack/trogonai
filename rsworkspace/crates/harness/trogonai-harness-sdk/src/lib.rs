@@ -40,6 +40,7 @@ pub use queued_activation::{
 pub use queue::{DurableIntake, JournalCapability, QueueError, QueueSnapshot, QueuedInputId, QueuedReceipt};
 
 pub use trogonai_harness_acp::embedding::CancellationHandle;
+pub use trogonai_harness_acp::jsonrpc::ProviderFailure;
 pub use trogonai_harness_acp::prompt::permission_option::PermissionOption;
 pub use trogonai_harness_contracts::{PermissionAction, PermissionMode};
 pub use trogonai_harness_host::{Clock, Entropy, Environment, Host, Timer};
@@ -86,6 +87,10 @@ pub enum Error {
     /// Durable intake or observation was refused.
     #[error("durable queue refused the operation: {0}")]
     Queue(#[from] QueueError),
+    /// The model provider failed the turn. The session itself is intact and
+    /// admits another prompt under a new identity.
+    #[error("model provider failed the turn: {}", .0.reason())]
+    Provider(ProviderFailure),
     /// The real session or host refused the operation.
     #[error("session runtime refused the operation: {0}")]
     Runtime(String),
@@ -424,7 +429,7 @@ pub struct Session {
 
 struct CommandRecord {
     input: CommandInput,
-    outcome: Option<OutcomeMetadata>,
+    outcome: Option<Result<OutcomeMetadata, ProviderFailure>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -515,7 +520,7 @@ impl Session {
             let commands = self.commands.borrow();
             match commands.get(prompt.id.as_str()) {
                 Some(record) if record.input != fingerprint => return Err(Error::RequestConflict),
-                Some(record) => record.outcome.clone(),
+                Some(record) => record.outcome.clone().transpose().map_err(Error::Provider)?,
                 None => None,
             }
         };
@@ -659,12 +664,22 @@ impl Stream for Run<'_> {
 
 impl Run<'_> {
     /// Drives remaining work and returns its terminal receipt without retrying it.
+    ///
+    /// # Errors
+    /// [`Error::Provider`] when the model provider failed the turn, and
+    /// [`Error::Runtime`] when the session or its host did.
     pub async fn finish(mut self) -> Result<TurnOutcome, Error> {
         while let Some(event) = self.next().await {
             event?;
         }
         let receipt = self.session.receipt(&self.request)?;
         if receipt.disposition != CommandDisposition::Accepted {
+            if let Some(failure) = self.session.observations.provider_failure() {
+                if let Some(record) = self.session.commands.borrow_mut().get_mut(self.request.as_str()) {
+                    record.outcome = Some(Err(failure));
+                }
+                return Err(Error::Provider(failure));
+            }
             return Err(Error::Runtime(
                 "the production command did not complete successfully".to_owned(),
             ));
@@ -682,12 +697,12 @@ impl Run<'_> {
             self.session.observations.outcome(self.start, receipt)?
         };
         if let Some(record) = self.session.commands.borrow_mut().get_mut(self.request.as_str()) {
-            record.outcome = Some(OutcomeMetadata {
+            record.outcome = Some(Ok(OutcomeMetadata {
                 outcome: outcome.outcome,
                 stop_reason: outcome.stop_reason,
                 tokens: outcome.tokens,
                 after_sequence: outcome.after_sequence,
-            });
+            }));
         }
         if self.owns_turn {
             self.session.active.set(false);

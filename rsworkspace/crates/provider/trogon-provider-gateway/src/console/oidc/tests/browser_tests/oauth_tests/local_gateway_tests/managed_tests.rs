@@ -9,7 +9,7 @@ use std::sync::Arc;
 use super::super::managed_broker::GrantPins;
 use super::{
     Endpoint, GatewayIdentity, ManagedRoute, NativeBrokerFixture, Operation, Ready, Recovery, RequestError,
-    inference::Inference, now, recovery_tests::Attempt, setup,
+    claim_tests::Claim, inference::Inference, now, recovery_tests::Attempt, setup,
 };
 use async_nats::jetstream;
 use buffa_types::google::protobuf::Timestamp;
@@ -30,7 +30,7 @@ use trogon_model_access::provider_connection::{
 use trogon_provider_gateway::llm::telemetry::Stage;
 use trogon_secrets_client::TenantAccount;
 use trogonai_proto::connections::{
-    connections::v1alpha1::ConnectionLifecycle,
+    connections::{state::v1alpha1::Connection, v1alpha1::ConnectionLifecycle},
     control::v1alpha1 as rpc,
     grants::v1alpha1 as grants,
     resources::v1alpha1::ConnectionResourceName,
@@ -256,8 +256,10 @@ impl Managed {
             .push_back(status);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn start(
         js: jetstream::Context,
+        restore: async_nats::Client,
         tenant: &TenantAccount,
         person: SubjectPrincipal,
         connection_id: &str,
@@ -269,7 +271,7 @@ impl Managed {
         if !simulated {
             return Err(());
         }
-        let journal = Box::pin(super::relay::Journal::open(&js)).await?;
+        let journal = Box::pin(super::relay::Journal::durable(&js, jetstream::new(restore), false)).await?;
         Box::pin(Self::launch(
             Startup {
                 js,
@@ -697,7 +699,7 @@ impl Issuer {
 // Old demos wrote an immutable placeholder release, no permission history
 // and generation 2 for their first authorization. Recognize this profile
 // only for removal. Never use it to reconstruct or grant access.
-fn legacy_shape(current: &trogonai_proto::connections::connections::state::v1alpha1::Connection) -> bool {
+fn legacy_shape(current: &Connection) -> bool {
     let release = &current.connector_release_ref;
     current.provider_app_ref.provider_app_id.value == "app"
         && current.authorization.authorization_generation == 2
@@ -717,12 +719,40 @@ fn legacy_shape(current: &trogonai_proto::connections::connections::state::v1alp
             && binding.secret_ref.id == super::durable_secret_ref(&current.id.value))
 }
 
-pub(crate) async fn legacy(
+/// A connection that grants no access and can only be removed.
+pub(crate) struct Removal {
+    #[allow(dead_code)] // Only the Console example reads it.
+    pub(crate) revision: u64,
+    /// Whether an old demo wrote it. Otherwise an earlier disconnect revoked
+    /// it but did not finish removing its credential.
+    pub(crate) legacy: bool,
+}
+
+pub(crate) async fn removal(
     js: &jetstream::Context,
     id: &str,
     person: &SubjectPrincipal,
     provider: Provider,
-) -> Result<Option<u64>, ()> {
+) -> Result<Option<Removal>, ()> {
+    let (current, revision) = owned(js, id, person, provider).await?;
+    if legacy_shape(&current) {
+        return Ok(Some(Removal { revision, legacy: true }));
+    }
+    if current.lifecycle.as_known() == Some(ConnectionLifecycle::Revoked) {
+        return Ok(Some(Removal {
+            revision,
+            legacy: false,
+        }));
+    }
+    Ok(None)
+}
+
+async fn owned(
+    js: &jetstream::Context,
+    id: &str,
+    person: &SubjectPrincipal,
+    provider: Provider,
+) -> Result<(Connection, u64), ()> {
     let runtime = super::connections(js).await?;
     let (state, revision) = runtime.load_connection(&project(), id).await.map_err(|_| ())?;
     let current = state.present().ok_or(())?;
@@ -737,11 +767,13 @@ pub(crate) async fn legacy(
     {
         return Err(());
     }
-    Ok(legacy_shape(current).then_some(revision.ok_or(())?))
+    Ok((current.clone(), revision.ok_or(())?))
 }
 
+/// Revokes a connection that can only be removed, without opening its executor.
+/// Repeating it finishes whatever an earlier attempt left undone.
 #[allow(dead_code)]
-pub(crate) async fn disconnect_legacy(
+pub(crate) async fn disconnect_removal(
     js: &jetstream::Context,
     tenant: &TenantAccount,
     person: SubjectPrincipal,
@@ -750,12 +782,18 @@ pub(crate) async fn disconnect_legacy(
     identity: Arc<dyn GatewayIdentity>,
 ) -> Result<(), ()> {
     identity.verify(&person).await?;
-    legacy(js, id, &person, provider).await?.ok_or(())?;
+    let found = removal(js, id, &person, provider).await?.ok_or(())?;
     let runtime = super::connections(js).await?;
     Control::open(js, tenant, &person, id, &runtime)
         .await?
         .disconnect()
-        .await
+        .await?;
+    let (current, _) = owned(js, id, &person, provider).await?;
+    // Old demos never claimed the provider account.
+    if !found.legacy && current.authorization.account_claim_id.is_set() {
+        Box::pin(Claim::open(js, &current).await?.release()).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -797,11 +835,12 @@ async fn legacy_history_can_only_be_disconnected_by_its_owner_without_granting_a
     crate::test_gateway_history::persist_connection(&js, &old)
         .await
         .unwrap();
-    assert!(legacy(&js, &id, &person, Provider::ChatGpt).await.unwrap().is_some());
-    assert!(legacy(&js, &id, &person, Provider::OpenRouter).await.is_err());
+    let found = removal(&js, &id, &person, Provider::ChatGpt).await.unwrap();
+    assert!(found.is_some_and(|removal| removal.legacy));
+    assert!(removal(&js, &id, &person, Provider::OpenRouter).await.is_err());
     let identity = Arc::new(IsolatedTestIdentity(person.clone()));
     assert!(
-        Box::pin(disconnect_legacy(
+        Box::pin(disconnect_removal(
             &js,
             &tenant,
             other.clone(),
@@ -813,7 +852,7 @@ async fn legacy_history_can_only_be_disconnected_by_its_owner_without_granting_a
         .is_err()
     );
     assert!(
-        Box::pin(disconnect_legacy(
+        Box::pin(disconnect_removal(
             &js,
             &tenant,
             person.clone(),
@@ -825,7 +864,7 @@ async fn legacy_history_can_only_be_disconnected_by_its_owner_without_granting_a
         .is_err()
     );
     for _ in 0..2 {
-        Box::pin(disconnect_legacy(
+        Box::pin(disconnect_removal(
             &js,
             &tenant,
             person.clone(),

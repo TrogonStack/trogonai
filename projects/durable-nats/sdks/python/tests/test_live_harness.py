@@ -6,6 +6,7 @@ import os
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -429,6 +430,53 @@ def test_watchdog_starts_only_once(
     assert len(calls) == 1
     assert harness._watchdog_starts == 1
     assert (tmp_path / "run.json.watchdog.pid").read_text() == "424242"
+
+
+def _recording_popen(calls: list[dict[str, Any]]):
+    class FakeProcess:
+        pid = 424242
+        returncode = None
+
+        def poll(self) -> None:
+            return None
+
+    def fake_popen(command, **kwargs):
+        calls.append({"command": command, **kwargs})
+        return FakeProcess()
+
+    return fake_popen
+
+
+def test_children_carry_the_configured_engine_binary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    configured = tmp_path / "configured-engine"
+    monkeypatch.setenv(lh.BINARY_ENV, str(configured))
+    harness = lh.LiveHarness(run_id=f"binary-{secrets.token_hex(4)}")
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(lh.subprocess, "Popen", _recording_popen(calls))
+    monkeypatch.setattr(lh, "_engine_logged_ready", lambda path, offset: True)
+
+    harness._start_engine_once(configured, "nats://127.0.0.1:4222")
+    harness._start_watchdog()
+
+    engine_call, watchdog_call = calls
+    assert engine_call["command"][0] == str(configured)
+    assert engine_call["env"][lh.BINARY_ENV] == str(configured)
+    assert watchdog_call["env"][lh.BINARY_ENV] == str(configured)
+    assert harness._record["binary"] == str(configured)
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_unset_or_empty_engine_binary_falls_back_to_the_default(
+    monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    if value is None:
+        monkeypatch.delenv(lh.BINARY_ENV, raising=False)
+    else:
+        monkeypatch.setenv(lh.BINARY_ENV, value)
+    assert lh._engine_binary() == lh.DEFAULT_BINARY
+    assert lh._child_environment()[lh.BINARY_ENV] == str(lh.DEFAULT_BINARY)
 
 
 def test_process_ownership_requires_binary_and_marker() -> None:
@@ -1449,6 +1497,45 @@ def test_engine_exit_status_is_reported(
     with pytest.raises(lh.LivePrerequisiteError) as caught:
         harness._start_engine(script, "nats://127.0.0.1:1")
     assert "exit status 9" in caught.value.reason
+
+
+def test_engine_start_recovers_when_its_port_is_taken(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    script = tmp_path / "binding-engine"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import socket, sys, time\n"
+        "host, port = sys.argv[sys.argv.index('--http-addr') + 1].split(':')\n"
+        "listener = socket.socket()\n"
+        "try:\n"
+        "    listener.bind((host, int(port)))\n"
+        "except OSError:\n"
+        "    print('address already in use', flush=True)\n"
+        "    sys.exit(1)\n"
+        "listener.listen()\n"
+        "print('Server started.', flush=True)\n"
+        "time.sleep(30)\n"
+    )
+    script.chmod(0o755)
+    real_free_port = lh._free_port
+    thief = socket.socket()
+    thief.bind(("127.0.0.1", 0))
+    thief.listen()
+    stolen = thief.getsockname()[1]
+    ports = iter([stolen])
+    monkeypatch.setattr(lh, "_free_port", lambda: next(ports, None) or real_free_port())
+    monkeypatch.setenv(lh.RECORD_ENV, str(tmp_path / "stolen-port.json"))
+    harness = lh.LiveHarness(run_id=f"stolen-{secrets.token_hex(4)}")
+    try:
+        harness._start_engine(script, "nats://127.0.0.1:1")
+        assert harness._record["http_addr"] != f"127.0.0.1:{stolen}"
+        assert harness._proc is not None and harness._proc.poll() is None
+    finally:
+        thief.close()
+        if harness._proc is not None and harness._proc.poll() is None:
+            harness._proc.kill()
+            harness._proc.wait(timeout=10)
 
 
 def test_cleanup_existing_without_before_does_nothing(

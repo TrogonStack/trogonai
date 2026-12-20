@@ -49,7 +49,6 @@ use trogonai_harness_session::store_types::{ResumeOptions, ResumeTarget};
 use trogonai_harness_session::subagent_control::SubagentControlError;
 use trogonai_harness_session::turn::interrupted_turn_notice;
 use trogonai_harness_session::writable::SessionResumeError;
-use trogonai_harness_session::writable::commit::CommitError;
 use trogonai_harness_session::writable::migrate::MigrationError;
 use trogonai_harness_subagent::control_store::LoadError;
 use trogonai_harness_subagent::resume_admission::{ExternalPromptError, resume_for_external_prompt};
@@ -74,8 +73,7 @@ use crate::mcp_session_seams::McpSessionSeams;
 use crate::prompt::client_system_prompt::ClientSystemPrompt;
 use crate::prompt_seam::PromptHandles;
 use crate::server::{
-    Connection, FlushError, ServerHost, ServerState, SessionModeSelection, SharedWriter,
-    refresh_model_catalog_for_options,
+    Connection, ServerHost, ServerState, SessionModeSelection, SharedWriter, refresh_model_catalog_for_options,
 };
 use crate::session_backend::{ModelCommitError, SessionBackend, SessionBackendError};
 use crate::session_mcp::{CONNECTION_OPEN, LiveMcp};
@@ -111,7 +109,7 @@ pub struct McpSeams {
 
 /// The [`SessionBackend`] of a native host: sessions live in the profile's
 /// session store and are written through
-/// [`WritableSession`](trogonai_harness_session::writable::WritableSession).
+/// [`NativeWritableSession`](trogonai_harness_session::NativeWritableSession).
 pub struct NativeSessionBackend {
     settings: Arc<dyn MigrationSettings>,
     images: Box<dyn LegacyImageRepair>,
@@ -545,9 +543,7 @@ impl NativeSessionBackend {
             Ok(mode) => mode,
             Err(error) => return invalid_params(state, msg, error.to_string()),
         };
-        if let Err(error) = state.release_active_session().await {
-            return internal(state, msg, flush_error_name(&error));
-        }
+        state.release_active_session().await;
         let Some(facts) = connection_facts(state) else {
             return not_initialized(state, msg);
         };
@@ -652,9 +648,7 @@ impl NativeSessionBackend {
             if let Err(error) = state.cancel_and_reap_active_prompt().await {
                 return Err(SessionBackendError::Write(error));
             }
-            if let Err(error) = state.release_active_session().await {
-                return internal(state, msg, flush_error_name(&error));
-            }
+            state.release_active_session().await;
         }
         let same_session = state
             .active_session
@@ -1044,18 +1038,7 @@ impl NativeSessionBackend {
         facts: &ConnectionFacts,
         activation: SessionActivation,
     ) -> Result<(), Box<Unactivated>> {
-        if let Err(error) = state.release_active_session().await {
-            trace_log!(
-                state.host.tracer,
-                TRACE_SCOPE,
-                "session activation blocked by previous session err={}",
-                flush_error_name(&error)
-            );
-            return Err(Box::new(Unactivated {
-                store,
-                writable: activation.writable,
-            }));
-        }
+        state.release_active_session().await;
         if let Some(workspace) = activation.workspace {
             workspace.commit(&mut state.connection.borrow_mut(), &state.host.tracer);
         }
@@ -1148,16 +1131,7 @@ pub(crate) async fn handle_close_session<Transport>(
     if let Err(error) = state.cancel_and_reap_active_prompt().await {
         return Err(SessionBackendError::Write(error));
     }
-    if let Err(error) = state.close_active_session().await {
-        trace_log!(
-            state.host.tracer,
-            "session",
-            "failed to flush ACP session state during close session_id={} err={}",
-            requested_id,
-            flush_error_name(&error)
-        );
-        return internal(state, msg, "Failed to close session cleanly");
-    }
+    state.close_active_session().await;
     write_response(state, msg, &Value::Object(serde_json::Map::new()))
 }
 
@@ -1221,9 +1195,6 @@ fn stored_nothing(error: &ExternalPromptError) -> bool {
 /// What `handleLoadFailure` tells the client, by the error it was handed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LoadFailure {
-    /// The workspace rebind may or may not have been written: the
-    /// connection ends so nothing builds on the doubt.
-    RebindIndeterminate,
     RebindFailed,
     Busy,
     InvalidSessionId,
@@ -1236,21 +1207,15 @@ impl LoadFailure {
     fn of(error: &ExternalPromptError) -> Self {
         match error {
             ExternalPromptError::OneOffSessionNotResumable => Self::OneOffNotResumable,
-            ExternalPromptError::Resume(WritableResumeError::Commit(CommitError::Indeterminate)) => {
-                Self::RebindIndeterminate
-            }
             ExternalPromptError::Resume(WritableResumeError::RebindFailed) => Self::RebindFailed,
             ExternalPromptError::Resume(
                 WritableResumeError::Resume(SessionResumeError::Lock(SessionLockError::Busy))
                 | WritableResumeError::Barrier(SessionLockError::Busy)
-                | WritableResumeError::Migration(MigrationError::Lock(SessionLockError::Busy))
-                | WritableResumeError::Commit(CommitError::Lock(SessionLockError::Busy)),
+                | WritableResumeError::Migration(MigrationError::Lock(SessionLockError::Busy)),
             ) => Self::Busy,
             ExternalPromptError::Resume(
                 WritableResumeError::Format(_)
-                | WritableResumeError::Migration(
-                    MigrationError::TooLarge | MigrationError::Invalid(_) | MigrationError::CleanupPending,
-                )
+                | WritableResumeError::Migration(MigrationError::TooLarge | MigrationError::Invalid(_))
                 | WritableResumeError::AuthorityBoundaryUnavailable
                 | WritableResumeError::IntentCleanupPending
                 | WritableResumeError::Authority(
@@ -1274,11 +1239,6 @@ impl LoadFailure {
 
     fn write<Transport>(self, state: &mut ServerState<Transport>, msg: &Message) -> Result<(), SessionBackendError> {
         match self {
-            Self::RebindIndeterminate => {
-                internal(state, msg, "Failed to commit session workspace rebind")?;
-                state.terminate_connection = true;
-                Ok(())
-            }
             Self::RebindFailed => internal(state, msg, "Failed to persist session workspace rebind"),
             Self::Busy => internal(state, msg, "Session is busy"),
             Self::InvalidSessionId => invalid_params(state, msg, "Invalid session ID"),
@@ -1551,10 +1511,6 @@ pub(crate) fn now(host: &ServerHost) -> Option<UnixMillis> {
     UnixMillis::from_system_time(host.clock.now())
 }
 
-pub(crate) fn flush_error_name(error: &FlushError) -> String {
-    format!("{error:?}")
-}
-
 /// `sendActiveSessionUsageUpdate` for a turn that only holds [`PromptHandles`].
 pub(crate) fn send_active_session_usage_update_for_handles<Transport>(
     handles: &PromptHandles<Transport>,
@@ -1614,13 +1570,8 @@ pub(crate) async fn reconcile_session_speed<Transport: HttpTransport>(
     )
     .await;
     let speed = previous.supported(&capabilities, settings.provider).admitted(premium);
-    if speed != previous
-        && let Err(error) = backend.commit_speed(&active, &state.host, speed).await
-    {
+    if speed != previous && backend.commit_speed(&active, &state.host, speed).await.is_err() {
         internal(state, msg, "Failed to persist session speed")?;
-        if error.terminates_connection() {
-            state.terminate_connection = true;
-        }
         return Ok(None);
     }
     if speed != previous {

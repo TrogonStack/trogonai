@@ -347,6 +347,9 @@ fn task() -> v1::Task {
         cancel_reason: None,
         block_kind: Some("review".to_owned()),
         session: Some("ses-1".to_owned()),
+        permission_request_ids: vec!["settled-request".to_owned()],
+        permission: Default::default(),
+        live_run: Default::default(),
         status: v1::TaskStatus {
             state: Some(TaskStatusCase::Claimed(Box::new(v1::TaskStatusClaimed {
                 lease: v1::Lease {

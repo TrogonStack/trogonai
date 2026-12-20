@@ -46,7 +46,10 @@ async fn run_inspector_browser(script: &str) -> anyhow::Result<()> {
         observer: Ulid::generate().to_string(),
     });
     let gateway = Gateway {
-        store: Store::open(broker.jetstream().await).await?,
+        store: Store::open(broker.jetstream().await)
+            .await?
+            .with_supervision_writes(true)
+            .with_live_run_details(true),
         auth: auth.clone(),
     };
     let worker_store = gateway.store.clone();

@@ -14,7 +14,7 @@ use crate::latest_publish::HeldCommitWait;
 use crate::layout::WorkspaceRoot;
 use crate::migration::MigrationSettings;
 use crate::root::SessionsRoot;
-use crate::start::start_event_log_session;
+use crate::start::start_writable_session;
 use crate::writable::SessionHost;
 
 use super::*;
@@ -118,15 +118,17 @@ fn store_over(home: &Arc<MemoryPrivateDir>, root: WorkspaceRoot, mode: OpenMode)
     SessionStore::new(sessions, root, Arc::new(Settings))
 }
 
-fn started(store: &SessionStore, harness: &Harness, state: DurableSessionState) -> WritableSession {
-    block_on(start_event_log_session(
-        store,
-        state,
-        &Options::default(),
-        harness.wait(),
-        &harness.host(),
-    ))
-    .expect("a fresh session")
+fn started(store: &SessionStore, harness: &Harness, state: DurableSessionState) -> NativeWritableSession {
+    NativeWritableSession::from_conversation(
+        block_on(start_writable_session(
+            store,
+            state,
+            &crate::log::Options::default(),
+            harness.wait(),
+            &harness.host(),
+        ))
+        .expect("a fresh session"),
+    )
 }
 
 fn stored_names(store: &SessionStore) -> Vec<String> {
@@ -151,7 +153,7 @@ fn a_session_nothing_happened_in_is_taken_off_the_disk() {
     let harness = Harness::new();
     let session = started(&store, &harness, state(workspace()));
 
-    let disposition = block_on(store.discard_pristine_started_session(session, &harness.tracer));
+    let disposition = block_on(store.discard_pristine_native_session(session, &harness.tracer));
 
     assert_eq!(disposition, PristineDiscardDisposition::Discarded);
     assert!(
@@ -168,7 +170,7 @@ fn everything_written_beside_the_log_goes_with_the_session() {
     let harness = Harness::new();
     let session = started(&store, &harness, state(workspace()));
 
-    let dir = Arc::clone(session.log().store().handle());
+    let dir = Arc::clone(session.store().handle());
     let nested = block_on(dir.open_or_create_child_dir(&leaf("results"), Mode::PRIVATE_DIR))
         .expect("a branch beside the log")
         .into_handle();
@@ -177,7 +179,7 @@ fn everything_written_beside_the_log_goes_with_the_session() {
         .into_handle();
     block_on(deeper.open_or_create_child_file(&leaf("out.txt"), Mode::PRIVATE_FILE)).expect("a file under both");
 
-    let disposition = block_on(store.discard_pristine_started_session(session, &harness.tracer));
+    let disposition = block_on(store.discard_pristine_native_session(session, &harness.tracer));
 
     assert_eq!(disposition, PristineDiscardDisposition::Discarded);
     assert!(
@@ -196,7 +198,7 @@ fn a_session_that_has_already_spent_something_is_left_where_it_is() {
     state.total_input_tokens = 1;
     let session = started(&store, &harness, state);
 
-    let disposition = block_on(store.discard_pristine_started_session(session, &harness.tracer));
+    let disposition = block_on(store.discard_pristine_native_session(session, &harness.tracer));
 
     assert_eq!(disposition, PristineDiscardDisposition::Retained);
     assert!(stored_names(&store).contains(&"s1".to_owned()));
@@ -210,7 +212,7 @@ fn a_store_standing_in_another_project_discards_nothing() {
     let session = started(&store, &harness, state(workspace()));
 
     let other = store_over(&home, elsewhere(), OpenMode::Writable);
-    let disposition = block_on(other.discard_pristine_started_session(session, &harness.tracer));
+    let disposition = block_on(other.discard_pristine_native_session(session, &harness.tracer));
 
     assert_eq!(disposition, PristineDiscardDisposition::Retained);
     assert!(stored_names(&store).contains(&"s1".to_owned()));
@@ -224,7 +226,7 @@ fn a_store_that_may_not_write_keeps_what_it_is_handed() {
     let session = started(&store, &harness, state(workspace()));
 
     let reader = store_over(&home, workspace(), OpenMode::ReadOnly);
-    let disposition = block_on(reader.discard_pristine_started_session(session, &harness.tracer));
+    let disposition = block_on(reader.discard_pristine_native_session(session, &harness.tracer));
 
     assert_eq!(disposition, PristineDiscardDisposition::Retained);
     assert!(stored_names(&store).contains(&"s1".to_owned()));
@@ -235,14 +237,16 @@ fn a_session_started_without_a_hold_on_its_files_is_kept() {
     let home = home();
     let store = store_over(&home, workspace(), OpenMode::Writable);
     let harness = Harness::new();
-    let session = block_on(store.root().start_writable_session(
-        state(workspace()),
-        &Options::default(),
-        &harness.host(),
-    ))
-    .expect("a fresh session");
+    let session = NativeWritableSession::from_conversation(
+        block_on(store.root().start_conversation_session(
+            state(workspace()),
+            &crate::log::Options::default(),
+            &harness.host(),
+        ))
+        .expect("a fresh session"),
+    );
 
-    let disposition = block_on(store.discard_pristine_started_session(session, &harness.tracer));
+    let disposition = block_on(store.discard_pristine_native_session(session, &harness.tracer));
 
     assert_eq!(disposition, PristineDiscardDisposition::Retained);
     assert!(stored_names(&store).contains(&"s1".to_owned()));

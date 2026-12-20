@@ -50,8 +50,7 @@ async fn managed_session_bedrock_converse_uses_validated_custody_and_records_com
 #[tokio::test]
 #[ignore = "requires the official durable-bound-embed component and its provenance"]
 async fn managed_session_delivers_through_bound_guest() {
-    let path = crate::guest_artifacts::required_component("trogonai-durable-bound-embed.wasm")
-        .expect("managed delivery requires a compiled guest");
+    let path = crate::guest_artifacts::required_component("trogonai-durable-bound-embed.wasm");
     let engine = trogonai_harness_wasmtime_host::engine().unwrap();
     let bytes = std::fs::read(path).unwrap();
     assert!(ManagedComponent::compile(&engine, &bytes, ContentHash::of(b"other release")).is_err());

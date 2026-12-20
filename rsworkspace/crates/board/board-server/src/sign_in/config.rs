@@ -1,15 +1,22 @@
 use std::{env::VarError, fmt, path::PathBuf, time::Duration};
 
+use trogon_dashboard_auth::{DashboardAuthentication, GatewaySessionSpec, OidcSpec, SecretRef};
 use trogon_std::env::{ReadEnv, non_blank_var};
 
 use super::constants::{
-    BROWSER_TOKEN_ENTRY, CALLBACK_PATH, CLIENT_ID, CLIENT_SECRET_BASIC, CLIENT_SECRET_FILE, CLIENT_SECRET_POST,
-    DEFAULT_SESSION_LIFETIME, LOCAL_DEVELOPMENT, MAX_SESSION_LIFETIME, MIN_SESSION_LIFETIME, PUBLIC_URL,
-    SESSION_LIFETIME_SECS, TOKEN_AUTH_METHOD,
+    AUDIENCE, AUTH_MODE, BROWSER_TOKEN_ENTRY, CALLBACK_PATH, CLIENT_ID, CLIENT_SECRET_BASIC, CLIENT_SECRET_FILE,
+    CLIENT_SECRET_POST, DEFAULT_SESSION_LIFETIME, ISSUER, LOCAL_DEVELOPMENT, MAX_SESSION_LIFETIME,
+    MIN_SESSION_LIFETIME, OIDC, PUBLIC_URL, SESSION_LIFETIME_SECS, TOKEN_AUTH_METHOD, TRUSTED_PROXY,
 };
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum SignInConfigError {
+    #[error("{AUTH_MODE} must be {OIDC}, {TRUSTED_PROXY} or unset")]
+    AuthMode,
+    #[error("{AUTH_MODE}={TRUSTED_PROXY} cannot be combined with {0}")]
+    MixedProxy(&'static str),
+    #[error("{AUTH_MODE}={TRUSTED_PROXY} requires {0}")]
+    MissingProxy(String),
     #[error("browser sign-in needs {PUBLIC_URL}, {CLIENT_ID} and {CLIENT_SECRET_FILE} together; missing {0}")]
     Partial(String),
     #[error("{PUBLIC_URL} must be an https origin (http only for loopback) without path, query or credentials")]
@@ -28,6 +35,8 @@ pub enum SignInConfigError {
     TokenAuthMethod,
     #[error("{BROWSER_TOKEN_ENTRY} must be {LOCAL_DEVELOPMENT} or unset")]
     TokenEntry,
+    #[error("invalid shared dashboard authentication: {0}")]
+    Contract(#[from] trogon_dashboard_auth::ValidationError),
 }
 
 /// How Board presents its client credentials at the token endpoint.
@@ -213,6 +222,34 @@ impl SignInConfig {
             token_auth_method,
         }))
     }
+
+    /// Projects Board's environment settings into the shared product-surface authentication contract.
+    ///
+    /// The sign-in implementation keeps reading the mounted secret and owning discovery, token verification, and
+    /// sessions. This projection validates the structural contract shared by Board and the Console gateway.
+    pub fn dashboard_authentication(&self, issuer: &str) -> Result<DashboardAuthentication, SignInConfigError> {
+        let lifetime = self.session_lifetime.as_duration().as_secs();
+        Ok(DashboardAuthentication::direct_oidc(
+            "board",
+            "oidc",
+            OidcSpec {
+                issuer: issuer.to_owned(),
+                client_id: self.client_id.as_str().to_owned(),
+                client_secret_ref: Some(SecretRef {
+                    kind: "File".to_owned(),
+                    name: self.client_secret_file.display().to_string(),
+                    key: "value".to_owned(),
+                }),
+                callback_path: CALLBACK_PATH.to_owned(),
+                scopes: vec!["openid".to_owned()],
+            },
+            self.public_url.origin(),
+            GatewaySessionSpec {
+                max_age_seconds: lifetime,
+                idle_timeout_seconds: lifetime,
+            },
+        )?)
+    }
 }
 
 /// Whether pages may offer a field for pasting a bearer token. ADR 0018 keeps credentials out of the browser, so this
@@ -242,6 +279,8 @@ impl TokenEntry {
 pub enum BrowserAccess {
     /// OIDC sign-in; the browser holds only the HttpOnly session cookie.
     SignIn(SignInConfig),
+    /// The ingress owns the browser session. Board verifies its bearer on every authenticated request.
+    TrustedProxy(DashboardAuthentication),
     /// No sign-in. Pages offer the pasted-token field only when token entry is on.
     WithoutSignIn(TokenEntry),
 }
@@ -251,6 +290,12 @@ impl BrowserAccess {
     /// on cannot leave a second browser credential path open behind it. The token entry value is still checked
     /// either way, so a bad one stops startup.
     pub fn from_env(env: &impl ReadEnv) -> Result<Self, SignInConfigError> {
+        let direct = match env.var(AUTH_MODE) {
+            Err(VarError::NotPresent) => false,
+            Ok(mode) if mode == OIDC => true,
+            Ok(mode) if mode == TRUSTED_PROXY => return Self::trusted_proxy(env),
+            _ => return Err(SignInConfigError::AuthMode),
+        };
         let token_entry = TokenEntry::from_env(env)?;
         Ok(match SignInConfig::from_env(env)? {
             Some(config) => {
@@ -262,7 +307,39 @@ impl BrowserAccess {
                 }
                 Self::SignIn(config)
             }
+            None if direct => {
+                return Err(SignInConfigError::Partial(format!(
+                    "{PUBLIC_URL}, {CLIENT_ID}, {CLIENT_SECRET_FILE}"
+                )));
+            }
             None => Self::WithoutSignIn(token_entry),
         })
+    }
+
+    fn trusted_proxy(env: &impl ReadEnv) -> Result<Self, SignInConfigError> {
+        for setting in [
+            CLIENT_ID,
+            CLIENT_SECRET_FILE,
+            SESSION_LIFETIME_SECS,
+            TOKEN_AUTH_METHOD,
+            BROWSER_TOKEN_ENTRY,
+        ] {
+            match env.var(setting) {
+                Err(VarError::NotPresent) => (),
+                Ok(value) if value.is_empty() => (),
+                _ => return Err(SignInConfigError::MixedProxy(setting)),
+            }
+        }
+        let required = |setting: &str| {
+            env.var(setting)
+                .map_err(|_| SignInConfigError::MissingProxy(setting.to_owned()))
+        };
+        Ok(Self::TrustedProxy(DashboardAuthentication::trusted_proxy(
+            "board",
+            TRUSTED_PROXY,
+            required(ISSUER)?,
+            required(AUDIENCE)?,
+            required(PUBLIC_URL)?,
+        )?))
     }
 }

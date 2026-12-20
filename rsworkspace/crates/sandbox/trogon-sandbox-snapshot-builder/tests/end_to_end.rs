@@ -9,16 +9,16 @@
 //! cargo test -p trogon-sandbox-snapshot-builder --test end_to_end -- --ignored
 //! ```
 
-use std::net::TcpListener;
+#[path = "support/registry.rs"]
+mod registry;
+
 use std::num::NonZeroUsize;
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use async_nats::{Client, jetstream};
 use futures::StreamExt;
 use prometheus::Registry as MetricsRegistry;
-use tokio::process::Command;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -30,7 +30,7 @@ use trogon_sandbox_contract::{
     SnapshotExportOutcome, SnapshotExportRequest, SnapshotPolicy, SnapshotPublished, SnapshotReceipt, TenantId,
     WorkerId,
 };
-use trogon_sandbox_oci::{Layer, OciClient, OciClientConfig, RegistryHost, build_push_target};
+use trogon_sandbox_oci::{Layer, OciClient, build_push_target};
 use trogon_sandbox_protocol::subjects::{
     SNAPSHOT_ACCOUNTING_REQUEST, SNAPSHOT_PUBLISHED, lease_released, worker_snapshot_export,
 };
@@ -39,75 +39,17 @@ use trogon_sandbox_snapshot_builder::{
     BuilderConfig, SnapshotBuilder, SnapshotBuilderError, SnapshotBuilderMetrics, SnapshotKvStore,
 };
 
+use registry::Registry;
+
 type Boxed<T> = Result<T, Box<dyn std::error::Error>>;
 type TestResult = Boxed<()>;
 
-const REGISTRY_IMAGE: &str = "ghcr.io/project-zot/zot:v2.1.8";
 const WORKER: &str = "end-to-end-worker";
 const TENANT: &str = "tenant-end-to-end";
 const REPOSITORY: &str = "snapshots/end-to-end/rootfs";
 /// Long enough for a first run to pull the registry image.
 const SCENARIO_LIMIT: Duration = Duration::from_secs(180);
 const PUBLICATION_LIMIT: Duration = Duration::from_secs(30);
-
-/// A registry container that is removed when dropped, even when the test fails.
-struct Registry {
-    container: String,
-    address: String,
-}
-
-impl Registry {
-    async fn start() -> Boxed<Self> {
-        let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
-        let output = Command::new("docker")
-            .args(["run", "-d", "--rm", "-p", &format!("{port}:5000"), REGISTRY_IMAGE])
-            .output()
-            .await?;
-        if !output.status.success() {
-            return Err(format!("docker run failed: {}", String::from_utf8_lossy(&output.stderr)).into());
-        }
-        let registry = Self {
-            container: String::from_utf8_lossy(&output.stdout).trim().to_string(),
-            address: format!("127.0.0.1:{port}"),
-        };
-        registry.wait_ready().await?;
-        Ok(registry)
-    }
-
-    async fn wait_ready(&self) -> TestResult {
-        let client = reqwest::Client::new();
-        for _ in 0..240 {
-            if let Ok(response) = client.get(format!("http://{}/v2/", self.address)).send().await
-                && (response.status().is_success() || response.status().as_u16() == 401)
-            {
-                return Ok(());
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        Err(format!("the registry did not become ready at {}", self.address).into())
-    }
-
-    fn host(&self) -> Boxed<RegistryHost> {
-        Ok(RegistryHost::new(self.address.as_str())?)
-    }
-}
-
-impl Drop for Registry {
-    fn drop(&mut self) {
-        let _ = std::process::Command::new("docker")
-            .args(["rm", "-f", &self.container])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-}
-
-fn oci_client(host: RegistryHost) -> Result<OciClient, trogon_sandbox_oci::OciError> {
-    OciClient::new(OciClientConfig {
-        insecure_registries: vec![host],
-        ..Default::default()
-    })
-}
 
 /// A rootfs layer holding one file, so the pulled bytes can be told apart from an empty artifact.
 fn rootfs_layer() -> Boxed<Vec<u8>> {
@@ -277,7 +219,7 @@ async fn end_to_end_scenario() -> TestResult {
     let nats = server.client().await;
     let _accounting = accounting_fixture(nats.clone()).await?;
     let layer = rootfs_layer()?;
-    let worker = pushing_worker(nats.clone(), oci_client(registry.host()?)?, layer.clone()).await?;
+    let worker = pushing_worker(nats.clone(), registry.client()?, layer.clone()).await?;
     let mut publications = nats.subscribe(SNAPSHOT_PUBLISHED).await?;
     trogon_nats::test_support::confirm_subscribed(&nats).await?;
 
@@ -334,7 +276,7 @@ async fn end_to_end_scenario() -> TestResult {
         digest: record.digest.clone(),
         artifact_type: record.artifact_type,
     };
-    let pulled = oci_client(registry.host()?)?.pull_artifact(&recorded).await?;
+    let pulled = registry.client()?.pull_artifact(&recorded).await?;
     let pulled_layers: Vec<&[u8]> = pulled.layers.iter().map(|pulled| pulled.data.as_slice()).collect();
     assert_eq!(
         pulled_layers,

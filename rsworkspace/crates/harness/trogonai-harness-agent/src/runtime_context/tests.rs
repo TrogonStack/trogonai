@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use trogonai_harness_workspace::{FileChange, Preimage, WorkspaceRoot};
+use trogonai_harness_workspace::{FileChange, MovedEntry, Preimage, WorkspaceRoot};
 
 use super::*;
 
@@ -134,6 +134,7 @@ fn a_renamed_file_is_judged_by_the_name_it_answers_to_now() {
         FileChange::Renamed {
             from: PathBuf::from("src/old.md"),
             to: PathBuf::from("src/new.zig"),
+            moved: MovedEntry::default(),
             overwritten: Preimage::Absent,
         },
     );

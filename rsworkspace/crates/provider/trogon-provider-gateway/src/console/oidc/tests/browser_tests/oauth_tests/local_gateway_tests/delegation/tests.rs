@@ -38,7 +38,14 @@ async fn protected_gateway_grants_recheck_identity_owner_expiry_and_revocation()
     });
     let id = Uuid::new_v4().to_string();
     let key = trogon_std::SecretString::new(Uuid::new_v4().to_string()).unwrap();
-    let broker = Box::pin(NativeBrokerFixture::start_openrouter(tenant.as_str(), &id, key)).await;
+    let mut servers = Vec::new();
+    let broker = Box::pin(NativeBrokerFixture::start_openrouter(
+        &mut servers,
+        tenant.as_str(),
+        &id,
+        key,
+    ))
+    .await;
     let mut seed = [0; 32];
     rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut seed);
     let signer = RelayConfirmationKey::from_seed(seed).unwrap();

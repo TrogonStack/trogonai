@@ -5,12 +5,12 @@ use async_trait::async_trait;
 use trogon_sandbox_contract::{LeaseError, LeaseId, LeaseRequest, ProviderKind, ProviderLease, SandboxId};
 use trogon_sandbox_protocol::{
     AuthorityHost, AuthorityHostError, AuthorityResourceId, HeldLease, Provider, ProviderError, PurgeOutcome,
-    reject_unsupported_privileged, subjects,
+    reject_unsupported_guest, reject_unsupported_privileged, subjects,
 };
 
 use crate::active_lease::{ActiveLease, route_map};
 use crate::base::Base;
-use crate::constants::MAX_TAG_VALUE_LEN;
+use crate::constants::{GUEST_ARCHITECTURE, MAX_TAG_VALUE_LEN};
 use crate::native_options::persistent_option;
 use crate::network::translate_network_policy;
 use crate::profile::PROFILE;
@@ -79,6 +79,7 @@ impl VercelWorkerProvider {
     /// The create call `req` asks for, or why Vercel cannot serve it.
     fn new_sandbox(&self, req: &LeaseRequest) -> Result<NewSandbox, VercelProviderError> {
         reject_unsupported_privileged(&req.spec, &PROFILE)?;
+        reject_unsupported_guest(&req.spec, PROFILE.placement.guest)?;
         if !req.spec.mounts().is_empty() {
             return Err(VercelProviderError::MountsUnsupported);
         }
@@ -107,6 +108,7 @@ impl VercelWorkerProvider {
         );
         new.runtime = base.runtime();
         new.image = base.image();
+        new.architecture = new.image.is_some().then_some(GUEST_ARCHITECTURE);
         new.source = base.source();
         new.ports = req.spec.exposed_ports().iter().map(|port| port.get()).collect();
         new.resources = resources;

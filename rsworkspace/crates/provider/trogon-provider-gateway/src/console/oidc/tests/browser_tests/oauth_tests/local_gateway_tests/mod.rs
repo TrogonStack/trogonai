@@ -42,7 +42,7 @@ mod relay;
 mod release;
 
 #[allow(unused_imports)]
-pub(crate) use managed_tests::{Managed, Provider, disconnect_legacy, legacy};
+pub(crate) use managed_tests::{Managed, Provider, Removal, disconnect_removal, removal};
 
 pub(super) fn now() -> Result<i64, ()> {
     std::time::SystemTime::now()
@@ -101,12 +101,19 @@ impl Endpoint {
 }
 
 pub(crate) async fn bus() -> (TlsTestServer, NatsConfig, async_nats::Client) {
+    let mut servers = Vec::with_capacity(1);
+    let (nats, client) = bus_in(&mut servers).await;
+    (servers.remove(0), nats, client)
+}
+
+/// [`bus`] for a caller that decides when the container is removed, also if this panics.
+pub(crate) async fn bus_in(servers: &mut Vec<TlsTestServer>) -> (NatsConfig, async_nats::Client) {
     let user = KeyPair::new_user();
-    let server = TlsTestServer::start_with_configuration(&format!(
+    let configuration = format!(
         "jetstream {{store_dir: \"/data\"}}\nauthorization {{users: [{{nkey: \"{}\"}}]}}",
         user.public_key()
-    ))
-    .await;
+    );
+    let server = servers.push_mut(TlsTestServer::start_with_configuration(&configuration).await);
     let nats = NatsConfig::new(
         vec![server.address().to_string()],
         NatsAuth::NKey(NKeySeed::parse(&user.seed().unwrap()).unwrap()),
@@ -119,7 +126,7 @@ pub(crate) async fn bus() -> (TlsTestServer, NatsConfig, async_nats::Client) {
         .await
         .unwrap();
 
-    (server, nats, client)
+    (nats, client)
 }
 
 enum Operation {

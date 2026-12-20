@@ -243,7 +243,7 @@ async fn journey_with(role: Role, decision: Decision) -> anyhow::Result<()> {
         support::verify_provenance_at(&path, role.artifact(), root);
         path
     } else {
-        support::required_component(role.artifact()).expect("role required")
+        support::required_component(role.artifact())
     };
     let root = std::env::temp_dir().join(format!(
         "trogonai-terminal-role-{}-{}",

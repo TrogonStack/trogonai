@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use trogonai_harness_host::private_state::PrivateStore;
 use trogonai_harness_host::{DurableError, trace_log};
-use trogonai_harness_images::SnapshotUnavailableError;
+use trogonai_harness_images::{CaptureBudget, SnapshotDirectory, SnapshotUnavailableError};
 use trogonai_harness_types::chat::ImageAttachment;
 use trogonai_harness_types::history::HistoryTurn;
 use trogonai_harness_types::id::SessionId;
@@ -34,14 +34,15 @@ use crate::child_store::{ChildStoreError, ManagedChildKind, ManagedFile, Managed
 use crate::conversation_recovery::classify_conversation_recovery;
 use crate::conversation_storage::{load_conversation_recovery_state, read_conversation_metadata};
 use crate::durable_state::{DurableHistory, DurableSessionState};
-use crate::event_log::ReplacementReason;
 use crate::latest_publish::{HeldCommitWait, publish_recovered_latest_pointer};
 use crate::layout::{self, generate_session_id, recovered_session_id};
+use crate::loaded_writable::LoadedWritableSession;
 use crate::log::{
-    Boundary, BoundaryRecoveryError, FailedTailDisposition, MarkerError, Options, SessionOpenError,
-    durable_states_equal, recover_manifest_boundary, session_leaf,
+    Boundary, BoundaryRecoveryError, MarkerError, Options, SessionOpenError, durable_states_equal, open_session_dir,
+    recover_manifest_boundary, session_leaf,
 };
-use crate::log_markers::MANIFEST_FILE;
+use crate::log_markers::{MANIFEST_FILE, OpenMode};
+use crate::own_names::fixed_leaf;
 use crate::pristine::PristineDiscardDisposition;
 use crate::projection::MANIFEST_MAX_BYTES;
 use crate::recovery_staging::{RecoveryPromotionStatus, RecoveryStaging, RecoveryStagingError};
@@ -50,7 +51,7 @@ use crate::start::StartError;
 use crate::store::{IMAGE_DIR, SessionStore, resolve_snapshot_locators};
 use crate::store_types::{ResumeOptions, SessionRecoveryResult, SessionRecoveryStatus};
 use crate::stored_session::SessionFormatError;
-use crate::writable::{ChildCapabilityUnavailableError, SessionHost, SessionResumeError, WritableSession};
+use crate::writable::{ChildCapabilityUnavailableError, SessionHost, SessionResumeError};
 
 /// Separates damaged recovery artifacts from operational read failures.
 fn recovery_artifact_read_error(error: ChildStoreError) -> SessionRecoveryError {
@@ -435,10 +436,7 @@ impl SessionStore {
             }
         };
 
-        match self
-            .settle_recovered_session(&mut target, recovered, options, host)
-            .await
-        {
+        match self.settle_recovered_session(&mut target, recovered, host).await {
             Ok(true) => {}
             Ok(false) => {
                 discard_staged(staging, target, host).await;
@@ -536,8 +534,9 @@ impl SessionStore {
 
     /// Who holds the name a recovered session is about to be moved in under.
     ///
-    /// A copy counts as this recovery's own only when it reads back as exactly what was just
-    /// staged, its write time aside: anything a person has written to it since makes it theirs.
+    /// A copy counts as this recovery's own only when [`is_recovery_of`] says so of what was just
+    /// staged: anything a person has written to it since makes it theirs, and a copy whose image
+    /// files no longer hold the recorded bytes is left alone for a fresh one under the next name.
     /// Whatever cannot be read, or cannot be told apart, is treated as theirs too, so the worst a
     /// wrong answer here costs is one more copy, never a lost one.
     async fn recovered_name(
@@ -557,9 +556,7 @@ impl SessionStore {
         let Ok(existing) = self.load_read_only(recovered_id, &ResumeOptions::default(), host).await else {
             return RecoveredName::Taken;
         };
-        let mut expected = recovered.clone();
-        expected.updated_at = existing.updated_at;
-        if durable_states_equal(&existing, &expected).unwrap_or(false) {
+        if is_recovery_of(recovered, recovered_id, &existing, sessions, self.root().display_root()).await {
             return RecoveredName::Untouched(existing.updated_at);
         }
         RecoveredName::Taken
@@ -570,31 +567,20 @@ impl SessionStore {
     /// Here a `false` answer means the same thing every time: throw the staged session away.
     async fn settle_recovered_session(
         &self,
-        target: &mut WritableSession,
+        target: &mut LoadedWritableSession,
         recovered: &DurableSessionState,
-        options: &Options,
         host: &SessionHost<'_>,
     ) -> Result<bool, SessionRecoveryError> {
         if let Err(error) = target
-            .commit_state_replacement(
-                recovered.clone(),
-                ReplacementReason::Recovery,
-                FailedTailDisposition::RollbackBeforeAdapterContinue,
-                options,
-                host,
-            )
+            .commit_durable_state_replacement(recovered.clone(), recovered.updated_at.as_millis())
             .await
         {
-            let error = error.name();
             trace_log!(
                 host.tracer,
                 TRACE_SCOPE,
                 "event=session_recovery_target_indeterminate stage=commit err={error}"
             );
-            target.require_namespace_confirmation();
-            if target.validate_resume_boundary(options, host).await.is_err() {
-                return Ok(false);
-            }
+            return Ok(false);
         }
         if !durable_states_equal(target.state(), recovered)? {
             trace_log!(
@@ -604,17 +590,84 @@ impl SessionStore {
             );
             return Ok(false);
         }
-        if let Err(error) = target.validate_resume_boundary(options, host).await {
-            let error = error.name();
-            trace_log!(
-                host.tracer,
-                TRACE_SCOPE,
-                "event=session_recovery_target_indeterminate stage=validate err={error}"
-            );
-            return Ok(false);
-        }
         Ok(true)
     }
+}
+
+/// Whether `copy` reads back as what a recovery of the source writes under `name`.
+///
+/// The one rule for a copy an earlier recovery left: a recovery takes it up, and `doctor` reports
+/// it, only when this holds. The states are equal except for when the copy was written, which is
+/// its own, and where its image files sit: `doctor` judges a source whose images have not been
+/// moved, so an image's file is judged by the bytes the copy holds rather than by its path.
+pub(crate) async fn is_recovery_of(
+    recovered: &DurableSessionState,
+    name: &SessionId,
+    copy: &DurableSessionState,
+    sessions: &PrivateStore,
+    sessions_dir: &Path,
+) -> bool {
+    let mut expected = recovered.clone();
+    expected.id = name.clone();
+    expected.updated_at = copy.updated_at;
+    let mut compared = copy.clone();
+    forget_image_paths(&mut expected);
+    forget_image_paths(&mut compared);
+    durable_states_equal(&compared, &expected).unwrap_or(false) && images_hold(sessions, sessions_dir, copy).await
+}
+
+/// Keeps only that an image has a file, not where it is.
+fn forget_image_paths(state: &mut DurableSessionState) {
+    for turn in state.history.turns_mut() {
+        let Some(user) = turn.user_mut() else {
+            continue;
+        };
+        for image in &mut user.images {
+            if let Some(path) = image.snapshot_path.as_mut() {
+                IMAGE_DIR.clone_into(path);
+            }
+        }
+    }
+}
+
+/// Whether every image `copy` records has, in the copy's own directory, the bytes it records.
+async fn images_hold(sessions: &PrivateStore, sessions_dir: &Path, copy: &DurableSessionState) -> bool {
+    let images: Vec<_> = copy
+        .history
+        .turns()
+        .iter()
+        .filter_map(HistoryTurn::user)
+        .flat_map(|user| &user.images)
+        .filter(|image| image.snapshot_path.is_some())
+        .collect();
+    if images.is_empty() {
+        return true;
+    }
+    let Some(directory) = image_directory(sessions, sessions_dir, &copy.id).await else {
+        return false;
+    };
+    for image in images {
+        if directory
+            .load_verified(image, &CaptureBudget::unbounded())
+            .await
+            .is_err()
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// The images directory of one session, opened without creating anything.
+async fn image_directory(sessions: &PrivateStore, sessions_dir: &Path, id: &SessionId) -> Option<SnapshotDirectory> {
+    let session = open_session_dir(sessions.handle().as_ref(), id, OpenMode::ReadOnly)
+        .await
+        .ok()?;
+    let images = session.open_child_dir(&fixed_leaf(IMAGE_DIR)).await.ok()??;
+    Some(SnapshotDirectory::new(
+        images,
+        image_snapshot_storage_dir(sessions_dir, id),
+    ))
 }
 
 /// What sits under the name a recovered session is about to be moved in under.
@@ -647,7 +700,7 @@ struct Recovering<'a> {
 }
 
 /// Throws away a staged session, saying so when it would not go.
-async fn discard_staged(staging: &RecoveryStaging, target: WritableSession, host: &SessionHost<'_>) {
+async fn discard_staged(staging: &RecoveryStaging, target: LoadedWritableSession, host: &SessionHost<'_>) {
     let disposition = staging.discard(target, host.tracer).await;
     if disposition != PristineDiscardDisposition::Discarded {
         let disposition = disposition.label();

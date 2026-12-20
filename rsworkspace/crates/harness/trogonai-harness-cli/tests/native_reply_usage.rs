@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -39,8 +41,7 @@ impl AcpClient {
             first_capture
         };
         let mut child = Command::new(
-            std::env::var_os("TROGONAI_AGENT_REPLY_USAGE_BINARY")
-                .unwrap_or_else(|| env!("CARGO_BIN_EXE_trogonai-agent").into()),
+            std::env::var_os("TROGONAI_AGENT_REPLY_USAGE_BINARY").unwrap_or_else(|| agent_binary::path().into()),
         )
         .args(["acp", "--model", "pty/model"])
         .env_clear()

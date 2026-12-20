@@ -503,10 +503,11 @@ fn parse_tool_call(value: &Value) -> Result<(ToolCall, bool), SessionFormatError
     let arguments = if malformed { "{}" } else { stored_arguments }.to_owned();
     let id = ToolCallId::new(require_str(entry, "id")?).map_err(|_| SessionFormatError::Malformed)?;
     let name = ToolName::new(require_str(entry, "name")?).map_err(|_| SessionFormatError::Malformed)?;
-    let call = match optional_string(entry.get("provider_result"))? {
+    let mut call = match optional_string(entry.get("provider_result"))? {
         None => ToolCall::local(id, name, arguments),
         Some(result) => ToolCall::provider_executed(id, name, arguments, result),
     };
+    call.issued_as = crate::durable_turn::issued_call_id(entry)?;
     Ok((call, malformed))
 }
 
