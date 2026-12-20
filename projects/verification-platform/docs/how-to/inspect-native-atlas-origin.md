@@ -62,6 +62,14 @@ selected native Decision and scenario, including ordered inputs, typed
 payloads, emission or rejection outcomes and supported `Any` metadata.
 Unsupported metadata causes a refusal rather than erasure.
 
+Bundle inspection uses response schema `2`. The trusted native inspector
+matches every parsed entity,
+across primary and external manifests, to one SnapshotEntry by its native
+kind, exact identity and owner-computed content hash. Missing, extra or
+duplicate entries, repeated entity identities and mismatched content hashes
+prevent a report. The wrapper rejects older inspector response schemas;
+rebuild the inspector and wrapper together.
+
 ## Try the public synthetic fixture
 
 The [public fixture directory](../../fixtures/atlas-native-origin/) contains
@@ -123,14 +131,20 @@ so it differs from the independently pinned DER fingerprint in
 
 Inspector hashes and the pinned owner revision identify the executable
 and implementation inputs you trusted. They do not prove the inspector
-correct.
+correct. The Python wrapper validates the response shape and mapping
+consistency; entity content hashes are computed by the trusted native
+inspector, not recomputed by Python. `decision_snapshot_entry` and
+`command_slice_snapshot_entry` retain
+the matched owner entry, source role, source entity index and computed
+content hash. The selected scenario belongs to the matched CommandSlice;
+it has no separate SnapshotEntry identity.
 
 ## Handle a refusal
 
 The wrapper requires a complete authenticated bundle and unique selected
 identities. A missing Decision subject, an absent or duplicate local
-scenario, an incorrect issuer pin, changed input files or unsupported
-metadata prevents a report. Correct the named input or selector and rerun;
+scenario, an incorrect issuer pin, changed input files, invalid snapshot
+correspondence or unsupported metadata prevents a report. Correct the named input or selector and rerun;
 a refusal supplies no partial association.
 
 Bundle inputs are limited to 4 MiB and issuer public keys to 4 KiB. The
@@ -141,9 +155,20 @@ inspector and public inputs unchanged for the entire inspection.
 
 Trusted signature verification establishes authenticity relative to the
 independent issuer pin. The selected entities' membership in signed text
-is `issuer-attested`. Entity-to-SnapshotEntry correspondence remains
-`not-checked`: the tool does not independently recompute each selected
-entity's content hash against the bundle's SnapshotEntry records.
+is `issuer-attested`. Entity-to-SnapshotEntry correspondence is `checked`:
+the native inspector recomputes entity content hashes with the pinned
+owner implementation and matches the kind, identity and hash to the
+SnapshotEntry records. This establishes functional correspondence for the
+bundle's parsed entities. The owner's semantic content hash excludes
+server-owned `system` metadata; it does not establish byte equality between
+entity encodings. Signed manifest text remains authenticated separately.
+
+Snapshot entry keys are retained as opaque owner data. The inspection does
+not validate the storage key codec or recompute `state.snapshotId` from a
+complete stored snapshot. The report records
+`storage_key_correspondence: not-checked` and
+`snapshot_identity_correspondence: not-checked`. It therefore does not establish whole-snapshot
+or database correspondence.
 
 The requirement association remains `declared-only`, approval remains
 `not-established`, source correspondence remains `unproved` and

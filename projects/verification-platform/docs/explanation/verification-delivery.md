@@ -71,9 +71,12 @@ their states into local decisions. This layer is unattested.
 The [trusted native-origin inspector](../how-to/inspect-native-atlas-origin.md)
 verifies a signed bundle against an independently pinned issuer and
 retains an exact native Decision, CommandSlice and local scenario beside
-a declared requirement. Signed-text membership is issuer-attested;
-entity-to-SnapshotEntry correspondence remains unchecked. Native
-Decision states do not grant local approval or a verification opt-out.
+a declared requirement. Signed-text membership is issuer-attested. The
+trusted native inspector checks entity kind, exact identity and
+owner-computed content hash against the SnapshotEntry records; Python
+validates the returned mapping's consistency and retains the selected
+entries. Storage key encoding and the whole snapshot ID remain unchecked.
+Native Decision states do not grant local approval or a verification opt-out.
 The native owner's bundle-authentication and consistency verification
 runs during inspection. Model-analysis results remain retained input; the
 association supplies no model-analysis rerun or implementation proof.

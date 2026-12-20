@@ -16,11 +16,21 @@ from repository_project import Project, digest, require, unique
 OWNER_REVISION = "1b65d3f694d4d68b4152a72921da60752d1e6aed"
 MAX_BUNDLE = 4 << 20
 MAX_INSPECTOR = 512 << 20
+ENTITY_KINDS = frozenset("""
+EVENT COMMAND READ_MODEL PROCESSOR UI PERSONA SWIMLANE COMMAND_SLICE READ_MODEL_SLICE
+AUTOMATION_SLICE STORYBOARD EVENT_MODEL COMPONENT EXTERNAL_SYSTEM TRACKER BOUNDED_CONTEXT
+DOMAIN SUBDOMAIN SCHEMA PROJECT SCREEN TERM AMBIGUITY UI_SLICE SERVICE_LEVEL_INDICATOR
+SERVICE_LEVEL_OBJECTIVE ALERT_POLICY ALERT_NOTIFICATION_TARGET TYPE_LIBRARY CHANNEL
+DATA_STORE SPECIFICATION DATA_PRODUCT TEAM PERSON DECISION DOCUMENT DESIGN_GRAPH
+SYSTEM_GROUP ENUMERATION
+""".split())
 SCOPE = (
     "The native Decision and scenario occur in issuer-authenticated manifest text. "
-    "Their requirement association is declared only. Snapshot entry correspondence "
-    "is not independently checked. No native model analysis or implementation proof "
-    "was executed. This inspection grants no approval or release authority."
+    "Their kind, identity and owner-derived semantic content hash match the bundle snapshot entries. "
+    "That hash excludes server-owned system metadata and does not establish byte equality. "
+    "Entry keys remain opaque and the whole snapshot ID was not recomputed. Their "
+    "requirement association is declared only. No native model analysis or implementation "
+    "proof was executed. This inspection grants no approval or release authority."
 )
 
 
@@ -92,13 +102,14 @@ def _inspect(inspector, bundle, issuer):
     except (ValueError, UnicodeError):
         raise ValueError("Invalid or unsuccessful native Atlas inspection response") from None
     expected = {
-        "schema": 1, "owner_revision": OWNER_REVISION, "input_kind": "trusted-native-bundle",
+        "schema": 2, "owner_revision": OWNER_REVISION, "input_kind": "trusted-native-bundle",
         "authenticity": "authenticated", "approval": "none", "source_correspondence": "unproved",
-        "mathematical_verification": False, "snapshot_entry_correspondence": "not-checked",
+        "mathematical_verification": False, "snapshot_entry_correspondence": "checked",
+        "snapshot_identity_correspondence": "not-checked", "storage_key_correspondence": "not-checked",
     }
     require(
         isinstance(result, dict)
-        and result.keys() == {*expected, "owner_verification", "scope", "state", "sources"},
+        and result.keys() == {*expected, "owner_verification", "scope", "state", "sources", "snapshot_entries"},
         "Invalid native Atlas inspection response",
     )
     require(
@@ -138,7 +149,87 @@ def _inspect(inspector, bundle, issuer):
             and all(isinstance(entity, dict) and len(entity) == 1 for entity in source["entities"]),
             "Invalid native Atlas typed entities",
         )
+    _snapshot_entries(result)
     return result
+
+
+def _entity_reference(entity):
+    require(isinstance(entity, dict) and len(entity) == 1, "Invalid native snapshot entity")
+    name, value = next(iter(entity.items()))
+    require(isinstance(name, str), "Invalid native snapshot entity kind")
+    kind = re.sub(r"(?<!^)(?=[A-Z])", "_", name).upper()
+    parts = kind.lower().split("_")
+    canonical_name = parts[0] + "".join(part.capitalize() for part in parts[1:])
+    require(
+        kind in ENTITY_KINDS and name == canonical_name,
+        "Unsupported native snapshot entity kind",
+    )
+    require(isinstance(value, dict), "Invalid native snapshot entity")
+    native_id = value.get("id")
+    require(
+        isinstance(native_id, dict) and native_id.keys() == {"namespace", "slug", "version"}
+        and all(isinstance(part, str) and part for part in native_id.values()),
+        "Invalid native snapshot entity identity",
+    )
+    require(
+        re.fullmatch(r"[1-9][0-9]{0,19}", native_id["version"])
+        and int(native_id["version"]) <= (1 << 64) - 1,
+        "Invalid native snapshot entity identity",
+    )
+    return {"kind": "ENTITY_KIND_" + kind, "id": native_id}
+
+
+def _snapshot_entries(checked):
+    rows = checked["snapshot_entries"]
+    positions = [
+        (source["role"], index, entity)
+        for source in checked["sources"]
+        for index, entity in enumerate(source["entities"])
+    ]
+    require(
+        isinstance(rows, list) and len(rows) == len(positions),
+        "Snapshot correspondence must map exactly one entry to each native entity",
+    )
+    keys, identities = set(), set()
+    for row, (role, index, entity) in zip(rows, positions):
+        require(
+            isinstance(row, dict)
+            and row.keys() == {"source_role", "entity_index", "entry", "entity_content_hash"}
+            and row["source_role"] == role and type(row["entity_index"]) is int
+            and row["entity_index"] == index,
+            "Invalid native snapshot correspondence position",
+        )
+        entry = row["entry"]
+        reference = _entity_reference(entity)
+        require(
+            isinstance(entry, dict)
+            and entry.keys() in ({"entity", "contentHash"}, {"key", "entity", "contentHash"})
+            and entry["entity"] == reference,
+            "Native snapshot correspondence does not match the entity kind and identity",
+        )
+        key = entry.get("key", "")
+        require(isinstance(key, str), "Invalid native snapshot entry key")
+        require(
+            isinstance(row["entity_content_hash"], str)
+            and re.fullmatch(r"[0-9a-f]{64}", row["entity_content_hash"])
+            and entry["contentHash"] == row["entity_content_hash"],
+            "Native snapshot correspondence content hashes do not match",
+        )
+        native_id = reference["id"]
+        identity_key = (reference["kind"], native_id["namespace"], native_id["slug"], native_id["version"])
+        require(
+            key not in keys and identity_key not in identities,
+            "Snapshot correspondence must map exactly one entry to each unique native entity",
+        )
+        keys.add(key)
+        identities.add(identity_key)
+
+
+def _selected_snapshot_entry(checked, kind, native_id):
+    reference = _entity_reference({kind: {"id": native_id}})
+    matches = [row for row in checked["snapshot_entries"] if row["entry"]["entity"] == reference]
+    require(len(matches) == 1, "Select exactly one native snapshot correspondence entry")
+    return matches[0]
 
 
 def _select(sources, kind, expected):
@@ -231,7 +322,7 @@ def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_
     require(len(matches) == 1, "Select exactly one local scenario within the selected native CommandSlice")
     repo.clean()
     return {
-        "schema": 1, "stage": "atlas-native-origin", "project": repo.name,
+        "schema": 2, "stage": "atlas-native-origin", "project": repo.name,
         "commit": repo.commit, "tree": repo.tree, "config": repo.config, "manifest": requirements["manifest"],
         "requirement": {"id": rule["id"], "status": "unproved"},
         "inspector": {
@@ -245,7 +336,10 @@ def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_
             "event_model": model_id, "command_slice": slice_id, "decision": selected_decision,
             "scenario": matches[0], "decision_source": decision_source, "scenario_source": slice_source,
             "sources": [{key: source[key] for key in ("role", "sha256")} for source in checked["sources"]],
-            "text_membership": "issuer-attested", "snapshot_entry_correspondence": "not-checked",
+            "text_membership": "issuer-attested", "snapshot_entry_correspondence": "checked",
+            "snapshot_identity_correspondence": "not-checked", "storage_key_correspondence": "not-checked",
+            "decision_snapshot_entry": _selected_snapshot_entry(checked, "decision", decision_id),
+            "command_slice_snapshot_entry": _selected_snapshot_entry(checked, "commandSlice", slice_id),
             "native_verification_execution": "executed", "native_model_analysis": "not-executed",
         },
         "approval": "not-established", "requirement_binding": "declared-only",

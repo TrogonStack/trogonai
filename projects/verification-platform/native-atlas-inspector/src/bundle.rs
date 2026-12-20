@@ -1,15 +1,19 @@
-use std::path::Path;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use trogon_atlas_client::attested;
+use trogon_atlas_client::{attested, manifest};
 use trogon_atlas_core::{
     attested_bundle,
     attested_signing::{TrustedKey, TrustedKeys},
+    entity_content_hash,
 };
 
-use crate::{Failure, OWNER_REVISION, encode, native_entities, read_input};
+use crate::{Failure, OWNER_REVISION, encode, read_input};
 
 const MAX_BUNDLE_BYTES: usize = 4 << 20;
 const MAX_PUBLIC_KEY_BYTES: usize = 4 << 10;
@@ -24,10 +28,13 @@ struct BundleInspection {
     source_correspondence: &'static str,
     mathematical_verification: bool,
     snapshot_entry_correspondence: &'static str,
+    snapshot_identity_correspondence: &'static str,
+    storage_key_correspondence: &'static str,
     owner_verification: Value,
     scope: Value,
     state: Value,
     sources: Vec<Source>,
+    snapshot_entries: Vec<SnapshotCorrespondence>,
 }
 
 #[derive(Serialize)]
@@ -35,6 +42,14 @@ struct Source {
     role: &'static str,
     sha256: String,
     entities: Vec<Value>,
+}
+
+#[derive(Serialize)]
+struct SnapshotCorrespondence {
+    source_role: &'static str,
+    entity_index: usize,
+    entry: Value,
+    entity_content_hash: String,
 }
 
 pub(super) fn inspect(bundle_path: &Path, key_path: &Path) -> Result<Vec<u8>, Failure> {
@@ -49,35 +64,98 @@ pub(super) fn inspect(bundle_path: &Path, key_path: &Path) -> Result<Vec<u8>, Fa
         attested_bundle::verify_trusted(&bundle, &trusted).map_err(|_| Failure::Bundle)?;
     let native_json = attested_bundle::bundle_to_json(&bundle).map_err(|_| Failure::Bundle)?;
     let native: Value = serde_json::from_str(&native_json).map_err(|_| Failure::Bundle)?;
-    let primary = native_entities(&bundle.manifests)?;
-    let external = if bundle.external_manifests.trim().is_empty() {
-        Vec::new()
-    } else {
-        native_entities(&bundle.external_manifests)?
-    };
+    let mut indexed_entries = BTreeMap::new();
+    for (entry_index, entry) in bundle.entries.iter().enumerate() {
+        let reference = entry
+            .entity
+            .as_ref()
+            .ok_or(Failure::SnapshotCorrespondence)?;
+        let id = reference
+            .id
+            .as_ref()
+            .ok_or(Failure::SnapshotCorrespondence)?;
+        let identity = (
+            reference.kind,
+            id.namespace.clone(),
+            id.slug.clone(),
+            id.version,
+        );
+        if indexed_entries
+            .insert(identity, (entry_index, entry))
+            .is_some()
+        {
+            return Err(Failure::SnapshotCorrespondence);
+        }
+    }
+    let mut sources = Vec::new();
+    let mut snapshot_entries = Vec::new();
+    let mut identities = BTreeSet::new();
+    let mut used_entries = BTreeSet::new();
+    for (role, text) in [
+        ("primary", bundle.manifests.as_str()),
+        ("external", bundle.external_manifests.as_str()),
+    ] {
+        let documents = if role == "external" && text.trim().is_empty() {
+            Vec::new()
+        } else {
+            manifest::parse_str(text, "input").map_err(|_| Failure::Manifest)?
+        };
+        let mut entities = Vec::with_capacity(documents.len());
+        for (entity_index, document) in documents.iter().enumerate() {
+            let identity = (
+                document.kind as i32,
+                document.id.namespace.clone(),
+                document.id.slug.clone(),
+                document.id.version,
+            );
+            if !identities.insert(identity.clone()) {
+                return Err(Failure::SnapshotCorrespondence);
+            }
+            let (entry_index, entry) = indexed_entries
+                .get(&identity)
+                .ok_or(Failure::SnapshotCorrespondence)?;
+            let hash = entity_content_hash(&document.entity).map_err(|_| Failure::Manifest)?;
+            if entry.content_hash != hash.to_hex() || !used_entries.insert(*entry_index) {
+                return Err(Failure::SnapshotCorrespondence);
+            }
+            snapshot_entries.push(SnapshotCorrespondence {
+                source_role: role,
+                entity_index,
+                entry: native
+                    .get("entries")
+                    .and_then(|entries| entries.get(*entry_index))
+                    .ok_or(Failure::SnapshotCorrespondence)?
+                    .clone(),
+                entity_content_hash: hash.to_hex(),
+            });
+            entities.push(
+                manifest::entity_json_value(&document.entity).map_err(|_| Failure::Manifest)?,
+            );
+        }
+        sources.push(Source {
+            role,
+            sha256: hex::encode(Sha256::digest(text.as_bytes())),
+            entities,
+        });
+    }
+    if used_entries.len() != bundle.entries.len() {
+        return Err(Failure::SnapshotCorrespondence);
+    }
     encode(&BundleInspection {
-        schema: 1,
+        schema: 2,
         owner_revision: OWNER_REVISION,
         input_kind: "trusted-native-bundle",
         authenticity: "authenticated",
         approval: "none",
         source_correspondence: "unproved",
         mathematical_verification: false,
-        snapshot_entry_correspondence: "not-checked",
+        snapshot_entry_correspondence: "checked",
+        snapshot_identity_correspondence: "not-checked",
+        storage_key_correspondence: "not-checked",
         owner_verification: attested::outcome_json(&bundle, &verified),
         scope: native.get("scope").ok_or(Failure::Bundle)?.clone(),
         state: native.get("state").ok_or(Failure::Bundle)?.clone(),
-        sources: vec![
-            Source {
-                role: "primary",
-                sha256: hex::encode(Sha256::digest(bundle.manifests.as_bytes())),
-                entities: primary,
-            },
-            Source {
-                role: "external",
-                sha256: hex::encode(Sha256::digest(bundle.external_manifests.as_bytes())),
-                entities: external,
-            },
-        ],
+        sources,
+        snapshot_entries,
     })
 }
