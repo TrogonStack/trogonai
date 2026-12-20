@@ -139,9 +139,19 @@ of `BOARD_OIDC_ISSUER` for bearer verification before it listens, and exits
 when either fails. Browser sign-in does not hold the listener back. Once the
 gateway serves bearer requests, it reaches the issuer for sign-in discovery
 and its key set, and opens the session buckets, in the background, retrying
-with backoff up to a minute between attempts. Until they answer, every
-`/auth/` route returns `503` with `Retry-After`, and a request that relies on
-the session cookie is refused as unavailable.
+with backoff up to a minute between attempts. Until setup completes,
+`GET /auth/login`, `GET /auth/callback`, `GET /auth/session` and same-origin
+`POST /auth/logout` return `503` with `Retry-After`. Requests that rely on a
+session cookie are also unavailable.
+
+When browser sign-in is configured, `GET /.well-known/trogonai-authentication`
+and its alias `GET /auth/config` serve public configuration even during setup.
+A `200` from either endpoint only confirms that the configuration is available.
+While setup is pending, `scopeSource` is `required` and `scopes` lists `openid`.
+Once setup completes, `scopeSource` is `effective` and `scopes` lists the
+scopes Board requests at login. To check readiness without signing in, send
+`GET /auth/session` without cookies. A ready gateway returns `401` for this
+anonymous request. A gateway with browser sign-in disabled returns `404`.
 
 Sessions and in-progress sign-ins live in the `board-browser-sessions` and
 `board-sign-in-transactions` KV buckets in the tenant account; the service

@@ -129,6 +129,15 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
     let browser_access = BrowserAccess::from_env(&env)?;
     let audience = required(&env, "BOARD_OIDC_AUDIENCE")?;
     let issuer = required(&env, "BOARD_OIDC_ISSUER")?;
+    let public_authentication = match &browser_access {
+        BrowserAccess::SignIn(config) => Some(
+            config
+                .dashboard_authentication(&issuer)
+                .context("shared dashboard authentication contract")?
+                .public_view(),
+        ),
+        BrowserAccess::WithoutSignIn(_) => None,
+    };
     let store = store.with_tenant_id(required(&env, "BOARD_TENANT")?);
     let authority = TenantAuthority::discover(
         &issuer,
@@ -267,7 +276,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
             anyhow::bail!("BOARD_VERCEL_COMPAT_BOARD and BOARD_VERCEL_COMPAT_URL must both be set")
         }
     };
-    let router = browser_routes.mount(router);
+    let router = browser_routes.mount_with_public_authentication(router, public_authentication);
     let addr = env.var("BOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let worker = async {
