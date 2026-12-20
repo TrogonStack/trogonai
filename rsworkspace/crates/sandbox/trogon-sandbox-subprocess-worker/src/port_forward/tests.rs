@@ -187,6 +187,7 @@ async fn releasing_a_lease_closes_its_listener_and_open_bridges() -> TestResult 
     let ended = tokio::time::timeout(Duration::from_secs(5), open.read_to_end(&mut buf)).await;
     assert!(ended.is_ok(), "the open bridge outlived the lease: {ended:?}");
     tokio::time::sleep(Duration::from_millis(100)).await;
+    let _next_owner = TcpListener::bind(&endpoint).await;
     let rejected = TcpStream::connect(&endpoint).await;
     assert!(rejected.is_err(), "the listener outlived the lease");
     assert_eq!(
@@ -210,6 +211,7 @@ async fn a_listener_cannot_be_added_to_a_lease_released_while_resolving() -> Tes
     assert!(!registry.holds(&lease("l1")).await);
     if let GetSandboxDomainResponse::Available { endpoint, .. } = resolved {
         tokio::time::sleep(Duration::from_millis(100)).await;
+        let _next_owner = TcpListener::bind(&endpoint).await;
         assert!(TcpStream::connect(&endpoint).await.is_err());
     }
     Ok(())
