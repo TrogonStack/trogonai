@@ -86,11 +86,12 @@ export function failure(status: number, code: string) {
   return Response.json({ code, message: 'private upstream detail' }, { status });
 }
 
-export function setup(provider: 'openai' | 'bedrock' = 'openai') {
+export async function setup(provider: 'openai' | 'bedrock' = 'openai') {
   const user = userEvent.setup();
   const request = vi.fn<typeof fetch>();
   stubProviderFetch(request);
   render(<ProviderSettings />);
+  await screen.findByRole('button', { name: 'Sign in' });
   if (provider === 'openai') fireEvent.click(screen.getByRole('button', { name: 'OpenAI Responses' }));
   const project = screen.getByRole('textbox', { name: 'Project ID' });
   const search = async (value = 'project-a') => {

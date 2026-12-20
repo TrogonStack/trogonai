@@ -15,6 +15,7 @@ import time
 
 import pytest
 
+from tests._timeouts import HANG_DEADLINE
 from tests.test_child_suspend_e2e import _client, _E2E_ENABLED, _SKIP_MSG, _start
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not _E2E_ENABLED, reason=_SKIP_MSG)]
@@ -60,7 +61,7 @@ class _ChildWorker:
     def __init__(self, process: subprocess.Popen[str]) -> None:
         self.process = process
 
-    async def read_line(self, timeout: float = 15.0) -> str:
+    async def read_line(self, timeout: float = HANG_DEADLINE) -> str:
         assert self.process.stdout is not None
         line = await asyncio.wait_for(
             asyncio.to_thread(self.process.stdout.readline), timeout
@@ -120,7 +121,7 @@ async def test_sigkill_worker_is_replaced_after_its_lease_expires(live_engine):
             await first.kill()
 
             handle = client.promises.handle(task_id, reregister_interval=1.0)
-            assert await asyncio.wait_for(handle.result(), 30.0) == 42
+            assert await asyncio.wait_for(handle.result(), HANG_DEADLINE) == 42
         finally:
             await first.kill()
             if second is not None:

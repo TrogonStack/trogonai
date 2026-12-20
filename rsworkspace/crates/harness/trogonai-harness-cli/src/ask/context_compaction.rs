@@ -4,7 +4,6 @@ use async_trait::async_trait;
 use trogonai_harness_agent::runtime_deps::{CompactionCommitError, ContextCompactionCommitEffect};
 use trogonai_harness_host::HttpTransport;
 use trogonai_harness_session::runtime::RestoredSession;
-use trogonai_harness_session::writable::commit::CommitError;
 use trogonai_harness_types::history::{
     AssistantHistoryTurn, CompactedSummaryHistoryTurn, ContextHistoryCut, HistoryTurn,
 };
@@ -72,12 +71,6 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
                 if tracks_prompt_snapshot {
                     self.prompt_snapshot_committed.set(true);
                 }
-            }
-            Err(error @ (CommitError::Indeterminate | CommitError::CompactionIndeterminate))
-                if tracks_prompt_snapshot =>
-            {
-                self.prompt_snapshot_committed.set(true);
-                return Err(CompactionCommitError::new(error.to_string()));
             }
             Err(error) => return Err(CompactionCommitError::new(error.to_string())),
         }
