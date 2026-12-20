@@ -16,6 +16,7 @@ use testcontainers_modules::testcontainers::{
 };
 
 use super::*;
+use trogon_std::docker::TEST_LIFELINE_LABEL;
 use trogon_std::env::ReadEnv;
 
 #[test]
@@ -409,8 +410,8 @@ async fn the_reclaim_removes_the_containers_of_ended_lifelines_only() {
     let docker = docker_client_instance().await.expect("connect to the engine");
     let live = process_lifeline().await;
     let ended = uuid::Uuid::new_v4().to_string();
-    let orphan = reclaim_test_container(&docker, LIFELINE_LABEL, &ended, "sleep").await;
-    let kept = reclaim_test_container(&docker, LIFELINE_LABEL, live, "sleep").await;
+    let orphan = reclaim_test_container(&docker, TEST_LIFELINE_LABEL, &ended, "sleep").await;
+    let kept = reclaim_test_container(&docker, TEST_LIFELINE_LABEL, live, "sleep").await;
 
     lifeline::reclaim().await.expect("reclaim");
 
@@ -461,6 +462,19 @@ fn only_the_states_podman_reports_for_a_stopped_container_count_as_stopped() {
     assert!(lifeline::stopped(&undecodable("stopped")));
     assert!(!lifeline::stopped(&undecodable("initialized")));
     assert!(!lifeline::stopped(&DockerError::RequestTimeoutError));
+}
+
+#[test]
+fn only_an_answer_about_the_container_itself_counts_it_as_gone() {
+    let answered = |message: &str| DockerError::DockerResponseServerError {
+        status_code: 500,
+        message: message.to_owned(),
+    };
+    let missing = "no container with ID 4f0c found in database: no such container";
+    assert!(lifeline::gone(&answered(missing), "4f0c"));
+    assert!(!lifeline::gone(&answered(missing), "9a2b"));
+    assert!(lifeline::gone(&answered("container not known"), "4f0c"));
+    assert!(!lifeline::gone(&answered("database is locked"), "4f0c"));
 }
 
 #[tokio::test(start_paused = true)]

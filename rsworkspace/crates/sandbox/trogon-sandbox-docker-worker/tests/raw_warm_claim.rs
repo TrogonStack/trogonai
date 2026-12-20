@@ -14,7 +14,7 @@ use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
 use trogon_sandbox_docker_worker::warm_pool::{WarmContainer, WarmPoolConfig};
 use trogon_sandbox_protocol::Provider;
-use trogon_sandbox_providers::{BollardEngine, LocalDockerProvider};
+use trogon_sandbox_providers::{BollardEngine, LifelineTie, LocalDockerProvider};
 
 mod cpu_limit_support;
 mod image_support;
@@ -69,7 +69,7 @@ async fn a_raw_warm_container_cannot_borrow_foreign_or_owner_label_lookalike_nat
         let snapshot = snapshot.as_mut().context("fixture state not prepared")?;
         provider = Some(DockerWorkerProvider::new(
             LocalDockerProvider::new(
-                Arc::new(BollardEngine::connect()?.with_test_lifeline(nats.lifeline.to_owned(), false)),
+                Arc::new(BollardEngine::connect()?.with_test_lifeline(nats.lifeline.to_owned(), LifelineTie::LabelOnly)),
                 IMAGE.into(),
             )
             .with_owner(owner.clone()),

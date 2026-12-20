@@ -21,7 +21,8 @@ use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::{ArtifactType, Digest, OciArtifactRef};
 use trogon_sandbox_docker_worker::snapshot::ROOTFS_LAYER_MEDIA_TYPE;
 
-use crate::targeted_process_support::{IMAGE, Native, bounded, fresh_id, kill_then_remove};
+use crate::targeted_process_support::{IMAGE, Native, bounded, fresh_id};
+use trogon_nats::test_support::kill_then_remove;
 
 const ROOTFS_BOUND: usize = 512 * 1024 * 1024;
 const COMPRESSED_BOUND: usize = 128 * 1024 * 1024;

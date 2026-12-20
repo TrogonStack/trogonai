@@ -8,6 +8,7 @@
 mod configured_fixture;
 mod configured_fixture_startup_error;
 mod configured_fixture_startup_stage_error;
+mod container_removal;
 mod container_start_error;
 mod failed_start;
 mod lifeline;
@@ -18,9 +19,10 @@ mod tls_cluster;
 pub use configured_fixture::{ConfiguredFixtureError, ConfiguredFixtureOwnership};
 pub use configured_fixture_startup_error::ConfiguredFixtureStartupError;
 pub use configured_fixture_startup_stage_error::ConfiguredFixtureStartupStageError;
+pub use container_removal::kill_then_remove;
 pub use container_start_error::ContainerStartError;
 
-pub use lifeline::{LABEL as LIFELINE_LABEL, process_lifeline, process_lifeline_label, start_tied};
+pub use lifeline::{process_lifeline, process_lifeline_label, start_tied};
 pub use subscription_barrier::{ConfirmSubscribedError, confirm_subscribed};
 pub use tls_cluster::TlsJetStreamCluster;
 

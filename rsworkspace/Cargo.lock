@@ -15374,6 +15374,7 @@ name = "trogon-std"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bollard",
  "bytesize",
  "clap",
  "log",

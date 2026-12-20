@@ -250,7 +250,7 @@ async fn python_image_without_nc_earns_the_public_denied_connect_check() -> anyh
             command
                 .env("SANDBOX_NATS_URL", &nats_url)
                 .env(
-                    "SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER",
+                    trogon_sandbox_providers::TEST_LIFELINE_CONTAINER_ENV,
                     trogon_nats::test_support::process_lifeline().await,
                 )
                 .env("SANDBOX_DOCKER_WORKER_OWNER", &owner)

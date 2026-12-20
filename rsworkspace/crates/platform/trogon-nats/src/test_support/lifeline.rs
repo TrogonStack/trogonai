@@ -12,8 +12,8 @@
 //! on exit, the lifeline included.
 //!
 //! Containers a process other than the test starts join the lifeline the same way: the Docker worker under test
-//! takes the lifeline id in `SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER` and puts its workloads in that PID namespace
-//! (`killed_run_workloads` in `trogon-sandbox-docker-worker` kills a run and checks this).
+//! takes the lifeline id in [`trogon_std::docker::TEST_LIFELINE_CONTAINER_ENV`] and puts its workloads in that PID
+//! namespace (`killed_run_workloads` in `trogon-sandbox-docker-worker` kills a run and checks this).
 //!
 //! Some containers cannot share the lifeline's PID namespace: a restored process needs one of its own, and a warm-pool
 //! container is reset by killing every process but its PID 1, which there would end the lifeline. They carry the
@@ -46,10 +46,7 @@ use testcontainers_modules::testcontainers::bollard::{
     Docker,
     errors::Error as DockerError,
     models::{ContainerStateStatusEnum, ContainerSummary},
-    query_parameters::{
-        KillContainerOptions, ListContainersOptionsBuilder, PruneContainersOptionsBuilder,
-        RemoveContainerOptionsBuilder,
-    },
+    query_parameters::{ListContainersOptionsBuilder, PruneContainersOptionsBuilder},
 };
 use testcontainers_modules::testcontainers::{
     ContainerAsync, ContainerRequest, GenericImage, Image, ImageExt,
@@ -59,16 +56,14 @@ use testcontainers_modules::testcontainers::{
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::sync::OnceCell;
+use trogon_std::docker::{TEST_LIFELINE_LABEL, is_missing_container};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use super::{
-    ContainerStartError, NATS_IMAGE_TAG, START_TIMEOUT, failed_start, published_port, start_failure,
+    ContainerStartError, NATS_IMAGE_TAG, START_TIMEOUT, failed_start, kill_then_remove, published_port, start_failure,
     start_retries::start_with_retries,
 };
 
-/// Names the lifeline a container is tied to, or that removes it once it ends; see the module docs.
-/// `trogon_sandbox_providers::TEST_LIFELINE_LABEL` names the same label for the containers a Docker worker creates.
-pub const LABEL: &str = "org.trogonai.test-lifeline";
 /// Marks a lifeline container itself.
 pub(super) const LISTENER_LABEL: &str = "org.trogonai.test-lifeline.listener";
 /// At most one reclaim per user on a host in this interval, so a run of many short test processes lists the engine
@@ -111,7 +106,7 @@ pub async fn process_lifeline() -> &'static str {
 /// The `--label` value that ties a container started outside the fixtures here to this process's lifeline for the
 /// reclaim, where it cannot share the lifeline's PID namespace.
 pub async fn process_lifeline_label() -> String {
-    format!("{LABEL}={}", process_lifeline().await)
+    format!("{TEST_LIFELINE_LABEL}={}", process_lifeline().await)
 }
 
 /// Starts a container of any image tied to the process lifeline, so it goes with the test process however that
@@ -143,7 +138,7 @@ pub(super) async fn tie<I: Image>(request: ContainerRequest<I>, remove_on_exit: 
         request
     };
     request
-        .with_label(LABEL, lifeline)
+        .with_label(TEST_LIFELINE_LABEL, lifeline)
         .with_host_config_modifier(move |host| {
             if let Some(previous) = &previous {
                 previous(host);
@@ -265,11 +260,11 @@ fn claim_reclaim() -> Option<std::fs::File> {
 /// process's containers, whatever version of this code started them.
 pub(super) async fn reclaim() -> Result<(), Box<dyn std::error::Error>> {
     let docker = docker_client_instance().await?;
-    let labelled = labelled_with(&docker, LABEL).await?;
+    let labelled = labelled_with(&docker, TEST_LIFELINE_LABEL).await?;
     let mut ended = HashSet::new();
     for owner in labelled
         .iter()
-        .filter_map(|container| label(container, LABEL))
+        .filter_map(|container| label(container, TEST_LIFELINE_LABEL))
         .collect::<HashSet<_>>()
     {
         if lifeline_ended(&docker, owner).await? {
@@ -278,7 +273,7 @@ pub(super) async fn reclaim() -> Result<(), Box<dyn std::error::Error>> {
     }
     let owned = labelled
         .iter()
-        .filter(|container| label(container, LABEL).is_some_and(|owner| ended.contains(owner)));
+        .filter(|container| label(container, TEST_LIFELINE_LABEL).is_some_and(|owner| ended.contains(owner)));
     remove_all(&docker, owned).await;
     // After the containers tied to them: Podman refuses to remove a container whose PID namespace another one shares.
     prune_lifelines(&docker, LISTENER_LABEL, Some(RECLAIMED_LIFELINE_AGE)).await?;
@@ -342,7 +337,7 @@ async fn lifeline_ended(docker: &Docker, id: &str) -> Result<bool, DockerError> 
                 ContainerStateStatusEnum::EXITED | ContainerStateStatusEnum::DEAD | ContainerStateStatusEnum::REMOVING
             )
         )),
-        Err(error) if missing(&error) || stopped(&error) => Ok(true),
+        Err(error) if gone(&error, id) || stopped(&error) => Ok(true),
         Err(error) => Err(error),
     }
 }
@@ -374,30 +369,21 @@ where
     }
 }
 
-/// Kills first: rootless Podman's forced removal waits out the stop timeout of a process that ignores SIGTERM.
 async fn remove(docker: &Docker, id: &str) -> Result<(), DockerError> {
-    // 409: not running, or already being removed.
-    let done = |result: Result<(), DockerError>| match result {
+    match kill_then_remove(docker, id).await {
+        // 409: already being removed.
         Err(DockerError::DockerResponseServerError { status_code: 409, .. }) => Ok(()),
-        Err(error) if missing(&error) => Ok(()),
-        other => other,
-    };
-    done(docker.kill_container(id, None::<KillContainerOptions>).await)?;
-    let options = RemoveContainerOptionsBuilder::default().force(true).v(true).build();
-    done(docker.remove_container(id, Some(options)).await)
+        Err(error) if gone(&error, id) => Ok(()),
+        removed => removed,
+    }
 }
 
-/// Docker answers 404 for a container it does not have. Podman can answer 500 for one removed meanwhile, and for one
-/// stuck in `removing` with no store entry ("container not known").
-fn missing(error: &DockerError) -> bool {
-    match error {
-        DockerError::DockerResponseServerError { status_code: 404, .. } => true,
-        DockerError::DockerResponseServerError {
-            status_code: 500,
-            message,
-        } => message.contains("no such container") || message.contains("container not known"),
-        _ => false,
-    }
+/// Also counts a container Podman keeps in `removing` with no store entry ("container not known"), which the reclaim
+/// can do nothing about.
+pub(super) fn gone(error: &DockerError, id: &str) -> bool {
+    is_missing_container(error, id)
+        || matches!(error, DockerError::DockerResponseServerError { status_code: 500, message }
+            if message.contains("container not known"))
 }
 
 /// Docker can accept a connection on the published port before `nc` listens and then close it, so only a

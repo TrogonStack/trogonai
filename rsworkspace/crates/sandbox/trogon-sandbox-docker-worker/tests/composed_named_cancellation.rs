@@ -674,7 +674,7 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
         command
             .env("SANDBOX_NATS_URL", &nats_url)
             .env(
-                "SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER",
+                trogon_sandbox_providers::TEST_LIFELINE_CONTAINER_ENV,
                 trogon_nats::test_support::process_lifeline().await,
             )
             .env("SANDBOX_DOCKER_WORKER_OWNER", &owner)
