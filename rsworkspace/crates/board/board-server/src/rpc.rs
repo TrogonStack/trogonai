@@ -952,7 +952,7 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             out.kind = change.kind().into();
             if let Some(board_domain::issue_relationships::RelationshipEventCase::ChildPlaced(event)) = change.event {
                 detail.before = event.before;
-                detail.previous_parent = event.previous_parent;
+                detail.previous_parent_issue_id = event.previous_parent_issue_id;
             }
             out.relationship = Some(detail).into();
             out.channel = Some(channel.into());
