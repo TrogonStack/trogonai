@@ -430,6 +430,7 @@ async fn activate(
         service,
         broker,
         link: None,
+        removals: host.removals.clone(),
         until,
         _bus: None,
     };

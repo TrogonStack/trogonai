@@ -69,6 +69,7 @@ impl Host {
             tenant,
             storage,
             plans: Default::default(),
+            removals: Default::default(),
             person: SubjectPrincipal::from_tokens("person", "local-owner").unwrap(),
             store,
             attempts: Default::default(),
@@ -145,6 +146,8 @@ impl Host {
                 }
             }
         }
+        self.removals.close();
+        self.removals.wait().await;
     }
 
     async fn session(

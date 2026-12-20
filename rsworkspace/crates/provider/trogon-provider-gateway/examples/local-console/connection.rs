@@ -20,6 +20,7 @@ impl Connection {
         let person = host.person.clone();
         let provider = host.provider.clone();
         let simulated = host.simulated;
+        let removals = host.removals.clone();
         tokio::spawn(async move {
             let id = random();
             let since = Instant::now();
@@ -49,6 +50,7 @@ impl Connection {
                 broker,
                 until: since + Duration::from_secs(lifetime),
                 link: None,
+                removals,
                 _bus: Some(server),
             };
             if c.service.active().await != Ok(true) || kind == Provider::OpenRouter && c.verify().await != Ok(true) {
@@ -96,9 +98,14 @@ impl Connection {
             terminal::error("Unable to finish provider credential cleanup.");
         }
     }
-    async fn close(self) -> Result<(), ()> {
-        drop(self.service);
-        self.broker.close().await?;
+
+    async fn close(mut self) -> Result<(), ()> {
+        // Dropping an isolated connection's fixtures blocks until Docker has
+        // removed their containers, which the caller has no reason to wait for.
+        self.removals.spawn_blocking(move || drop(self.service));
+        let closed = self.broker.close().await;
+        self.removals.spawn_blocking(move || drop((self.broker, self._bus)));
+        closed?;
         // Don't release the slot to a new enrollment while revocation is still writing.
         if let Some(link) = self.link {
             link.clear().await?;

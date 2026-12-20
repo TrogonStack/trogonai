@@ -480,16 +480,17 @@ impl NativeBrokerFixture {
         self.broker.stop().await;
     }
 
-    pub(crate) async fn stop(self) {
+    pub(crate) async fn stop(mut self) {
         if self.close().await.is_err() {
             eprintln!("Unable to finish cleanup of disconnected demo credential");
         }
     }
 
-    pub(crate) async fn close(mut self) -> Result<(), ()> {
+    /// Leaves the fixture's containers running until it is dropped.
+    pub(crate) async fn close(&mut self) -> Result<(), ()> {
         self.broker.stop().await;
         self.broker.withdraw().await;
-        if let Some((mut bao, storage)) = self.isolated {
+        if let Some((mut bao, storage)) = self.isolated.take() {
             bao.kill().await.expect("stop temporary OpenBao");
             storage.close().expect("remove temporary OpenBao storage");
             return Ok(());
