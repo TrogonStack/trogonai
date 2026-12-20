@@ -1658,6 +1658,108 @@ async fn round2_program_status_preserves_optional_owner_and_timestamp() {
     service.stop().await.expect("stop");
 }
 
+fn keyed_creates() -> (OpenSessionRequest, OpenWindowRequest, OpenPaneRequest) {
+    let key = Some("same".to_owned());
+    let session_id = Some(SESSION_ID.to_owned());
+    let layout = buffa::MessageField::some(LayoutNode {
+        node: BlockSpec {
+            flavor: Some("com.superlogical.terminal.shell".to_owned()),
+            ..Default::default()
+        }
+        .into(),
+    });
+    (
+        OpenSessionRequest {
+            idempotency_key: key.clone(),
+            ..Default::default()
+        },
+        OpenWindowRequest {
+            session_id: session_id.clone(),
+            layout: layout.clone(),
+            idempotency_key: key.clone(),
+            ..Default::default()
+        },
+        OpenPaneRequest {
+            session_id,
+            layout,
+            direction: Some(SplitDirection::Vertical.into()),
+            side: Some(SplitSide::After.into()),
+            idempotency_key: key,
+            ..Default::default()
+        },
+    )
+}
+
+#[tokio::test]
+async fn legacy_create_keys_survive_omitting_absent_wire_options() {
+    let rex = Arc::new(FakeRex::default());
+    let (server, _connection, service) =
+        start_service(rex.clone(), Arc::new(FakeProjection::default()), block_grants(&[])).await;
+    let principal = "agent.build-agent";
+    let client = connect(&server, principal).await;
+    let (mut session, window, pane) = keyed_creates();
+    let create = subject(principal, "", AdapterMethod::OpenSession);
+    let _: OpenSessionResponse = call(&client, create.clone(), &session).await;
+    let _: OpenWindowResponse = call(
+        &client,
+        subject(principal, &session_suffix(), AdapterMethod::OpenWindow),
+        &window,
+    )
+    .await;
+    let _: OpenPaneResponse = call(
+        &client,
+        subject(principal, &session_suffix(), AdapterMethod::OpenPane),
+        &pane,
+    )
+    .await;
+    let split = SplitSpec {
+        direction: Some(SplitDirection::Vertical.into()),
+        before: window.layout,
+        after: pane.layout,
+        ratio: None,
+    };
+    session.initial_windows.push(InitialWindow {
+        display_name: None,
+        layout: buffa::MessageField::some(LayoutNode { node: split.into() }),
+    });
+    let _: OpenSessionResponse = call(&client, create, &session).await;
+
+    // Golden keys use the original sorted operation JSON, including nulls omitted on the wire.
+    let block = serde_json::json!({"block": {"flavor": "com.superlogical.terminal.shell"}});
+    let calls = rex.calls();
+    assert_eq!(calls.len(), 4);
+    assert_eq!(
+        calls[0].payload,
+        serde_json::json!({
+            "initial_windows": [],
+            "idempotency_key": "rex-nats:3d4bd8cec6acf3c58fe9477dd435f83c830a21d17f355b1121805d8a192c3a82"
+        })
+    );
+    assert_eq!(
+        calls[1].payload,
+        serde_json::json!({
+            "session_id": SESSION_ID, "layout": block, "focus": true,
+            "idempotency_key": "rex-nats:4f70053d7c603ce60802d8ac6648bac6a147a8f1511c866424663cb6faf8fd87"
+        })
+    );
+    assert_eq!(
+        calls[2].payload,
+        serde_json::json!({
+            "session_id": SESSION_ID, "layout": block, "focus": false,
+            "direction": "vertical", "side": "after",
+            "idempotency_key": "rex-nats:61b110c0968e0f7cb1038d776ca241013ef475a3a4f903c6ee2f53f5b23ba0f2"
+        })
+    );
+    assert_eq!(
+        calls[3].payload,
+        serde_json::json!({
+            "initial_windows": [{"layout": {"split": {"direction": "vertical", "before": block, "after": block}}}],
+            "idempotency_key": "rex-nats:a87f2922eb0793d2f8c3f74bd1810b0f8264d24f6923cb0f1b96170cc3ac8d08"
+        })
+    );
+    service.stop().await.expect("stop");
+}
+
 #[tokio::test]
 async fn rex_contract_keyed_creates_omit_absent_options_and_never_retry_timeouts() {
     let rex = Arc::new(FakeRex {
@@ -1668,45 +1770,20 @@ async fn rex_contract_keyed_creates_omit_absent_options_and_never_retry_timeouts
         start_service(rex.clone(), Arc::new(FakeProjection::default()), block_grants(&[])).await;
     for principal in ["agent.build-agent", "agent.other", "service.build-agent"] {
         let client = connect(&server, principal).await;
-        let key = Some("same".to_owned());
-        let session_id = Some(SESSION_ID.to_owned());
-        let layout = buffa::MessageField::some(LayoutNode {
-            node: Some(__buffa::oneof::layout_node::Node::Block(Box::new(BlockSpec {
-                flavor: Some("com.superlogical.terminal.shell".to_owned()),
-                ..Default::default()
-            }))),
-        });
-        let session = call_error::<_, OpenSessionResponse>(
-            &client,
-            subject(principal, "", AdapterMethod::OpenSession),
-            &OpenSessionRequest {
-                idempotency_key: key.clone(),
-                ..Default::default()
-            },
-        )
-        .await;
+        let (session, window, pane) = keyed_creates();
+        let session =
+            call_error::<_, OpenSessionResponse>(&client, subject(principal, "", AdapterMethod::OpenSession), &session)
+                .await;
         let window = call_error::<_, OpenWindowResponse>(
             &client,
             subject(principal, &session_suffix(), AdapterMethod::OpenWindow),
-            &OpenWindowRequest {
-                session_id: session_id.clone(),
-                layout: layout.clone(),
-                idempotency_key: key.clone(),
-                ..Default::default()
-            },
+            &window,
         )
         .await;
         let pane = call_error::<_, OpenPaneResponse>(
             &client,
             subject(principal, &session_suffix(), AdapterMethod::OpenPane),
-            &OpenPaneRequest {
-                session_id,
-                layout,
-                direction: Some(SplitDirection::Vertical.into()),
-                side: Some(SplitSide::After.into()),
-                idempotency_key: key,
-                ..Default::default()
-            },
+            &pane,
         )
         .await;
         for failure in [session, window, pane] {

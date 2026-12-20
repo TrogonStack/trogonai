@@ -747,14 +747,13 @@ impl Invocation<'_> {
     fn idempotency_key(
         &self,
         caller_key: Option<&str>,
-        command: &impl Serialize,
+        command: &impl command::CreateCommand,
     ) -> Result<Option<String>, ServiceFault> {
         let Some(caller_key) = caller_key.filter(|value| !value.is_empty()) else {
             return Ok(None);
         };
         // Hash the effective Rex operation, independent of protobuf field order and request context.
-        let mut operation = params::to_json(command).map_err(fault::rex_fault)?;
-        operation.sort_all_objects();
+        let operation = command.key_operation().map_err(fault::rex_fault)?;
         let canonical = serde_json::to_vec(&(
             self.endpoint.principal.kind().as_str(),
             self.endpoint.principal.id().as_str(),
