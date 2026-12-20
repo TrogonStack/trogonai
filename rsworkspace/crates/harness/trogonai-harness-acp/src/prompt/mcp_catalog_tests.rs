@@ -46,7 +46,7 @@ use trogonai_harness_mcp::server_runtime::legacy_elicitation::LegacyElicitationH
 use trogonai_harness_mcp::stdio_dispatcher::{DispatcherSeams, Routes};
 use trogonai_harness_mcp::tool_subscription::{FeatureInvalidation, SubscriptionState, Transport};
 
-const ECHO: &str = "mcp_wire_echo_0";
+pub(crate) const ECHO: &str = "mcp_wire_echo_0";
 
 #[derive(Default)]
 struct ScriptedModel {
@@ -288,8 +288,8 @@ fn setup_with_host(
         "/profile/sessions",
         trogonai_harness_session::log_markers::OpenMode::Writable,
     );
-    let writable = block_on(
-        root.start_writable_session(
+    let mut writable = block_on(
+        root.start_conversation_session(
             trogonai_harness_session::DurableSessionState::new(
                 session.session_id.clone(),
                 trogonai_harness_session::WorkspaceRoot::new(
@@ -310,8 +310,12 @@ fn setup_with_host(
         ),
     )
     .unwrap();
+    block_on(
+        trogonai_harness_session::start::attach_loaded_writable_child_capability(root.display_root(), &mut writable),
+    )
+    .expect("a tool result store");
     session.log = crate::active_session::SessionLog::writable(
-        trogonai_harness_session::NativeWritableSession::EventLog(writable),
+        trogonai_harness_session::NativeWritableSession::from_conversation(writable),
     );
     {
         let mut settings = session.settings_mut();
@@ -2092,9 +2096,15 @@ fn exported_acp_prompt_reports_a_cancelled_approval_wait() {
 /// idempotency key of every call so a test can see what the host would send
 /// as `_meta`.
 #[derive(Default)]
-struct BrokeredEcho {
+pub(crate) struct BrokeredEcho {
     traceparents: std::sync::Mutex<Vec<Option<String>>>,
-    idempotency_keys: std::sync::Mutex<Vec<Option<String>>>,
+    pub(crate) idempotency_keys: std::sync::Mutex<Vec<Option<String>>>,
+    /// The arguments of every call, as the server got them.
+    pub(crate) arguments: std::sync::Mutex<Vec<String>>,
+    /// Whether a call reaches the server and is never answered.
+    pub(crate) never_answers: std::sync::atomic::AtomicBool,
+    /// Arguments whose call reaches the server and is never answered.
+    pub(crate) never_answers_for: std::sync::Mutex<Option<&'static str>>,
 }
 
 #[async_trait(?Send)]
@@ -2171,7 +2181,7 @@ impl crate::mcp_broker::AcpMcpBroker for BrokeredEcho {
     async fn call_cancellable(
         &self,
         _name: &str,
-        _arguments_json: &str,
+        arguments_json: &str,
         meta: trogonai_harness_mcp::runtime::CallMeta<'_>,
         _cancel: &trogonai_harness_host::CancelToken,
         _progress: &mut dyn for<'a> FnMut(&'a str),
@@ -2186,8 +2196,16 @@ impl crate::mcp_broker::AcpMcpBroker for BrokeredEcho {
             .lock()
             .expect("not poisoned")
             .push(meta.idempotency_key.map(str::to_owned));
+        self.arguments
+            .lock()
+            .expect("not poisoned")
+            .push(arguments_json.to_owned());
         if let Some(requests) = requests {
             requests.engine_request(BROKERED_ENGINE_HANDLE);
+        }
+        let held = *self.never_answers_for.lock().expect("not poisoned") == Some(arguments_json);
+        if held || self.never_answers.load(Ordering::SeqCst) {
+            return std::future::pending().await;
         }
         Ok(Some(trogonai_harness_mcp::call_result::CallResult {
             durable_text: None,

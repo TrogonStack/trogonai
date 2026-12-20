@@ -27,6 +27,16 @@ message Schedule {
   message Every {
     // Fixed interval between intended occurrences. Must be positive.
     google.protobuf.Duration every = 1 [features.field_presence = LEGACY_REQUIRED];
+    // Instant that fixes the phase of the cadence. When present, the intended
+    // occurrences are starts_at + k * every for integer k >= 0. The first
+    // planned occurrence is the earliest of them that is not before the moment
+    // the schedule is created; slots before that moment are never invented.
+    // A start far in the past only defines the phase, and a start in the
+    // future delays the first occurrence until starts_at. Must be within the
+    // protobuf Timestamp range (years 0001 to 9999). When absent, the cadence
+    // is anchored at the moment the schedule is created, so the first
+    // occurrence is one interval later.
+    google.protobuf.Timestamp starts_at = 2;
   }
 
   message Cron {

@@ -21,10 +21,11 @@ use agent_client_protocol::v1::schema::{
     ForkSessionRequest, ForkSessionResponse, InitializeRequest, InitializeResponse, ListProvidersRequest,
     ListProvidersResponse, ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, LoadSessionResponse,
     LogoutRequest, LogoutResponse, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
-    ResumeSessionRequest, ResumeSessionResponse, SessionId, SessionOptionsRequest, SessionOptionsResponse,
-    SessionStatusRequest, SessionStatusResponse, SetProviderRequest, SetProviderResponse,
-    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse,
-    SetSessionTitleRequest, SetSessionTitleResponse, UnarchiveSessionRequest, UnarchiveSessionResponse,
+    QuotaStatusRequest, QuotaStatusResponse, ResumeSessionRequest, ResumeSessionResponse, SessionId,
+    SessionOptionsRequest, SessionOptionsResponse, SessionStatusRequest, SessionStatusResponse, SetProviderRequest,
+    SetProviderResponse, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
+    SetSessionModeResponse, SetSessionTitleRequest, SetSessionTitleResponse, UnarchiveSessionRequest,
+    UnarchiveSessionResponse,
 };
 use agent_client_protocol::{Error, ErrorCode, Result};
 use opentelemetry::metrics::Meter;
@@ -269,6 +270,10 @@ where
 {
     async fn auth_status(&self, args: AuthStatusRequest) -> Result<AuthStatusResponse> {
         self.call("auth_status", GlobalAgentMethod::AuthStatus, &args).await
+    }
+
+    async fn quota_status(&self, args: QuotaStatusRequest) -> Result<QuotaStatusResponse> {
+        self.call("quota_status", GlobalAgentMethod::QuotaStatus, &args).await
     }
 
     async fn archive_session(&self, args: ArchiveSessionRequest) -> Result<ArchiveSessionResponse> {

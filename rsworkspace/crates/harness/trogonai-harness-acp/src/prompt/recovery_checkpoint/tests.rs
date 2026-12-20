@@ -63,7 +63,7 @@ fn initial_state() -> DurableSessionState {
     DurableSessionState::new(
         SessionId::new("s1").expect("a static session id"),
         SessionWorkspaceRoot::new("/w").expect("an absolute workspace root"),
-        UnixMillis::new(100),
+        UnixMillis::new(0),
         DurableSessionPreferences {
             provider: None,
             service_tier: trogonai_harness_types::service_tier::ServiceTierPreference::Off,
@@ -95,8 +95,8 @@ fn writable_session(harness: &Harness) -> NativeWritableSession {
     let dir = MemoryPrivateDir::with_mode(trogonai_harness_host::Mode::PRIVATE_DIR);
     let store = PrivateStore::new(dir);
     let root = SessionsRoot::over(store, "/home/ada", OpenMode::Writable);
-    NativeWritableSession::from_event_log(
-        block_on(root.start_writable_session(initial_state(), &Options::default(), &harness.host()))
+    NativeWritableSession::from_conversation(
+        block_on(root.start_conversation_session(initial_state(), &Options::default(), &harness.host()))
             .expect("a fresh session starts writable"),
     )
 }

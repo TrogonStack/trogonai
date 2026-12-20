@@ -2,8 +2,8 @@
 # exits with a version error. The tested version is pinned in .config/mise/config.toml.
 nextest-version = { required = "0.9.99" }
 
-# Wrapper scripts are experimental in nextest.
-experimental = ["wrapper-scripts"]
+# Setup and wrapper scripts are experimental in nextest.
+experimental = ["setup-scripts", "wrapper-scripts"]
 
 # CI logs show only failures; a passing test prints nothing.
 [profile.ci]
@@ -38,3 +38,12 @@ command = { command-line = ".config/nextest-engine-slot.sh", relative-to = "work
 [[profile.default.scripts]]
 filter = "package(trogon-sandbox-docker-worker)"
 run-wrapper = "engine-slot"
+
+# The subprocess worker tests that start a real lease proxy. A test binary that calls `support::proxy_binary()`
+# belongs in this filter.
+[scripts.setup.lease-proxy]
+command = { command-line = ".config/nextest-lease-proxy.sh", relative-to = "workspace-root" }
+
+[[profile.default.scripts]]
+filter = "package(trogon-sandbox-subprocess-worker) & (binary(egress_relay) | binary(masked_secrets) | binary(proxy_env) | binary(user_defined_egress))"
+setup = "lease-proxy"

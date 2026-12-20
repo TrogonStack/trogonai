@@ -21,6 +21,7 @@ from durable_nats_sdk.network import Network, network_now_ms
 from durable_nats_sdk.replay import replay
 from durable_nats_sdk.report import Completed, Corrupt
 from durable_nats_sdk.worker import Worker
+from tests._timeouts import HANG_DEADLINE
 from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = pytest.mark.asyncio
@@ -96,7 +97,7 @@ async def _deliver(env: RecoveryEnv, task_id: str) -> None:
 
 
 async def _wait_for_task_state(
-    env: RecoveryEnv, task_id: str, state: str, timeout: float = 10.0
+    env: RecoveryEnv, task_id: str, state: str, timeout: float = HANG_DEADLINE
 ) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
@@ -112,7 +113,7 @@ async def _wait_for_task_state(
 
 
 async def _wait_for_root_terminal(
-    env: RecoveryEnv, root_id: str, timeout: float = 10.0
+    env: RecoveryEnv, root_id: str, timeout: float = HANG_DEADLINE
 ) -> Any:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout

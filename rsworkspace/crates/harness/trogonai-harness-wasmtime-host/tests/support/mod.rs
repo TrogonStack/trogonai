@@ -57,11 +57,7 @@ pub fn temp_dir() -> PathBuf {
 pub async fn file_tool_roles(root: &Path) -> anyhow::Result<Arc<trogonai_harness_wasmtime_host::NativeToolRoles>> {
     let paths = trogonai_harness_wasmtime_host::FILE_TOOL_COMPONENTS
         .iter()
-        .map(|name| {
-            trogonai_harness_wasmtime_host::ToolComponentPath::new(
-                required_component(name).expect("file tool component required"),
-            )
-        })
+        .map(|name| trogonai_harness_wasmtime_host::ToolComponentPath::new(required_component(name)))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Arc::new(
         trogonai_harness_wasmtime_host::NativeToolRoles::load(&paths, Some(root)).await?,
@@ -72,7 +68,6 @@ pub async fn file_tool_roles(root: &Path) -> anyhow::Result<Arc<trogonai_harness
 /// that loads them by `--file-tool-components`.
 pub fn file_tool_directory() -> PathBuf {
     required_component(trogonai_harness_wasmtime_host::FILE_TOOL_COMPONENTS[0])
-        .expect("file tool component required")
         .parent()
         .expect("components live in a directory")
         .to_path_buf()

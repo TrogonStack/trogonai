@@ -13,8 +13,11 @@ use std::time::Duration;
 
 use futures_executor::block_on;
 use futures_util::StreamExt;
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject;
+use trogon_std::tls::test_support::KeyExchangeRecorder;
 use trogonai_harness_host::{HttpRequest, HttpTransport};
-use trogonai_harness_host_native::http::NativeHttpTransport;
+use trogonai_harness_host_native::http::{AdmittedTlsRoots, NativeHttpTransport};
 use trogonai_harness_host_native::http_pool::HttpPool;
 use trogonai_harness_host_native::tls_roots::{ExtraTlsRoots, ExtraTlsRootsError};
 
@@ -182,4 +185,35 @@ fn a_missing_file_is_refused_with_an_error_naming_the_file() {
         }
     );
     assert_names(&error, &path);
+}
+
+#[test]
+fn every_client_negotiates_post_quantum_key_exchange() {
+    let server = KeyExchangeRecorder::start();
+    let url = format!("https://localhost:{}/", server.address().port());
+    let ca_pem = tls_peer::start("unrelated-ca").ca_pem;
+    let roots = ExtraTlsRoots::from_pem(&source(), ca_pem.as_bytes()).unwrap();
+    let admitted = AdmittedTlsRoots::admitted(vec![
+        CertificateDer::from_pem_slice(ca_pem.as_bytes()).unwrap().to_vec(),
+    ]);
+    let clients = [
+        ("bundled roots", NativeHttpTransport::with_timeout(WAIT)),
+        (
+            "extra roots",
+            NativeHttpTransport::with_timeout(WAIT).with_extra_roots(&roots),
+        ),
+        (
+            "admitted roots",
+            NativeHttpTransport::with_admitted_roots(WAIT, admitted).unwrap(),
+        ),
+        ("pool", NativeHttpTransport::with_pool(Arc::new(HttpPool::new()))),
+        (
+            "pool with extra roots",
+            NativeHttpTransport::with_pool(Arc::new(HttpPool::with_extra_roots(&roots))),
+        ),
+    ];
+    for (name, client) in clients {
+        assert!(get(&client, &url).is_err(), "{name} trusted a self-signed server");
+        assert_eq!(server.next_group(), Some(rustls::NamedGroup::X25519MLKEM768), "{name}");
+    }
 }

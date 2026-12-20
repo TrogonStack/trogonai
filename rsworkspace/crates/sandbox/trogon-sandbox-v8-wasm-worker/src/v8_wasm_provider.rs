@@ -5,7 +5,9 @@ use trogon_sandbox_contract::{
     LeaseId, LeaseRequest, ProviderKind, ProviderLease, RunCommandRequest, RunCommandResponse, WorkerId,
 };
 use trogon_sandbox_protocol::lifecycle_subject;
-use trogon_sandbox_protocol::{LifecycleEmitter, Provider, ProviderError, reject_unsupported_privileged};
+use trogon_sandbox_protocol::{
+    LifecycleEmitter, Provider, ProviderError, reject_unsupported_guest, reject_unsupported_privileged,
+};
 
 use crate::provider_state::{EmitterFactory, ProviderState};
 use crate::retire_error::RetireError;
@@ -84,6 +86,7 @@ impl Provider for V8WasmProvider {
 
     async fn lease(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
         reject_unsupported_privileged(&req.spec, &PROFILE)?;
+        reject_unsupported_guest(&req.spec, PROFILE.placement.guest)?;
         self.state.allocate(req, lease_id).await.map_err(ProviderError::backend)
     }
 

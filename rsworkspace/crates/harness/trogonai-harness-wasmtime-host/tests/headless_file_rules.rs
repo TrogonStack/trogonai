@@ -126,9 +126,9 @@ async fn write_all(mode: PermissionMode, rules: &[PermissionRule]) -> anyhow::Re
         .with_workspace_info(disk.info())
         .with_tool_roles(Arc::new(
             NativeToolRoles::load(
-                &[ToolComponentPath::new(
-                    support::required_component("trogonai-write-tool.wasm").expect("write component required"),
-                )?],
+                &[ToolComponentPath::new(support::required_component(
+                    "trogonai-write-tool.wasm",
+                ))?],
                 Some(&disk.workspace),
             )
             .await?,
@@ -168,7 +168,7 @@ async fn write_all(mode: PermissionMode, rules: &[PermissionRule]) -> anyhow::Re
     let exit = tokio::time::timeout(
         Duration::from_secs(180),
         run_headless(
-            support::required_component("trogonai-embed.wasm").expect("embed component required"),
+            support::required_component("trogonai-embed.wasm"),
             state,
             run,
             &mut stdout,

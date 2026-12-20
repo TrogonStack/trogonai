@@ -17,7 +17,7 @@ Cosign signing and verification for sandbox snapshot artifacts stored in an OCI 
 | Item | Role |
 | --- | --- |
 | `CosignSigner` | Signing identity: KMS URI, key file, or in-memory key. Secrets are held as `secrecy` values. |
-| `CosignVerifier` | PEM public key plus the registries that may be reached over plain HTTP. |
+| `CosignVerifier` | PEM public key plus the registries that may be reached over plain HTTP, and a limit on how long fetching a signature may take (120 s by default). |
 | `attach_cosign_signature`, `attach_cosign_signature_with_annotations` | Sign a subject and attach the signature. |
 | `verify_snapshot_signature`, `verify_snapshot_signature_with_annotations`, `verify_if_configured` | Verify a snapshot. |
 | `VerifyMode`, `apply_mode`, `enforce_restore_signature` | Restore policy for failed verification. |

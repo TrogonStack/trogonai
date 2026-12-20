@@ -33,7 +33,7 @@ use trogonai_harness_session::event_log::EventIdentifier;
 use trogonai_harness_session::layout::WorkspaceRoot;
 use trogonai_harness_session::log::{MarkerError, WritableSessionDir};
 use trogonai_harness_session::log_markers::OpenMode;
-use trogonai_harness_session::log_markers::{AuthorityIntent, AuthorityKind};
+use trogonai_harness_session::log_markers::{AuthorityIntent, AuthorityKind, LegacyFingerprint};
 use trogonai_harness_session::log_markers::{EVENTS_FILE, MANIFEST_FILE, SESSION_LOCK_FILE};
 use trogonai_harness_session::migration::load_schema_v3_read_only;
 use trogonai_harness_session::replay::CommitPosition;
@@ -41,6 +41,12 @@ use trogonai_harness_session::root::SessionsRoot;
 use trogonai_harness_session::session_metadata::CONVERSATION_MIGRATION_TEMP_FILE;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_types::SessionId;
+use trogonai_harness_types::hash::ContentHash;
+
+#[path = "support/event_log_session.rs"]
+mod event_log_session;
+
+use event_log_session::write_event_log_session;
 
 const ID: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const INTENT: &str = "conversation-import.v7.json";
@@ -1605,29 +1611,7 @@ fn fixture29(image: bool) -> Fixture {
             .unwrap()
             .images
             .push(attachment29());
-        let canonical = trogonai_harness_session::migration::build_migration_canonical(
-            &state,
-            trogonai_harness_session::stored_session::SchemaVersion::V2,
-            b"{\"schema_version\":2}",
-            &FixedEntropy::zeroed(),
-        )
-        .expect("SETUP29_REAL_SCHEMA3_PRODUCER");
-        for (name, bytes) in [
-            (EVENTS_FILE, canonical.events.as_bytes()),
-            (canonical.watermark_name.as_str(), canonical.watermark.as_bytes()),
-            ("checkpoint.json", canonical.checkpoint.as_bytes()),
-            ("authority.json", canonical.authority.as_bytes()),
-        ] {
-            block_on(fixture.store.replace(&leaf(name), bytes)).unwrap();
-        }
-        let stat = block_on(trogonai_harness_session::authority::event_file_stat(
-            fixture.store.handle().as_ref(),
-            EVENTS_FILE,
-        ))
-        .unwrap();
-        let metadata =
-            trogonai_harness_session::migration::encode_migration_manifest(&state, &canonical, &stat).unwrap();
-        block_on(fixture.store.replace(&leaf(MANIFEST_FILE), metadata.as_bytes())).unwrap();
+        block_on(write_event_log_session(&fixture.store, &state, &FixedEntropy::zeroed()));
         let opened = block_on(
             fixture
                 .store
@@ -2028,15 +2012,27 @@ fn direct_public_import_conflicts_have_no_ancillary_mutation29() {
             &SessionId::new(ID).unwrap(),
         ))
         .unwrap();
-        let canonical = trogonai_harness_session::migration::build_migration_canonical(
-            &input.state,
-            trogonai_harness_session::stored_session::SchemaVersion::V2,
-            b"{}",
-            &FixedEntropy::zeroed(),
-        )
+        let intent = AuthorityIntent {
+            session_id: SessionId::new(ID).unwrap(),
+            operation_id: EventIdentifier::from_bytes([1; EventIdentifier::BYTES]),
+            kind: AuthorityKind::LegacyToV3,
+            authority_id: EventIdentifier::from_bytes([2; EventIdentifier::BYTES]),
+            prior: Some(LegacyFingerprint {
+                storage_format: "legacy_snapshot_v2".to_owned(),
+                primary_bytes: 2,
+                primary_sha256: ContentHash::of(b"{}"),
+            }),
+            proposed: CommitPosition {
+                log_generation: input.generation,
+                through_seq: NonZeroU64::MIN,
+                through_event_id: EventIdentifier::from_bytes([3; EventIdentifier::BYTES]),
+                through_event_log_bytes: NonZeroU64::MIN,
+            },
+        }
+        .encode()
         .unwrap();
         let conflict = if name == "authority.pending.json" {
-            canonical.intent.as_bytes()
+            intent.as_bytes()
         } else {
             b"{}"
         };

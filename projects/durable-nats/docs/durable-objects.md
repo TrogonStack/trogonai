@@ -188,11 +188,11 @@ the Connect, gRPC and gRPC-Web methods. NATS uses the existing origin subject.
 
 | NATS request | ObjectService method | Request data |
 | --- | --- | --- |
-| `object.get` | `Get` | `name`, `key`, optional `commandId` |
-| `object.commit` | `Commit` | `name`, `key`, required `expectedVersion` and `state`, optional `commandId` with `fingerprint` and optional `result` |
-| `object.turn` | `Turn` | `name`, `key`, `action` and the lease fields below |
-| `object.turn.commit` | `CommitTurn` | Same fields as `Commit` plus the current `turnToken` |
-| `object.invoke` | `Invoke` | [Actor submission, lookup and worker actions](durable-actors.md#wire-contract) |
+| `object.get` | `GetObject` | `name`, `key`, optional `commandId` |
+| `object.commit` | `CommitObject` | `name`, `key`, required `expectedVersion` and `state`, optional `commandId` with `fingerprint` and optional `result` |
+| `object.turn` | `TurnObject` | `name`, `key`, `action` and the lease fields below |
+| `object.turn.commit` | `CommitObjectTurn` | Same fields as `CommitObject` plus the current `turnToken` |
+| `object.invoke` | `InvokeObject` | [Actor submission, lookup and worker actions](durable-actors.md#wire-contract) |
 
 The four SDKs use the following actions on `object.turn`. Use a fresh
 `waiterId` per invocation, such as a UUID. It must be 1 to 128 Unicode
@@ -219,7 +219,7 @@ renewal or release with an expired or wrong token returns `granted: false`.
 The shared engine clock controls expiry. Acquiring a turn leaves the
 object version unchanged, including for an unwritten key.
 
-Use `CommitTurn` for a fenced write. A conflicting or missing owner returns
+Use `CommitObjectTurn` for a fenced write. A conflicting or missing owner returns
 409. A matching receipt takes precedence over the ownership check and
 returns the original result without releasing another owner's lease.
 
@@ -234,11 +234,12 @@ All four SDKs default to UTF-8 JSON encoded as unpadded base64url in
 and integers in the range `-(2^53 - 1)` to `2^53 - 1`. This encoding also
 applies to Rust objects. Rust workflow payloads retain their existing codec.
 
-- Get returns the current `version` and `state`. Version zero omits state.
+- `GetObject` returns the current `version` and `state`. Version zero omits state.
   Supplying a known command ID includes its `receipt` alongside current state.
-- Commit returns `version`, `committed` and `duplicate`. A stale version returns
-  success with `committed: false` and the current version. Read again before
-  recomputing. A successful duplicate returns the original version and receipt.
+- `CommitObject` and `CommitObjectTurn` return `version`, `committed` and
+  `duplicate`. A stale version returns success with `committed: false` and the
+  current version. Read again before recomputing. A successful duplicate
+  returns the original version and receipt.
 - A receipt holds the committed version, fingerprint and optional result.
   The SDK fingerprints the canonical encoding of `[name, key, method, input]`
   with lowercase SHA-256 hex. Omit the fourth element for a command without

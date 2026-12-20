@@ -492,7 +492,7 @@ impl Worker {
         }
         let child = command
             .env("SANDBOX_NATS_URL", &nats.url)
-            .env("SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER", nats.lifeline)
+            .env(trogon_sandbox_providers::TEST_LIFELINE_CONTAINER_ENV, nats.lifeline)
             .env("SANDBOX_DOCKER_STATE_DIR", state)
             .env("SANDBOX_DOCKER_WORKER_OWNER", owner)
             .env("SANDBOX_IMAGE", super::targeted_process_support::IMAGE)

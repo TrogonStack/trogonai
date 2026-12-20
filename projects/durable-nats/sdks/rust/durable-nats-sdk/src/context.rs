@@ -15,6 +15,8 @@
 //! settle. The suspension shortcut is surfaced as a `ContextSuspended` error
 //! that the worker catches and handles.
 
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 use std::any::TypeId;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -221,6 +223,9 @@ pub enum CallKind {
 /// Reserved identity of the child that records one race's winner.
 const RACE_FUNCTION: &str = "durable-nats:race";
 const RACE_CHOICE_VERSION: u32 = 1;
+
+/// Reserved identity of an application checkpoint.
+pub const CHECKPOINT_FUNCTION: &str = "durable-nats:checkpoint";
 
 /// A set of branches to race, in the order they were added.
 ///
@@ -988,6 +993,128 @@ impl Context {
                 .verify_fingerprint(recorded.as_str(), &serde_json::to_value(args)?);
         }
         Ok(recorded == &ArgsDigest::of(args)?)
+    }
+
+    /// Restore the newest completed checkpoint before issuing any journal calls.
+    /// The caller owns the state schema and must skip exactly the represented
+    /// prefix. Read-only replay always starts at the beginning to audit it.
+    pub async fn restore_checkpoint<T: DeserializeOwned>(&self) -> Result<Option<T>> {
+        self.ensure_active()?;
+        if self.sequencer.position().await != 0 {
+            return Err(ClientError::Terminal(
+                "restore must precede journal calls".into(),
+            ));
+        }
+        if self.replay.is_some() {
+            return Ok(None);
+        }
+        let Some((seq, promise)) = self.cache.latest_checkpoint(&self.task_id).await else {
+            self.ensure_running()?;
+            return Ok(None);
+        };
+        let value = self.checkpoint_value(&promise)?;
+        let decoded = codec::decode::<T>(&value)?
+            .ok_or_else(|| ClientError::Terminal("empty checkpoint state".into()))?;
+        self.sequencer.restore_position(seq + 1).await?;
+        self.cache.restored();
+        self.note_replayed_step();
+        Ok(Some(decoded))
+    }
+
+    /// Persist non-null application state after all represented work is durable.
+    /// Do not issue concurrent calls while establishing a checkpoint.
+    pub async fn checkpoint<T: Serialize>(&self, state: &T) -> Result<()> {
+        self.checkpoint_with_headers(state, &ParamHeaders::new())
+            .await
+    }
+
+    /// Like [`Context::checkpoint`], carrying the host's buffered param headers.
+    pub async fn checkpoint_with_headers<T: Serialize>(
+        &self,
+        state: &T,
+        headers: &ParamHeaders,
+    ) -> Result<()> {
+        self.ensure_running()?;
+        let encoded = codec::encode(state)?;
+        if encoded.data.as_deref().unwrap_or_default().is_empty() {
+            return Err(ClientError::Terminal("empty checkpoint state".into()));
+        }
+        let result = self.write_checkpoint(encoded, headers).await;
+        self.note_abort(result)
+    }
+
+    fn verify_checkpoint(&self, promise: &DurablePromise, state: &Value) -> Result<()> {
+        ChildIdentity::verify(
+            promise,
+            &ChildIdentity::Function(CHECKPOINT_FUNCTION.to_owned()),
+        )?;
+        let tag = |key: &str| promise.tags.get(key).map(String::as_str);
+        if tag("workflow:fn") != Some(CHECKPOINT_FUNCTION)
+            || tag("workflow:parent") != Some(self.task_id.as_str())
+            || tag("workflow:branch") != Some(self.task_id.as_str())
+            || tag(crate::durable::ARGS_TAG).is_none()
+            || tag("workflow:target").is_some()
+        {
+            return Err(ClientError::Terminal("invalid checkpoint marker".into()));
+        }
+        let args = std::slice::from_ref(state);
+        self.verify_child_args(promise, args, &self.child_args_digest(args)?)
+    }
+
+    fn checkpoint_value(&self, promise: &DurablePromise) -> Result<Value> {
+        let value = self.outcome_of(promise)?;
+        self.verify_checkpoint(promise, &value)?;
+        Ok(value)
+    }
+
+    async fn write_checkpoint(&self, state: Value, headers: &ParamHeaders) -> Result<()> {
+        let args = std::slice::from_ref(&state);
+        let digest = self.child_args_digest(args)?;
+        let (seq, id) = self.sequencer.claim(&self.task_id).await;
+        let stored = self.cache.get(&id).await;
+        let marker = if let Some(sink) = &self.replay {
+            self.replay_lookup(
+                sink,
+                seq,
+                CallKind::Step,
+                Some(CHECKPOINT_FUNCTION),
+                &id,
+                &ChildIdentity::Function(CHECKPOINT_FUNCTION.to_owned()),
+                Some(args),
+                stored,
+            )
+            .await?
+        } else if let Some(marker) = stored {
+            marker
+        } else {
+            self.effect_tracker.mark();
+            DurableEngine::new(self.transport.clone())
+                .create_child_promise_for_run_with_version(
+                    &self.run_id,
+                    &id,
+                    &self.task_id,
+                    CHECKPOINT_FUNCTION,
+                    None,
+                    headers.apply(codec::encode(&args)?),
+                    &digest,
+                    None,
+                )
+                .await?
+        };
+        self.verify_checkpoint(&marker, &state)?;
+        headers.verify(&marker)?;
+        if marker.is_settled() {
+            self.note_replayed_step();
+            self.checkpoint_value(&marker)?;
+            return Ok(());
+        }
+        self.effect_tracker.mark();
+        let settled = PromiseClient::new(self.transport.clone())
+            .resolve(&id, state)
+            .await?;
+        self.checkpoint_value(&settled)?;
+        self.cache.insert(settled).await;
+        Ok(())
     }
 
     async fn call(
@@ -2435,6 +2562,16 @@ impl Context {
     }
 
     fn ensure_running(&self) -> Result<()> {
+        self.ensure_active()?;
+        if self.cache.requires_restore() {
+            return Err(ClientError::Terminal(
+                "restore required before journal calls".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn ensure_active(&self) -> Result<()> {
         match &self.replay {
             Some(sink) if sink.is_stopped() => Err(ClientError::ReplayStopped),
             _ if self.cancellation.is_canceled() => Err(ClientError::RunCanceled {
