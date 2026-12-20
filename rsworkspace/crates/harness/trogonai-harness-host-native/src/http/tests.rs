@@ -355,41 +355,72 @@ fn cancelling_one_pooled_request_leaves_another_slow_request_alive() {
     assert!(closed, "only the cancelled connection closes");
 }
 
-fn read_tls_client_hello(stream: &mut TcpStream) {
+fn read_tls_client_hello(stream: &mut TcpStream) -> io::Result<()> {
     stream.set_read_timeout(Some(SIGNAL_WAIT)).unwrap();
     stream.set_write_timeout(Some(SIGNAL_WAIT)).unwrap();
     let mut header = [0_u8; 5];
-    stream.read_exact(&mut header).expect("a TLS record head");
+    stream.read_exact(&mut header)?;
     assert_eq!(header[0], 22);
     let length = usize::from(u16::from_be_bytes([header[3], header[4]]));
     assert!(length < 64 * 1024);
     let mut hello = vec![0; length];
-    stream.read_exact(&mut hello).expect("the client hello");
+    stream.read_exact(&mut hello)
+}
+
+/// Sends a request whose TLS handshake never completes, and returns how it
+/// failed and how many handshake fragments the peer sent before the client
+/// closed the connection.
+fn request_fed_tls_fragments(timeout: Duration) -> (HttpError, usize) {
+    const FRAGMENT_GAP: Duration = Duration::from_millis(25);
+    // Enough fragments to outlast the deadline many times over. A client that
+    // ignores its deadline is cut off here and reports a closed connection.
+    let fragment_limit = 16 * timeout.as_millis() / FRAGMENT_GAP.as_millis();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        // An incomplete record keeps rustls inside complete_io without bypassing verification.
+        if read_tls_client_hello(&mut stream).is_err() || stream.write_all(&[22, 3, 3, 0x40, 0]).is_err() {
+            return 0;
+        }
+        (0..fragment_limit)
+            .take_while(|_| {
+                std::thread::sleep(FRAGMENT_GAP);
+                stream.write_all(&[0]).is_ok()
+            })
+            .count()
+    });
+    let transport = NativeHttpTransport::with_timeout(timeout);
+    let error = block_on(transport.send(HttpRequest::get(format!("https://{address}/fragmented")))).unwrap_err();
+    // Frees a server still waiting for a client that never got to connect.
+    drop(TcpStream::connect(address));
+    (error, server.join().unwrap())
 }
 
 #[test]
 fn tls_handshake_fragments_do_not_reset_the_global_deadline() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("https://{}/fragmented", listener.local_addr().unwrap());
-    let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        read_tls_client_hello(&mut stream);
-        // An incomplete record keeps rustls inside complete_io without bypassing verification.
-        stream.write_all(&[22, 3, 3, 0x40, 0]).unwrap();
-        for _ in 0..32 {
-            if stream.write_all(&[0]).is_err() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
+    // The peer sends fragments until the client gives up, so a client whose
+    // deadline each fragment pushed back would never time out.
+    //
+    // On a busy machine an attempt can end before the fragments flow. It says
+    // nothing about them, so the next one gets twice as long.
+    const FRAGMENTS_NEEDED: usize = 4;
+    const ATTEMPTS: u32 = 8;
+
+    let reached_the_fragments = (0..ATTEMPTS).any(|attempt| {
+        let timeout = Duration::from_millis(150) * 2_u32.pow(attempt);
+        let (error, fragments) = request_fed_tls_fragments(timeout);
+        if fragments < FRAGMENTS_NEEDED {
+            return false;
         }
+        assert!(
+            matches!(error, HttpError::Timeout),
+            "{error:?} after {fragments} fragments with a deadline of {timeout:?}"
+        );
+        true
     });
-    let transport = NativeHttpTransport::with_timeout(Duration::from_millis(150));
-    let started = Instant::now();
-    let error = block_on(transport.send(HttpRequest::get(url))).unwrap_err();
-    let elapsed = started.elapsed();
-    server.join().unwrap();
-    assert!(matches!(error, HttpError::Timeout), "{error:?}");
-    assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
+    assert!(reached_the_fragments, "every attempt ended before the fragments flowed");
 }
 
 #[test]
@@ -399,7 +430,7 @@ fn dropping_a_tls_handshake_future_interrupts_fragment_reads() {
     let (armed, armed_rx) = mpsc::channel();
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        read_tls_client_hello(&mut stream);
+        read_tls_client_hello(&mut stream).expect("the client hello");
         stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         stream.write_all(&[22, 3, 3, 0x40, 0, 0]).unwrap();
         let mut writer = stream.try_clone().unwrap();
