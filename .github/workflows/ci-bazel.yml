@@ -379,7 +379,7 @@ jobs:
   # unless ci:full selects the whole workspace. A merge queue entry lints the
   # whole workspace, as a push to main does.
   dylint:
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    if: &any-pr ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
     uses: ./.github/workflows/ci-dylint.yml
     permissions:
       actions: write
@@ -393,8 +393,13 @@ jobs:
     if: *full-pr
     uses: ./.github/workflows/ci-sandbox-windows.yml
 
+  # The file size and ignored-test ratchets run on every pull request: behind
+  # ci:full, files crossed their ceilings unseen and broke main (#3685). They
+  # take under half a minute, about what a job choosing them by changed path
+  # would, so nothing filters them and Bazel result never has to accept a skip.
+  # The substrate bindings job inside stays behind ci:full.
   sandbox-ratchets:
-    if: *full-pr
+    if: *any-pr
     uses: ./.github/workflows/ci-sandbox-ratchets.yml
 
   journal-source-proof:
@@ -494,5 +499,5 @@ jobs:
         env:
           SELECTION_RESULT: success
           SELECTED: 'true'
-          JOB_RESULTS: ${{ format('{0} {1} {2}', needs.validate.result, needs.dylint.result, needs['journal-source-proof'].result) }}
+          JOB_RESULTS: ${{ format('{0} {1} {2} {3}', needs.validate.result, needs.dylint.result, needs['journal-source-proof'].result, needs['sandbox-ratchets'].result) }}
         run: mise run --skip-tools github:workflows:ci-bazel:result

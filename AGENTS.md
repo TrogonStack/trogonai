@@ -6,6 +6,11 @@ For a Rust fix, show that its new test fails without it:
 `mise run rust:fix-proof <crate> <test-filter> <file>:<line>[-<end>]` (add
 `--base origin/main` when the fix replaced a line). Only `PROVEN` counts.
 
+Before you finish a change under `rsworkspace/crates/sandbox`, run
+`mise run github:workflows:ci-sandbox-ratchets:file-sizes` and
+`mise run github:workflows:ci-sandbox-ratchets:ignored-tests`. Both take seconds,
+and no `check:*` task runs them.
+
 Follow repository ADRs during implementation and review.
 
 A Rust test that needs NATS uses `trogon_nats::test_support` (see
