@@ -32,6 +32,11 @@ SCOPE = (
     "requirement association is declared only. No native model analysis or implementation "
     "proof was executed. This inspection grants no approval or release authority."
 )
+ANALYSIS_SCOPE = SCOPE.replace(
+    "No native model analysis or implementation proof was executed.",
+    "Native model and scenario analysis ran on the exported closure with builtin types only. "
+    "It does not establish full server RPC parity or prove the original Rust implementation.",
+)
 
 
 def identity(value):
@@ -93,23 +98,28 @@ def _run(argv, timeout=120):
         raise ValueError("Native Atlas inspection failed or exceeded its execution bounds") from None
 
 
-def _inspect(inspector, bundle, issuer):
+def _inspect(inspector, bundle, issuer, *, analyze=False):
+    arguments = [str(inspector), "--bundle", str(bundle), "--trusted-key", str(issuer)]
+    if analyze:
+        arguments.append("--analyze")
     try:
         result = json.loads(
-            _run([str(inspector), "--bundle", str(bundle), "--trusted-key", str(issuer)]),
+            _run(arguments),
             object_pairs_hook=unique,
         )
     except (ValueError, UnicodeError):
         raise ValueError("Invalid or unsuccessful native Atlas inspection response") from None
     expected = {
-        "schema": 2, "owner_revision": OWNER_REVISION, "input_kind": "trusted-native-bundle",
+        "schema": 3 if analyze else 2, "owner_revision": OWNER_REVISION, "input_kind": "trusted-native-bundle",
         "authenticity": "authenticated", "approval": "none", "source_correspondence": "unproved",
         "mathematical_verification": False, "snapshot_entry_correspondence": "checked",
         "snapshot_identity_correspondence": "not-checked", "storage_key_correspondence": "not-checked",
     }
+    fields = {*expected, "owner_verification", "scope", "state", "sources", "snapshot_entries"}
+    if analyze:
+        fields.add("native_analysis")
     require(
-        isinstance(result, dict)
-        and result.keys() == {*expected, "owner_verification", "scope", "state", "sources", "snapshot_entries"},
+        isinstance(result, dict) and result.keys() == fields,
         "Invalid native Atlas inspection response",
     )
     require(
@@ -150,6 +160,8 @@ def _inspect(inspector, bundle, issuer):
             "Invalid native Atlas typed entities",
         )
     _snapshot_entries(result)
+    if analyze:
+        _analysis(result)
     return result
 
 
@@ -245,6 +257,78 @@ def _select(sources, kind, expected):
     return found[0]
 
 
+def _analysis(checked):
+    analysis = checked["native_analysis"]
+    expected = {
+        "execution": "executed", "input_scope": "exported-closure-only", "type_bindings": "builtin-only",
+        "full_rpc_parity": False, "mathematical_verification": False,
+    }
+    require(
+        isinstance(analysis, dict) and analysis.keys() == {*expected, "model", "verdict", "suites"}
+        and all(type(analysis[key]) is type(value) and analysis[key] == value for key, value in expected.items()),
+        "Invalid native Atlas analysis response",
+    )
+    model_id = checked["scope"].get("eventModelId")
+    require(analysis["model"] == model_id, "Native analysis model does not match the authenticated scope")
+    model, _ = _select(checked["sources"], "eventModel", model_id)
+    lens = checked["scope"].get("lens")
+    require(
+        isinstance(lens, dict) and lens.get("unrestricted") is True and lens.get("namespaces", []) == [],
+        "Native analysis requires an unrestricted model scope",
+    )
+    members = model.get("members", [])
+    require(isinstance(members, list) and all(isinstance(member, dict) for member in members), "Invalid native model members")
+    scenario_subjects = []
+    for source in checked["sources"]:
+        for entity in source["entities"]:
+            name, value = next(iter(entity.items()))
+            reference = _entity_reference(entity)
+            if (name not in ("commandSlice", "readModelSlice", "automationSlice")
+                    or reference["id"]["namespace"] != model_id["namespace"] or reference not in members):
+                continue
+            scenarios = value.get("scenarios", [])
+            require(
+                isinstance(scenarios, list)
+                and all(isinstance(item, dict) and isinstance(item.get("id", ""), str) for item in scenarios),
+                "Invalid native analysis scenario subjects",
+            )
+            scenario_subjects.append({**reference, "scenario_ids": [item.get("id", "") for item in scenarios]})
+    expected_subjects = [
+        [{"kind": "ENTITY_KIND_EVENT_MODEL", "id": model_id, "scenario_ids": []}], scenario_subjects,
+    ]
+    suites = analysis["suites"]
+    require(isinstance(suites, list) and len(suites) == 2, "Invalid native analysis suites")
+    for suite, suite_id, subjects in zip(suites, ("model-and-strategic", "model-local-scenarios"), expected_subjects):
+        require(
+            isinstance(suite, dict) and suite.keys() == {"id", "subjects_examined", "subjects", "findings"}
+            and suite["id"] == suite_id and type(suite["subjects_examined"]) is int
+            and suite["subjects_examined"] == len(subjects) and suite["subjects"] == subjects,
+            "Native analysis subjects do not match the exported model and scenarios",
+        )
+        require(isinstance(suite["findings"], list), "Invalid native analysis findings")
+        for finding in suite["findings"]:
+            _finding(finding)
+    verdict = "findings" if any(suite["findings"] for suite in suites) else "no-findings"
+    require(analysis["verdict"] == verdict, "Native analysis verdict does not match its retained findings")
+
+
+def _finding(finding):
+    text_fields = {"code", "message", "subjectField", "ruleTitle", "ruleCategory"}
+    severities = {"SEVERITY_UNSPECIFIED", "SEVERITY_INFO", "SEVERITY_WARNING", "SEVERITY_ERROR"}
+    require(
+        isinstance(finding, dict)
+        and finding.keys() <= text_fields | {"severity", "subject", "ruleDefaultSeverity", "evidence", "acknowledged"}
+        and all(isinstance(finding[key], str) for key in finding.keys() & text_fields)
+        and all(isinstance(finding[key], str) and finding[key] in severities
+                for key in finding.keys() & {"severity", "ruleDefaultSeverity"})
+        and ("subject" not in finding or isinstance(finding["subject"], dict))
+        and ("evidence" not in finding or isinstance(finding["evidence"], list)
+             and all(isinstance(value, dict) for value in finding["evidence"]))
+        and ("acknowledged" not in finding or type(finding["acknowledged"]) is bool),
+        "Invalid native analysis finding",
+    )
+
+
 def _names_slice(subject, slice_id):
     if not isinstance(subject, dict) or not isinstance(subject.get("subject"), dict):
         return False
@@ -252,7 +336,8 @@ def _names_slice(subject, slice_id):
 
 
 def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_digest: str,
-             requirement: str, model: str, decision: str, command_slice: str, scenario: str) -> dict:
+             requirement: str, model: str, decision: str, command_slice: str, scenario: str, *, analyze=False) -> dict:
+    require(type(analyze) is bool, "Native analysis requires an explicit boolean selection")
     require(
         isinstance(issuer_digest, str) and re.fullmatch(r"[0-9a-f]{64}", issuer_digest),
         "Supply the independently obtained lowercase issuer digest",
@@ -286,7 +371,7 @@ def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_
             0 < len(openssl_version.encode()) <= 512 and openssl_version.isprintable(),
             "Invalid OpenSSL version response",
         )
-        checked = _inspect(executable, retained_bundle, retained_issuer)
+        checked = _inspect(executable, retained_bundle, retained_issuer, analyze=analyze)
         require(
             _file(retained_bundle, MAX_BUNDLE, "native bundle")[1] == bundle_bytes
             and _file(retained_issuer, 4096, "issuer public key")[1] == issuer_bytes,
@@ -320,9 +405,18 @@ def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_
     )
     matches = [value for value in scenarios if value.get("id") == scenario]
     require(len(matches) == 1, "Select exactly one local scenario within the selected native CommandSlice")
+    if analyze:
+        covered = [
+            subject for subject in checked["native_analysis"]["suites"][1]["subjects"]
+            if subject["kind"] == "ENTITY_KIND_COMMAND_SLICE" and subject["id"] == slice_id
+        ]
+        require(
+            len(covered) == 1 and covered[0]["scenario_ids"].count(scenario) == 1,
+            "Native analysis did not examine the selected CommandSlice and local scenario",
+        )
     repo.clean()
-    return {
-        "schema": 2, "stage": "atlas-native-origin", "project": repo.name,
+    report = {
+        "schema": 3 if analyze else 2, "stage": "atlas-native-origin", "project": repo.name,
         "commit": repo.commit, "tree": repo.tree, "config": repo.config, "manifest": requirements["manifest"],
         "requirement": {"id": rule["id"], "status": "unproved"},
         "inspector": {
@@ -340,11 +434,15 @@ def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_
             "snapshot_identity_correspondence": "not-checked", "storage_key_correspondence": "not-checked",
             "decision_snapshot_entry": _selected_snapshot_entry(checked, "decision", decision_id),
             "command_slice_snapshot_entry": _selected_snapshot_entry(checked, "commandSlice", slice_id),
-            "native_verification_execution": "executed", "native_model_analysis": "not-executed",
+            "native_verification_execution": "executed", "native_model_analysis": "executed" if analyze else "not-executed",
         },
         "approval": "not-established", "requirement_binding": "declared-only",
-        "source_correspondence": "unproved", "mathematical_verification": False, "scope": SCOPE,
+        "source_correspondence": "unproved", "mathematical_verification": False,
+        "scope": ANALYSIS_SCOPE if analyze else SCOPE,
     }
+    if analyze:
+        report["origin"]["native_analysis"] = checked["native_analysis"]
+    return report
 
 
 def show(report):

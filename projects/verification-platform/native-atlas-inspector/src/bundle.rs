@@ -35,6 +35,8 @@ struct BundleInspection {
     state: Value,
     sources: Vec<Source>,
     snapshot_entries: Vec<SnapshotCorrespondence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    native_analysis: Option<Value>,
 }
 
 #[derive(Serialize)]
@@ -52,7 +54,11 @@ struct SnapshotCorrespondence {
     entity_content_hash: String,
 }
 
-pub(super) fn inspect(bundle_path: &Path, key_path: &Path) -> Result<Vec<u8>, Failure> {
+pub(super) fn inspect(
+    bundle_path: &Path,
+    key_path: &Path,
+    analyze: bool,
+) -> Result<Vec<u8>, Failure> {
     let bundle_bytes = read_input(bundle_path, MAX_BUNDLE_BYTES)?;
     let public_bytes = read_input(key_path, MAX_PUBLIC_KEY_BYTES)?;
     let public_text = std::str::from_utf8(&public_bytes).map_err(|_| Failure::TrustedKey)?;
@@ -87,6 +93,8 @@ pub(super) fn inspect(bundle_path: &Path, key_path: &Path) -> Result<Vec<u8>, Fa
             return Err(Failure::SnapshotCorrespondence);
         }
     }
+    #[cfg(feature = "native-analysis")]
+    let mut analysis_entities = Vec::new();
     let mut sources = Vec::new();
     let mut snapshot_entries = Vec::new();
     let mut identities = BTreeSet::new();
@@ -128,6 +136,10 @@ pub(super) fn inspect(bundle_path: &Path, key_path: &Path) -> Result<Vec<u8>, Fa
                     .clone(),
                 entity_content_hash: hash.to_hex(),
             });
+            #[cfg(feature = "native-analysis")]
+            if analyze {
+                analysis_entities.push(document.entity.clone());
+            }
             entities.push(
                 manifest::entity_json_value(&document.entity).map_err(|_| Failure::Manifest)?,
             );
@@ -141,8 +153,24 @@ pub(super) fn inspect(bundle_path: &Path, key_path: &Path) -> Result<Vec<u8>, Fa
     if used_entries.len() != bundle.entries.len() {
         return Err(Failure::SnapshotCorrespondence);
     }
+    let native_analysis = if analyze {
+        #[cfg(feature = "native-analysis")]
+        {
+            let scope = bundle.scope.as_ref().ok_or(Failure::AnalysisScope)?;
+            Some(
+                serde_json::to_value(crate::analysis::run(scope, analysis_entities)?)
+                    .map_err(|_| Failure::AnalysisResponse)?,
+            )
+        }
+        #[cfg(not(feature = "native-analysis"))]
+        {
+            return Err(Failure::AnalysisUnavailable);
+        }
+    } else {
+        None
+    };
     encode(&BundleInspection {
-        schema: 2,
+        schema: if analyze { 3 } else { 2 },
         owner_revision: OWNER_REVISION,
         input_kind: "trusted-native-bundle",
         authenticity: "authenticated",
@@ -157,5 +185,6 @@ pub(super) fn inspect(bundle_path: &Path, key_path: &Path) -> Result<Vec<u8>, Fa
         state: native.get("state").ok_or(Failure::Bundle)?.clone(),
         sources,
         snapshot_entries,
+        native_analysis,
     })
 }

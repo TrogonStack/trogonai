@@ -10,6 +10,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use trogon_atlas_client::manifest;
 
+#[cfg(feature = "native-analysis")]
+mod analysis;
 mod bundle;
 
 const MAX_PATHS: usize = 32;
@@ -48,6 +50,12 @@ enum Failure {
     TrustedKey,
     Bundle,
     SnapshotCorrespondence,
+    #[cfg(feature = "native-analysis")]
+    AnalysisScope,
+    #[cfg(feature = "native-analysis")]
+    AnalysisResponse,
+    #[cfg(not(feature = "native-analysis"))]
+    AnalysisUnavailable,
     Arguments,
     OutputSize,
     OutputUnavailable,
@@ -64,6 +72,12 @@ impl Failure {
             Self::TrustedKey => "invalid-trusted-public-key",
             Self::Bundle => "untrusted-or-invalid-native-bundle",
             Self::SnapshotCorrespondence => "native-snapshot-entry-mismatch",
+            #[cfg(feature = "native-analysis")]
+            Self::AnalysisScope => "native-analysis-scope-unsupported",
+            #[cfg(feature = "native-analysis")]
+            Self::AnalysisResponse => "native-analysis-response-unavailable",
+            #[cfg(not(feature = "native-analysis"))]
+            Self::AnalysisUnavailable => "native-analysis-feature-unavailable",
             Self::Arguments => "invalid-arguments",
             Self::OutputSize => "output-size",
             Self::OutputUnavailable => "output-unavailable",
@@ -151,7 +165,7 @@ fn main() -> ExitCode {
         .map(PathBuf::from)
         .collect::<Vec<_>>();
     if paths.len() == 1 && paths[0].as_os_str() == "--help" {
-        return match io::stdout().write_all(b"Usage: trogon-atlas-inspect PATH [PATH ...]\n       trogon-atlas-inspect --bundle PATH --trusted-key PATH\nInspect native Atlas manifests offline. Raw inputs are unattested; bundle mode requires a trusted public key. Neither mode grants approval or implementation proof.\n") {
+        return match io::stdout().write_all(b"Usage: trogon-atlas-inspect PATH [PATH ...]\n       trogon-atlas-inspect --bundle PATH --trusted-key PATH [--analyze]\nInspect native Atlas manifests offline. Raw inputs are unattested; bundle mode requires a trusted public key. The optional native-analysis build feature enables --analyze for scoped offline model and scenario checks. Neither mode grants approval or implementation proof.\n") {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         };
@@ -161,10 +175,17 @@ fn main() -> ExitCode {
         .is_some_and(|path| path.as_os_str() == "--bundle")
     {
         if paths.len() == 4 && paths[2].as_os_str() == "--trusted-key" {
-            bundle::inspect(&paths[1], &paths[3])
+            bundle::inspect(&paths[1], &paths[3], false)
+        } else if paths.len() == 5
+            && paths[2].as_os_str() == "--trusted-key"
+            && paths[4].as_os_str() == "--analyze"
+        {
+            bundle::inspect(&paths[1], &paths[3], true)
         } else {
             Err(Failure::Arguments)
         }
+    } else if paths.iter().any(|path| path.as_os_str() == "--analyze") {
+        Err(Failure::Arguments)
     } else {
         inspect(paths)
     };

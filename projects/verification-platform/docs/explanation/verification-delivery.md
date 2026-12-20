@@ -78,8 +78,13 @@ validates the returned mapping's consistency and retains the selected
 entries. Storage key encoding and the whole snapshot ID remain unchecked.
 Native Decision states do not grant local approval or a verification opt-out.
 The native owner's bundle-authentication and consistency verification
-runs during inspection. Model-analysis results remain retained input; the
-association supplies no model-analysis rerun or implementation proof.
+runs during inspection. By default, model-analysis results remain retained
+input. An explicit `--analyze` invocation with a feature-enabled inspector
+runs the owner's model/strategic and model-local scenario validators over
+the exported closure with builtin types. The report retains exact examined
+subjects and all findings; it requires coverage of the selected slice and
+scenario. This supplies bounded native model analysis, with no full server
+RPC parity, local approval or original Rust implementation proof.
 
 ## Next product boundaries
 
