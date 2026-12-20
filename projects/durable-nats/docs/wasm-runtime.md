@@ -93,6 +93,48 @@ receipt returns the quantity and an expired receipt returns `-1`. It
 replays both outcomes offline. Both tests use the built component, a real
 broker and the engine.
 
+### Application checkpoints
+
+Use `WasmWorker::checkpoint_registry` for a component that can rebuild its
+state from a signed 64-bit value. Rust workflows can opt in with
+`RegistrationOptions::new().application_checkpoints()` and save serializable
+state. Keep the schema and the meaning of each saved value stable across
+attempts. Deploy a compatible worker before starting a guest that imports
+these functions.
+
+Call `restore-checkpoint` before other workflow imports. Start from the
+beginning when it returns none. Otherwise resume immediately after the work
+represented by the saved state. Call `checkpoint` only after the represented
+effects have settled. For example, the [counter guest](../runtimes/wasm-worker/examples/checkpoint.wat)
+saves its completed count and uses it as the input to the next call.
+A checkpoint preserves application data only. Memory, locals and pending
+operations remain the guest's responsibility.
+
+Each marker consumes one journal position. The worker searches for resolved
+markers by parent and function, reads the newest by numeric position, then
+loads the remaining children. Search scans the origin's promises and returns
+matching markers in pages. Keep state small and measure with representative
+origin sizes. A pending marker remains in the tail for retry. Live recovery
+trusts the saved prefix and checks the tail. Offline replay checks the whole
+history. Ordinary registrations still load every child.
+
+### Measure recovery locally
+
+Build the engine with `mise exec protoc@36.2 -- cargo build --locked --bin durable-nats`
+from the durable-nats project root. From `runtimes/wasm-worker` run
+`cargo run --example checkpoint_latency -- 3` with Docker available.
+Each round uses a fresh local JetStream broker per transport and rotates the
+order of disabled, 50-entry and 100-entry checkpoints. Each case uses a fresh
+origin and the same component. The counter omits a redundant final checkpoint.
+
+The JSON lines report guest execution including journal writes (`write_us`)
+and recovery through task acquisition, journal loading, guest replay and
+root settlement (`resume_us`). The harness discards the first execution
+result after 200 calls and verifies that recovery returns 200 without
+repeating any child effect. It reuses the compiled component and connection.
+This simulates loss before settlement and excludes process startup, delivery
+delay and lease expiry.
+
 ## Core module compatibility
 
 Existing core modules import functions from `durable` and export `run`.
@@ -158,7 +200,7 @@ The task fulfill value is written once, when the run ends. It cannot cover a run
 ### What is built
 
 - **Header.** The batch is one header entry, `workflow:journal`, on the `param` of the next coarse child, holding a JSON list of `{k, v}` entries (`now` as epoch milliseconds, `random` as a unit interval). It is a header and never the data, so a remote callee never sees it. The batch and the child are one `promise.create`, so they are atomic with each other. The server treats param headers as opaque; no protocol or server change.
-- **Live.** `now` and `random` peek at the next stored child. If none exists they produce a value and append it to the buffer. Before `call`, `try_call`, `rpc`, `detached`, `http`, or `sleep` creates its child, the buffer moves into that child's param headers. A suspending `sleep` carries its batch on the timer, so the suspension path flushes too.
+- **Live.** `now` and `random` peek at the next stored child. If none exists they produce a value and append it to the buffer. Before `checkpoint`, `call`, `try_call`, `rpc`, `detached`, `http`, or `sleep` creates its child, the buffer moves into that child's param headers. A suspending `sleep` carries its batch on the timer, so the suspension path flushes too.
 - **Replay.** If the next stored child exists, values are served from its batch by index. Values are parsed with exact float round-tripping, so a replayed `random` is bit-for-bit the value the live attempt used. The args digest does not cover the batch: the batch is journal data, not an argument.
 - **Divergence inside a batch.** A kind mismatch at an index, a guest that asks for more values than the batch holds, and a guest that reaches its coarse call after consuming fewer values than the batch holds are each a nondeterminism error naming the child (with `#journal/<index>` for a position inside a batch).
 - **Cap.** When the buffer reaches the batch cap (default 256), the host forces a flush: a child with the reserved identity `durable-nats:flush`, created and resolved immediately, that carries the batch and nothing else. It takes a sequence number, replays like any child, and a replaying guest that consumes fewer values than a stored flush marker holds diverges on it. A recorded value costs about 34 bytes of header, so a full batch at the default cap is about 9 KB, far under the measured transport limit below.
