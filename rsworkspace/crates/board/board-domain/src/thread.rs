@@ -2354,6 +2354,14 @@ impl ThreadState {
                 let mut task = self.task().cloned().ok_or(ThreadError::NoTask)?;
                 let (command, events, vercel) = match &cmd.action {
                     ThreadAction::Task { command, now_ms } => {
+                        if cmd.actor_is_workload
+                            && let TaskCommand::AnswerPermission { cancelled, .. } = command
+                            && (!cancelled
+                                || task.lease_is_workload != Some(true)
+                                || !task.can_manage_native_lease(&cmd.actor, *now_ms))
+                        {
+                            return Err(ThreadError::Task(crate::task::TaskError::StaleLease));
+                        }
                         (command.clone(), task.decide(command, &cmd.actor, *now_ms)?, None)
                     }
                     ThreadAction::ClaimReady {

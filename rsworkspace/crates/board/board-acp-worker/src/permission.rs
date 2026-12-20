@@ -39,6 +39,14 @@ pub trait PermissionResponder: Send + Sync {
         identity: PermissionIdentity,
         options: Vec<PermissionOption>,
     ) -> Result<PermissionChoice, PermissionError>;
+    async fn request_with_context(
+        &self,
+        identity: PermissionIdentity,
+        options: Vec<PermissionOption>,
+        _operation: String,
+    ) -> Result<PermissionChoice, PermissionError> {
+        self.request(identity, options).await
+    }
     fn bind_task(&self, _task_id: &str) {}
     fn cancel(&self);
 }

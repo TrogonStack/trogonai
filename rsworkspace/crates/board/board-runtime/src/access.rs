@@ -350,12 +350,27 @@ impl Store {
 use crate::feed::Cursor;
 use board_domain::board::ChannelPath;
 use board_domain::task::{
-    TaskCommand, TaskExt, TaskStatusCase, VercelTaskCommand, VercelTaskStart, valid_vercel_assignee,
+    Task, TaskCommand, TaskExt, TaskStatusCase, VercelTaskCommand, VercelTaskStart, v1::TaskPermission,
+    valid_vercel_assignee,
 };
 use board_domain::thread::{
     ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState, VERCEL_POST_KEY_PREFIX, VercelTaskRoot,
 };
 use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
+
+pub(crate) fn pending_permission(task: &Task, now_ms: u64) -> Option<&TaskPermission> {
+    let permission = task.permission()?;
+    let TaskStatusCase::Claimed(claimed) = task.status().case()? else {
+        return None;
+    };
+    let lease = claimed.lease.as_option()?;
+    (lease.epoch == permission.epoch
+        && lease.expires_at_ms > now_ms
+        && task.session() == Some(permission.session.as_str())
+        && permission.response_option_id.as_deref().unwrap_or_default().is_empty()
+        && !permission.response_cancelled.unwrap_or(false))
+    .then_some(permission)
+}
 
 #[derive(Debug, Default)]
 pub struct TaskActionAccess {
@@ -461,16 +476,7 @@ impl Store {
             && task.lease_is_workload.is_none_or(|kind| kind == workload)
             && task.can_manage_native_lease(&actor, now_ms);
         let can_configure = native_task_configuration_access(permissions, locked, Some(&root.author), &actor);
-        let can_answer_permission = can_write
-            && !workload
-            && task.permission().is_some_and(|permission| {
-                task.session() == Some(permission.session.as_str())
-                    && permission.response_option_id.as_deref().unwrap_or_default().is_empty()
-                    && !permission.response_cancelled.unwrap_or(false)
-                    && matches!(task.status().case(), Some(TaskStatusCase::Claimed(claimed))
-                        if claimed.lease.as_option().is_some_and(|lease|
-                            lease.epoch == permission.epoch && lease.expires_at_ms > now_ms))
-            });
+        let can_answer_permission = can_write && !workload && pending_permission(task, now_ms).is_some();
         let can_complete = if let Some(TaskStatusCase::Claimed(claimed)) = task.status().case()
             && can_manage_lease
             && let Some(lease) = claimed.lease.as_option()
@@ -869,11 +875,11 @@ impl Store {
                 &actor,
             ),
             ThreadAction::Task {
-                command: TaskCommand::AnswerPermission { .. },
+                command: TaskCommand::AnswerPermission { cancelled, .. },
                 ..
             } => {
                 native_task_write_access(&rights, current.conversation().locked)
-                    && !matches!(caller.access.principal, Principal::Workload(_))
+                    && (*cancelled || !matches!(caller.access.principal, Principal::Workload(_)))
             }
             ThreadAction::Task { .. } => native_task_write_access(&rights, current.conversation().locked),
         };

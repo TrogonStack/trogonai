@@ -50,9 +50,12 @@ export function inbox(request, openIssue) {
       row.className = "inbox-item";
       const permission = item.threadId && item.reasons.some(reason =>
         reason.kind === "review_request" && reason.sourceId?.startsWith("permission:"));
-      const reviewTask = () => location.assign("/board/inspect?" +
-        new URLSearchParams({board, view: "tasks", thread: item.threadId}));
-      const taskOnly = permission && !Number(item.issueNumber);
+      const taskOnly = item.threadId && !Number(item.issueNumber);
+      const reviewTask = () => {
+        const destination = new URLSearchParams({board, view: "tasks", thread: item.threadId});
+        if (taskOnly && item.commentId) destination.set("message", item.commentId);
+        location.assign("/board/inspect?" + destination);
+      };
       const title = button(item.title, async () => {
         if (taskOnly) return reviewTask();
         await openIssue(board, item.issueId, item.commentId);

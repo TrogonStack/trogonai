@@ -11527,6 +11527,14 @@ pub struct TaskPermission {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub response_cancelled: ::core::option::Option<bool>,
+    /// Agent-reported operation summary. Absent when the agent gave no description.
+    ///
+    /// Field 7: `operation`
+    #[serde(
+        rename = "operation",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub operation: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for TaskPermission {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -11537,6 +11545,7 @@ impl ::core::fmt::Debug for TaskPermission {
             .field("options", &self.options)
             .field("response_option_id", &self.response_option_id)
             .field("response_cancelled", &self.response_cancelled)
+            .field("operation", &self.operation)
             .finish()
     }
 }
@@ -11563,6 +11572,16 @@ impl TaskPermission {
     ///Sets [`Self::response_cancelled`] to `Some(value)`, consuming and returning `self`.
     pub fn with_response_cancelled(mut self, value: bool) -> Self {
         self.response_cancelled = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::operation`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_operation(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.operation = Some(value.into());
         self
     }
 }
@@ -11603,6 +11622,9 @@ impl ::buffa::Message for TaskPermission {
         if self.response_cancelled.is_some() {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if let Some(ref v) = self.operation {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -11628,6 +11650,9 @@ impl ::buffa::Message for TaskPermission {
         }
         if let Some(v) = self.response_cancelled {
             ::buffa::types::put_bool_field(6u32, v, buf);
+        }
+        if let Some(ref v) = self.operation {
+            ::buffa::types::put_string_field(7u32, v, buf);
         }
     }
     fn merge_field(
@@ -11695,6 +11720,18 @@ impl ::buffa::Message for TaskPermission {
                     ::buffa::types::decode_bool(buf)?,
                 );
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .operation
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -11708,6 +11745,7 @@ impl ::buffa::Message for TaskPermission {
         self.options.clear();
         self.response_option_id = ::core::option::Option::None;
         self.response_cancelled = ::core::option::Option::None;
+        self.operation = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskPermission {

@@ -47,9 +47,15 @@ impl Store {
             return Ok(&routes.local);
         };
         let tenant_id = self.tenant_id.clone();
+        let supervision_writes = self.supervision_writes;
         peer.store
             .get_or_try_init(|| {
-                Box::pin(async move { Ok(Self::open(peer.context.clone()).await?.with_tenant_id(tenant_id)) })
+                Box::pin(async move {
+                    Ok(Self::open(peer.context.clone())
+                        .await?
+                        .with_tenant_id(tenant_id)
+                        .with_supervision_writes(supervision_writes))
+                })
             })
             .await
     }

@@ -177,6 +177,8 @@ pub enum TaskCommand {
         session: String,
         tool_call: String,
         options: Vec<v1::TaskPermissionOption>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        operation: Option<String>,
     },
     AnswerPermission {
         epoch: u64,
@@ -916,6 +918,7 @@ impl TaskExt for Task {
                 session,
                 tool_call,
                 options,
+                operation,
             } => {
                 require_lease(self, actor, *epoch, now_ms, token_hash)?;
                 let session = checked_session(session)?.to_owned();
@@ -929,6 +932,7 @@ impl TaskExt for Task {
                                 && pending.session == session
                                 && pending.tool_call == *tool_call
                                 && pending.options == *options
+                                && pending.operation == *operation
                         }) {
                         Ok(vec![])
                     } else if self.permission().is_some() {
@@ -943,6 +947,7 @@ impl TaskExt for Task {
                     session,
                     tool_call: tool_call.clone(),
                     options: options.clone(),
+                    operation: operation.clone(),
                     response_option_id: Some(String::new()),
                     response_cancelled: Some(false),
                 })

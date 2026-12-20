@@ -39,6 +39,7 @@ Set these variables using the service environment or credential manager.
 | `BOARD_NATS_CREDS` | Path to the tenant service credentials file; set this or a client certificate, never both |
 | `BOARD_NATS_CERT`, `BOARD_NATS_KEY` | Paths to a PEM client certificate and its private key for mutual TLS; set both, or neither |
 | `BOARD_NATS_CA` | Optional path to a PEM bundle that verifies the NATS server in addition to the system CA bundle |
+| `BOARD_SUPERVISION_WRITES` | Enables permission and live-run events after [upgrading the readers](#enable-agent-supervision). Defaults to `false`. |
 | `BOARD_STORE_PEERS` | Optional JSON array mapping board IDs to independent stores in the same tenant |
 | `BOARD_OIDC_ISSUER`, `BOARD_OIDC_AUDIENCE` | Trusted OIDC issuer and audience |
 | `BOARD_PUBLIC_URL` | Origin browsers use to reach the gateway, such as `https://board.example.com`; enables browser sign-in together with the client settings |
@@ -57,6 +58,28 @@ Set these variables using the service environment or credential manager.
 | `BOARD_GATEWAY_INGRESS_BINDINGS` | JSON array of gateway streams this tenant consumes; unset disables gateway ingress |
 | `BOARD_GATEWAY_SLACK_TEAMS` | JSON array of Slack source settings, one per Slack team; required when a Slack binding is enabled |
 | `BOARD_TASK_CLAIM_RETENTION_SECS` | Optional age in seconds after which won task claims are purged; unset keeps every claim |
+
+### Enable agent supervision
+
+Older Board readers can stop advancing an Inbox cursor when they encounter
+a permission or live-run event. Unattended workers also publish live-run
+reports. Upgrade readers before allowing writers to publish either type.
+
+1. Leave `BOARD_SUPERVISION_WRITES` unset on all gateways. Upgrade every
+   gateway and background consumer that reads the tenant's Board streams,
+   including readers of peer stores. Keep a reader-compatible build for rollback.
+1. Verify that all replicas can read the new events in a test tenant.
+   Check that an Inbox scan can advance past a live-run update and show
+   a later mention.
+1. Set `BOARD_SUPERVISION_WRITES=true` on all gateways and restart them.
+   Start the shared ACP worker with `--supervised-permissions` for human
+   review. A disabled gateway rejects these writes with `failed_precondition`.
+   An unattended worker can continue its task without publishing run details.
+
+To roll back, stop new supervised turns, let pending decisions settle,
+then disable writes on every gateway. **Keep compatible readers running.**
+Disabling writes does not remove records already committed. A build that
+predates the event types cannot safely replay a stream containing them.
 
 ### Sign in from a browser
 

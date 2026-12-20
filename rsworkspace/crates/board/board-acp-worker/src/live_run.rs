@@ -86,16 +86,32 @@ pub(crate) async fn publish(
     session: &str,
     mut updates: watch::Receiver<TaskLiveRun>,
 ) {
+    let initial = std::time::Duration::from_millis(250);
+    let mut backoff = initial;
     loop {
         let snapshot = updates.borrow_and_update().clone();
         let write = tasks::record_live_run(board, board_id, task, session, snapshot);
-        match tokio::time::timeout(LIVE_RUN_RPC_TIMEOUT, write).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => warn!(task = %task.id, %error, "Could not record live-run metadata"),
-            Err(_) => warn!(task = %task.id, "Timed out recording live-run metadata"),
-        }
-        if updates.changed().await.is_err() {
-            break;
+        let retry = match tokio::time::timeout(LIVE_RUN_RPC_TIMEOUT, write).await {
+            Ok(Ok(())) => false,
+            Ok(Err(error)) => {
+                warn!(task = %task.id, %error, "Could not record live-run metadata");
+                tasks::retry_live_run_write(&error)
+            }
+            Err(_) => {
+                warn!(task = %task.id, "Timed out recording live-run metadata");
+                true
+            }
+        };
+        tokio::select! {
+            result = updates.changed() => {
+                if result.is_err() {
+                    break;
+                }
+                backoff = initial;
+            }
+            () = tokio::time::sleep(backoff), if retry => {
+                backoff = (backoff * 2).min(LIVE_RUN_RPC_TIMEOUT);
+            }
         }
     }
 }

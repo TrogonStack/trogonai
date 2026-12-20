@@ -98,6 +98,10 @@ fn valid_id(value: &str, prefix: &str) -> bool {
 pub struct InvalidRequestError(pub &'static str);
 pub use InvalidRequestError as InvalidRequest;
 
+#[derive(Debug, thiserror::Error)]
+#[error("supervision writes require a Board deployment with compatible readers")]
+pub struct SupervisionWritesDisabledError;
+
 pub fn board_id(value: &str) -> Result<()> {
     ensure!(valid_id(value, "brd-"), InvalidRequest(constants::INVALID_BOARD_ID));
     Ok(())
@@ -255,6 +259,7 @@ impl StreamSubjectResolver<str> for Resolver {
 #[derive(Clone)]
 pub struct Store {
     tenant_id: String,
+    supervision_writes: bool,
     #[cfg(feature = "test-support")]
     skip_link_reconcile: bool,
     #[cfg(feature = "test-support")]
@@ -437,6 +442,7 @@ impl Store {
         };
         Ok(Self {
             tenant_id: "default".to_owned(),
+            supervision_writes: false,
             #[cfg(feature = "test-support")]
             skip_link_reconcile: false,
             #[cfg(feature = "test-support")]
@@ -456,6 +462,12 @@ impl Store {
     /// deployment supplies the same account id to the Files service.
     pub fn with_tenant_id(mut self, tenant_id: impl Into<String>) -> Self {
         self.tenant_id = tenant_id.into();
+        self
+    }
+
+    /// Enable only after every reader of the shared event stream understands supervision events.
+    pub fn with_supervision_writes(mut self, enabled: bool) -> Self {
+        self.supervision_writes = enabled;
         self
     }
 
@@ -616,15 +628,31 @@ impl Store {
         recorded_actor: Option<&str>,
         ids: connector_write::ConnectorWriteIds,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+        if !self.supervision_writes
+            && matches!(
+                &cmd.action,
+                ThreadAction::Task {
+                    command: TaskCommand::RequestPermission { .. }
+                        | TaskCommand::AnswerPermission { .. }
+                        | TaskCommand::ClearPermission { .. }
+                        | TaskCommand::RecordLiveRun { .. }
+                        | TaskCommand::ClearLiveRun { .. },
+                    ..
+                }
+            )
+        {
+            return Err(SupervisionWritesDisabledError.into());
+        }
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
         let mut execution = snapshots.command(&adapter, cmd).with_expected_revision(expected);
-        // Live reports, lease renewal and reviewer answers can race on the same
+        // Live reports, renewal, cancellation and decisions can race on the same
         // thread. Re-decide against the winner so the lease and call fences
         // still apply. Never relax an explicit revision supplied by a caller.
         if expected.is_none()
             && let ThreadAction::Task { command, .. } = &cmd.action
-            && (command.lease_epoch().is_some() || matches!(command, TaskCommand::AnswerPermission { .. }))
+            && (command.lease_epoch().is_some()
+                || matches!(command, TaskCommand::AnswerPermission { .. } | TaskCommand::Cancel))
         {
             execution = execution.with_conflict_retry(ConflictRetryLimit::try_new(3)?);
         }

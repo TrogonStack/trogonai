@@ -419,6 +419,8 @@ message TaskPermission {
   // Empty while the request is pending. Set once by the reviewer or worker.
   string response_option_id = 5;
   bool response_cancelled = 6;
+  // Agent-reported operation summary. Absent when the agent gave no description.
+  string operation = 7;
 }
 message TaskLiveRun {
   string checkout = 1;

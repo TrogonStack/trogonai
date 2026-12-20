@@ -6,11 +6,12 @@
 
 use crate::{
     Store,
-    access::{AccessError, Caller},
+    access::{AccessError, Caller, pending_permission},
     board_id,
     clock::clock_ms,
     feed::{Cursor, EventFilter, Feed, FeedPayload},
     issues::work::{WorkKind, WorkState},
+    tasks::TaskQueue,
 };
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -22,7 +23,7 @@ use board_domain::{
         ReviewObservation, ScheduleInboxReminder, SnoozeInbox, SuppressInboxReminder, SurfaceInboxReminder,
     },
     issue::{Issue, IssueError},
-    task::{TaskEventCase, TaskExt},
+    task::{TaskEventCase, TaskExt, TaskStatusCase, v1::TaskPermission},
     thread::{ThreadChangeCase, ThreadError, ThreadState},
 };
 use serde::{Deserialize, Serialize};
@@ -35,14 +36,14 @@ use trogonai_proto::board::inbox::v1;
 use crate::constants::PERMISSION_REVIEW_SOURCE_PREFIX;
 use crate::constants::{INBOX_SCAN_CONFLICT_RETRIES, INBOX_SCAN_PAGE};
 
-fn permission_source_id(thread_id: &str, permission: &trogonai_proto::board::threads::v1::TaskPermission) -> String {
+fn permission_source_id(thread_id: &str, permission: &TaskPermission) -> String {
     format!(
         "{PERMISSION_REVIEW_SOURCE_PREFIX}{thread_id}:{}:{}:{}",
         permission.epoch, permission.session, permission.tool_call
     )
 }
 
-fn permission_preview(permission: &trogonai_proto::board::threads::v1::TaskPermission) -> String {
+fn permission_preview(permission: &TaskPermission) -> String {
     let options = permission
         .options
         .iter()
@@ -452,10 +453,9 @@ impl Store {
             }
             self.surface_due_reminders(board, caller).await?;
             let state = self.inbox_state(board, &recipient).await?;
-            if self
-                .retract_stale_permissions(board, caller, &recipient, &state)
-                .await?
-            {
+            let retracted = self.retract_stale_permissions(board, &recipient, &state).await?;
+            let restored = Box::pin(self.discover_pending_permissions(board, caller, &recipient, &state)).await?;
+            if retracted || restored {
                 return self.inbox_state(board, &recipient).await;
             }
             return Ok(state);
@@ -611,7 +611,9 @@ impl Store {
             if self.current_permission_source(board, caller, &issue_id).await?.as_ref() == Some(&source_id) {
                 review = Some(ReviewObservation {
                     source_id: source_id.clone(),
-                    revision: sequence,
+                    // Discovery after an access change must use the same revision
+                    // as feed delivery, even when a newer lease renewal was seen.
+                    revision: permission.epoch,
                     active: true,
                     recipient_actor: recipient.actor.clone(),
                     context: ReasonContext {
@@ -699,21 +701,80 @@ impl Store {
         }
     }
 
-    // Capture candidates before reading current tasks. A concurrent scan can add a
-    // new request in the meantime, and only the observed review revision may retire.
-    async fn retract_stale_permissions(
+    // Access can change after the scan cursor passed the request. Recover
+    // only previously unseen calls. Acknowledgement and dismissal both keep
+    // their review revision, so later renewals cannot wake the item again.
+    async fn discover_pending_permissions(
         &self,
         board: &str,
         caller: &Caller,
         recipient: &InboxOwner,
         state: &InboxState,
     ) -> Result<bool> {
+        if matches!(caller.access.principal, Principal::Workload(_)) {
+            return Ok(false);
+        }
+        let queue = TaskQueue::open(self).await?;
+        let mut changed = false;
+        for id in queue.permission_candidates(board).await? {
+            let (thread, permissions) = match self.read_thread_with_permissions(board, caller, &id).await {
+                Ok(result) => result,
+                Err(error) if authoritatively_unavailable(&error) => continue,
+                Err(error) => return Err(error),
+            };
+            let Some(task) = thread.task() else { continue };
+            let Some(permission) = task.permission() else { continue };
+            let source_id = permission_source_id(&id, permission);
+            if state
+                .items
+                .get(&id)
+                .is_some_and(|item| item.review_revisions.contains_key(&source_id))
+                || self
+                    .answerable_permission_source(board, caller, &thread, &permissions)
+                    .await?
+                    .is_none()
+            {
+                continue;
+            }
+            let Some(TaskStatusCase::Claimed(claimed)) = task.status().case() else {
+                continue;
+            };
+            let Some(lease) = claimed.lease.as_option() else {
+                continue;
+            };
+            self.record_pending_review_request(PendingReviewRequest {
+                board: board.to_owned(),
+                issue_id: id,
+                recipient: recipient.clone(),
+                source_id,
+                revision: permission.epoch,
+                requested_by: lease.holder.clone(),
+                preview: permission_preview(permission),
+            })
+            .await?;
+            changed = true;
+        }
+        Ok(changed)
+    }
+
+    // Capture candidates before reading current tasks. A concurrent scan can add a
+    // new request in the meantime, and only the observed review revision may retire.
+    async fn retract_stale_permissions(&self, board: &str, recipient: &InboxOwner, state: &InboxState) -> Result<bool> {
         let mut changed = false;
         for item in state.items.values() {
             if !item.reasons.values().any(permission_reason) {
                 continue;
             }
-            let current = self.current_permission_source(board, caller, &item.issue_id).await?;
+            // The recipient stream is shared by credentials with different
+            // capabilities. Only the task itself can retire its request.
+            let thread = self.thread_state(board, &item.issue_id).await?;
+            let now = clock_ms()?;
+            let current = thread
+                .root()
+                .filter(|root| !root.is_deleted())
+                .and_then(|_| thread.task())
+                .and_then(|task| pending_permission(task, now))
+                .map(|permission| permission_source_id(&item.issue_id, permission));
             for reason in item.reasons.values().filter(|reason| permission_reason(reason)) {
                 if current.as_ref() != Some(&reason.source_id)
                     && let Some(&revision) = item.review_revisions.get(&reason.source_id)

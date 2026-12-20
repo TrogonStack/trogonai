@@ -1,9 +1,13 @@
-use std::sync::Mutex;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use agent_client_protocol::v1::schema::PermissionOptionKind;
 use board_client::BoardClient;
-use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1::{self as api, change_task_request::Action};
+use connectrpc::ErrorCode;
 use sha2::{Digest, Sha256};
+use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 use crate::{PermissionChoice, PermissionError, PermissionIdentity, PermissionOption, PermissionResponder};
@@ -13,9 +17,52 @@ use crate::{PermissionChoice, PermissionError, PermissionIdentity, PermissionOpt
 pub struct BoardPermissionResponder {
     board: BoardClient,
     board_id: String,
-    task_id: Mutex<Option<String>>,
     timeout: Duration,
-    cancelled: Mutex<CancellationToken>,
+    binding: Mutex<Option<Binding>>,
+}
+
+#[derive(Clone)]
+struct Binding {
+    task: String,
+    cancelled: CancellationToken,
+    callbacks: Arc<tokio::sync::Mutex<Callbacks>>,
+}
+
+#[derive(Default)]
+struct Callbacks {
+    seen: HashSet<PermissionIdentity>,
+    // Install before submitting so dropping the callback cannot lose the cleanup obligation.
+    pending: Option<api::RequestPermission>,
+}
+
+enum Submission {
+    Uncertain,
+    Rejected,
+    Accepted,
+}
+
+fn matches_request(request: &api::RequestPermission, permission: &api::TaskPermission) -> bool {
+    permission.epoch == request.epoch
+        && permission.session == request.session
+        && permission.tool_call == request.tool_call
+        && permission.options == request.options
+        && permission.operation == request.operation
+}
+
+fn board_option(option: PermissionOption) -> api::TaskPermissionOption {
+    api::TaskPermissionOption {
+        option_id: option.option_id.to_string(),
+        label: option.name,
+        kind: match option.kind {
+            PermissionOptionKind::AllowOnce => "allow_once",
+            PermissionOptionKind::AllowAlways => "allow_always",
+            PermissionOptionKind::RejectOnce => "reject_once",
+            PermissionOptionKind::RejectAlways => "reject_always",
+            _ => "",
+        }
+        .into(),
+        ..Default::default()
+    }
 }
 
 impl BoardPermissionResponder {
@@ -23,25 +70,23 @@ impl BoardPermissionResponder {
         Self {
             board,
             board_id: board_id.into(),
-            task_id: Mutex::new(None),
             timeout,
-            cancelled: Mutex::new(CancellationToken::new()),
+            binding: Mutex::new(None),
         }
     }
 
     pub fn bind_task(&self, task_id: impl Into<String>) {
-        *self.task_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(task_id.into());
+        let mut binding = self.binding.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(previous) = binding.replace(Binding {
+            task: task_id.into(),
+            cancelled: CancellationToken::new(),
+            callbacks: Arc::default(),
+        }) {
+            previous.cancelled.cancel();
+        }
     }
 
-    fn task_id(&self) -> Result<String, PermissionError> {
-        self.task_id
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-            .ok_or(PermissionError::Stale)
-    }
-
-    fn idempotency_key(prefix: &str, identity: &PermissionIdentity) -> String {
+    fn idempotency_key(prefix: &str, identity: &api::RequestPermission) -> String {
         let mut digest = Sha256::new();
         digest.update(identity.epoch.to_be_bytes());
         digest.update((identity.session.len() as u64).to_be_bytes());
@@ -51,69 +96,134 @@ impl BoardPermissionResponder {
         format!("{prefix}-{}", hex::encode(digest.finalize()))
     }
 
-    async fn clear(&self, task_id: &str, identity: &PermissionIdentity) -> bool {
-        let result = tokio::time::timeout(
-            self.timeout,
-            self.board.change_task(api::ChangeTaskRequest {
+    async fn change(
+        &self,
+        task: &str,
+        request: &api::RequestPermission,
+        key: &str,
+        action: Action,
+    ) -> Result<(), ErrorCode> {
+        self.board
+            .change_task(api::ChangeTaskRequest {
                 board_id: self.board_id.clone(),
-                thread_id: task_id.to_owned(),
-                idempotency_key: Some(Self::idempotency_key("permission-clear", identity)),
-                action: Some(api::change_task_request::Action::ClearPermission(Box::new(
-                    api::ClearPermission {
-                        epoch: identity.epoch,
-                        session: identity.session.clone(),
-                        tool_call: identity.tool_call.clone(),
-                        ..Default::default()
-                    },
-                ))),
+                thread_id: task.to_owned(),
+                idempotency_key: Some(Self::idempotency_key(key, request)),
+                action: Some(action),
                 ..Default::default()
-            }),
-        )
-        .await;
-        match result {
-            Ok(Ok(_)) => true,
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "Could not clear Board permission request");
-                false
-            }
-            Err(_) => {
-                tracing::warn!("Timed out clearing Board permission request");
-                false
-            }
-        }
+            })
+            .await
+            .map(|_| ())
+            .map_err(|error| {
+                tracing::warn!(%error, key, "Board permission mutation failed");
+                error.code
+            })
     }
 
-    async fn cancel_request(&self, task_id: &str, identity: &PermissionIdentity) -> bool {
-        let result = tokio::time::timeout(
-            self.timeout,
-            self.board.change_task(api::ChangeTaskRequest {
+    async fn read(&self, task: &str) -> Result<Option<api::TaskPermission>, PermissionError> {
+        let thread = self
+            .board
+            .get_thread(api::GetThreadRequest {
                 board_id: self.board_id.clone(),
-                thread_id: task_id.to_owned(),
-                idempotency_key: Some(Self::idempotency_key("permission-cancel", identity)),
-                action: Some(api::change_task_request::Action::AnswerPermission(Box::new(
-                    api::AnswerPermission {
-                        epoch: identity.epoch,
-                        session: identity.session.clone(),
-                        tool_call: identity.tool_call.clone(),
-                        option_id: String::new(),
-                        cancelled: true,
-                        ..Default::default()
-                    },
-                ))),
+                thread_id: task.to_owned(),
                 ..Default::default()
-            }),
-        )
-        .await;
-        match result {
-            Ok(Ok(_)) => true,
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "Could not cancel Board permission request");
-                false
-            }
-            Err(_) => {
+            })
+            .await
+            .map_err(|_| PermissionError::Stale)?
+            .into_owned();
+        Ok(thread
+            .task
+            .as_option()
+            .and_then(|task| task.permission.as_option())
+            .cloned())
+    }
+
+    async fn cleanup(&self, task: &str, request: &api::RequestPermission, cancel: bool) -> bool {
+        if cancel {
+            let action = Action::AnswerPermission(Box::new(api::AnswerPermission {
+                epoch: request.epoch,
+                session: request.session.clone(),
+                tool_call: request.tool_call.clone(),
+                cancelled: true,
+                ..Default::default()
+            }));
+            if timeout(self.timeout, self.change(task, request, "permission-cancel", action))
+                .await
+                .is_err()
+            {
                 tracing::warn!("Timed out cancelling Board permission request");
-                false
             }
+        }
+        let action = Action::ClearPermission(Box::new(api::ClearPermission {
+            epoch: request.epoch,
+            session: request.session.clone(),
+            tool_call: request.tool_call.clone(),
+            ..Default::default()
+        }));
+        matches!(
+            timeout(self.timeout, self.change(task, request, "permission-clear", action)).await,
+            Ok(Ok(()))
+        )
+    }
+
+    async fn reconcile(&self, task: &str, request: &api::RequestPermission) -> bool {
+        let current = match timeout(self.timeout, self.read(task)).await {
+            Ok(Ok(Some(current))) => current,
+            Ok(Ok(None)) => return true,
+            _ => return false,
+        };
+        if !matches_request(request, &current) {
+            return true;
+        }
+        self.cleanup(
+            task,
+            request,
+            !current.response_cancelled && current.response_option_id.is_empty(),
+        )
+        .await
+    }
+
+    async fn submit_and_wait(
+        &self,
+        task: &str,
+        request: &api::RequestPermission,
+        submission: &mut Submission,
+    ) -> Result<PermissionChoice, PermissionError> {
+        let action = Action::RequestPermission(Box::new(request.clone()));
+        if let Err(code) = self.change(task, request, "permission-request", action).await {
+            // A rejected submission may name another waiter's call. A lost
+            // response, on the other hand, may follow a committed write.
+            if matches!(
+                code,
+                ErrorCode::AlreadyExists
+                    | ErrorCode::FailedPrecondition
+                    | ErrorCode::InvalidArgument
+                    | ErrorCode::PermissionDenied
+                    | ErrorCode::Unauthenticated
+                    | ErrorCode::NotFound
+                    | ErrorCode::Aborted
+            ) {
+                *submission = Submission::Rejected;
+            }
+            return Err(PermissionError::Stale);
+        }
+        *submission = Submission::Accepted;
+        loop {
+            if let Ok(current) = self.read(task).await {
+                let Some(permission) = current.filter(|current| matches_request(request, current)) else {
+                    return Err(PermissionError::Stale);
+                };
+                if permission.response_cancelled || !permission.response_option_id.is_empty() {
+                    let option_id = permission.response_option_id;
+                    let cancelled = permission.response_cancelled;
+                    if (cancelled && !option_id.is_empty())
+                        || (!cancelled && !request.options.iter().any(|option| option.option_id == option_id))
+                    {
+                        return Err(PermissionError::InvalidOption);
+                    }
+                    return Ok(PermissionChoice { option_id, cancelled });
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
     }
 }
@@ -129,123 +239,69 @@ impl PermissionResponder for BoardPermissionResponder {
         identity: PermissionIdentity,
         options: Vec<PermissionOption>,
     ) -> Result<PermissionChoice, PermissionError> {
-        let task_id = self.task_id()?;
-        let cancelled = self
-            .cancelled
+        self.request_with_context(identity, options, String::new()).await
+    }
+
+    async fn request_with_context(
+        &self,
+        identity: PermissionIdentity,
+        options: Vec<PermissionOption>,
+        operation: String,
+    ) -> Result<PermissionChoice, PermissionError> {
+        let binding = self
+            .binding
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        let request = api::ChangeTaskRequest {
-            board_id: self.board_id.clone(),
-            thread_id: task_id.clone(),
-            idempotency_key: Some(Self::idempotency_key("permission-request", &identity)),
-            action: Some(api::change_task_request::Action::RequestPermission(Box::new(
-                api::RequestPermission {
-                    epoch: identity.epoch,
-                    session: identity.session.clone(),
-                    tool_call: identity.tool_call.clone(),
-                    options: options
-                        .iter()
-                        .map(|option| api::TaskPermissionOption {
-                            option_id: option.option_id.to_string(),
-                            label: option.name.clone(),
-                            kind: match option.kind {
-                                agent_client_protocol::v1::schema::PermissionOptionKind::AllowOnce => "allow_once",
-                                agent_client_protocol::v1::schema::PermissionOptionKind::AllowAlways => "allow_always",
-                                agent_client_protocol::v1::schema::PermissionOptionKind::RejectOnce => "reject_once",
-                                agent_client_protocol::v1::schema::PermissionOptionKind::RejectAlways => {
-                                    "reject_always"
-                                }
-                                _ => "",
-                            }
-                            .into(),
-                            ..Default::default()
-                        })
-                        .collect(),
-                    ..Default::default()
-                },
-            ))),
-            ..Default::default()
-        };
-        match tokio::time::timeout(self.timeout, self.board.change_task(request)).await {
-            Ok(Ok(_)) => {}
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "Could not submit Board permission request");
-                self.cancel_request(&task_id, &identity).await;
-                self.clear(&task_id, &identity).await;
-                return Err(PermissionError::Stale);
-            }
-            Err(_) => {
-                tracing::warn!("Timed out submitting Board permission request");
-                self.cancel_request(&task_id, &identity).await;
-                self.clear(&task_id, &identity).await;
-                return Err(PermissionError::Stale);
-            }
-        }
-        let result = tokio::time::timeout(self.timeout, async {
-            loop {
-                let thread = match self
-                    .board
-                    .get_thread(api::GetThreadRequest {
-                        board_id: self.board_id.clone(),
-                        thread_id: task_id.clone(),
-                        ..Default::default()
-                    })
-                    .await
-                {
-                    Ok(thread) => thread.into_owned(),
-                    Err(_) => {
-                        tokio::select! {
-                            () = tokio::time::sleep(Duration::from_millis(200)) => {}
-                            () = cancelled.cancelled() => return Err(PermissionError::Cancelled),
-                        }
-                        continue;
-                    }
-                };
-                if let Some(permission) = thread.task.as_option().and_then(|task| task.permission.as_option()) {
-                    if permission.epoch != identity.epoch
-                        || permission.session != identity.session
-                        || permission.tool_call != identity.tool_call
-                    {
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or(PermissionError::Stale)?;
+        let mut callbacks = binding.callbacks.try_lock().map_err(|_| PermissionError::Replaced)?;
+        let task = &binding.task;
+        if let Some(prior) = &callbacks.pending {
+            tokio::select! {
+                () = binding.cancelled.cancelled() => return Err(PermissionError::Cancelled),
+                cleared = self.reconcile(task, prior) => {
+                    if !cleared {
                         return Err(PermissionError::Stale);
                     }
-                    if permission.response_cancelled || !permission.response_option_id.is_empty() {
-                        let choice = PermissionChoice {
-                            option_id: permission.response_option_id.clone(),
-                            cancelled: permission.response_cancelled,
-                        };
-                        if !choice.cancelled
-                            && !options
-                                .iter()
-                                .any(|option| option.option_id.to_string() == choice.option_id)
-                        {
-                            return Err(PermissionError::InvalidOption);
-                        }
-                        return Ok(choice);
-                    }
-                }
-                tokio::select! {
-                    () = tokio::time::sleep(Duration::from_millis(200)) => {}
-                    () = cancelled.cancelled() => return Err(PermissionError::Cancelled),
                 }
             }
-        })
-        .await
-        .unwrap_or(Err(PermissionError::TimedOut));
-        if matches!(result, Err(PermissionError::TimedOut | PermissionError::Cancelled)) {
-            // Persist cancellation before clearing the request so a late
-            // reviewer answer cannot settle an abandoned callback.
-            if !self.cancel_request(&task_id, &identity).await {
-                tracing::warn!("Cancellation was not persisted before clearing Board permission request");
-            }
+            callbacks.pending = None;
         }
-        self.clear(&task_id, &identity).await;
+        if !callbacks.seen.insert(identity.clone()) {
+            return Err(PermissionError::Stale);
+        }
+        let request = api::RequestPermission {
+            epoch: identity.epoch,
+            session: identity.session,
+            tool_call: identity.tool_call,
+            operation,
+            options: options.into_iter().map(board_option).collect(),
+            ..Default::default()
+        };
+        callbacks.pending = Some(request.clone());
+        let mut submission = Submission::Uncertain;
+        let result = tokio::select! {
+            biased;
+            () = binding.cancelled.cancelled() => Err(PermissionError::Cancelled),
+            answer = timeout(self.timeout, self.submit_and_wait(task, &request, &mut submission)) =>
+                answer.unwrap_or(Err(PermissionError::TimedOut)),
+        };
+        let cleared = match submission {
+            Submission::Rejected => true,
+            Submission::Uncertain => self.reconcile(task, &request).await,
+            Submission::Accepted if result == Err(PermissionError::Stale) => true,
+            Submission::Accepted => self.cleanup(task, &request, result.is_err()).await,
+        };
+        if cleared {
+            callbacks.pending = None;
+        }
         result
     }
 
     fn cancel(&self) {
-        let mut cancelled = self.cancelled.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        cancelled.cancel();
-        *cancelled = CancellationToken::new();
+        if let Some(binding) = self.binding.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+            binding.cancelled.cancel();
+            binding.cancelled = CancellationToken::new();
+        }
     }
 }

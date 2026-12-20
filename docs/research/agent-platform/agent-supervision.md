@@ -11,8 +11,9 @@ device, can they find the checkout, see why the agent paused, approve a
 command and watch the same test finish?
 
 Open the Board task to see who holds its lease and what the worker
-last reported. With `--supervised-permissions`, an authorized reviewer can
-open a pending tool call from the Inbox and answer it in the inspector.
+last reported. Once the operator [enables supervision](../../how-to/board/run-for-a-tenant.md#enable-agent-supervision)
+and starts the worker with `--supervised-permissions`, an authorized reviewer
+can open a pending tool call from the Inbox and answer it in the inspector.
 Unattended workers decide by policy. A reviewer can reconnect to a pending
 request even if the browser has lost its shell.
 
@@ -36,7 +37,7 @@ jobs and devices.
 | Priority | Capability | Reviewer question | TrogonAI today | Gap or reuse |
 | --- | --- | --- | --- | --- |
 | P0 | Live agent supervision | Is the agent on this task still running? | **Partial.** The [task API][task-api] returns the recorded session ID and live-run metadata when present. The [inspector][inspector] shows the lease and session alongside the checkout, worker host, agent and any terminal, diff and result references the agent reports. [Console teams][preview] uses sample data. | [Open the run](#find-the-running-agent) from its task. Verify process identity before attaching an interactive terminal. |
-| P0 | Live approvals through Board Inbox | Can I approve this tool call before the request expires? | **Available in supervised mode.** The Board task stores the exact request identity and options. Board Inbox surfaces attention for an authorized reviewer, and the worker returns one validated answer. | Verify the complete route in production. Keep the task action as the source of truth and reject stale, replaced, timed-out or canceled replies. |
+| P0 | Live approvals through Board Inbox | Can I approve this tool call before the request expires? | **Available in supervised mode.** The Board task stores the request identity, available operation details and options. The Inbox directs an authorized reviewer to the task. Board records one decision. Delivery depends on a live ACP callback. | Verify the complete route in production. Keep the task action as the source of truth and reject stale, replaced, timed-out or canceled replies. |
 | P1 | Cross-device terminal handoff | Can I switch devices while the tests keep running? | **Partial.** [Workers reattach][worker] on the same lease. The [browser gateway][disconnect] requests closure when the socket drops. | Let an authorized viewer [rejoin the same shell](#return-to-the-same-terminal). Show replay gaps and define who may type. |
 | P1 | Machine and checkout discovery | Which machine holds my active checkout? | **Fragmented.** Sandbox offers [SSH to a lease][ssh] and a [worker dashboard][dashboard]. | Show which machines are reachable, which checkouts are active and where to continue a run. |
 | P1 | Checkout, diff and result navigation | Which change produced this test result? | **Fragmented.** Harness isolates [child worktrees][children]. Sandbox reserves [Git slots][slots]. Board shows [artifacts][artifacts]. | Link each task to its checkout, branch, diff and results. Separate hiding a view, detaching, stopping work and discarding it. |
@@ -98,7 +99,10 @@ claims the task, renews its lease and posts the agent's answer.
 
 - With `--supervised-permissions`, the worker records the lease epoch,
   ACP session, tool-call ID and offered options on the task. Open the
-  Inbox item to select one of those options or cancel the request.
+  Inbox item to inspect the agent's description, tool name, action and
+  affected locations when supplied. Board omits raw tool input because it
+  can contain sensitive data. If the effect is unclear, verify it with the
+  agent before allowing the action, or cancel the request.
   The worker checks the response against the waiting call before returning
   it to ACP. A browser reconnect can recover a request that is still open.
 - An unattended worker [chooses by policy][policy]. It [defaults to
@@ -126,8 +130,14 @@ epoch, ACP session and tool-call identity through the response.
 The worker's `--permission-timeout` defaults to 30 seconds. On the
 NATS path, [the host][host] also limits [permission callbacks][callback]
 with an [operation timeout][operation] that [defaults to 30 seconds][timeout].
-Allow time for Board writes and cleanup within the host deadline. The
-two-hour prompt timeout does not extend the review window.
+The worker's timer covers submission and waiting for a reviewer. The host
+starts its timer earlier. Leave time for transport and cleanup by setting a
+shorter worker timeout. The two-hour prompt timeout does not extend the
+review window.
+
+**Decision recorded by Board** confirms that Board accepted the answer.
+The host can stop waiting before the worker returns it. Check the agent's
+next update or result to confirm that it acted on the decision.
 
 ### Why a status update cannot approve a command
 
@@ -189,9 +199,11 @@ changed between these revisions. These baseline results predate the supervised B
 | Harness | Both [client detachment][detach] and [permission replay][replay] tests passed with local model fixtures. Replay preserved the permission request. The tool executed once after approval. |
 | Sandbox | 18 [protocol][protocol-tests], 4 [subprocess worker][worker-tests], 13 [gateway][gateway-tests] and 27 TypeScript client tests passed. Workers used real shell terminals. The gateway used local WebSockets with a mock backend. Client tests used a simulated server or an in-memory client. |
 
-The [worker integration tests][supervised-tests] run a local Board gateway
-and use a test agent over NATS. They check that an approval reaches the
-waiting ACP call and that timeout and cancellation reject late replies.
+The [worker integration tests][supervised-tests] use a local Board gateway.
+The approval test uses a test agent over NATS to verify that the decision
+reaches the waiting ACP call. The timeout and cancellation tests call
+`BoardPermissionResponder` directly and verify that Board rejects late
+replies. They do not exercise those outcomes over the ACP callback transport.
 The [Chromium test][inspector-tests] opens a request from the Inbox,
 reconnects to a claimed task and submits reviewer decisions against Board.
 

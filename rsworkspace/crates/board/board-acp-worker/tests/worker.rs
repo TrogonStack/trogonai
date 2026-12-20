@@ -17,7 +17,7 @@ use agent_client_protocol::v1::schema::{
     InitializeResponse, LoadSessionRequest, LoadSessionResponse, NewSessionRequest, NewSessionResponse,
     PermissionOption, PermissionOptionKind, PromptRequest, PromptResponse, RequestPermissionOutcome,
     RequestPermissionRequest, ResourceLink, SessionNotification, SessionUpdate, StopReason, Terminal, TextContent,
-    ToolCall, ToolCallContent, ToolCallUpdate, ToolCallUpdateFields,
+    ToolCall, ToolCallContent, ToolCallLocation, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
 use board_acp_worker::{
     BoardPermissionResponder, PermissionError, PermissionIdentity, PermissionPolicy, PermissionResponder, TaskClient,
@@ -34,6 +34,10 @@ use ulid::Ulid;
 
 use support::{BoardFixture, board, board_with_router, expire_claim, ready_task, settings, thread, try_expire_claim};
 
+#[path = "worker/live_run_tests.rs"]
+mod live_run_tests;
+#[path = "worker/permission_tests.rs"]
+mod permission_tests;
 mod support;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -159,7 +163,13 @@ impl AgentHandler for FakeAgent {
         }
         let ask = RequestPermissionRequest::new(
             args.session_id.clone(),
-            ToolCallUpdate::new("call-1", ToolCallUpdateFields::new()),
+            ToolCallUpdate::new(
+                "call-1",
+                ToolCallUpdateFields::new()
+                    .title("Update the rollback guide".to_owned())
+                    .kind(ToolKind::Edit)
+                    .locations(vec![ToolCallLocation::new("/workspace/guide.md").line(7_u32)]),
+            ),
             vec![
                 PermissionOption::new("yes", "Allow once", PermissionOptionKind::AllowOnce),
                 PermissionOption::new("no", "Reject once", PermissionOptionKind::RejectOnce),
@@ -617,6 +627,10 @@ async fn a_supervised_approval_reaches_the_waiting_acp_call() {
                     .await
                     .expect("the worker should publish the permission before the review deadline");
                 assert_eq!(permission.tool_call, "call-1");
+                assert_eq!(
+                    permission.operation,
+                    "Action: Edit\nUpdate the rollback guide\n/workspace/guide.md:7"
+                );
                 let deadline = tokio::time::Instant::now() + WAIT / 3;
                 loop {
                     let state = thread(&fixture, &id).await;

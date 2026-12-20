@@ -395,6 +395,7 @@ fn task_permission_from_legacy(value: &Value) -> Result<v1::TaskPermission, Stri
             .transpose()?
             .unwrap_or_default(),
         options,
+        operation: value.get("operation").and_then(Value::as_str).map(str::to_owned),
         response_option_id: value
             .get("response_option_id")
             .or_else(|| value.get("responseOptionId"))

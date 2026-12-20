@@ -44,23 +44,25 @@ async function verify() {
   const destination = endpoint + "/board/inspect?" + new URLSearchParams({board, view: "tasks", thread: created.threadId});
   const browser = await chromium.launch({headless: true, executablePath: process.env.BOARD_TEST_CHROMIUM});
 
-  async function open(token, fromInbox = false) {
+  async function open(token, inboxPreview, messageId) {
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
     await signIn(page, token);
-    if (fromInbox) {
+    if (inboxPreview) {
       await page.goto(endpoint + "/board?" + new URLSearchParams({board}));
       await page.getByRole("button", {name: "Connect", exact: true}).click();
       await page.getByRole("button", {name: "Inbox", exact: true}).click();
       const inbox = page.getByRole("dialog", {name: "Inbox", exact: true});
-      await inbox.getByText("Agent permission request: Allow once", {exact: true}).waitFor();
+      await inbox.getByText(inboxPreview, {exact: true}).waitFor();
       await inbox.getByRole("button", {name: "Open Inspector lifecycle fixture.", exact: true}).click();
-      await page.waitForURL(destination);
+      const target = new URL(destination);
+      if (messageId) target.searchParams.set("message", messageId);
+      await page.waitForURL(target.href);
     } else {
       await page.goto(destination);
     }
     await page.getByRole("button", {name: "Connect", exact: true}).click();
-    await state(page, fromInbox ? "Claimed" : "Ready");
+    await state(page, inboxPreview ? "Claimed" : "Ready");
     await idle(page);
     return page;
   }
@@ -170,6 +172,7 @@ async function verify() {
       epoch: secondLease.epoch,
       session: "session-inspector-fixture",
       toolCall: "call-inspector-fixture",
+      operation: "Edit <guide> in /workspace/guide.md",
       options: [{optionId: "allow-once", label: "Allow once", kind: "allow_once"}, {optionId: "reject-once", label: "Reject once", kind: "reject_once"}],
     }});
     const pendingInbox = await request("/inbox", undefined, observerToken);
@@ -177,6 +180,7 @@ async function verify() {
     assert.equal(pendingInbox.items[0].reasons[0].kind, "review_request");
     assert.match(pendingInbox.items[0].reasons[0].sourceId, /^permission:/);
     await observer.getByRole("region", {name: "Pending agent permission", exact: true}).waitFor();
+    assert.match(await observer.locator("#task-permission-operation").textContent(), /Edit <guide> in \/workspace\/guide.md/);
     await state(sameActor, "Waiting for permission");
     await sameActor.clock.fastForward(65_000);
     await state(sameActor, "Recorded session only");
@@ -195,7 +199,7 @@ async function verify() {
     await observer.getByRole("status").filter({hasText: "Permission delivery interrupted."}).waitFor();
     await idle(observer);
     await button(observer, "Allow once").click();
-    await observer.getByRole("status").filter({hasText: "Permission answer sent."}).waitFor();
+    await observer.getByRole("status").filter({hasText: "Decision recorded by Board. Delivery to the agent is unconfirmed."}).waitFor();
     assert.equal(answers.length, 2);
     assert.ok(answers[0].idempotencyKey);
     assert.deepEqual(answers[0], answers[1]);
@@ -228,17 +232,25 @@ async function verify() {
       options: [{optionId: "allow-once", label: "Allow once", kind: "allow_once"}],
     }});
     await observer.close();
-    const reconnectedObserver = await open(observerToken, true);
+    const reconnectedObserver = await open(observerToken, "Agent permission request: Allow once");
+    await reconnectedObserver.getByText(/Operation details unavailable/).waitFor();
     await reconnectedObserver.getByRole("region", {name: "Pending agent permission", exact: true}).waitFor();
     await assertLateAnswerRejected("call-inspector-fixture", "allow-once");
     await reconnectedObserver.getByRole("button", {name: "Cancel request", exact: true}).click();
-    await reconnectedObserver.getByRole("status").filter({hasText: "Permission request canceled."}).waitFor();
+    await reconnectedObserver.getByRole("status").filter({hasText: "Cancellation recorded by Board."}).waitFor();
     await state(owner, "Canceled for call-inspector-reconnect");
     await assertLateAnswerRejected("call-inspector-reconnect", "allow-once");
     const canceledInbox = await request("/inbox", undefined, observerToken);
     assert.equal(canceledInbox.unreadCount ?? "0", "0");
     const afterCancel = await request(path);
     assert.equal(afterCancel.task.permission.responseCancelled, true);
+
+    phase = "native task mention after permission settlement";
+    const mention = "@observer please check this task";
+    const reply = await request(path + "/messages:write", {reply: {content: {markdown: mention}}});
+    const mentioned = await open(observerToken, mention, reply.messageId);
+    assert.equal(new URL(mentioned.url()).searchParams.get("message"), reply.messageId);
+    await mentioned.close();
     await button(owner, "Fail task").click();
     await owner.getByLabel("Failure reason", {exact: true}).fill("The fixture check failed.");
     const attempts = [];

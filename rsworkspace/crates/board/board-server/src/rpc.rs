@@ -76,6 +76,9 @@ fn denied() -> ConnectError {
 
 pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
     for cause in error.chain() {
+        if let Some(e) = cause.downcast_ref::<board_runtime::SupervisionWritesDisabledError>() {
+            return ConnectError::new(ErrorCode::FailedPrecondition, e.to_string());
+        }
         if let Some(e) = cause.downcast_ref::<board_runtime::issues::cloning::ClosedSource>() {
             return ConnectError::new(ErrorCode::FailedPrecondition, e.to_string());
         }
@@ -501,6 +504,7 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
             epoch: c.epoch,
             session: c.session,
             tool_call: c.tool_call,
+            operation: (!c.operation.trim().is_empty()).then_some(c.operation),
             options: c
                 .options
                 .into_iter()
@@ -751,6 +755,7 @@ fn task_permission_out(permission: &t::v1::TaskPermission) -> api::TaskPermissio
         epoch: permission.epoch,
         session: permission.session.clone(),
         tool_call: permission.tool_call.clone(),
+        operation: permission.operation.clone().unwrap_or_default(),
         options: permission
             .options
             .iter()

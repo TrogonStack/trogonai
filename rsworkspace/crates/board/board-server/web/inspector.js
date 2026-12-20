@@ -723,6 +723,9 @@ function renderTaskPermission() {
   if (!permission) return;
   byId("task-permission-summary").textContent =
     `Session ${permission.session} is waiting on tool call ${permission.toolCall}.`;
+  byId("task-permission-operation").textContent = permission.operation?.trim()
+    ? "Agent-reported operation:\n" + permission.operation
+    : "Operation details unavailable. Verify the action with the agent before allowing it.";
   for (const option of permission.options || []) {
     const button = node("button", option.label || option.optionId);
     button.type = "button";
@@ -757,7 +760,7 @@ async function answerTaskPermission(permission, optionId, cancelled) {
   await write(owner, "/threads/" + encodeURIComponent(thread.threadId) + "/task:change", action);
   permissionWriteOwners.delete(ownerKey);
   await refreshTaskDetails(workspaceFeed.signal);
-  notice(cancelled ? "Permission request canceled." : "Permission answer sent.");
+  notice(cancelled ? "Cancellation recorded by Board." : "Decision recorded by Board. Delivery to the agent is unconfirmed.");
 }
 
 function taskEditDraft(kind) {

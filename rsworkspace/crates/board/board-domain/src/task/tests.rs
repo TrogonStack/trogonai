@@ -257,6 +257,7 @@ fn permission_requests_are_fenced_by_epoch_identity_and_offered_options() {
     apply(
         &mut task,
         TaskCommand::RequestPermission {
+            operation: None,
             epoch: 1,
             session: "session-1".into(),
             tool_call: "call-1".into(),
@@ -266,12 +267,18 @@ fn permission_requests_are_fenced_by_epoch_identity_and_offered_options() {
         101,
     );
     let request = |options| TaskCommand::RequestPermission {
+        operation: None,
         epoch: 1,
         session: "session-1".into(),
         tool_call: "call-1".into(),
         options,
     };
     assert_eq!(task.decide(&request(options.clone()), "worker", 102), Ok(vec![]));
+    let mut altered = request(options.clone());
+    if let TaskCommand::RequestPermission { operation, .. } = &mut altered {
+        *operation = Some("Delete a different file".into());
+    }
+    assert_eq!(task.decide(&altered, "worker", 102), Err(TaskError::PermissionPending));
     let mut changed = options;
     changed[0].kind = "allow_always".into();
     assert_eq!(
@@ -399,6 +406,7 @@ fn permission_answer_after_lease_expiry_is_stale() {
     apply(
         &mut task,
         TaskCommand::RequestPermission {
+            operation: None,
             epoch: 1,
             session: "session-1".into(),
             tool_call: "call-1".into(),

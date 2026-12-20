@@ -8,7 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use acp_nats::ClientHandler;
 use agent_client_protocol::v1::schema::{
     ContentBlock, PermissionOption, PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest,
-    RequestPermissionResponse, SelectedPermissionOutcome, SessionNotification, SessionUpdate,
+    RequestPermissionResponse, SelectedPermissionOutcome, SessionNotification, SessionUpdate, ToolCallUpdateFields,
 };
 use tracing::info;
 
@@ -150,6 +150,28 @@ impl TaskClient {
     }
 }
 
+// Forward display metadata only. Raw tool input can contain credentials or file contents.
+fn operation_summary(fields: &ToolCallUpdateFields) -> String {
+    let mut details = Vec::new();
+    if let Some(name) = fields.name.as_deref().filter(|name| !name.trim().is_empty()) {
+        details.push(format!("Tool: {name}"));
+    }
+    if let Some(kind) = fields.kind.as_ref() {
+        details.push(format!("Action: {kind:?}"));
+    }
+    if let Some(title) = fields.title.as_deref().filter(|title| !title.trim().is_empty()) {
+        details.push(title.to_owned());
+    }
+    for location in fields.locations.iter().flatten() {
+        let path = location.path.display();
+        details.push(match location.line {
+            Some(line) => format!("{path}:{line}"),
+            None => path.to_string(),
+        });
+    }
+    details.join("\n")
+}
+
 #[async_trait::async_trait]
 impl ClientHandler for TaskClient {
     async fn request_permission(
@@ -166,8 +188,11 @@ impl ClientHandler for TaskClient {
                 session: args.session_id.to_string(),
                 tool_call: args.tool_call.tool_call_id.to_string(),
             };
-            let options = args.options.clone();
-            let choice = broker.request(identity, options).await.map_err(permission_error)?;
+            let operation = operation_summary(&args.tool_call.fields);
+            let choice = broker
+                .request_with_context(identity, args.options, operation)
+                .await
+                .map_err(permission_error)?;
             let outcome = if choice.cancelled {
                 RequestPermissionOutcome::Cancelled
             } else {
