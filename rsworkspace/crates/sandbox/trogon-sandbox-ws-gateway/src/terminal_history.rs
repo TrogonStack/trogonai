@@ -23,6 +23,13 @@ impl TerminalHistory {
         self.next
     }
 
+    pub(crate) fn start(&self, seen: Option<u64>) -> u64 {
+        if seen.is_none() {
+            return self.frames.front().map_or(self.next, |(seq, _)| *seq);
+        }
+        seen.map_or(0, |seq| seq.saturating_add(1))
+    }
+
     pub(crate) fn push(&mut self, frame: Value) {
         let Some(seq) = frame["seq"].as_u64() else { return };
         if seq < self.next || self.ended {

@@ -132,6 +132,32 @@ describe('Sandbox.terminal', () => {
     client.close();
   });
 
+  it('only lets the new handle close a shell after detach and reattachment', async () => {
+    onRequest(ctx, (frame, socket) => {
+      requests.push(frame);
+      if (frame.tool === 'sandbox_terminal_open' || frame.tool === 'sandbox_terminal_attach') {
+        respond(socket, frame, { outcome: 'opened', terminal_id: 't1', persistent: true });
+      } else {
+        respond(socket, frame, { outcome: 'done' });
+      }
+    });
+    const client = await connectTestClient(ctx);
+    try {
+      const sandbox = sandboxOver(client);
+      const original = await sandbox.terminal({ persistent: true });
+      await original.detach();
+      const resumed = await sandbox.attachTerminal(original.terminalId);
+      await expect(original.close()).rejects.toMatchObject({ code: 'invalid_request' });
+      expect(requests.some(({ tool }) => tool === 'sandbox_terminal_close')).toBe(false);
+      await resumed.close();
+      expect(requests.filter(({ tool }) => tool === 'sandbox_terminal_close').map(({ payload }) => payload)).toEqual([
+        { terminal_id: 't1' },
+      ]);
+    } finally {
+      client.close();
+    }
+  });
+
   it('resumes after sequence zero and keeps a replacement stream safe from the old iterator', async () => {
     onRequest(ctx, (frame, socket) => {
       requests.push(frame);

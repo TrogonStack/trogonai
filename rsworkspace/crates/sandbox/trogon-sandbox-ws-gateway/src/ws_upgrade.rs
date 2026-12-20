@@ -7,7 +7,19 @@ use axum::response::Response;
 use crate::constants::WS_TOKEN_PROTOCOL_PREFIX;
 use crate::session_token::session_token_hash;
 use crate::ws_token::extract_ws_token;
-use crate::{AppState, HttpError};
+use crate::{AppState, HttpError, SessionRecord};
+
+pub(crate) async fn lookup_session(state: &AppState, token: &str) -> Result<SessionRecord, HttpError> {
+    let session = state
+        .sessions
+        .lookup(&session_token_hash(token)?)
+        .await?
+        .ok_or(HttpError::InvalidSession)?;
+    if session.is_expired()? {
+        return Err(HttpError::InvalidSession);
+    }
+    Ok(session)
+}
 
 /// Authenticates a socket request by its session token and serves the socket.
 pub async fn ws_upgrade(
@@ -20,11 +32,7 @@ pub async fn ws_upgrade(
         .get::<crate::terminal_directory::TerminalDirectory>()
         .cloned();
     let token = extract_ws_token(request.headers()).ok_or(HttpError::MissingToken)?;
-    let session = state
-        .sessions
-        .lookup(&session_token_hash(&token)?)
-        .await?
-        .ok_or(HttpError::InvalidSession)?;
+    let session = lookup_session(&state, &token).await?;
 
     let backend = Arc::clone(&state.backend);
     let sessions = Arc::clone(&state.sessions);

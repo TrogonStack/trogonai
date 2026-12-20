@@ -11,7 +11,8 @@ use crate::constants::OUTBOUND_QUEUE_CAPACITY;
 use crate::pending_requests::PendingRequests;
 use crate::{PreviewState, SandboxBackend, SessionRecord, SessionStore, TerminalSessions, ToolContext, WsFrame};
 
-/// Serves one authenticated socket until either side closes it.
+/// Serves one authenticated socket with socket-bound terminals only.
+/// Use [`crate::TerminalGateway::handle_socket`] for persistent terminals.
 pub async fn handle_socket(
     socket: WebSocket,
     session: SessionRecord,
