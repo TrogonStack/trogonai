@@ -10,6 +10,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use trogon_atlas_client::manifest;
 
+mod bundle;
+
 const MAX_PATHS: usize = 32;
 const MAX_PATH_BYTES: usize = 4096;
 const MAX_FILE_BYTES: usize = 1 << 20;
@@ -43,6 +45,9 @@ enum Failure {
     InputFile,
     InputSize,
     Manifest,
+    TrustedKey,
+    Bundle,
+    Arguments,
     OutputSize,
     OutputUnavailable,
 }
@@ -55,6 +60,9 @@ impl Failure {
             Self::InputFile => "input-file",
             Self::InputSize => "input-size",
             Self::Manifest => "unsupported-or-invalid-native-manifest",
+            Self::TrustedKey => "invalid-trusted-public-key",
+            Self::Bundle => "untrusted-or-invalid-native-bundle",
+            Self::Arguments => "invalid-arguments",
             Self::OutputSize => "output-size",
             Self::OutputUnavailable => "output-unavailable",
         }
@@ -68,33 +76,13 @@ fn inspect(paths: Vec<PathBuf>) -> Result<Vec<u8>, Failure> {
     let mut total = 0;
     let mut sources = Vec::with_capacity(paths.len());
     for (index, path) in paths.iter().enumerate() {
-        if path.as_os_str().as_encoded_bytes().len() > MAX_PATH_BYTES {
-            return Err(Failure::InputPath);
-        }
-        let metadata = fs::symlink_metadata(path).map_err(|_| Failure::InputFile)?;
-        if !metadata.file_type().is_file() {
-            return Err(Failure::InputFile);
-        }
-        if metadata.len() > MAX_FILE_BYTES as u64 {
-            return Err(Failure::InputSize);
-        }
-        let file = fs::File::open(path).map_err(|_| Failure::InputFile)?;
-        let mut bytes = Vec::new();
-        file.take((MAX_FILE_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Failure::InputFile)?;
+        let bytes = read_input(path, MAX_FILE_BYTES)?;
         total += bytes.len();
         if bytes.len() > MAX_FILE_BYTES || total > MAX_TOTAL_BYTES {
             return Err(Failure::InputSize);
         }
         let text = std::str::from_utf8(&bytes).map_err(|_| Failure::Manifest)?;
-        let documents = manifest::parse_str(text, "input").map_err(|_| Failure::Manifest)?;
-        let entities = documents
-            .iter()
-            .map(|document| {
-                manifest::entity_json_value(&document.entity).map_err(|_| Failure::Manifest)
-            })
-            .collect::<Result<_, _>>()?;
+        let entities = native_entities(text)?;
         sources.push(Source {
             ordinal: index + 1,
             sha256: hex::encode(Sha256::digest(&bytes)),
@@ -111,7 +99,43 @@ fn inspect(paths: Vec<PathBuf>) -> Result<Vec<u8>, Failure> {
         mathematical_verification: false,
         sources,
     };
-    let mut output = serde_json::to_vec(&report).map_err(|_| Failure::OutputUnavailable)?;
+    encode(&report)
+}
+
+fn read_input(path: &std::path::Path, limit: usize) -> Result<Vec<u8>, Failure> {
+    if path.as_os_str().as_encoded_bytes().len() > MAX_PATH_BYTES {
+        return Err(Failure::InputPath);
+    }
+    let metadata = fs::symlink_metadata(path).map_err(|_| Failure::InputFile)?;
+    if !metadata.file_type().is_file() {
+        return Err(Failure::InputFile);
+    }
+    if metadata.len() > limit as u64 {
+        return Err(Failure::InputSize);
+    }
+    let file = fs::File::open(path).map_err(|_| Failure::InputFile)?;
+    let mut bytes = Vec::new();
+    file.take((limit + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Failure::InputFile)?;
+    if bytes.len() > limit {
+        return Err(Failure::InputSize);
+    }
+    Ok(bytes)
+}
+
+fn native_entities(text: &str) -> Result<Vec<Value>, Failure> {
+    manifest::parse_str(text, "input")
+        .map_err(|_| Failure::Manifest)?
+        .iter()
+        .map(|document| {
+            manifest::entity_json_value(&document.entity).map_err(|_| Failure::Manifest)
+        })
+        .collect()
+}
+
+fn encode(report: &impl Serialize) -> Result<Vec<u8>, Failure> {
+    let mut output = serde_json::to_vec(report).map_err(|_| Failure::OutputUnavailable)?;
     if output.len() > MAX_OUTPUT_BYTES {
         return Err(Failure::OutputSize);
     }
@@ -125,12 +149,24 @@ fn main() -> ExitCode {
         .map(PathBuf::from)
         .collect::<Vec<_>>();
     if paths.len() == 1 && paths[0].as_os_str() == "--help" {
-        return match io::stdout().write_all(b"Usage: trogon-atlas-inspect PATH [PATH ...]\nInspect raw native Atlas manifests offline. Results are unattested and grant no approval or implementation proof.\n") {
+        return match io::stdout().write_all(b"Usage: trogon-atlas-inspect PATH [PATH ...]\n       trogon-atlas-inspect --bundle PATH --trusted-key PATH\nInspect native Atlas manifests offline. Raw inputs are unattested; bundle mode requires a trusted public key. Neither mode grants approval or implementation proof.\n") {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         };
     }
-    let result = inspect(paths).and_then(|output| {
+    let result = if paths
+        .first()
+        .is_some_and(|path| path.as_os_str() == "--bundle")
+    {
+        if paths.len() == 4 && paths[2].as_os_str() == "--trusted-key" {
+            bundle::inspect(&paths[1], &paths[3])
+        } else {
+            Err(Failure::Arguments)
+        }
+    } else {
+        inspect(paths)
+    };
+    let result = result.and_then(|output| {
         io::stdout()
             .lock()
             .write_all(&output)

@@ -1,9 +1,38 @@
 #!/usr/bin/env bash
-#MISE description="Check the independently resolved native Atlas manifest inspector and real binary tests"
+#MISE description="Check native Atlas inspection and trusted origin association through the real binary"
 set -euo pipefail
 
 cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 manifest=projects/verification-platform/native-atlas-inspector/Cargo.toml
 cargo fmt --manifest-path "$manifest" --check
-cargo clippy --locked --manifest-path "$manifest" --bin trogon-atlas-inspect --test atlas_inspect
-exec cargo test --locked --manifest-path "$manifest" --bin trogon-atlas-inspect --test atlas_inspect
+cargo clippy --locked --manifest-path "$manifest" --bin trogon-atlas-inspect --test atlas_inspect --test atlas_bundle
+cargo test --locked --manifest-path "$manifest" --bin trogon-atlas-inspect --test atlas_inspect --test atlas_bundle
+artifact="$(mktemp)"
+trap 'rm -f "$artifact"' EXIT
+cargo build --locked --manifest-path "$manifest" --bin trogon-atlas-inspect --message-format=json > "$artifact"
+VERIFY_NATIVE_ATLAS_INSPECTOR="$(python3 - "$artifact" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+artifacts = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines() if line.startswith("{")]
+executables = [
+    item["executable"] for item in artifacts
+    if item.get("reason") == "compiler-artifact"
+    and item.get("target", {}).get("name") == "trogon-atlas-inspect"
+    and item.get("executable")
+]
+if len(executables) != 1:
+    raise SystemExit("Expected one native Atlas inspector build artifact")
+path = Path(executables[0]).resolve(strict=True)
+if not path.is_file() or not os.access(path, os.X_OK):
+    raise SystemExit("Native Atlas inspector build artifact is unavailable")
+print(path)
+PY
+)"
+rm -f "$artifact"
+trap - EXIT
+export VERIFY_NATIVE_ATLAS_INSPECTOR
+export VERIFY_NATIVE_ATLAS_FIXTURE_DIR="$PWD/projects/verification-platform/fixtures/atlas-native-origin"
+exec python3 -B -m unittest discover -s projects/verification-platform -p test_repository_atlas_native_origin.py

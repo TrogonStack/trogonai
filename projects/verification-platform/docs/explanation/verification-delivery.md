@@ -66,9 +66,17 @@ The [supported origin inspector](../how-to/inspect-atlas-origin.md) associates a
 The [native raw-manifest inspector](../how-to/inspect-native-atlas.md)
 loads explicitly ordered files through the pinned Atlas client in a
 standalone tool workspace. It retains typed entities without converting
-their states into local decisions. This
-layer is unattested. Trusted signed-export inspection and exact native
-Decision/scenario association remain separate work.
+their states into local decisions. This layer is unattested.
+
+The [trusted native-origin inspector](../how-to/inspect-native-atlas-origin.md)
+verifies a signed bundle against an independently pinned issuer and
+retains an exact native Decision, CommandSlice and local scenario beside
+a declared requirement. Signed-text membership is issuer-attested;
+entity-to-SnapshotEntry correspondence remains unchecked. Native
+Decision states do not grant local approval or a verification opt-out.
+The native owner's bundle-authentication and consistency verification
+runs during inspection. Model-analysis results remain retained input; the
+association supplies no model-analysis rerun or implementation proof.
 
 ## Next product boundaries
 

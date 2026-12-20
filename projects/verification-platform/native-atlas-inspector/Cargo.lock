@@ -1875,12 +1875,15 @@ name = "trogon-native-atlas-inspector"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ed25519-dalek",
+ "getrandom 0.4.4",
  "hex",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "trogon-atlas-client",
+ "trogon-atlas-core",
 ]
 
 [[package]]
