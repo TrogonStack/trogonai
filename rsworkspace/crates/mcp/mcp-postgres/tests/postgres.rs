@@ -31,7 +31,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 #[derive(Default)]
 struct Permissions {
@@ -66,9 +66,11 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        let container = Postgres::default().with_tag("18.3-alpine").start_tied().await.unwrap();
+        let container = start_tied(|| Postgres::default().with_tag("18.3-alpine"))
+            .await
+            .unwrap();
         let host = container.get_host().await.unwrap();
-        let port = container.get_host_port_ipv4(5432).await.unwrap();
+        let port = published_port(&container, 5432).await;
         let admin = PgPool::connect(&format!("postgres://postgres:postgres@{host}:{port}/postgres"))
             .await
             .unwrap();
@@ -791,24 +793,25 @@ fn spice_request<T>(value: T) -> tonic::Request<T> {
 #[tokio::test]
 async fn mcp_spicedb_and_postgres_enforce_hard_column_denial_together() {
     let fixture = Fixture::new().await;
-    let spice = GenericImage::new("authzed/spicedb", "v1.53.0")
-        .with_exposed_port(50051.tcp())
-        .with_wait_for(WaitFor::message_on_either_std("grpc server started serving"))
-        .with_startup_timeout(Duration::from_secs(90))
-        .with_cmd([
-            "serve",
-            "--datastore-engine",
-            "memory",
-            "--grpc-preshared-key",
-            "test-only-token",
-        ])
-        .start_tied()
-        .await
-        .unwrap();
+    let spice = start_tied(|| {
+        GenericImage::new("authzed/spicedb", "v1.53.0")
+            .with_exposed_port(50051.tcp())
+            .with_wait_for(WaitFor::message_on_either_std("grpc server started serving"))
+            .with_startup_timeout(Duration::from_secs(90))
+            .with_cmd([
+                "serve",
+                "--datastore-engine",
+                "memory",
+                "--grpc-preshared-key",
+                "test-only-token",
+            ])
+    })
+    .await
+    .unwrap();
     let endpoint = format!(
         "http://{}:{}",
         spice.get_host().await.unwrap(),
-        spice.get_host_port_ipv4(50051.tcp()).await.unwrap()
+        published_port(&spice, 50051).await
     );
     let channel = tonic::transport::Channel::from_shared(endpoint.clone())
         .unwrap()

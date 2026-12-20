@@ -19,6 +19,10 @@ use http::{
     },
 };
 use serde::{Deserialize, Serialize};
+use trogon_dashboard_auth::{
+    AUTHENTICATION_CONFIG_PATH, OidcScopeSource, PublicAuthenticationMechanism, PublicDashboardAuthentication,
+    WELL_KNOWN_AUTHENTICATION_PATH,
+};
 
 use super::config::{ClientId, ClientSecret, PublicUrl, SessionLifetime, TokenEntry};
 use super::constants::{
@@ -68,6 +72,12 @@ pub struct BrowserSignIn {
 pub struct SignInReadiness {
     public_url: PublicUrl,
     ready: Arc<OnceLock<Arc<BrowserSignIn>>>,
+}
+
+#[derive(Clone)]
+struct AuthenticationDiscovery {
+    authentication: PublicDashboardAuthentication,
+    readiness: SignInReadiness,
 }
 
 impl SignInReadiness {
@@ -122,6 +132,27 @@ pub enum BrowserRoutes {
 }
 
 impl BrowserRoutes {
+    /// Serve configuration even while sign-in is pending, using the same readiness as the login route.
+    pub fn mount_with_public_authentication(
+        self,
+        router: Router,
+        authentication: Option<PublicDashboardAuthentication>,
+    ) -> Router {
+        let router = if let (Self::SignIn(readiness), Some(authentication)) = (&self, authentication) {
+            let routes = Router::new()
+                .route(WELL_KNOWN_AUTHENTICATION_PATH, get(public_authentication))
+                .route(AUTHENTICATION_CONFIG_PATH, get(public_authentication))
+                .with_state(AuthenticationDiscovery {
+                    authentication,
+                    readiness: readiness.clone(),
+                });
+            router.merge(routes)
+        } else {
+            router
+        };
+        self.mount(router)
+    }
+
     pub fn mount(self, router: Router) -> Router {
         match self {
             Self::SignIn(sign_in) => sign_in.mount(router),
@@ -269,6 +300,25 @@ fn no_store(mut response: Response) -> Response {
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+async fn public_authentication(State(mut discovery): State<AuthenticationDiscovery>) -> Response {
+    if let [method] = discovery.authentication.spec.methods.as_mut_slice()
+        && let PublicAuthenticationMechanism::Oidc(spec) = &mut method.mechanism
+    {
+        if let Some(sign_in) = discovery.readiness.get() {
+            spec.scopes = sign_in
+                .provider
+                .scope()
+                .split_ascii_whitespace()
+                .map(str::to_owned)
+                .collect();
+            spec.scope_source = OidcScopeSource::Effective;
+        } else {
+            spec.scope_source = OidcScopeSource::Required;
+        }
+    }
+    no_store(Json(discovery.authentication).into_response())
 }
 
 fn failure_page(status: StatusCode) -> Response {

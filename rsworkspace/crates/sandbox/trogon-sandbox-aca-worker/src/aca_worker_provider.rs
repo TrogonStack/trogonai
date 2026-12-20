@@ -13,7 +13,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::subjects::evidence_subject;
 use trogon_sandbox_protocol::{
     AttemptLedger, AuthorityResourceId, AuthorityTaskScope, LifecycleEmitter, Provider, ProviderError,
-    held_lease_count, lifecycle_subject, reject_unsupported_privileged, run_phase,
+    held_lease_count, lifecycle_subject, reject_unsupported_guest, reject_unsupported_privileged, run_phase,
 };
 
 use crate::active_aca_lease::ActiveAcaLease;
@@ -361,6 +361,7 @@ impl Provider for AcaWorkerProvider {
 
     async fn lease(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
         reject_unsupported_privileged(&req.spec, &PROFILE)?;
+        reject_unsupported_guest(&req.spec, PROFILE.placement.guest)?;
         self.lease_inner(req, lease_id, SessionIdentifier::generate())
             .await
             .map_err(ProviderError::backend)

@@ -269,9 +269,7 @@ fn read_call() -> ToolRoleCall {
 }
 
 fn check_pending_read(operation: HeldOperation) {
-    let Some(artifact) = support::required_component("trogonai-workspace-read-tool.wasm") else {
-        return;
-    };
+    let artifact = support::required_component("trogonai-workspace-read-tool.wasm");
     let engine = crate::engine().unwrap();
     let component = load_tool_component(&engine, &artifact).unwrap();
     let (entered_tx, entered_rx) = mpsc::channel();
@@ -394,16 +392,28 @@ fn check_pending_read(operation: HeldOperation) {
     );
 }
 
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-workspace-read-tool.wasm"
+)]
 #[test]
 fn built_read_cancels_a_pending_open_without_blocking_its_executor() {
     check_pending_read(HeldOperation::Open);
 }
 
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-workspace-read-tool.wasm"
+)]
 #[test]
 fn built_read_cancels_a_pending_data_read_and_releases_its_handle() {
     check_pending_read(HeldOperation::Read);
 }
 
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-workspace-read-tool.wasm"
+)]
 #[test]
 fn built_read_does_not_publish_content_after_a_cancelled_blocking_read_returns() {
     check_pending_read(HeldOperation::BlockingRead);
@@ -476,11 +486,13 @@ fn a_replaced_root_cannot_publish_an_open_prepared_under_its_predecessor() {
     assert_eq!(files.open_file_count(), 0);
 }
 
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-workspace-read-tool.wasm"
+)]
 #[tokio::test]
 async fn a_built_read_cannot_turn_an_unadmitted_root_into_file_authority() {
-    let Some(artifact) = support::required_component("trogonai-workspace-read-tool.wasm") else {
-        return;
-    };
+    let artifact = support::required_component("trogonai-workspace-read-tool.wasm");
     let engine = crate::engine().unwrap();
     let component = load_tool_component(&engine, &artifact).unwrap();
     let directory = unheld_directory();

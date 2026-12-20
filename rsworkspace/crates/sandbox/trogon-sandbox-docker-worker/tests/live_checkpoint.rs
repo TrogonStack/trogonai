@@ -8,6 +8,8 @@
 //! The checkpoint tests need Docker: on an engine with no checkpoint endpoint, such as Podman, they print
 //! `skipped:` and pass without checking anything.
 
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
+
 mod docker_support;
 mod zot_support;
 

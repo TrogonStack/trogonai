@@ -47,7 +47,7 @@ fn an_unavailable_ssh_transport_sets_no_ssh_command() -> TestResult {
 fn git_over_ssh_uses_socat_connect_with_the_credential() -> TestResult {
     let vars = vars(SshTransport::Socat)?;
     let expected = format!(
-        "ssh -o ControlMaster=no -o ControlPath=none -o ProxyCommand='socat - PROXY:localhost:%h:%p,proxyport=3128,proxyauth=sandbox:{TOKEN}'"
+        "ssh -o ControlMaster=no -o ControlPath=none -o ProxyCommand='socat - PROXY:127.0.0.1:%h:%p,proxyport=3128,proxyauth=sandbox:{TOKEN}'"
     );
     assert_eq!(get(&vars, "GIT_SSH_COMMAND"), Some(expected.as_str()));
     assert!(get(&vars, SSH_PROXY_SCRIPT_VAR).is_none());
@@ -140,7 +140,7 @@ fn without_a_login_no_credential_variable_is_set() -> TestResult {
     assert_eq!(
         get(&vars, "GIT_SSH_COMMAND"),
         Some(
-            "ssh -o ControlMaster=no -o ControlPath=none -o ProxyCommand='socat - PROXY:localhost:%h:%p,proxyport=3128'"
+            "ssh -o ControlMaster=no -o ControlPath=none -o ProxyCommand='socat - PROXY:127.0.0.1:%h:%p,proxyport=3128'"
         )
     );
     Ok(())
@@ -151,7 +151,7 @@ fn an_anonymous_bsd_nc_ssh_asks_the_socks_listener() -> TestResult {
     let vars = tool_vars(ProxyHost::Localhost, addr()?, socks_addr()?, None, SshTransport::BsdNc);
     assert_eq!(
         get(&vars, "GIT_SSH_COMMAND"),
-        Some("ssh -o ControlMaster=no -o ControlPath=none -o ProxyCommand='nc -X 5 -x localhost:1080 %h %p'")
+        Some("ssh -o ControlMaster=no -o ControlPath=none -o ProxyCommand='nc -X 5 -x 127.0.0.1:1080 %h %p'")
     );
     assert!(get(&vars, SSH_PROXY_SCRIPT_VAR).is_none());
     Ok(())

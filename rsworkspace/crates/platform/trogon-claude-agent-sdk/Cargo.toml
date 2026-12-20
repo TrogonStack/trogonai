@@ -46,6 +46,7 @@ libc = { workspace = true }
 http = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util"] }
+trogon-std = { workspace = true, features = ["tls-test-support"] }
 
 [[bin]]
 name = "claude-sdk-fixture"

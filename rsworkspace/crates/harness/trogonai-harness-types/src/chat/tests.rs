@@ -255,3 +255,38 @@ fn every_role_the_provider_knows_has_a_message_that_answers_it() {
         Role::Tool
     );
 }
+
+#[test]
+fn a_renamed_call_goes_back_under_the_id_its_route_issued() {
+    let source = route(ProviderId::Gateway, "model");
+    let id = |value: &str| ToolCallId::new(value).expect("id");
+    let name = ToolName::new("read_file").expect("name");
+    let step = |call: ToolCall| {
+        let answered = call.id.clone();
+        [
+            Message::assistant(None, vec![call]),
+            Message::tool_result(answered, name.clone(), "ok", ToolStatus::Success),
+        ]
+    };
+    let first = ToolCall::local(id("call_0"), name.clone(), "{}".to_owned());
+    let mut second = ToolCall::local(id("call_0-r2"), name.clone(), "{}".to_owned());
+    second.issued_as = Some(IssuedCallId {
+        id: id("call_0"),
+        source: source.clone(),
+    });
+    let messages = [step(first), step(second)].concat();
+
+    let sent = project_provider_replay(&messages, &source).expect("a projection");
+    for pair in sent.chunks(2) {
+        assert_eq!(pair[0].tool_calls()[0].id, id("call_0"));
+        assert!(matches!(&pair[1], Message::ToolResult { tool_call_id, .. } if *tool_call_id == id("call_0")));
+    }
+    assert!(
+        project_provider_replay(&sent, &source).is_none(),
+        "projecting twice finds nothing left to restore"
+    );
+    assert!(
+        project_provider_replay(&messages, &route(ProviderId::Codex, "model")).is_none(),
+        "another route is sent the ids that are unique in the turn"
+    );
+}

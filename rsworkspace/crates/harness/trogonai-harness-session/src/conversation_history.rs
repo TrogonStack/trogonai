@@ -591,6 +591,7 @@ fn tool_call(value: ConversationToolCall) -> Result<ToolCall, ConversationHistor
             },
         },
         provisional_id,
+        issued_as: value.issued_as,
         resolved_display_target: None,
     })
 }

@@ -279,6 +279,9 @@ fn validate_tool_call(payload: &Value) -> Result<(), ConversationFrameError> {
     if let Some(value) = optional_field(payload, "provisional_id") {
         validate_identity(value.as_str())?;
     }
+    if let Some(issued) = payload.get("issued_as") {
+        validate_issued_call(issued)?;
+    }
     if let Some(value) = optional_field(payload, "provider_result") {
         let text = value.as_str().ok_or(ConversationFrameError::InvalidFrame)?;
         if text.len() > MAX_CONVERSATION_ARGUMENTS_BYTES {
@@ -287,6 +290,20 @@ fn validate_tool_call(payload: &Value) -> Result<(), ConversationFrameError> {
         validate_utf8(text)?;
     }
     Ok(())
+}
+
+/// The provider's own id for a call the runtime renamed: an object naming the id and the route
+/// (provider and model) that issued it, the same shape typed decoding reads.
+fn validate_issued_call(issued: &Value) -> Result<(), ConversationFrameError> {
+    let issued = issued.as_object().ok_or(ConversationFrameError::InvalidFrame)?;
+    validate_identity(issued.get("id").and_then(Value::as_str))?;
+    let source = issued
+        .get("source")
+        .and_then(Value::as_object)
+        .ok_or(ConversationFrameError::InvalidFrame)?;
+    let provider = source.get("provider").ok_or(ConversationFrameError::InvalidFrame)?;
+    trogonai_harness_types::provider::parse_saved(provider).map_err(|_| ConversationFrameError::InvalidFrame)?;
+    validate_identity(source.get("model").and_then(Value::as_str))
 }
 
 fn validate_tool_result(payload: &Value) -> Result<(), ConversationFrameError> {

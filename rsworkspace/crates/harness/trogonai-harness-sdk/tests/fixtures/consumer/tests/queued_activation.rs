@@ -15,24 +15,22 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use futures_util::task::noop_waker_ref;
 use trogonai::provider::{
-    EventStream, FinishReason, Message, ProviderCompletion, ProviderError, ProviderRequest,
-    StreamEvent, StreamProvider, ToolCall, ToolCallId, ToolName, ToolStatus,
+    EventStream, FinishReason, Message, ProviderCompletion, ProviderError, ProviderRequest, StreamEvent,
+    StreamProvider, ToolCall, ToolCallId, ToolName, ToolStatus,
 };
 use trogonai::{
-    ClaimRequest, Clock, HandoffError, HostCapabilities, HostProfile, LocalHostFactory,
-    QueuedClaimSource, QueuedSessionHost, SchedulerBounds, WorkerBinding,
+    ClaimRequest, Clock, HandoffError, HostCapabilities, HostProfile, LocalHostFactory, QueuedClaimSource,
+    QueuedSessionHost, SchedulerBounds, WorkerBinding,
 };
 use trogonai::{
-    Error, ModelId, Prompt, RequestId, Session, SessionEvent, SessionId, StopReason, System,
-    TurnPresentationOutcome,
+    Error, ModelId, Prompt, RequestId, Session, SessionEvent, SessionId, StopReason, System, TurnPresentationOutcome,
 };
 use trogonai_harness_agent::portable_journal::InputDisposition;
 use trogonai_harness_host::handoff::{RecoveryLimit, Settlement, WorkerId};
 use trogonai_harness_host::journal::{JournalId, JournalStore, LoadBounds};
-use trogonai_harness_host::{
-    DirectoryBatch, DirectoryEntryLimit, FileReadLimit, FileSystem, FsError, Metadata,
-};
+use trogonai_harness_host::{DirectoryBatch, DirectoryEntryLimit, FileReadLimit, FileSystem, FsError, Metadata};
 use trogonai_harness_host_native::durable_journal::{DurableJournalLimits, DurableJournalStore};
+use trogonai_harness_sdk_external_consumer_acceptance::typed_prompt;
 use trogonai_harness_types::{FileIdentity, UnixMillis};
 
 #[path = "support/queued_activation_directories.rs"]
@@ -73,11 +71,7 @@ impl Fixture {
         private_directory(&root.join("workspace"));
         private_directory(&root.join("state"));
         private_directory(&root.join("journal"));
-        std::fs::write(
-            root.join("workspace/uncertain.txt"),
-            "actual uncertain read boundary",
-        )
-        .unwrap();
+        std::fs::write(root.join("workspace/uncertain.txt"), "actual uncertain read boundary").unwrap();
         std::fs::write(root.join("workspace/proof.txt"), SENTINEL).unwrap();
         Self(root)
     }
@@ -111,16 +105,10 @@ fn bounded<F: Future>(future: F) -> F::Output {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut future = Box::pin(future);
     loop {
-        if let Poll::Ready(value) = future
-            .as_mut()
-            .poll(&mut Context::from_waker(noop_waker_ref()))
-        {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut Context::from_waker(noop_waker_ref())) {
             return value;
         }
-        assert!(
-            Instant::now() < deadline,
-            "existing10second operation bound"
-        );
+        assert!(Instant::now() < deadline, "existing10second operation bound");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -142,9 +130,7 @@ fn witness(root: &Path) -> BTreeMap<PathBuf, NodeWitness> {
         assert!(metadata.is_dir() || metadata.is_file());
         let bytes = if metadata.is_file() {
             assert!(metadata.len() <= 16 * 1024 * 1024);
-            *total = total
-                .checked_add(usize::try_from(metadata.len()).unwrap())
-                .unwrap();
+            *total = total.checked_add(usize::try_from(metadata.len()).unwrap()).unwrap();
             assert!(*total <= 32 * 1024 * 1024, "existing total capture bound");
             std::fs::read(path).unwrap()
         } else {
@@ -233,12 +219,7 @@ impl StreamProvider for Provider {
             ));
         }
         assert_eq!(request.model.as_str(), "gpt-4");
-        assert!(
-            request
-                .tools
-                .iter()
-                .any(|tool| tool.name.as_str() == "read_file")
-        );
+        assert!(request.tools.iter().any(|tool| tool.name.as_str() == "read_file"));
         assert!(
             !request
                 .tools
@@ -259,7 +240,7 @@ impl StreamProvider for Provider {
             (Mode::Create, 0) => {
                 assert_eq!(messages.len(), 1);
                 assert!(
-                    matches!(messages[0], Message::User { content, images } if content == FIRST && images.is_empty())
+                    matches!(messages[0], Message::User { content, images } if typed_prompt(content) == FIRST && images.is_empty())
                 );
                 let call = ToolCall::local(
                     ToolCallId::new("canonical-read").unwrap(),
@@ -288,8 +269,7 @@ impl StreamProvider for Provider {
                     matches!(messages[2], Message::ToolResult { tool_call_id, tool_name, content, status: ToolStatus::Success, .. }
                     if tool_call_id.as_str() == "canonical-read" && tool_name.as_str() == "read_file" && content.contains(SENTINEL))
                 );
-                *self.original.lock().unwrap() =
-                    Some(messages.iter().map(|message| (**message).clone()).collect());
+                *self.original.lock().unwrap() = Some(messages.iter().map(|message| (**message).clone()).collect());
                 Ok(text(FIRST_FINAL))
             }
             (Mode::Continue, 0) => {
@@ -304,7 +284,7 @@ impl StreamProvider for Provider {
                     matches!(messages[3], Message::Assistant { content: Some(content), tool_calls, .. } if content == FIRST_FINAL && tool_calls.is_empty())
                 );
                 assert!(
-                    matches!(messages[5], Message::User { content, images } if content == SECOND && images.is_empty())
+                    matches!(messages[5], Message::User { content, images } if typed_prompt(content) == SECOND && images.is_empty())
                 );
                 Ok(text(SECOND_FINAL))
             }
@@ -337,14 +317,8 @@ fn system(
         .unwrap()
 }
 
-fn complete(
-    session: &Session,
-    id: &str,
-    prompt: &str,
-    expected: &str,
-) -> Vec<trogonai::EventEnvelope> {
-    let mut run =
-        bounded(session.start(Prompt::identified(RequestId::new(id).unwrap(), prompt))).unwrap();
+fn complete(session: &Session, id: &str, prompt: &str, expected: &str) -> Vec<trogonai::EventEnvelope> {
+    let mut run = bounded(session.start(Prompt::identified(RequestId::new(id).unwrap(), prompt))).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut events = Vec::new();
     while let Some(event) = bounded(run.next()) {
@@ -369,10 +343,7 @@ impl MigrationSettings for Settings {
 
 fn native(fixture: &Fixture) -> NativeEmbedSessionStore {
     let root = SessionsRoot::over(
-        PrivateStore::new(
-            trogonai_harness_host_native::private_state::open_private_dir(&fixture.state())
-                .unwrap(),
-        ),
+        PrivateStore::new(trogonai_harness_host_native::private_state::open_private_dir(&fixture.state()).unwrap()),
         fixture.state(),
         OpenMode::Writable,
     );
@@ -429,15 +400,9 @@ impl FileSystem for CaptureFiles {
         Ok(self.after_read(path, self.inner.read(path).await?).await)
     }
     async fn read_prefix(&self, path: &Path, limit: usize) -> Result<Vec<u8>, FsError> {
-        Ok(self
-            .after_read(path, self.inner.read_prefix(path, limit).await?)
-            .await)
+        Ok(self.after_read(path, self.inner.read_prefix(path, limit).await?).await)
     }
-    async fn read_prefix_bounded(
-        &self,
-        path: &Path,
-        limit: FileReadLimit,
-    ) -> Result<Vec<u8>, FsError> {
+    async fn read_prefix_bounded(&self, path: &Path, limit: FileReadLimit) -> Result<Vec<u8>, FsError> {
         Ok(self
             .after_read(path, self.inner.read_prefix_bounded(path, limit).await?)
             .await)
@@ -447,17 +412,9 @@ impl FileSystem for CaptureFiles {
             .after_read(path, self.inner.read_range(path, offset, len).await?)
             .await)
     }
-    async fn read_range_bounded(
-        &self,
-        path: &Path,
-        offset: u64,
-        limit: FileReadLimit,
-    ) -> Result<Vec<u8>, FsError> {
+    async fn read_range_bounded(&self, path: &Path, offset: u64, limit: FileReadLimit) -> Result<Vec<u8>, FsError> {
         Ok(self
-            .after_read(
-                path,
-                self.inner.read_range_bounded(path, offset, limit).await?,
-            )
+            .after_read(path, self.inner.read_range_bounded(path, offset, limit).await?)
             .await)
     }
     async fn metadata(&self, path: &Path) -> Result<Metadata, FsError> {
@@ -466,11 +423,7 @@ impl FileSystem for CaptureFiles {
     async fn read_dir(&self, path: &Path) -> Result<Vec<PathBuf>, FsError> {
         self.inner.read_dir(path).await
     }
-    async fn read_dir_bounded(
-        &self,
-        path: &Path,
-        limit: DirectoryEntryLimit,
-    ) -> Result<DirectoryBatch, FsError> {
+    async fn read_dir_bounded(&self, path: &Path, limit: DirectoryEntryLimit) -> Result<DirectoryBatch, FsError> {
         self.inner.read_dir_bounded(path, limit).await
     }
     async fn canonicalize(&self, path: &Path) -> Result<PathBuf, FsError> {
@@ -561,10 +514,7 @@ fn journal(fixture: &Fixture, clock: Arc<dyn Clock>) -> Arc<DurableJournalStore>
     Arc::new(
         DurableJournalStore::new(
             PrivateStore::new(
-                trogonai_harness_host_native::private_state::open_private_dir(
-                    &fixture.0.join("journal"),
-                )
-                .unwrap(),
+                trogonai_harness_host_native::private_state::open_private_dir(&fixture.0.join("journal")).unwrap(),
             ),
             clock,
             Arc::new(BlockingTimer),
@@ -604,11 +554,7 @@ impl Claims {
 }
 #[async_trait(?Send)]
 impl QueuedClaimSource for Claims {
-    async fn next_request(
-        &self,
-        binding: &WorkerBinding,
-        clock: &dyn Clock,
-    ) -> Result<ClaimRequest, HandoffError> {
+    async fn next_request(&self, binding: &WorkerBinding, clock: &dyn Clock) -> Result<ClaimRequest, HandoffError> {
         assert_eq!(binding, &self.binding);
         assert!(
             std::ptr::eq(clock, self.clock.as_ref()),
@@ -649,10 +595,7 @@ impl StreamProvider for OwnedProvider {
             .open_writable_session_dir(&self.id, options.session_lock_deadline, &host)
             .await;
         assert!(
-            matches!(
-                contender,
-                Err(SessionResumeError::Lock(SessionLockError::Busy))
-            ),
+            matches!(contender, Err(SessionResumeError::Lock(SessionLockError::Busy))),
             "queued provider requires actual retained canonical exclusion"
         );
         self.inner.stream(request).await
@@ -662,10 +605,7 @@ impl StreamProvider for OwnedProvider {
     }
 }
 
-fn canonical_state(
-    fixture: &Fixture,
-    id: &SessionId,
-) -> trogonai_harness_session::durable_state::DurableSessionState {
+fn canonical_state(fixture: &Fixture, id: &SessionId) -> trogonai_harness_session::durable_state::DurableSessionState {
     let loaded = bounded(native(fixture).load_encoded(id)).unwrap().unwrap();
     assert!(loaded.value.len() <= MAX_SESSION_BYTES);
     let state = decode_state(
@@ -691,8 +631,16 @@ fn completed_base(
     let id = session.id().clone();
     let events = complete(&session, "queued-native-base", FIRST, FIRST_FINAL);
     assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
-    assert_eq!(events.iter().filter(|event| matches!(&event.event, SessionEvent::ToolFinished { call_id, result: Some(result), .. }
-        if call_id.as_str() == "canonical-read" && result.contains(SENTINEL))).count(), 1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(
+                |event| matches!(&event.event, SessionEvent::ToolFinished { call_id, result: Some(result), .. }
+        if call_id.as_str() == "canonical-read" && result.contains(SENTINEL))
+            )
+            .count(),
+        1
+    );
     drop((session, initial_system));
     let actual = canonical_state(fixture, &id);
     assert_eq!(actual.history.turns().len(), 1);
@@ -733,11 +681,7 @@ fn actual_sdk_input_only_intake_activates_once_through_the_sdk_host_facade() {
     let mut host = QueuedSessionHost::new(bounds());
     let claims = Claims::new(&id, clock);
     println!("SDK_QUEUED_FACADE_GENUINE_COMPLETED_BASE_AND_INPUT_ONLY_ACK_VERIFIED");
-    let registration = bounded(actual_system.register_queued(
-        &host,
-        capability(&id, store.clone()),
-        claims.clone(),
-    ));
+    let registration = bounded(actual_system.register_queued(&host, capability(&id, store.clone()), claims.clone()));
     assert_eq!(claims.requests.borrow().len(), 0);
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
     assert_eq!(provider.models.load(Ordering::SeqCst), 0);
@@ -772,10 +716,7 @@ fn actual_sdk_input_only_intake_activates_once_through_the_sdk_host_facade() {
     assert!(after.history().starts_with(canonical.history.turns()));
     assert_eq!(after.history().len(), canonical.history.turns().len() + 1);
     assert_eq!(after.history().last().unwrap().user().unwrap().text, SECOND);
-    assert_eq!(
-        after.history().last().unwrap().assistant_text(),
-        Some(SECOND_FINAL)
-    );
+    assert_eq!(after.history().last().unwrap().assistant_text(), Some(SECOND_FINAL));
     let actual = canonical_state(&fixture, &id);
     assert_eq!(actual.history.turns(), after.history());
     assert!(actual.recovery_checkpoint.is_none());
@@ -788,10 +729,7 @@ fn actual_sdk_input_only_intake_activates_once_through_the_sdk_host_facade() {
     let canonical_before = witness(&fixture.state());
     let journal_before = witness(&fixture.0.join("journal"));
     let models_before = provider.models.load(Ordering::SeqCst);
-    assert_eq!(
-        bounded(retry.enqueue(input.clone(), SECOND)).unwrap().input,
-        input
-    );
+    assert_eq!(bounded(retry.enqueue(input.clone(), SECOND)).unwrap().input, input);
     assert!(matches!(
         bounded(retry.enqueue(input, "different identified input")),
         Err(Error::Queue(trogonai::QueueError::InvalidInput))
@@ -826,12 +764,7 @@ impl StreamProvider for UncertainProvider {
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
         assert_eq!(self.calls.fetch_add(1, Ordering::SeqCst), 0);
         assert_eq!(request.model.as_str(), "gpt-4");
-        assert!(
-            request
-                .tools
-                .iter()
-                .any(|tool| tool.name.as_str() == "read_file")
-        );
+        assert!(request.tools.iter().any(|tool| tool.name.as_str() == "read_file"));
         let messages: Vec<_> = request
             .messages
             .iter()
@@ -845,17 +778,14 @@ impl StreamProvider for UncertainProvider {
         assert_eq!(messages.len(), 6);
         {
             let original = self.original.lock().unwrap();
-            assert_eq!(
-                messages[..3],
-                original.as_ref().unwrap().iter().collect::<Vec<_>>()
-            );
+            assert_eq!(messages[..3], original.as_ref().unwrap().iter().collect::<Vec<_>>());
         }
         assert_eq!(messages[4], &Message::User { content: "Session file evidence from previous tool execution. Re-read stale paths before relying on exact contents:\n- action=read status=success path=proof.txt model_view=full tool=read_file".to_owned(), images: Vec::new() });
         assert!(
             matches!(messages[3], Message::Assistant { content: Some(content), tool_calls, .. } if content == FIRST_FINAL && tool_calls.is_empty())
         );
         assert!(
-            matches!(messages[5], Message::User { content, images } if content == UNCERTAIN && images.is_empty())
+            matches!(messages[5], Message::User { content, images } if typed_prompt(content) == UNCERTAIN && images.is_empty())
         );
         let call = ToolCall::local(
             ToolCallId::new("uncertain-read").unwrap(),
@@ -910,12 +840,8 @@ fn completed_only_sdk_registration_refuses_actual_unresolved_intent_without_repa
     assert!(bounded(intake.reconnect()).unwrap().history().is_empty());
     let claims = Claims::new(&id, clock.clone());
     let mut host = QueuedSessionHost::new(bounds());
-    let client = bounded(capture_system.register_queued(
-        &host,
-        capability(&id, store.clone()),
-        claims.clone(),
-    ))
-    .expect("uncertainty capture requires the separately working production facade");
+    let client = bounded(capture_system.register_queued(&host, capability(&id, store.clone()), claims.clone()))
+        .expect("uncertainty capture requires the separately working production facade");
     assert_eq!(bounded(host.rescan()).unwrap().queued_scopes, 1);
     files.enabled.store(true, Ordering::SeqCst);
     let mut running = Box::pin(host.drive_next());
@@ -925,10 +851,7 @@ fn completed_only_sdk_registration_refuses_actual_unresolved_intent_without_repa
             Instant::now() < deadline,
             "actual tool-dispatch capture remains bounded"
         );
-        match running
-            .as_mut()
-            .poll(&mut Context::from_waker(noop_waker_ref()))
-        {
+        match running.as_mut().poll(&mut Context::from_waker(noop_waker_ref())) {
             Poll::Pending => std::thread::sleep(Duration::from_millis(5)),
             Poll::Ready(_) => {
                 panic!("actual dispatched read did not remain pending before its result")
@@ -985,11 +908,8 @@ fn completed_only_sdk_registration_refuses_actual_unresolved_intent_without_repa
     let fresh_claims = Claims::new(&id, clock);
     let mut fresh_host = QueuedSessionHost::new(bounds());
     println!("SDK_QUEUED_FACADE_ACTUAL_UNRESOLVED_INTENT_AND_PENDING_INPUT_VERIFIED");
-    let result = bounded(refusing_system.register_queued(
-        &fresh_host,
-        capability(&id, store.clone()),
-        fresh_claims.clone(),
-    ));
+    let result =
+        bounded(refusing_system.register_queued(&fresh_host, capability(&id, store.clone()), fresh_claims.clone()));
     assert_eq!(fresh_claims.requests.borrow().len(), 0);
     assert_eq!(blocked.calls.load(Ordering::SeqCst), 0);
     assert_eq!(blocked.models.load(Ordering::SeqCst), 0);
@@ -1000,10 +920,7 @@ fn completed_only_sdk_registration_refuses_actual_unresolved_intent_without_repa
     assert_eq!(witness(&fixture.0.join("journal")), journal_before);
     assert_eq!(witness(&fixture.workspace()), workspace_before);
     assert!(
-        matches!(
-            result,
-            Err(Error::Queue(trogonai::QueueError::InvalidState))
-        ),
+        matches!(result, Err(Error::Queue(trogonai::QueueError::InvalidState))),
         "completed-only registration must refuse authentic open work before claim, effects or repair"
     );
     assert_eq!(bounded(fresh_host.rescan()).unwrap().queued_scopes, 0);
@@ -1017,12 +934,10 @@ mod source_claim_lifecycle {
     use trogonai_harness_acp::worker_handoff::WorkerError;
     use trogonai_harness_acp::worker_scheduler::SchedulerError;
     use trogonai_harness_host::handoff::{
-        ClaimAccess, HandoffStore, RecoveryTarget, WorkerAdmissionId, WorkerAdmissionReceipt,
-        WorkerAdmissionRequest, WorkerAdmissionStatus, WorkerClaim,
+        ClaimAccess, HandoffStore, RecoveryTarget, WorkerAdmissionId, WorkerAdmissionReceipt, WorkerAdmissionRequest,
+        WorkerAdmissionStatus, WorkerClaim,
     };
-    use trogonai_harness_host::journal::{
-        JournalCursor, JournalEpoch, JournalLoad, JournalStoreError,
-    };
+    use trogonai_harness_host::journal::{JournalCursor, JournalEpoch, JournalLoad, JournalStoreError};
     use trogonai_harness_types::ContentHash;
 
     #[derive(Clone, Copy)]
@@ -1069,11 +984,7 @@ mod source_claim_lifecycle {
 
     #[async_trait]
     impl JournalStore for ClaimGate {
-        async fn load(
-            &self,
-            id: &JournalId,
-            bounds: LoadBounds,
-        ) -> Result<JournalLoad, JournalStoreError> {
+        async fn load(&self, id: &JournalId, bounds: LoadBounds) -> Result<JournalLoad, JournalStoreError> {
             self.native.load(id, bounds).await
         }
         async fn append(
@@ -1092,19 +1003,10 @@ mod source_claim_lifecycle {
         ) -> Result<(), JournalStoreError> {
             self.native.checkpoint(id, expected, snapshot).await
         }
-        async fn put_blob(
-            &self,
-            id: &JournalId,
-            digest: &ContentHash,
-            bytes: &[u8],
-        ) -> Result<(), JournalStoreError> {
+        async fn put_blob(&self, id: &JournalId, digest: &ContentHash, bytes: &[u8]) -> Result<(), JournalStoreError> {
             self.native.put_blob(id, digest, bytes).await
         }
-        async fn get_blob(
-            &self,
-            id: &JournalId,
-            digest: &ContentHash,
-        ) -> Result<Option<Vec<u8>>, JournalStoreError> {
+        async fn get_blob(&self, id: &JournalId, digest: &ContentHash) -> Result<Option<Vec<u8>>, JournalStoreError> {
             self.native.get_blob(id, digest).await
         }
         async fn put_blob_at_epoch(
@@ -1114,9 +1016,7 @@ mod source_claim_lifecycle {
             digest: &ContentHash,
             bytes: &[u8],
         ) -> Result<(), JournalStoreError> {
-            self.native
-                .put_blob_at_epoch(id, epoch, digest, bytes)
-                .await
+            self.native.put_blob_at_epoch(id, epoch, digest, bytes).await
         }
         async fn get_blob_at_epoch(
             &self,
@@ -1187,11 +1087,7 @@ mod source_claim_lifecycle {
         fn check_journal(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
             self.native.check_journal(claim)
         }
-        async fn confirm_claim(
-            &self,
-            claim: &WorkerClaim,
-            access: ClaimAccess,
-        ) -> Result<(), HandoffError> {
+        async fn confirm_claim(&self, claim: &WorkerClaim, access: ClaimAccess) -> Result<(), HandoffError> {
             self.native.confirm_claim(claim, access).await
         }
         async fn load_claimed(
@@ -1212,23 +1108,13 @@ mod source_claim_lifecycle {
         ) -> Result<RecoveryTarget, HandoffError> {
             self.native.recovery_target(claim, proposed).await
         }
-        async fn bound_recovery_target(
-            &self,
-            claim: &WorkerClaim,
-        ) -> Result<Option<RecoveryTarget>, HandoffError> {
+        async fn bound_recovery_target(&self, claim: &WorkerClaim) -> Result<Option<RecoveryTarget>, HandoffError> {
             self.native.bound_recovery_target(claim).await
         }
-        async fn settle(
-            &self,
-            claim: &WorkerClaim,
-            outcome: Settlement,
-        ) -> Result<(), HandoffError> {
+        async fn settle(&self, claim: &WorkerClaim, outcome: Settlement) -> Result<(), HandoffError> {
             self.native.settle(claim, outcome).await
         }
-        async fn settlement(
-            &self,
-            claim: &WorkerClaim,
-        ) -> Result<Option<Settlement>, HandoffError> {
+        async fn settlement(&self, claim: &WorkerClaim) -> Result<Option<Settlement>, HandoffError> {
             self.native.settlement(claim).await
         }
         async fn append_claimed(
@@ -1245,9 +1131,7 @@ mod source_claim_lifecycle {
             expected: JournalCursor,
             snapshot: &[u8],
         ) -> Result<(), JournalStoreError> {
-            self.native
-                .checkpoint_claimed(claim, expected, snapshot)
-                .await
+            self.native.checkpoint_claimed(claim, expected, snapshot).await
         }
     }
 
@@ -1284,19 +1168,11 @@ mod source_claim_lifecycle {
                 probes: AtomicUsize::new(0),
             });
             let system = system(&fixture, owned.clone(), clock.clone(), files.clone());
-            let cap = trogonai::JournalCapability::admitted(
-                id.clone(),
-                JournalId::new(id.as_str()).unwrap(),
-                store.clone(),
-            );
+            let cap =
+                trogonai::JournalCapability::admitted(id.clone(), JournalId::new(id.as_str()).unwrap(), store.clone());
             let intake = bounded(system.intake(&id, cap)).unwrap();
             let input = trogonai::QueuedInputId::new("input-behind-source-owned-claim").unwrap();
-            assert_eq!(
-                bounded(intake.enqueue(input.clone(), SECOND))
-                    .unwrap()
-                    .input,
-                input
-            );
+            assert_eq!(bounded(intake.enqueue(input.clone(), SECOND)).unwrap().input, input);
             let accepted = bounded(intake.reconnect()).unwrap();
             assert!(accepted.history().is_empty() && accepted.open_turn().is_none());
             assert_eq!(accepted.pending_inputs().count(), 1);
@@ -1327,22 +1203,11 @@ mod source_claim_lifecycle {
                 self.store.clone(),
             )
         }
-        fn registered(
-            &self,
-        ) -> (
-            QueuedSessionHost,
-            trogonai::QueuedSessionClient,
-            std::rc::Weak<Claims>,
-        ) {
+        fn registered(&self) -> (QueuedSessionHost, trogonai::QueuedSessionClient, std::rc::Weak<Claims>) {
             let host = QueuedSessionHost::new(bounds());
             let claims = Claims::new(&self.id, self.clock.clone());
             let weak = Rc::downgrade(&claims);
-            let client = bounded(self.system.register_queued(
-                &host,
-                self.capability(),
-                claims.clone(),
-            ))
-            .unwrap();
+            let client = bounded(self.system.register_queued(&host, self.capability(), claims.clone())).unwrap();
             drop(claims);
             assert_eq!(self.provider.calls.load(Ordering::SeqCst), 0);
             assert_eq!(self.provider.models.load(Ordering::SeqCst), 0);
@@ -1363,10 +1228,7 @@ mod source_claim_lifecycle {
             #[cfg(unix)]
             let after = {
                 let mut after = after;
-                let old = self
-                    .canonical_files
-                    .get(Path::new(self.id.as_str()))
-                    .unwrap();
+                let old = self.canonical_files.get(Path::new(self.id.as_str())).unwrap();
                 let current = after.get_mut(Path::new(self.id.as_str())).unwrap();
                 assert!(old.directory && current.directory);
                 assert_eq!(old.identity.0 & 0o7777, 0o700);
@@ -1390,14 +1252,8 @@ mod source_claim_lifecycle {
             assert_eq!(after.inputs()[0].input.id, self.input);
             assert_eq!(after.inputs()[0].disposition, InputDisposition::Placed);
             assert!(after.history().starts_with(self.canonical.history.turns()));
-            assert_eq!(
-                after.history().len(),
-                self.canonical.history.turns().len() + 1
-            );
-            assert_eq!(
-                after.history().last().unwrap().assistant_text(),
-                Some(SECOND_FINAL)
-            );
+            assert_eq!(after.history().len(), self.canonical.history.turns().len() + 1);
+            assert_eq!(after.history().last().unwrap().assistant_text(), Some(SECOND_FINAL));
             assert_eq!(
                 canonical_state(&self.fixture, &self.id).history.turns(),
                 after.history()
@@ -1444,9 +1300,7 @@ mod source_claim_lifecycle {
                 }
             }
         }
-        panic!(
-            "one uncertain claim acknowledgement must recover within the existing four-attempt bound"
-        );
+        panic!("one uncertain claim acknowledgement must recover within the existing four-attempt bound");
     }
 
     struct SuccessorClaims {
@@ -1457,11 +1311,7 @@ mod source_claim_lifecycle {
     }
     #[async_trait(?Send)]
     impl QueuedClaimSource for SuccessorClaims {
-        async fn next_request(
-            &self,
-            binding: &WorkerBinding,
-            clock: &dyn Clock,
-        ) -> Result<ClaimRequest, HandoffError> {
+        async fn next_request(&self, binding: &WorkerBinding, clock: &dyn Clock) -> Result<ClaimRequest, HandoffError> {
             assert_eq!(binding, &self.binding);
             assert!(std::ptr::eq(clock, self.clock.as_ref()));
             assert_eq!(self.calls.fetch_add(1, Ordering::SeqCst), 0);
@@ -1469,8 +1319,7 @@ mod source_claim_lifecycle {
                 journal_id: binding.journal.clone(),
                 worker: WorkerId::new("sdk-source-cleanup-successor").unwrap(),
                 predecessor: Some(self.predecessor),
-                deadline: UnixMillis::from_system_time(clock.now() + Duration::from_secs(60))
-                    .unwrap(),
+                deadline: UnixMillis::from_system_time(clock.now() + Duration::from_secs(60)).unwrap(),
                 recovery_limit: RecoveryLimit::new(4).unwrap(),
             })
         }
@@ -1490,12 +1339,7 @@ mod source_claim_lifecycle {
             calls: AtomicUsize::new(0),
         });
         let mut fresh = QueuedSessionHost::new(bounds());
-        let client = bounded(case.system.register_queued(
-            &fresh,
-            case.capability(),
-            claims.clone(),
-        ))
-        .unwrap();
+        let client = bounded(case.system.register_queued(&fresh, case.capability(), claims.clone())).unwrap();
         assert_eq!(bounded(client.reconnect()).unwrap(), case.accepted);
         drop(client);
         assert_eq!(bounded(fresh.rescan()).unwrap().queued_scopes, 1);
@@ -1629,11 +1473,7 @@ mod source_claim_lifecycle {
         }
         #[async_trait]
         impl JournalStore for SettleReplyGate {
-            async fn load(
-                &self,
-                id: &JournalId,
-                bounds: LoadBounds,
-            ) -> Result<JournalLoad, JournalStoreError> {
+            async fn load(&self, id: &JournalId, bounds: LoadBounds) -> Result<JournalLoad, JournalStoreError> {
                 self.inner.load(id, bounds).await
             }
             async fn append(
@@ -1691,8 +1531,7 @@ mod source_claim_lifecycle {
             async fn scope_status(
                 &self,
                 journal: &JournalId,
-            ) -> Result<trogonai_harness_host::scope_lifecycle::ScopeStatus, HandoffError>
-            {
+            ) -> Result<trogonai_harness_host::scope_lifecycle::ScopeStatus, HandoffError> {
                 self.inner.scope_status(journal).await
             }
             async fn prepare_worker_admission(
@@ -1717,10 +1556,7 @@ mod source_claim_lifecycle {
             async fn claim(&self, request: ClaimRequest) -> Result<WorkerClaim, HandoffError> {
                 self.inner.claim(request).await
             }
-            async fn claim_terminal(
-                &self,
-                request: ClaimRequest,
-            ) -> Result<WorkerClaim, HandoffError> {
+            async fn claim_terminal(&self, request: ClaimRequest) -> Result<WorkerClaim, HandoffError> {
                 self.inner.claim_terminal(request).await
             }
             async fn start(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
@@ -1732,11 +1568,7 @@ mod source_claim_lifecycle {
             fn check_journal(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
                 self.inner.check_journal(claim)
             }
-            async fn confirm_claim(
-                &self,
-                claim: &WorkerClaim,
-                access: ClaimAccess,
-            ) -> Result<(), HandoffError> {
+            async fn confirm_claim(&self, claim: &WorkerClaim, access: ClaimAccess) -> Result<(), HandoffError> {
                 self.inner.confirm_claim(claim, access).await
             }
             async fn load_claimed(
@@ -1757,22 +1589,12 @@ mod source_claim_lifecycle {
             ) -> Result<RecoveryTarget, HandoffError> {
                 self.inner.recovery_target(claim, proposed).await
             }
-            async fn bound_recovery_target(
-                &self,
-                claim: &WorkerClaim,
-            ) -> Result<Option<RecoveryTarget>, HandoffError> {
+            async fn bound_recovery_target(&self, claim: &WorkerClaim) -> Result<Option<RecoveryTarget>, HandoffError> {
                 self.inner.bound_recovery_target(claim).await
             }
-            async fn settle(
-                &self,
-                claim: &WorkerClaim,
-                outcome: Settlement,
-            ) -> Result<(), HandoffError> {
+            async fn settle(&self, claim: &WorkerClaim, outcome: Settlement) -> Result<(), HandoffError> {
                 self.inner.settle(claim, outcome).await?;
-                self.acknowledged
-                    .lock()
-                    .unwrap()
-                    .push((claim.clone(), outcome));
+                self.acknowledged.lock().unwrap().push((claim.clone(), outcome));
                 if self.first_reply.swap(false, Ordering::SeqCst) {
                     self.live_reply.fetch_add(1, Ordering::SeqCst);
                     let _held = HeldReply(&self.live_reply);
@@ -1780,10 +1602,7 @@ mod source_claim_lifecycle {
                 }
                 Ok(())
             }
-            async fn settlement(
-                &self,
-                claim: &WorkerClaim,
-            ) -> Result<Option<Settlement>, HandoffError> {
+            async fn settlement(&self, claim: &WorkerClaim) -> Result<Option<Settlement>, HandoffError> {
                 let receipt = self.inner.settlement(claim).await?;
                 self.receipt_reads.fetch_add(1, Ordering::SeqCst);
                 Ok(receipt)
@@ -1802,9 +1621,7 @@ mod source_claim_lifecycle {
                 expected: JournalCursor,
                 snapshot: &[u8],
             ) -> Result<(), JournalStoreError> {
-                self.inner
-                    .checkpoint_claimed(claim, expected, snapshot)
-                    .await
+                self.inner.checkpoint_claimed(claim, expected, snapshot).await
             }
         }
 
@@ -1883,10 +1700,7 @@ mod source_claim_lifecycle {
             assert_eq!(host.stats().registered_scopes, 1);
             assert_eq!(host.stats().active_workers, 0);
             assert!(
-                matches!(
-                    host.unregister(&case.id),
-                    Err(SessionHostError::Unavailable)
-                ),
+                matches!(host.unregister(&case.id), Err(SessionHostError::Unavailable)),
                 "stopped host must not detach a source with unacknowledged cleanup"
             );
             let reads_before_retry = gate.receipt_reads.load(Ordering::SeqCst);
@@ -1912,8 +1726,7 @@ mod source_claim_lifecycle {
                     .lock()
                     .unwrap()
                     .iter()
-                    .all(|(receipt, outcome)| receipt == &original
-                        && *outcome == Settlement::EngineStopped)
+                    .all(|(receipt, outcome)| receipt == &original && *outcome == Settlement::EngineStopped)
             );
             drop(client);
             drop(host);
@@ -1999,12 +1812,7 @@ mod source_claim_lifecycle {
                 release: AtomicBool::new(false),
                 ready: AtomicWaker::new(),
             });
-            let recovering_system = system(
-                &case.fixture,
-                held.clone(),
-                case.clock.clone(),
-                case.files.clone(),
-            );
+            let recovering_system = system(&case.fixture, held.clone(), case.clock.clone(), case.files.clone());
             let recovery = Rc::new(ReplayRequest {
                 binding: WorkerBinding {
                     session: case.id.clone(),
@@ -2015,12 +1823,8 @@ mod source_claim_lifecycle {
                 calls: AtomicUsize::new(0),
             });
             let mut live_host = QueuedSessionHost::new(bounds());
-            let live_client = bounded(recovering_system.register_queued(
-                &live_host,
-                case.capability(),
-                recovery.clone(),
-            ))
-            .unwrap();
+            let live_client =
+                bounded(recovering_system.register_queued(&live_host, case.capability(), recovery.clone())).unwrap();
             assert_eq!(bounded(live_client.reconnect()).unwrap(), case.accepted);
             assert_eq!(bounded(live_host.rescan()).unwrap().queued_scopes, 1);
             let mut driving = Box::pin(live_host.drive_next());
@@ -2173,21 +1977,14 @@ mod recorded_read_fresh_process {
                     }))),
                 ])));
             }
-            assert_eq!(
-                index,
-                usize::from(!self.resume),
-                "no duplicate provider continuation"
-            );
+            assert_eq!(index, usize::from(!self.resume), "no duplicate provider continuation");
             let calls = request
                 .messages
                 .iter()
                 .filter_map(|message| match message {
-                    Message::Assistant { tool_calls, .. } => Some(
-                        tool_calls
-                            .iter()
-                            .filter(|call| call.id.as_str() == CALL)
-                            .count(),
-                    ),
+                    Message::Assistant { tool_calls, .. } => {
+                        Some(tool_calls.iter().filter(|call| call.id.as_str() == CALL).count())
+                    }
                     _ => None,
                 })
                 .sum::<usize>();
@@ -2196,10 +1993,7 @@ mod recorded_read_fresh_process {
                 Message::ToolResult { tool_call_id, tool_name, content, status: ToolStatus::Success, .. }
                 if tool_call_id.as_str() == CALL && tool_name.as_str() == "read_file" && content.contains(CONTENT)
             )).count();
-            assert_eq!(
-                answers, 1,
-                "fresh provider receives the exact recorded successful read"
-            );
+            assert_eq!(answers, 1, "fresh provider receives the exact recorded successful read");
             if self.resume {
                 return Ok(text(FINAL));
             }
@@ -2228,8 +2022,7 @@ mod recorded_read_fresh_process {
                 .as_u64()
                 .map(|epoch| JournalEpoch::new(std::num::NonZeroU64::new(epoch).unwrap())),
             deadline: UnixMillis::new(value["deadline"].as_i64().unwrap()),
-            recovery_limit: RecoveryLimit::new(value["recovery_limit"].as_u64().unwrap() as usize)
-                .unwrap(),
+            recovery_limit: RecoveryLimit::new(value["recovery_limit"].as_u64().unwrap() as usize).unwrap(),
         }
     }
     fn record(fixture: &Fixture, ambiguous: bool) {
@@ -2245,32 +2038,16 @@ mod recorded_read_fresh_process {
             reached: AtomicBool::new(false),
         });
         let configured = system(fixture, reader.clone(), clock.clone(), files.clone());
-        let capability = || {
-            trogonai::JournalCapability::admitted(
-                id.clone(),
-                JournalId::new(id.as_str()).unwrap(),
-                store.clone(),
-            )
-        };
+        let capability =
+            || trogonai::JournalCapability::admitted(id.clone(), JournalId::new(id.as_str()).unwrap(), store.clone());
         let intake = bounded(configured.intake(&id, capability())).unwrap();
-        let _ =
-            bounded(intake.enqueue(trogonai::QueuedInputId::new(INPUT).unwrap(), PROMPT)).unwrap();
+        let _ = bounded(intake.enqueue(trogonai::QueuedInputId::new(INPUT).unwrap(), PROMPT)).unwrap();
         let acknowledged = bounded(intake.reconnect()).unwrap();
         assert_eq!(acknowledged.pending_inputs().count(), 1);
-        assert_eq!(
-            acknowledged
-                .pending_inputs()
-                .next()
-                .unwrap()
-                .input
-                .id
-                .as_str(),
-            INPUT
-        );
+        assert_eq!(acknowledged.pending_inputs().next().unwrap().input.id.as_str(), INPUT);
         let claims = Claims::new(&id, clock);
         let mut host = QueuedSessionHost::new(bounds());
-        let _client =
-            bounded(configured.register_queued(&host, capability(), claims.clone())).unwrap();
+        let _client = bounded(configured.register_queued(&host, capability(), claims.clone())).unwrap();
         if ambiguous {
             files.enabled.store(true, Ordering::SeqCst);
         }
@@ -2301,11 +2078,7 @@ mod recorded_read_fresh_process {
         let actual_claim = bounded(store.claim(native_request.clone())).unwrap();
         assert_eq!(store.check(&actual_claim), Ok(()));
         assert_eq!(bounded(store.settlement(&actual_claim)).unwrap(), None);
-        let journal = bounded(Journal::open(
-            store.clone(),
-            JournalId::new(id.as_str()).unwrap(),
-        ))
-        .unwrap();
+        let journal = bounded(Journal::open(store.clone(), JournalId::new(id.as_str()).unwrap())).unwrap();
         let open = journal.state().open_turn().unwrap();
         assert_eq!(open.ambiguous_calls().count(), usize::from(ambiguous));
         if ambiguous {
@@ -2333,12 +2106,8 @@ mod recorded_read_fresh_process {
                 .count(),
             1
         );
-        assert_eq!(
-            reader.calls.load(Ordering::SeqCst),
-            if ambiguous { 1 } else { 2 }
-        );
-        let raw = bounded(store.load(&JournalId::new(id.as_str()).unwrap(), LoadBounds::default()))
-            .unwrap();
+        assert_eq!(reader.calls.load(Ordering::SeqCst), if ambiguous { 1 } else { 2 });
+        let raw = bounded(store.load(&JournalId::new(id.as_str()).unwrap(), LoadBounds::default())).unwrap();
         let saved = serde_json::json!({
             "id": id.as_str(), "ambiguous": ambiguous, "claim_epoch": actual_claim.epoch().get(),
             "journal_load": { "epoch": raw.cursor.epoch.get(), "sequence": raw.cursor.sequence.get(), "snapshot": raw.snapshot, "events": raw.events },
@@ -2364,11 +2133,7 @@ mod recorded_read_fresh_process {
     }
     #[async_trait(?Send)]
     impl QueuedClaimSource for Successor {
-        async fn next_request(
-            &self,
-            binding: &WorkerBinding,
-            clock: &dyn Clock,
-        ) -> Result<ClaimRequest, HandoffError> {
+        async fn next_request(&self, binding: &WorkerBinding, clock: &dyn Clock) -> Result<ClaimRequest, HandoffError> {
             assert_eq!(binding, &self.binding);
             assert!(std::ptr::eq(clock, self.clock.as_ref()));
             assert_eq!(self.calls.fetch_add(1, Ordering::SeqCst), 0);
@@ -2376,8 +2141,7 @@ mod recorded_read_fresh_process {
                 journal_id: binding.journal.clone(),
                 worker: WorkerId::new("fresh-process-recorded-read-owner").unwrap(),
                 predecessor: Some(self.predecessor),
-                deadline: UnixMillis::from_system_time(clock.now() + Duration::from_secs(60))
-                    .unwrap(),
+                deadline: UnixMillis::from_system_time(clock.now() + Duration::from_secs(60)).unwrap(),
                 recovery_limit: RecoveryLimit::new(4).unwrap(),
             })
         }
@@ -2390,10 +2154,7 @@ mod recorded_read_fresh_process {
         let store = journal(fixture, clock.clone());
         let journal_id = JournalId::new(id.as_str()).unwrap();
         let original = bounded(store.claim(request(&saved["request"]))).unwrap();
-        assert_eq!(
-            original.epoch().get(),
-            saved["claim_epoch"].as_u64().unwrap()
-        );
+        assert_eq!(original.epoch().get(), saved["claim_epoch"].as_u64().unwrap());
         let observed = bounded(Journal::open(store.clone(), journal_id.clone())).unwrap();
         let open = observed.state().open_turn().unwrap();
         assert_eq!(open.ambiguous_calls().count(), usize::from(ambiguous));
@@ -2401,9 +2162,7 @@ mod recorded_read_fresh_process {
             assert_eq!(open.ambiguous_calls().next().unwrap().id.as_str(), CALL);
         }
         assert_eq!(
-            trogonai_harness_session::durable_state_codec::recovery_checkpoint_json(
-                &open.resume_checkpoint()
-            ),
+            trogonai_harness_session::durable_state_codec::recovery_checkpoint_json(&open.resume_checkpoint()),
             saved["checkpoint"]
         );
         let raw = bounded(store.load(&journal_id, LoadBounds::default())).unwrap();
@@ -2424,17 +2183,10 @@ mod recorded_read_fresh_process {
             "same acknowledged input retry appends nothing across processes"
         );
         assert!(matches!(
-            bounded(inbox.enqueue(
-                trogonai::QueuedInputId::new(INPUT).unwrap(),
-                "different content",
-                &[]
-            )),
+            bounded(inbox.enqueue(trogonai::QueuedInputId::new(INPUT).unwrap(), "different content", &[])),
             Err(trogonai_harness_agent::portable_journal::JournalError::Invalid)
         ));
-        assert_eq!(
-            bounded(store.load(&journal_id, LoadBounds::default())).unwrap(),
-            raw
-        );
+        assert_eq!(bounded(store.load(&journal_id, LoadBounds::default())).unwrap(), raw);
         let reader = Arc::new(Reader {
             resume: true,
             calls: AtomicUsize::new(0),
@@ -2452,37 +2204,29 @@ mod recorded_read_fresh_process {
             predecessor: original.epoch(),
             calls: AtomicUsize::new(0),
         });
-        let capability =
-            trogonai::JournalCapability::admitted(id.clone(), journal_id.clone(), store.clone());
+        let capability = trogonai::JournalCapability::admitted(id.clone(), journal_id.clone(), store.clone());
         let canonical_before = witness(&fixture.state());
         let workspace_before = witness(&fixture.workspace());
         println!("SDK_RECORDED_READ_NATIVE_FRESH_PROCESS_PREMISE_VERIFIED");
-        let registration =
-            bounded(configured.register_queued_read_resume(&host, capability, claims.clone()));
+        let registration = bounded(configured.register_queued_read_resume(&host, capability, claims.clone()));
         if ambiguous {
             assert!(
-                matches!(
-                    registration,
-                    Err(Error::Queue(trogonai::QueueError::InvalidState))
-                ),
+                matches!(registration, Err(Error::Queue(trogonai::QueueError::InvalidState))),
                 "SDK_RECORDED_READ_AMBIGUOUS_INTENT_MUST_REFUSE_BEFORE_NEW_CLAIM"
             );
             assert_eq!(claims.calls.load(Ordering::SeqCst), 0);
             assert_eq!(witness(&fixture.state()), canonical_before);
             assert_eq!(witness(&fixture.workspace()), workspace_before);
             assert_eq!(reader.calls.load(Ordering::SeqCst), 0);
-            assert_eq!(
-                bounded(store.load(&journal_id, LoadBounds::default())).unwrap(),
-                raw
-            );
+            assert_eq!(bounded(store.load(&journal_id, LoadBounds::default())).unwrap(), raw);
             println!("{MARKER}");
             return;
         }
         let _client = match registration {
             Ok(client) => client,
-            Err(Error::NotImplemented("queued recorded-read resume")) => panic!(
-                "SDK_RECORDED_READ_RESUME_CAPABILITY_MUST_EXIST_AFTER_REAL_NATIVE_CHECKPOINT"
-            ),
+            Err(Error::NotImplemented("queued recorded-read resume")) => {
+                panic!("SDK_RECORDED_READ_RESUME_CAPABILITY_MUST_EXIST_AFTER_REAL_NATIVE_CHECKPOINT")
+            }
             Err(error) => panic!("recorded-read resume setup/other refusal: {error}"),
         };
         assert_eq!(bounded(host.rescan()).unwrap().queued_scopes, 1);
@@ -2498,8 +2242,9 @@ mod recorded_read_fresh_process {
                 .state()
                 .inputs()
                 .iter()
-                .filter(|accepted| accepted.input.id.as_str() == INPUT
-                    && accepted.disposition == InputDisposition::Placed)
+                .filter(
+                    |accepted| accepted.input.id.as_str() == INPUT && accepted.disposition == InputDisposition::Placed
+                )
                 .count(),
             1
         );
@@ -2512,10 +2257,7 @@ mod recorded_read_fresh_process {
         let baseline = saved["baseline_history"].as_array().unwrap();
         assert!(history.starts_with(baseline));
         assert_eq!(history.len(), baseline.len() + 1);
-        assert_eq!(
-            restored.state().history().last().unwrap().assistant_text(),
-            Some(FINAL)
-        );
+        assert_eq!(restored.state().history().last().unwrap().assistant_text(), Some(FINAL));
         assert_eq!(
             canonical_state(fixture, &id).history.turns(),
             restored.state().history()
@@ -2572,10 +2314,7 @@ mod recorded_read_fresh_process {
             if let Some(status) = child.0.try_wait().unwrap() {
                 break status;
             }
-            assert!(
-                Instant::now() < deadline,
-                "existing60second owned child bound"
-            );
+            assert!(Instant::now() < deadline, "existing60second owned child bound");
             std::thread::sleep(Duration::from_millis(10));
         };
         assert!(std::fs::metadata(&output).unwrap().len() <= 1024 * 1024);

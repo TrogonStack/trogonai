@@ -261,6 +261,11 @@ pub const fn task_event_kind(event: &super::TaskEventCase) -> &'static str {
         super::TaskEventCase::DependencyChanged(_) => "task.dependency_changed",
         super::TaskEventCase::Expired(_) => "task.expired",
         super::TaskEventCase::SessionRecorded(_) => "task.session_recorded",
+        super::TaskEventCase::PermissionRequested(_) => "task.permission_requested",
+        super::TaskEventCase::PermissionAnswered(_) => "task.permission_answered",
+        super::TaskEventCase::PermissionCleared(_) => "task.permission_cleared",
+        super::TaskEventCase::LiveRunRecorded(_) => "task.live_run_recorded",
+        super::TaskEventCase::LiveRunCleared(_) => "task.live_run_cleared",
     }
 }
 
@@ -451,6 +456,11 @@ fn task_event_type(event: &v1::TaskEvent) -> Option<&'static str> {
         super::TaskEventCase::DependencyChanged(_) => Some(event_type::<v1::TaskDependencyChangedEvent>()),
         super::TaskEventCase::Expired(_) => Some(event_type::<v1::TaskExpiredEvent>()),
         super::TaskEventCase::SessionRecorded(_) => Some(event_type::<v1::TaskSessionRecordedEvent>()),
+        super::TaskEventCase::PermissionRequested(_) => Some(event_type::<v1::TaskPermissionRequestedEvent>()),
+        super::TaskEventCase::PermissionAnswered(_) => Some(event_type::<v1::TaskPermissionAnsweredEvent>()),
+        super::TaskEventCase::PermissionCleared(_) => Some(event_type::<v1::TaskPermissionClearedEvent>()),
+        super::TaskEventCase::LiveRunRecorded(_) => Some(event_type::<v1::TaskLiveRunRecordedEvent>()),
+        super::TaskEventCase::LiveRunCleared(_) => Some(event_type::<v1::TaskLiveRunClearedEvent>()),
     }
 }
 
@@ -497,6 +507,11 @@ fn is_known_event_type(event_type: &str) -> bool {
             | <v1::TaskDependencyChangedEvent as buffa::MessageName>::FULL_NAME
             | <v1::TaskExpiredEvent as buffa::MessageName>::FULL_NAME
             | <v1::TaskSessionRecordedEvent as buffa::MessageName>::FULL_NAME
+            | <v1::TaskPermissionRequestedEvent as buffa::MessageName>::FULL_NAME
+            | <v1::TaskPermissionAnsweredEvent as buffa::MessageName>::FULL_NAME
+            | <v1::TaskPermissionClearedEvent as buffa::MessageName>::FULL_NAME
+            | <v1::TaskLiveRunRecordedEvent as buffa::MessageName>::FULL_NAME
+            | <v1::TaskLiveRunClearedEvent as buffa::MessageName>::FULL_NAME
     )
 }
 
