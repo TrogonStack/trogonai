@@ -188,17 +188,17 @@ class Project:
         return self.state / self.commit
 
     @classmethod
-    def load(cls, root, state):
+    def load(cls, root, state, *, allow_empty_checks=False):
         head = git(root, "rev-parse", "HEAD").decode().strip()
         require(COMMIT.fullmatch(head), "Expected a SHA-1 Git commit")
         path = root / CONFIG
         require(path.is_file() and path.resolve() == path, "Run trogon verify init in this repository first")
         raw = read(path, 128 << 10)
         require(git(root, "show", f"{head}:{CONFIG}") == raw, "Commit the verification configuration first")
-        return cls.from_config(root, state, head, raw)
+        return cls.from_config(root, state, head, raw, allow_empty_checks=allow_empty_checks)
 
     @classmethod
-    def from_config(cls, root, state, head, raw):
+    def from_config(cls, root, state, head, raw, *, allow_empty_checks=False):
         require(len(raw) <= 128 << 10, "Invalid verification configuration size")
         inputs = json.loads(raw, object_pairs_hook=unique)
         require(
@@ -220,10 +220,12 @@ class Project:
             import repository_checks
 
             require(
-                isinstance(inputs["checks"], list) and 1 <= len(inputs["checks"]) <= 32,
+                isinstance(inputs["checks"], list)
+                and (0 if allow_empty_checks else 1) <= len(inputs["checks"]) <= 32,
                 "Define 1 to 32 checks in the repository configuration",
             )
-            repository_checks.validate(inputs["checks"])
+            if inputs["checks"]:
+                repository_checks.validate(inputs["checks"])
         from repository_dependencies import Graph
 
         checks = inputs.get("checks", [])

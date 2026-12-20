@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-publication-dashboard https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/feat-verification-requirement-trace https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:bytecodealliance/wasm-tools github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -71,6 +71,10 @@ The starter records the expected statements alongside the theorem names in `.con
 Use the proposition that the pinned Lean version prints after the theorem name, including all hypotheses. Supply one single-line statement per theorem. The checker compares the rendered propositions as text and requires each theorem to be axiom-free. The first theorem must also have a matching negative control. A placeholder, an unrelated compilation error or a different statement fails verification. A change to Lean's rendering may require a reviewed update.
 
 Older configurations without `statements` still check names, axiom reports and the first theorem's negative control. Add the map to detect a weaker statement under the same name. This example describes a hand-written model. Use the [Scheduler source proof](../../../scheduler-proof/README.md) to check a property of the Rust implementation.
+
+### Keep the requirement behind a check
+
+[Add a committed requirements manifest](trace-requirements.md) and use `trogon verify requirements` to inspect its Given/When/Then rules, declared implementation references, assumptions and unanswered questions. This read-only view validates current retained evidence when present and never turns a passing model into an implementation guarantee.
 
 ### Inspect a retained result
 

@@ -19,6 +19,7 @@ import repository_preflight
 import repository_receipt
 import repository_recheck
 import repository_reproduce
+import repository_requirements
 import repository_service as service
 from repository_project import (
     Project,
@@ -86,6 +87,10 @@ def parse():
     explain.add_argument(
         "--submission", action="store_true", help="Read the submission's evidence for this commit"
     )
+    requirements = command(
+        "requirements", "Trace agreed behavior to source, checks, assumptions and unknowns without running checks"
+    )
+    requirements.add_argument("--only", metavar="ID", help="Show one declared requirement")
     graph = command("graph", "List dependencies, consumer checks and missing implications")
     graph.add_argument("--only", metavar="ID", help="Start from one configured check")
     selection = check.add_mutually_exclusive_group()
@@ -287,6 +292,8 @@ def dispatch(args):
         return result
     if args.action == "explain":
         return repository_explain.explain(Project.load(root, state), args.only, args.submission)
+    if args.action == "requirements":
+        return repository_requirements.describe(Project.load(root, state, allow_empty_checks=True), args.only)
     if args.action == "graph":
         repo = Project.load(root, state)
         require(repo.profile == "checks", "The dependency graph requires the checks profile")
@@ -399,6 +406,9 @@ def show(result, machine):
         print("Receipt matches the live journal at head", result["head"])
         for name, publication in result["guarantees"].items():
             print("Published", name, publication)
+        return
+    if result.get("stage") == "requirements":
+        repository_requirements.show(result)
         return
     if result.get("stage") == "evidence":
         repository_explain.show(result)

@@ -12,6 +12,12 @@ The wider product connects an approved Atlas design to a reviewed implementation
 
 Start with [existing producers](docs/reference/producers.md). The source baseline is TrogonAI revision `52499916aae203d80fc5281db937e37be3625277`. Today a developer must find separate commands, distinguish a successful violation control from a failing invariant and interpret different scopes of evidence. The [catalog](README.md) addresses discovery. The [bounded journal model](docs/reference/event-model/validation.md#jetstream-transaction-checks) exercises one proposed concurrency protocol. The [local dashboard](docs/how-to/dashboard.md) exercises staged review, product receipts, local component delivery and native Scheduler event comparison through two report providers. The [work items](_TODO.md) describe outstanding acceptance criteria, including production qualification.
 
+## Return each check to the product requirement
+
+The [requirements report](docs/how-to/trace-requirements.md) provides an authoring surface: keep Given/When/Then, original implementation references, assumptions and unanswered questions connected to validated observations. Its initial state is deliberately unproved. The report does not alter existing publication authority.
+
+The [delivery boundaries](docs/explanation/verification-delivery.md) distinguish this reusable capability from Scheduler-specific proof work. Backend qualification blocks the affected implementation claim; independent product work can continue. Bind reviewed Atlas requirements to admissible implementation evidence before describing the full conversation-to-proof workflow as delivered.
+
 ## Boundaries
 
 - Keep the project in this repository. Define portable data contracts before deciding whether any part needs a service or independent release.
