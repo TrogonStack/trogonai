@@ -140,6 +140,18 @@ impl WorkerAuthority {
         Ok(Self { store, claim })
     }
 
+    /// Like [`Self::new`], but waits for a busy store instead of failing at once.
+    pub async fn confirmed(store: Arc<dyn HandoffStore>, claim: WorkerClaim) -> Result<Self, HandoffError> {
+        let authority = Self { store, claim };
+        authority.confirm().await?;
+        Ok(authority)
+    }
+
+    /// Waits for the store to decide that this authority may still execute.
+    pub(crate) async fn confirm(&self) -> Result<(), HandoffError> {
+        self.store.confirm_claim(&self.claim, ClaimAccess::Execution).await
+    }
+
     /// Whether this authority is the given claim on the given store instance.
     ///
     /// Store identity is by pointer: two stores holding equal claims are still
@@ -154,10 +166,15 @@ impl WorkerAuthority {
     }
 
     pub(crate) fn journal_check(&self) -> Result<(), JournalError> {
-        self.check().map_err(|error| match error {
-            HandoffError::Storage(error) => error.into(),
-            _ => JournalStoreError::Fenced.into(),
-        })
+        self.check().map_err(|error| journal_error(error).into())
+    }
+}
+
+/// Keeps what the store said. Any refusal of the claim itself is a fence to the journal.
+pub(crate) fn journal_error(error: HandoffError) -> JournalStoreError {
+    match error {
+        HandoffError::Storage(error) => error,
+        _ => JournalStoreError::Fenced,
     }
 }
 
@@ -171,10 +188,7 @@ impl JournalStore for WorkerAuthority {
             .store
             .load_claimed(&self.claim, ClaimAccess::Journal, bounds)
             .await
-            .map_err(|error| match error {
-                HandoffError::Storage(error) => error,
-                _ => JournalStoreError::Fenced,
-            })?;
+            .map_err(journal_error)?;
         if load.cursor.epoch != self.claim.epoch() {
             return Err(JournalStoreError::Fenced);
         }
@@ -214,9 +228,7 @@ impl JournalStore for WorkerAuthority {
         if id != self.claim.journal_id() {
             return Err(JournalStoreError::Invalid);
         }
-        self.store
-            .check_journal(&self.claim)
-            .map_err(|_| JournalStoreError::Fenced)?;
+        self.store.check_journal(&self.claim).map_err(journal_error)?;
         self.store.put_blob(id, digest, bytes).await
     }
 

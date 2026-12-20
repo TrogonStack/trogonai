@@ -463,6 +463,14 @@ impl JournalState {
                     }
                     interrupted_scripts = open.scripts_interrupted_in(&progress.checkpoint);
                 }
+                for operation in &mut self.external {
+                    if operation.turn == self.turn
+                        && operation.never_sent()
+                        && answered(&progress.checkpoint, &operation.registration.call.id)
+                    {
+                        operation.closed = true;
+                    }
+                }
                 let mut placed = HashSet::new();
                 for id in &progress.placed {
                     if !placed.insert(id) {

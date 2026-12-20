@@ -31,6 +31,11 @@ pub(crate) const NOTICE_LIMIT: usize = 16;
 pub(crate) const EVENT_BACKLOG: usize = 1024;
 
 #[cfg(feature = "durable-worker")]
-/// The pause before waiting again when the host reports a revocation its store cannot
-/// confirm, as a closing store does until its session is gone.
-pub(crate) const UNDECIDED_REVOCATION_PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
+/// How many times the host is asked about a claim while its store cannot decide. Each ask
+/// may wait out the store's own lock timeout, so a few of them are already seconds.
+pub(crate) const UNDECIDED_ATTEMPTS: usize = 3;
+
+#[cfg(feature = "durable-worker")]
+/// The pause before asking again when the host's store could not decide. A closing store
+/// stays undecided until its session is gone, so asking at once would spin.
+pub(crate) const UNDECIDED_PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
