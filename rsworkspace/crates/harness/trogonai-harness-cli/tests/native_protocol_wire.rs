@@ -2686,23 +2686,12 @@ fn persistent_shell_approval_acp_captured_user_startup_baseline_survives_denial(
 mod selected_profile_provider_tests;
 
 #[cfg(unix)]
+#[path = "support/tool_components.rs"]
+mod tool_components;
+
+#[cfg(unix)]
 fn selected_profile_acp_tool_home(with_home: bool) {
     selected_profile_acp_read_home(with_home, None);
-}
-
-/// The read tool components `mise run harness:components` builds, when it has.
-#[cfg(unix)]
-fn built_tool_components() -> Option<PathBuf> {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components");
-    [
-        "trogonai-workspace-read-tool.wasm",
-        "trogonai-list-files-tool.wasm",
-        "trogonai-grep-tool.wasm",
-        "trogonai-glob-tool.wasm",
-    ]
-    .iter()
-    .all(|name| directory.join(name).is_file())
-    .then_some(directory)
 }
 
 /// Reads `~/...` and an absolute workspace path through ACP, from the native
@@ -2863,22 +2852,16 @@ fn selected_profile_acp_tool_context_has_no_home_when_home_is_absent() {
 
 #[test]
 #[cfg(unix)]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_selected_read_component_reads_from_the_actual_home() {
-    let Some(components) = built_tool_components() else {
-        eprintln!("skipping: needs the tool components; run mise run harness:components");
-        return;
-    };
-    selected_profile_acp_read_home(true, Some(&components));
+    selected_profile_acp_read_home(true, Some(&tool_components::directory()));
 }
 
 #[test]
 #[cfg(unix)]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_selected_read_component_reads_no_home_when_home_is_absent() {
-    let Some(components) = built_tool_components() else {
-        eprintln!("skipping: needs the tool components; run mise run harness:components");
-        return;
-    };
-    selected_profile_acp_read_home(false, Some(&components));
+    selected_profile_acp_read_home(false, Some(&tool_components::directory()));
 }
 
 #[test]

@@ -20,7 +20,7 @@ const GREP_INCOMPLETE: &str = "results may be incomplete";
 const GLOB_INCOMPLETE: &str = "discovery may be incomplete";
 const MODES: [&str; 3] = ["matches", "files_with_matches", "count"];
 
-fn grep(fixture: &Fixture, path: &str, mode: &str) -> Option<DispatchOutcome> {
+fn grep(fixture: &Fixture, path: &str, mode: &str) -> DispatchOutcome {
     fixture.run("grep_files", json!({"pattern":"alpha", "path":path, "mode":mode}))
 }
 
@@ -50,9 +50,7 @@ fn an_unreadable_file_in_a_directory_keeps_the_readable_hits_and_marks_the_page_
         ("files_with_matches", "[grep] 1 files with matches for alpha"),
         ("count", "[grep] count 1 matching lines in 1 files for alpha"),
     ] {
-        let Some(result) = grep(&Fixture::new(locked_beside_visible()), ".", mode) else {
-            return;
-        };
+        let result = grep(&Fixture::new(locked_beside_visible()), ".", mode);
         assert_incomplete(&result, GREP_INCOMPLETE);
         assert!(result.content.contains(expected), "{mode}: {}", result.content);
         assert!(!result.content.contains("secret"), "{}", result.content);
@@ -66,9 +64,7 @@ fn a_directory_whose_every_file_is_unreadable_is_not_a_complete_negative() {
         .with_file("/w/locked.txt", "alpha secret\n")
         .with_refused("/w/locked.txt");
     for mode in MODES {
-        let Some(result) = grep(&Fixture::new(files.clone()), ".", mode) else {
-            return;
-        };
+        let result = grep(&Fixture::new(files.clone()), ".", mode);
         assert_incomplete(&result, GREP_INCOMPLETE);
         assert!(!result.content.contains("secret"), "{}", result.content);
     }
@@ -80,9 +76,7 @@ fn an_unreadable_named_file_is_an_error_in_every_mode() {
         .with_file("/w/locked.txt", "alpha secret\n")
         .with_refused("/w/locked.txt");
     for mode in MODES {
-        let Some(result) = grep(&Fixture::new(files.clone()), "locked.txt", mode) else {
-            return;
-        };
+        let result = grep(&Fixture::new(files.clone()), "locked.txt", mode);
         assert_access_denied(&result);
     }
 }
@@ -93,14 +87,10 @@ fn an_unreadable_search_root_is_an_error_not_an_empty_page() {
         .with_file("/w/sub/a.txt", "alpha secret\n")
         .with_refused("/w/sub");
     for mode in MODES {
-        let Some(result) = grep(&Fixture::new(files.clone()), "sub", mode) else {
-            return;
-        };
+        let result = grep(&Fixture::new(files.clone()), "sub", mode);
         assert_access_denied(&result);
     }
-    let Some(result) = Fixture::new(files).run("glob_files", json!({"pattern":"**/*.txt", "path":"sub"})) else {
-        return;
-    };
+    let result = Fixture::new(files).run("glob_files", json!({"pattern":"**/*.txt", "path":"sub"}));
     assert_access_denied(&result);
     assert!(!result.content.contains("a.txt"), "{}", result.content);
 }
@@ -112,15 +102,11 @@ fn an_unreadable_subdirectory_keeps_the_other_hits_and_marks_the_page_incomplete
         .with_refused("/w/sub")
         .with_file("/w/visible.txt", "alpha visible\n");
     for mode in MODES {
-        let Some(result) = grep(&Fixture::new(files.clone()), ".", mode) else {
-            return;
-        };
+        let result = grep(&Fixture::new(files.clone()), ".", mode);
         assert_incomplete(&result, GREP_INCOMPLETE);
         assert!(!result.content.contains("secret"), "{}", result.content);
     }
-    let Some(result) = Fixture::new(files).run("glob_files", json!({"pattern":"**/*.txt"})) else {
-        return;
-    };
+    let result = Fixture::new(files).run("glob_files", json!({"pattern":"**/*.txt"}));
     assert_incomplete(&result, GLOB_INCOMPLETE);
     assert!(result.content.contains("visible.txt"), "{}", result.content);
     assert!(!result.content.contains("hidden.txt"), "{}", result.content);
@@ -178,9 +164,7 @@ fn a_failed_later_window_takes_back_the_matches_counts_and_file_entry_it_had_fou
         ("count", "[grep] count 1 matching lines in 1 files for alpha"),
     ] {
         let (fixture, hook) = interrupted();
-        let Some(result) = grep(&fixture, ".", mode) else {
-            return;
-        };
+        let result = grep(&fixture, ".", mode);
         assert_eq!(hook.reads.load(Ordering::SeqCst), 2, "{mode}");
         assert_incomplete(&result, GREP_INCOMPLETE);
         assert!(result.content.contains(expected), "{mode}: {}", result.content);

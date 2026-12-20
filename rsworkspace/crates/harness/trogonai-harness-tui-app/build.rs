@@ -21,13 +21,16 @@
 //! before this one, then fails the build instead; this script reads the same
 //! directory, so it never sees a missing component under that variable.
 //!
+//! `trogonai_missing_herdr_hook` does the same for the one test that loads the
+//! Herdr hook, which `mise run harness:file-tool-components` does not build.
+//!
 //! `cargo:rerun-if-env-changed` is load bearing: without it a `--cfg` baked in
 //! by one build could survive in a cached artifact after the variable is unset.
 
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-use constants::{TOOL_COMPONENTS, missing_tool_components};
+use constants::{HERDR_HOOK_COMPONENT, TOOL_COMPONENTS, missing_tool_components};
 
 #[path = "build/constants.rs"]
 mod constants;
@@ -80,6 +83,12 @@ fn main() -> io::Result<()> {
             directives,
             "cargo:warning=tool components not built, so the tests that launch trogonai-tui are skipped; build them with `mise run harness:file-tool-components`"
         )?;
+    }
+    writeln!(directives, "cargo:rustc-check-cfg=cfg(trogonai_missing_herdr_hook)")?;
+    let herdr_hook = directory.join(HERDR_HOOK_COMPONENT);
+    writeln!(directives, "cargo:rerun-if-changed={}", herdr_hook.display())?;
+    if !herdr_hook.is_file() {
+        writeln!(directives, "cargo:rustc-cfg=trogonai_missing_herdr_hook")?;
     }
     Ok(())
 }

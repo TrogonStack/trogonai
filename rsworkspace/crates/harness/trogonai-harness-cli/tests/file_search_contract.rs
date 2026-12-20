@@ -19,6 +19,8 @@ use std::os::unix::fs::PermissionsExt as _;
 mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
+#[path = "support/tool_components.rs"]
+mod tool_components;
 
 /// The directory of components that answer the calls.
 ///
@@ -29,33 +31,8 @@ mod terminal_acceptance_tests;
 struct Served(PathBuf);
 
 impl Served {
-    /// The built components, from the directory the build script checked: the
-    /// one `TROGONAI_HARNESS_COMPONENTS_DIR` names, or else the workspace's
-    /// `target/components`.
-    ///
-    /// The path is absolute because Bazel names the directory relative to the
-    /// one the test starts in, and the agent starts in its own workspace.
     fn components() -> Self {
-        let directory = option_env!("TROGONAI_HARNESS_COMPONENTS_DIR").map_or_else(
-            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components"),
-            PathBuf::from,
-        );
-        let directory = std::path::absolute(directory).expect("the components path resolves");
-        for name in [
-            "trogonai-workspace-read-tool.wasm",
-            "trogonai-list-files-tool.wasm",
-            "trogonai-grep-tool.wasm",
-            "trogonai-glob-tool.wasm",
-            "trogonai-write-tool.wasm",
-            "trogonai-edit-tool.wasm",
-        ] {
-            assert!(
-                directory.join(name).is_file(),
-                "{} has no {name}; run mise run harness:file-tool-components",
-                directory.display()
-            );
-        }
-        Self(directory)
+        Self(tool_components::directory())
     }
 }
 
