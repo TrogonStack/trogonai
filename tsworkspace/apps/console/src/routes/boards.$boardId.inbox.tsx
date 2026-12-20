@@ -1,9 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router';
 
-import { PageHeader } from '@/components/page-header';
+import { InboxScreen } from '@/features/board/inbox/inbox-screen';
+import { useInboxNavigation } from '@/features/board/inbox/navigation';
 
-export const Route = createFileRoute('/boards/$boardId/inbox')({
-  component: () => (
-    <PageHeader eyebrow="Board" title="Inbox" description="This part of the Board is moving into the Console." />
-  ),
-});
+export const Route = createFileRoute('/boards/$boardId/inbox')({ component: InboxRoute });
+
+function InboxRoute() {
+  const { boardId } = Route.useParams();
+  return <InboxScreen boardId={boardId} navigation={useInboxNavigation(boardId)} />;
+}
