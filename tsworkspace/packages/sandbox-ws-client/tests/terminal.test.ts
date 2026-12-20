@@ -132,6 +132,64 @@ describe('Sandbox.terminal', () => {
     client.close();
   });
 
+  it('resumes after sequence zero and keeps a replacement stream safe from the old iterator', async () => {
+    onRequest(ctx, (frame, socket) => {
+      requests.push(frame);
+      if (frame.tool === 'sandbox_terminal_detach') {
+        respond(socket, frame, { outcome: 'done' });
+      } else if (frame.tool === 'sandbox_terminal_attach') {
+        send(socket, { kind: 'event', stream_id: 't1', event: { type: 'resync', from_seq: 5 } });
+        respond(socket, frame, { outcome: 'opened', terminal_id: 't1', persistent: true });
+      } else if (frame.tool === 'sandbox_terminal_input') {
+        respond(socket, frame, { outcome: 'done' });
+        send(socket, { kind: 'event', stream_id: 't1', event: { type: 'exit', seq: 5 } });
+      } else {
+        send(socket, { kind: 'event', stream_id: 't1', event: { type: 'data', seq: 0, data: b64('$ ') } });
+        respond(socket, frame, { outcome: 'opened', terminal_id: 't1', persistent: true });
+      }
+    });
+    const client = await connectTestClient(ctx);
+    const sandbox = sandboxOver(client);
+    const original = await sandbox.terminal({ persistent: true });
+    const old = original[Symbol.asyncIterator]();
+    expect((await old.next()).value).toMatchObject({ seq: 0 });
+    await original.detach();
+    const resumed = await sandbox.attachTerminal(original.terminalId, { resumeFrom: 0 });
+    expect(requests[1].payload).toEqual({ terminal_id: 't1' });
+    expect(requests[2].payload).toEqual({ lease_id: 'lease-1', terminal_id: 't1', resume_from: 0 });
+    expect((await old.next()).done).toBe(true);
+    await expect(original.close()).rejects.toMatchObject({ code: 'invalid_request' });
+    await expect(original.write('x')).rejects.toMatchObject({ code: 'invalid_request' });
+    await expect(original.resize(90, 30)).rejects.toMatchObject({ code: 'invalid_request' });
+    await expect(sandbox.attachTerminal('t1')).rejects.toMatchObject({ code: 'invalid_request' });
+    await resumed.write('exit');
+    expect(await Array.fromAsync(resumed)).toEqual([
+      { type: 'resync', fromSeq: 5 },
+      { type: 'exit', seq: 5 },
+    ]);
+    client.close();
+  });
+
+  it('rejects unsafe offsets and frees a failed attachment for retry', async () => {
+    onRequest(ctx, (frame, socket) => {
+      requests.push(frame);
+      respond(socket, frame, {
+        outcome: 'opened',
+        terminal_id: requests.length === 1 ? 'wrong' : 't1',
+        persistent: true,
+      });
+    });
+    const client = await connectTestClient(ctx);
+    const sandbox = sandboxOver(client);
+    for (const resumeFrom of [-1, 1.5, NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(sandbox.attachTerminal('t1', { resumeFrom })).rejects.toMatchObject({ code: 'invalid_request' });
+    }
+    await expect(sandbox.attachTerminal('t1')).rejects.toMatchObject({ code: 'invalid_response' });
+    await expect(sandbox.attachTerminal('t1')).resolves.toMatchObject({ terminalId: 't1', persistent: true });
+    expect(requests[1].payload).toEqual({ lease_id: 'lease-1', terminal_id: 't1' });
+    client.close();
+  });
+
   it('surfaces an unsupported provider as a typed error', async () => {
     onRequest(ctx, (frame, socket) => {
       respondError(socket, frame, 'unsupported', 'the provider does not support interactive terminals');

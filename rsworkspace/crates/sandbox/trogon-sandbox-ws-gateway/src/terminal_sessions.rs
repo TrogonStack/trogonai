@@ -10,7 +10,7 @@ use crate::{TerminalSubscription, ToolContext};
 /// A terminal this socket opened.
 pub(crate) struct OpenTerminal {
     pub lease_id: LeaseId,
-    pub persistent: bool,
+    pub writer: Option<crate::terminal_directory::Writer>,
     pub stop: CancellationToken,
     pub output: TerminalSubscription,
     pub close_state: TerminalCloseState,
@@ -25,6 +25,10 @@ pub struct TerminalSessions {
 impl TerminalSessions {
     pub(crate) fn len(&self) -> usize {
         self.open.len()
+    }
+
+    pub(crate) fn contains(&self, id: &TerminalId) -> bool {
+        self.open.contains_key(id)
     }
 
     pub(crate) fn insert(&mut self, terminal_id: TerminalId, terminal: OpenTerminal) {
@@ -51,7 +55,7 @@ impl TerminalSessions {
         for (terminal_id, open) in self.open.drain() {
             open.stop.cancel();
             if open.close_state == TerminalCloseState::BackendClosed
-                || (open.persistent && open.close_state == TerminalCloseState::Open)
+                || (open.writer.is_some() && open.close_state == TerminalCloseState::Open)
             {
                 continue;
             }

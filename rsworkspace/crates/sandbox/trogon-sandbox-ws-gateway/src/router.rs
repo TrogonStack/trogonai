@@ -10,7 +10,10 @@ use crate::{AppState, CorsOriginError, create_session, preview_path, preview_roo
 pub fn router(state: AppState, cors_origins: Vec<HeaderValue>) -> Router {
     Router::new()
         .route("/v1/sessions", post(create_session))
-        .route("/v1/ws", get(ws_upgrade))
+        .route(
+            "/v1/ws",
+            get(ws_upgrade).layer(axum::Extension(crate::terminal_directory::TerminalDirectory::default())),
+        )
         .route("/v1/preview/{lease_id}/{port}/{token}", any(preview_root))
         .route("/v1/preview/{lease_id}/{port}/{token}/", any(preview_root))
         .route("/v1/preview/{lease_id}/{port}/{token}/{*rest}", any(preview_path))

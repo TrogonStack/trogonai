@@ -10,6 +10,7 @@ use crate::{EventSender, PreviewState, SandboxBackend, SessionRecord, SessionSto
 #[derive(Clone)]
 pub(crate) struct ToolContext {
     pub session: SessionRecord,
+    pub directory: Option<crate::terminal_directory::TerminalDirectory>,
     pub backend: Arc<dyn SandboxBackend>,
     pub sessions: Arc<dyn SessionStore>,
     pub preview: Option<Arc<PreviewState>>,

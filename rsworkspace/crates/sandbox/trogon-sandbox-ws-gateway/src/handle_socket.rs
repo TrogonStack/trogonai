@@ -19,12 +19,24 @@ pub async fn handle_socket(
     sessions: Arc<dyn SessionStore>,
     preview: Option<Arc<PreviewState>>,
 ) {
+    serve_socket(socket, session, backend, sessions, preview, None).await;
+}
+
+pub(crate) async fn serve_socket(
+    socket: WebSocket,
+    session: SessionRecord,
+    backend: Arc<dyn SandboxBackend>,
+    sessions: Arc<dyn SessionStore>,
+    preview: Option<Arc<PreviewState>>,
+    directory: Option<crate::terminal_directory::TerminalDirectory>,
+) {
     let (ws_tx, mut ws_rx) = socket.split();
     let (events, mut event_rx) = mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
     let mut connection = Connection {
         ws_tx,
         ctx: ToolContext {
             session,
+            directory,
             backend,
             sessions,
             preview,
