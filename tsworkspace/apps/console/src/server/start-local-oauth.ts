@@ -51,6 +51,7 @@ async function start() {
     board: compose ? localBoardGateway(process.env, origin) : undefined,
   });
   const server = createServer(compose ? composeTLS(directory) : localhostTLS(), handler);
+  server.on('upgrade', handler.upgrade);
   server.once('close', backend.close);
   server.on('error', () => {
     backend.close();

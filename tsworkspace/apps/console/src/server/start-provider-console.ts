@@ -32,6 +32,7 @@ async function start() {
     ? localhostTLS()
     : { cert: requiredFile('TROGONAI_PROVIDER_TLS_CERT_FILE'), key: requiredFile('TROGONAI_PROVIDER_TLS_KEY_FILE') };
   const server = createServer(tls, handler);
+  server.on('upgrade', handler.upgrade);
   server.on('error', () => {
     console.error('Could not serve Provider Settings. Check the HTTPS port and certificate.');
     process.exitCode = 1;
