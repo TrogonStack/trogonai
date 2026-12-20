@@ -1607,7 +1607,10 @@ async fn session_options_dispatch_preserves_request_and_response() {
 
 #[tokio::test]
 async fn schema_1_15_durable_dispatch_preserves_request_and_response() {
-    for (subject, method, params, result) in schema_1_15_requests().into_iter().skip(1) {
+    let session_requests = schema_1_15_requests()
+        .into_iter()
+        .filter(|(subject, ..)| subject.starts_with("acp.v1.session."));
+    for (subject, method, params, result) in session_requests {
         let nats = MockNatsClient::new();
         let agent = MockAgent::new();
         let msg = make_js_msg(subject, &params, None);
