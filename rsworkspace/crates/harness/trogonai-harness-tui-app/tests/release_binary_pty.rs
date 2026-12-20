@@ -44,9 +44,10 @@
 //! passed satisfied equally by 5 skips. `../build.rs` mirrors [`SKIP_ENV`]
 //! into `--cfg` flags at build time, and each test below carries one
 //! `#[cfg_attr(.., ignore = "..")]` on such a flag: `trogonai_ignore_terminal_tests`
-//! when it also needs the tool components, `trogonai_skip_release_pty_tests`
-//! when it does not. So a skip lands in libtest's own ignored column instead,
-//! honest in every runner including a bare `cargo test` nobody wrapped.
+//! when it launches the binary in a terminal, `trogonai_missing_tool_components`
+//! when it launches it without one. So a skip lands in libtest's own ignored
+//! column instead, honest in every runner including a bare `cargo test` nobody
+//! wrapped.
 //! [`skip_if_unsupported`] itself stays as a runtime fallback for the case where
 //! this binary was built with the variable unset but is later run with it set (no
 //! rebuild in between): that path still returns early and still counts as passed,
@@ -2707,11 +2708,19 @@ fn native_failed_required_reload_withdraws_changed_authority_and_preserves_unaff
     assert!(provider.requests().is_empty());
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn standalone_ask_http_mcp_exit_awaits_its_session_delete() {
     assert_standalone_http_mcp_cleanup(Duration::ZERO);
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn standalone_ask_http_mcp_exit_awaits_its_session_delete_after_delayed_completion() {
     assert_standalone_http_mcp_cleanup(Duration::from_secs(6));
@@ -2935,7 +2944,10 @@ fn start_terminal_ask_with_environment(
     (master, shepherd)
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn standalone_terminal_ask_displays_the_actual_assistant_answer() {
     const TEST: &str = "standalone_terminal_ask_displays_the_actual_assistant_answer";
@@ -2961,7 +2973,10 @@ fn standalone_terminal_ask_displays_the_actual_assistant_answer() {
     );
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn standalone_terminal_ask_answers_a_real_mcp_form_before_the_model_continues() {
     const TEST: &str = "standalone_terminal_ask_answers_a_real_mcp_form_before_the_model_continues";
@@ -3145,7 +3160,10 @@ fn configure_mcp_question_fixture_with_mode(
     wire
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn standalone_terminal_ask_withdraws_a_server_abandoned_question_without_input() {
     const TEST: &str = "standalone_terminal_ask_withdraws_a_server_abandoned_question_without_input";
@@ -3155,7 +3173,10 @@ fn standalone_terminal_ask_withdraws_a_server_abandoned_question_without_input()
     assert_standalone_terminal_ask_abandonment(TEST, "stdio-abandon");
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn standalone_terminal_ask_withdraws_a_question_after_cold_mcp_startup() {
     const TEST: &str = "standalone_terminal_ask_withdraws_a_question_after_cold_mcp_startup";
@@ -3231,7 +3252,10 @@ fn assert_standalone_terminal_ask_abandonment(test: &str, fixture_mode: &str) {
     }
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn standalone_terminal_ask_shares_permission_and_form_input_without_stealing() {
     const TEST: &str = "standalone_terminal_ask_shares_permission_and_form_input_without_stealing";
@@ -3275,7 +3299,10 @@ fn standalone_terminal_ask_shares_permission_and_form_input_without_stealing() {
     );
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn standalone_terminal_ask_opens_only_the_explicitly_approved_mcp_url() {
     const TEST: &str = "standalone_terminal_ask_opens_only_the_explicitly_approved_mcp_url";
@@ -4183,7 +4210,10 @@ fn native_herdr_hook_component_reports_the_session_to_its_pane() {
 /// A release build reports to Herdr with nothing named but the pane: the
 /// hook comes from inside the binary.
 #[cfg(all(unix, trogonai_embedded_herdr_hook))]
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn native_built_in_herdr_hook_reports_with_only_the_pane_named() {
     use terminal_acceptance::Reply;
@@ -4699,11 +4729,8 @@ fn a_window_resize_on_the_pty_master_reaches_the_real_trogonai_process_as_a_new_
 }
 
 #[cfg_attr(
-    trogonai_skip_release_pty_tests,
-    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set when this test binary was built: this \
-              environment could not take a real controlling terminal. See \
-              skip_if_unsupported's own message for what was verified. Rebuild without the \
-              variable set to run this test for real."
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
 #[test]
 #[cfg_attr(
@@ -5020,7 +5047,10 @@ fn ending_the_real_trogonai_process_leaves_no_stray_process_no_leaked_pty_and_a_
     );
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn a_cli_entry_panic_restores_terminal_modes_before_aborting() {
     run_cli_panic_scenario(
@@ -5029,7 +5059,10 @@ fn a_cli_entry_panic_restores_terminal_modes_before_aborting() {
     );
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn a_cli_panic_does_not_restore_a_terminal_handed_to_another_foreground_group() {
     run_cli_panic_scenario(
@@ -5218,11 +5251,8 @@ fn run_cli_panic_scenario(test_name: &str, ownership: PanicTerminalOwnership) {
 /// command was asked to print, read back out of the real host's own
 /// response bytes.
 #[cfg_attr(
-    trogonai_skip_release_pty_tests,
-    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set when this test binary was built: this \
-              environment may not be able to spawn and rendezvous with a real terminal host \
-              process. See skip_if_unsupported's own message for what was verified about this \
-              sandbox. Rebuild without the variable set to run this test for real."
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
 #[test]
 fn a_durable_start_action_through_the_real_spawned_host_answers_with_the_commands_own_output() {
@@ -5234,7 +5264,10 @@ fn a_durable_start_action_through_the_real_spawned_host_answers_with_the_command
     run_native_host_terminal_scenario(false, 1);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real native terminal host")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn a_stopping_native_terminal_host_releases_its_owned_session_before_joining() {
     if skip_if_unsupported("a_stopping_native_terminal_host_releases_its_owned_session_before_joining") {
@@ -5243,7 +5276,10 @@ fn a_stopping_native_terminal_host_releases_its_owned_session_before_joining() {
     run_native_host_terminal_scenario(true, 1);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real native terminal host")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn multiple_native_terminals_share_the_owners_shutdown_deadline() {
     if skip_if_unsupported("multiple_native_terminals_share_the_owners_shutdown_deadline") {
@@ -5757,7 +5793,10 @@ fn owned_human_start(
     )
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires the real native terminal host")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn cancellation_during_start_reaps_only_its_real_shell_and_child() {
     if skip_if_unsupported("cancellation_during_start_reaps_only_its_real_shell_and_child") {
@@ -6361,6 +6400,10 @@ fn a_tty_shell_left_running_ends_when_the_tui_that_started_it_is_killed() {
     terminal_acceptance::persist_requests(&profile, &provider);
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn a_tty_shell_left_running_ends_with_the_headless_ask_that_started_it() {
     let provider = terminal_acceptance::Provider::new(vec![
@@ -6490,6 +6533,10 @@ fn run_headless_ask(profile: &terminal_acceptance::Profile, args: &[&str]) -> st
         .expect("the settled child owns its captured output")
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn headless_ask_waits_for_a_valid_delayed_body_completion() {
     let delay = Duration::from_secs(12);
@@ -6514,6 +6561,10 @@ fn headless_ask_waits_for_a_valid_delayed_body_completion() {
     terminal_acceptance::persist_requests(&profile, &provider);
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn a_tty_shell_a_subagent_left_running_ends_with_the_ask_that_spawned_it() {
     let provider = terminal_acceptance::Provider::new(vec![
@@ -6578,6 +6629,10 @@ fn a_tty_shell_a_subagent_left_running_ends_with_the_ask_that_spawned_it() {
     assert_eq!(terminal_record_lifecycle(profile.home(), &session), "lost");
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn a_tty_shell_left_running_ends_with_the_acp_server_that_started_it() {
     let provider = terminal_acceptance::Provider::new(vec![
@@ -6671,6 +6726,10 @@ fn wait_for_tool_result(provider: &terminal_acceptance::Provider, id: &str) -> s
     }
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn an_acp_server_ends_promptly_on_sigterm_while_its_prompt_stream_is_held() {
     let provider = terminal_acceptance::Provider::new(vec![Reply::PendingStream("TROGONAI_ACP_HELD")]);
@@ -6700,6 +6759,10 @@ fn an_acp_server_ends_promptly_on_sigterm_while_its_prompt_stream_is_held() {
     );
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn an_acp_server_whose_client_hangs_up_mid_command_ends_the_command_and_exits_promptly() {
     let provider = terminal_acceptance::Provider::new(vec![
@@ -7128,6 +7191,10 @@ fn file_owning_session(home: &Path, durable_session_id: &str) {
     }
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn a_headless_ask_ends_promptly_on_sigterm_while_its_stream_is_held() {
     let provider = terminal_acceptance::Provider::new(vec![Reply::PendingStream("TROGONAI_ASK_HELD")]);
@@ -8121,7 +8188,10 @@ fn persistent_shell_approval_ask_tty_matrix(test: &str, interrupt: bool, seed_re
     terminal_acceptance::persist_requests(&profile, &provider);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn persistent_shell_approval_ask_denial_preserves_live_tty_state() {
     const TEST: &str = "persistent_shell_approval_ask_denial_preserves_live_tty_state";
@@ -8131,7 +8201,10 @@ fn persistent_shell_approval_ask_denial_preserves_live_tty_state() {
     persistent_shell_approval_ask_tty_matrix(TEST, false, AskSeedReply::Immediate);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn persistent_shell_approval_ask_waits_for_a_delayed_seed_reply() {
     const TEST: &str = "persistent_shell_approval_ask_waits_for_a_delayed_seed_reply";
@@ -8141,7 +8214,10 @@ fn persistent_shell_approval_ask_waits_for_a_delayed_seed_reply() {
     persistent_shell_approval_ask_tty_matrix(TEST, false, AskSeedReply::GatedDelay);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn persistent_shell_approval_ask_pending_sigint_ends_owned_jobs() {
     const TEST: &str = "persistent_shell_approval_ask_pending_sigint_ends_owned_jobs";
@@ -8151,7 +8227,10 @@ fn persistent_shell_approval_ask_pending_sigint_ends_owned_jobs() {
     persistent_shell_approval_ask_tty_matrix(TEST, true, AskSeedReply::Immediate);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 fn persistent_shell_approval_ask_denial_preserves_default_user_startup_cache() {
     const TEST: &str = "persistent_shell_approval_ask_denial_preserves_default_user_startup_cache";
