@@ -898,8 +898,13 @@ async fn round2_reconnect_refreshes_discovery_and_host_status() {
         .expect("adapter run");
 }
 
+#[path = "wired_adapter/real_rex.rs"]
+mod real_rex;
+#[path = "wired_adapter/startup_telemetry.rs"]
+mod startup_telemetry;
+
 #[tokio::test]
-async fn startup_reports_failed_stream_validation_before_connecting_to_rex() {
+async fn rex_contract_startup_exports_failed_stream_validation_before_connecting_to_rex() {
     let server = Broker::start().await;
     let rex = FakeRex::start();
     let result = timeout(
@@ -911,6 +916,7 @@ async fn startup_reports_failed_stream_validation_before_connecting_to_rex() {
     assert!(
         matches!(result, Err(rex_nats::AdapterError::Stream(rex_nats::StreamValidationError::Missing(name))) if name == "REX_EVENTS")
     );
+    startup_telemetry::assert_validation_failure_exported(&server, &rex.socket_path).await;
     assert_eq!(rex.connections.load(Ordering::Acquire), 0);
 }
 

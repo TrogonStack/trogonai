@@ -694,15 +694,14 @@ async fn review_session_resync_required_rebuilds_the_stale_view() {
     );
     running
         .projection
-        .snapshot(SnapshotRequest::first_page())
+        .snapshot(SnapshotRequest::test_page())
         .await
         .expect("fresh host snapshot");
     running
         .projection
         .snapshot(SnapshotRequest {
             session: Some(SessionKey::new(key_part(SESSION_ID)).expect("key")),
-            snapshot_id: None,
-            part: 0,
+            ..SnapshotRequest::test_page()
         })
         .await
         .expect("fresh session snapshot");
@@ -1122,7 +1121,7 @@ async fn round3_disconnect_invalidates_live_status_and_cached_pages_before_notif
     running.wait_live().await;
     let first = running
         .projection
-        .snapshot(SnapshotRequest::first_page())
+        .snapshot(SnapshotRequest::test_page())
         .await
         .expect("live snapshot");
     for generation in [0, 2] {
@@ -1133,7 +1132,7 @@ async fn round3_disconnect_invalidates_live_status_and_cached_pages_before_notif
         for snapshot_id in [None, Some(first.snapshot_id.clone())] {
             let request = SnapshotRequest {
                 snapshot_id,
-                ..SnapshotRequest::first_page()
+                ..SnapshotRequest::test_page()
             };
             assert_eq!(
                 running.projection.snapshot(request).await,
@@ -1169,7 +1168,7 @@ async fn round3_close_queued_during_started_ack_is_applied_before_live() {
         .await;
     assert_ne!(running.projection.state(), ProjectionState::Live);
     assert_eq!(
-        running.projection.snapshot(SnapshotRequest::first_page()).await,
+        running.projection.snapshot(SnapshotRequest::test_page()).await,
         Err(ProjectionError::Unavailable)
     );
     sink.release_ack.notify_one();
@@ -1214,7 +1213,7 @@ async fn round3_session_recovery_keeps_unaffected_snapshots_available() {
     let epoch = running.projection.state_epoch();
     let request = |id: &str| SnapshotRequest {
         session: Some(SessionKey::new(key_part(id)).expect("session key")),
-        ..SnapshotRequest::first_page()
+        ..SnapshotRequest::test_page()
     };
     let stale_page = running
         .projection
@@ -1239,7 +1238,7 @@ async fn round3_session_recovery_keeps_unaffected_snapshots_available() {
         snapshot_id: Some(stale_page.snapshot_id),
         ..request(SESSION_ID)
     };
-    for snapshot in [SnapshotRequest::first_page(), request(SESSION_ID), cached] {
+    for snapshot in [SnapshotRequest::test_page(), request(SESSION_ID), cached] {
         assert_eq!(
             running.projection.snapshot(snapshot).await,
             Err(ProjectionError::Unavailable)
@@ -1257,7 +1256,7 @@ async fn round3_session_recovery_keeps_unaffected_snapshots_available() {
         .await;
     let host = running
         .projection
-        .snapshot(SnapshotRequest::first_page())
+        .snapshot(SnapshotRequest::test_page())
         .await
         .expect("host repaired");
     assert_eq!(host.state_epoch, epoch);
@@ -1303,7 +1302,7 @@ async fn assert_pending_view_rebuilds(recovery_reply: fn() -> Result<Value, RexC
     assert_eq!(running.projection.session_ids(), [OTHER_SESSION_ID]);
     let host = running
         .projection
-        .snapshot(SnapshotRequest::first_page())
+        .snapshot(SnapshotRequest::test_page())
         .await
         .expect("the missing session no longer blocks host snapshots");
     assert_eq!(host.state_epoch, running.projection.state_epoch());
