@@ -37,7 +37,7 @@ function answer(init?: RequestInit, changes: Partial<RunSessionTurnResponse> = {
 }
 
 async function checked(lifecycle = ProviderConnectionLifecycle.ACTIVE) {
-  const context = setup('bedrock');
+  const context = await setup('bedrock');
   const connection = screen.getByRole('textbox', { name: 'Connection ID' });
   fireEvent.change(context.project, { target: { value: ' project-a ' } });
   fireEvent.change(connection, { target: { value: connectionId } });

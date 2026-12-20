@@ -101,7 +101,7 @@ async fn a_stalled_engine_fails_the_registry_start_at_its_deadline() -> TestResu
     );
     assert!(!child.status.success(), "{output}");
     assert!(
-        output.contains("Error: \"the Zot registry did not start within 2s: "),
+        output.contains("Error: container fixture failed: the Zot registry did not start within 2s: "),
         "{output}"
     );
     Ok(())

@@ -18,8 +18,10 @@ board:
   oidc:
     issuer: ""
     audience: ""
-  # Browser sign-in turns on when publicUrl, clientId and clientSecret.existingSecret are all set.
   signIn:
+    # Empty preserves automatic direct OIDC when all client settings are present.
+    # Use trusted-proxy with publicUrl and the issuer and audience above.
+    mode: ""
     publicUrl: ""
     clientId: ""
     clientSecret:

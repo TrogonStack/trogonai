@@ -245,19 +245,6 @@ impl State {
         id
     }
 
-    /// Records that a manual compaction was admitted to a turn.
-    pub fn queued(&mut self, id: OperationId, turn_id: u64, now: UnixMillis) {
-        let Some(op) = self.match_operation(id) else {
-            return;
-        };
-        if !op.active() {
-            return;
-        }
-        op.turn_id = Some(turn_id);
-        op.started_at_ms = now.as_millis();
-        self.snapshot.revision += 1;
-    }
-
     /// Moves a compaction into or through a running stage.
     pub fn running(&mut self, id: OperationId, stage: Stage) {
         let Some(op) = self.match_operation(id) else {

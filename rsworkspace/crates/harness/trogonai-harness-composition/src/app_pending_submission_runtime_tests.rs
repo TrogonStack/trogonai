@@ -210,7 +210,6 @@ fn pending_state(turn_id: TurnId, prompt: &str) -> State {
     let draft = build_pending_prompt_draft(turn_id, prompt, &[], &[]).expect("valid pending draft");
     State {
         pending: Some(PendingSubmission::new(draft)),
-        ..State::default()
     }
 }
 
@@ -415,7 +414,6 @@ fn pending_cleanup_discards_snapshots_until_history_claims_them() {
         .expect("valid pending draft");
     let mut submission = State {
         pending: Some(PendingSubmission::new(draft)),
-        ..State::default()
     };
     let mut effects = Effects::default();
 

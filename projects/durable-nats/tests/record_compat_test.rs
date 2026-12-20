@@ -3,7 +3,8 @@
 
 use durable_nats::promises::{apply_promise_create, apply_promise_settle};
 use durable_nats::protocol::{PromiseCreateData, PromiseSettleData, Tags, Value};
-use durable_nats::store::{OriginState, StoredPromise, StoredTask};
+use durable_nats::state_blob::check_state_budget;
+use durable_nats::store::{OriginState, PayloadLimit, StoredPromise, StoredTask};
 use serde_json::json;
 
 fn old_promise_json() -> serde_json::Value {
@@ -63,6 +64,26 @@ fn pre_change_task_record_decodes_without_retry_envelope() {
     for field in ["attemptCount", "policyId", "failureClass", "nextRetryAt"] {
         assert!(wire.get(field).is_none(), "{field} must be absent: {wire}");
     }
+}
+
+/// An old record may already fill the payload limit, so a field added since must not make it larger: the engine
+/// could load the origin but never save it.
+#[test]
+fn pre_change_origin_state_at_the_payload_limit_still_fits_when_saved() {
+    let old = serde_json::to_vec(&json!({
+        "origin": "o".repeat(1024),
+        "promises": {},
+        "tasks": {},
+        "schedules": {},
+        "callbacks": {},
+        "listeners": {},
+        "messages": [],
+        "timeouts": []
+    }))
+    .unwrap();
+    let state: OriginState = serde_json::from_slice(&old).unwrap();
+
+    check_state_budget(&state, PayloadLimit::from_max_payload(old.len() + 256)).unwrap();
 }
 
 #[test]
