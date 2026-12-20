@@ -209,6 +209,7 @@ fn capacity_rejects_new_logins_without_evicting_live_entries_and_reclaims_expire
     assert!(sessions.begin(&HeaderMap::new()).is_some());
     assert_eq!(sessions.entries.lock().unwrap().len(), 1);
 }
+<<<<<<< HEAD
 
 #[test]
 fn the_credential_follows_the_active_session_and_nothing_else() {
@@ -321,4 +322,33 @@ async fn the_sweep_drops_expired_sessions_without_any_session_operation() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert!(!sweep(&entries), "the sweep ends once the sessions are gone");
+}
+||||||| parent of a2eb2585 (feat(provider-gateway): expose the signed-in console person through a session route)
+=======
+
+#[test]
+fn identity_names_the_signed_in_person_and_nobody_once_signed_out() {
+    let sessions = Sessions::default();
+    let (browser, pending) = exchange(&sessions);
+    assert!(sessions.identity(&browser).is_none());
+    assert!(sessions.identity(&HeaderMap::new()).is_none());
+    let authenticated = headers(&establish(&sessions, pending));
+    let body: serde_json::Value = serde_json::from_str(&sessions.identity(&authenticated).unwrap()).unwrap();
+    assert_eq!(body, serde_json::json!({"principalId": "alice", "subject": "alice"}));
+    let _ = sessions.logout(&authenticated);
+    assert!(sessions.identity(&authenticated).is_none());
+}
+>>>>>>> a2eb2585 (feat(provider-gateway): expose the signed-in console person through a session route)
+
+#[test]
+fn identity_names_the_signed_in_person_and_nobody_once_signed_out() {
+    let sessions = Sessions::default();
+    let (browser, pending) = exchange(&sessions);
+    assert!(sessions.identity(&browser).is_none());
+    assert!(sessions.identity(&HeaderMap::new()).is_none());
+    let authenticated = headers(&establish(&sessions, pending));
+    let body: serde_json::Value = serde_json::from_str(&sessions.identity(&authenticated).unwrap()).unwrap();
+    assert_eq!(body, serde_json::json!({"principalId": "alice", "subject": "alice"}));
+    let _ = sessions.logout(&authenticated);
+    assert!(sessions.identity(&authenticated).is_none());
 }
