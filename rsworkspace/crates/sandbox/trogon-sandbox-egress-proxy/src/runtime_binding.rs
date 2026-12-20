@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
 
-use trogon_sandbox_contract::{InjectHosts, SecretName, SecretNameError};
+use trogon_sandbox_contract::{EnvVarName, EnvVarNameError, InjectHosts, SecretName, SecretNameError};
 use trogon_sandbox_protocol::{RealValue, Sentinel};
 
 use crate::secret_substitution::SecretSubstitution;
@@ -44,6 +44,8 @@ use constants::{MAX_RUNTIME_BINDINGS, NAME_PREFIX};
 pub enum RuntimeBindError {
     #[error("variable name cannot name a binding: {0}")]
     InvalidName(#[from] SecretNameError),
+    #[error("variable name is not a valid environment variable name: {0}")]
+    InvalidVariable(#[from] EnvVarNameError),
     #[error("the value to bind is empty")]
     EmptyValue,
     #[error("the idempotency key was used for a different variable or secret")]
@@ -153,6 +155,7 @@ impl RuntimeBindings {
         if real.expose().is_empty() {
             return Err(RuntimeBindError::EmptyValue);
         }
+        EnvVarName::new(variable)?;
         let name = SecretName::new(format!("{NAME_PREFIX}{variable}"))?;
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(recorded) = state.by_key.get(key) {

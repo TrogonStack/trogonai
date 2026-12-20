@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -42,6 +42,7 @@ use crate::constants::{
 use crate::isolation::{IsolationBackend, LaunchedProcess, TerminalStdio};
 use crate::launch::LaunchSpec;
 use crate::placeholders::{PlaceholderHold, PlaceholderLedger};
+use crate::runtime_environment::RuntimeEnvironmentSource;
 
 /// Terminal requests the broker routes to subprocess workers. Every worker
 /// receives each one; only the worker holding the lease replies.
@@ -107,6 +108,8 @@ pub struct SubprocessTerminals {
     open_gate: tokio::sync::Mutex<()>,
     /// Size of each new terminal's replay ring, in bytes.
     replay_bytes: usize,
+    /// Sentinels of the secrets bound to a lease since it started. Unset: commands get the lease environment.
+    runtime_environment: OnceLock<Arc<dyn RuntimeEnvironmentSource>>,
 }
 
 impl SubprocessTerminals {
@@ -124,10 +127,17 @@ impl SubprocessTerminals {
             leases: Mutex::new(HashMap::new()),
             terminals: Mutex::new(HashMap::new()),
             open_gate: tokio::sync::Mutex::new(()),
+            runtime_environment: OnceLock::new(),
         })
     }
 
     /// Makes `lease_id` reachable for terminals, launched from `spec`.
+    /// Layers the lease's runtime binding sentinels into the environment of every terminal opened from now on, over
+    /// the lease environment and under the request's. Set once; `false` when a source was already set.
+    pub fn set_runtime_environment(&self, source: Arc<dyn RuntimeEnvironmentSource>) -> bool {
+        self.runtime_environment.set(source).is_ok()
+    }
+
     pub fn register_lease(&self, lease_id: &LeaseId, spec: LaunchSpec, backend: Arc<dyn IsolationBackend>) {
         self.register_lease_with_preview(lease_id, spec, backend, None);
     }
@@ -382,7 +392,14 @@ impl SubprocessTerminals {
         if let Err(e) = close_on_exec(&pty.master).and_then(|()| close_on_exec(&pty.slave)) {
             return spawn_failed(format!("allocating a pseudo-terminal: {e}"));
         }
-        let spec = terminal_spec(&target.spec, cmd, env, cwd, target.backend.runs_in_own_pid_namespace());
+        let mut lease_spec = target.spec.clone();
+        if let Some(source) = self.runtime_environment.get() {
+            for (variable, sentinel) in source.current(lease_id).await {
+                lease_spec.env.retain(|(key, _)| *key != variable);
+                lease_spec.env.push((variable, sentinel));
+            }
+        }
+        let spec = terminal_spec(&lease_spec, cmd, env, cwd, target.backend.runs_in_own_pid_namespace());
         let hold = PlaceholderLedger::shared().begin();
         let tty = TerminalStdio::new(pty.slave);
         let launched = target.backend.launch_terminal(&spec, &tty).await;

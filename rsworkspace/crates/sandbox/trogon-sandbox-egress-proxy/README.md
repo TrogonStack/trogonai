@@ -59,6 +59,41 @@ registry of a proxy that is already running, which is how the Agent Vault attach
   (`CredentialStoreSource` reads the vault's secrets from the secret store), replies with the lease id and stays
   silent for a session another proxy serves. The value is held in zeroizing types and never logged.
 
+### Serving it from the daemon
+
+`trogon-sandbox-egress-proxyd` serves the responder only when `EGRESS_PROXY_VAULT_BINDING_NATS_URL` is set. Then every
+other variable it needs must be set too, and any failure to start (a missing variable, a refused connection, a bad
+secret store address) stops the daemon; it never skips the feature silently. A variable set without the URL is an error.
+
+| Variable | Holds |
+| --- | --- |
+| `EGRESS_PROXY_VAULT_BINDING_NATS_URL` | NATS server for bind requests and runtime environment requests. Its own connection, since the vault's account can differ from the violation events'. |
+| `EGRESS_PROXY_VAULT_BINDING_NATS_CREDS_FILE` | Optional credentials file for that connection. |
+| `EGRESS_PROXY_VAULT_BINDING_SESSION_ID` | The Agent Vault session this proxy serves. |
+| `EGRESS_PROXY_VAULT_BINDING_LEASE_ID` | The lease it serves. Falls back to `EGRESS_PROXY_LEASE_ID`. |
+| `EGRESS_PROXY_VAULT_BINDING_INJECT_HOSTS` | Comma-separated domain patterns a bound value may be substituted at. Required and not empty. |
+| `EGRESS_PROXY_VAULT_BINDING_OPENBAO_ADDR` | Address of the OpenBao the vault service writes to. |
+| `EGRESS_PROXY_VAULT_BINDING_OPENBAO_TOKEN` | Its token. Read by name when the responder starts; never held in the configuration or printed. |
+| `EGRESS_PROXY_VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT` | `true` allows a plaintext address; TLS is required otherwise. |
+
+The binary builds the responder only with the `vault-binding` cargo feature, which is off by default because it links
+the Agent Vault contract and the secret store client (an HTTP and TLS stack) into every sidecar. A build without the
+feature that is given the URL exits with an error. The stock images do not enable it; a deployment that serves the Agent
+Vault builds the daemon with `--features vault-binding`. Without a secrets handoff the registry starts empty and
+bindings fill it.
+
+### Getting the sentinel into a command
+
+A process only uses a sentinel it can find, so the proxy also answers `sandbox.egress.runtime_env.{lease_id}`
+(`RuntimeEnvironmentResponder`, always built) with the variable and sentinel of every runtime binding. The subprocess
+worker asks on that subject each time it opens a terminal and layers the answer over the lease's start environment and
+under the command's own, so a command started after a bind sees `<variable>=<sentinel>`. A process that was already
+running keeps the environment it started with and never sees the binding; start a new command. The reply type
+(`trogon_sandbox_protocol::RuntimeEnvironment`) is built from sentinels and refuses any value that is not sentinel-shaped
+when decoded, so a real value can neither be put on the channel nor accepted from it. If the proxy does not answer in
+time the command starts without the variable, which cannot leak anything. Only the terminal path of the subprocess worker
+asks today; a command run through the in-sandbox agent keeps the lease's fixed environment.
+
 ## Records of allowed traffic
 
 Violations say what a sandbox tried and was refused. An `EgressRecorder`

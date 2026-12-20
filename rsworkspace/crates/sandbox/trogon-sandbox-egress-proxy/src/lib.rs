@@ -93,6 +93,7 @@ mod response_strip_tests;
 #[cfg(test)]
 mod revalidate_tests;
 pub mod runtime_binding;
+pub mod runtime_environment;
 pub mod secret_substitution;
 pub mod server;
 pub mod sigv4_resign;

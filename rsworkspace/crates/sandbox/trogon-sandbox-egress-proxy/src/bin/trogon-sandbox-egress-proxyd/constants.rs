@@ -157,3 +157,23 @@ pub(super) const SECRETS_FD_ENV_VAR: &str = "EGRESS_PROXY_SECRETS_FD";
 pub(super) const EXEMPT_UID_ENV_VAR: &str = "EGRESS_PROXY_EXEMPT_UID";
 
 pub(super) const POLICY_RELOAD_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Turns on the Agent Vault runtime binding: the NATS server the bind requests and the runtime environment requests
+/// arrive on. Every other `EGRESS_PROXY_VAULT_BINDING_*` variable is refused without it.
+pub(super) const VAULT_BINDING_NATS_URL_ENV_VAR: &str = "EGRESS_PROXY_VAULT_BINDING_NATS_URL";
+/// Optional credentials file for [`VAULT_BINDING_NATS_URL_ENV_VAR`]. A separate connection from the violation events
+/// because the vault's NATS account can differ.
+pub(super) const VAULT_BINDING_NATS_CREDS_FILE_ENV_VAR: &str = "EGRESS_PROXY_VAULT_BINDING_NATS_CREDS_FILE";
+/// The Agent Vault session this proxy serves. Bind requests for another session are ignored.
+pub(super) const VAULT_BINDING_SESSION_ID_ENV_VAR: &str = "EGRESS_PROXY_VAULT_BINDING_SESSION_ID";
+/// The lease this proxy serves. Falls back to [`VIOLATION_LEASE_ID_ENV_VAR`].
+pub(super) const VAULT_BINDING_LEASE_ID_ENV_VAR: &str = "EGRESS_PROXY_VAULT_BINDING_LEASE_ID";
+/// Comma-separated domain patterns a bound value may be substituted at, from the lease owner's configuration.
+pub(super) const VAULT_BINDING_INJECT_HOSTS_ENV_VAR: &str = "EGRESS_PROXY_VAULT_BINDING_INJECT_HOSTS";
+/// The OpenBao address of the secret store the vault service writes to.
+pub(super) const VAULT_BINDING_OPENBAO_ADDR_ENV_VAR: &str = "EGRESS_PROXY_VAULT_BINDING_OPENBAO_ADDR";
+/// The OpenBao token, read by name when the responder starts and never held in the configuration or printed.
+pub(super) const VAULT_BINDING_OPENBAO_TOKEN_ENV_VAR: &str = "EGRESS_PROXY_VAULT_BINDING_OPENBAO_TOKEN";
+/// `true` allows a plaintext OpenBao address. TLS is required when unset or `false`.
+pub(super) const VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT_ENV_VAR: &str =
+    "EGRESS_PROXY_VAULT_BINDING_OPENBAO_ALLOW_PLAINTEXT";

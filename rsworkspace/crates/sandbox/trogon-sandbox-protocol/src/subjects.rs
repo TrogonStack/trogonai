@@ -456,6 +456,13 @@ pub fn egress_held_verdicts(lease: &LeaseId) -> String {
     format!("sandbox.egress.held.{}.*", lease.as_str())
 }
 
+/// Request/reply subject on which a lease's egress proxy answers with the sentinels of its runtime bindings, so a
+/// worker can put them in the environment of a command it starts. Shaped `sandbox.egress.runtime_env.{lease_id}`.
+/// The reply is a [`crate::RuntimeEnvironment`] and carries sentinels only.
+pub fn egress_runtime_environment(lease: &LeaseId) -> String {
+    format!("sandbox.egress.runtime_env.{}", lease.as_str())
+}
+
 /// Published by a lease's egress proxy once per denied connection, subject to
 /// per-lease rate limiting (see [`trogon_sandbox_contract::EgressViolation`]). Shaped
 /// `sandbox.egress.violation.{lease_id}` so alerting and audit subscribers can

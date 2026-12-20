@@ -199,3 +199,6 @@ fn failed(reason: VaultUseFailureReason) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod runtime_environment_tests;

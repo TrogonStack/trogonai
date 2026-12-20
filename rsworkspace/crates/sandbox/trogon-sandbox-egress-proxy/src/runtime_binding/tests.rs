@@ -117,7 +117,7 @@ fn an_empty_value_and_a_bad_variable_name_are_refused() -> TestResult<()> {
     );
     assert!(matches!(
         bindings.bind("key-2", "not a name", "vault-item/a", RealValue::new(REAL.to_owned())),
-        Err(RuntimeBindError::InvalidName(_))
+        Err(RuntimeBindError::InvalidVariable(_))
     ));
     Ok(())
 }

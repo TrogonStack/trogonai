@@ -246,6 +246,9 @@ async fn serve() -> anyhow::Result<()> {
     let workspaces = trogon_sandbox_subprocess_worker::WorkspaceRegistry::new();
     let terminals =
         trogon_sandbox_subprocess_worker::terminal::SubprocessTerminals::new(Arc::new(nats.clone()), &SystemEnv)?;
+    terminals.set_runtime_environment(Arc::new(
+        trogon_sandbox_subprocess_worker::runtime_environment::NatsRuntimeEnvironment::new(nats.clone()),
+    ));
     let port_forwards = trogon_sandbox_subprocess_worker::port_forward::PortForwardRegistry::new();
     #[cfg(target_os = "linux")]
     let worker = match args.delegated_cgroup.as_deref() {
