@@ -1,7 +1,6 @@
 use super::*;
 use local_gateway_tests::{Recovery, RequestError};
 use request::conflict;
-use tokio_util::task::TaskTracker;
 
 pub(super) async fn limited(mut reply: reqwest::Response, limit: usize) -> Result<Vec<u8>, ()> {
     let mut bytes = Vec::new();
@@ -12,33 +11,6 @@ pub(super) async fn limited(mut reply: reqwest::Response, limit: usize) -> Resul
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
-}
-
-/// The servers of an isolated connection. Dropping a server blocks until Docker has
-/// removed its container. No caller has a reason to wait for that, so dropping this,
-/// in a panic too, leaves it to `removals`.
-pub(super) struct Servers {
-    pub(super) running: Vec<TlsTestServer>,
-    removals: TaskTracker,
-}
-
-impl Servers {
-    pub fn new(removals: TaskTracker) -> Self {
-        Self {
-            running: Vec::new(),
-            removals,
-        }
-    }
-}
-
-impl Drop for Servers {
-    fn drop(&mut self) {
-        let servers = std::mem::take(&mut self.running);
-        // Outside a runtime there is nothing to hand them to, and they are removed here.
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            self.removals.spawn_blocking_on(move || drop(servers), &runtime);
-        }
-    }
 }
 
 /// The disposable services of an in-memory connection that is still being set up.

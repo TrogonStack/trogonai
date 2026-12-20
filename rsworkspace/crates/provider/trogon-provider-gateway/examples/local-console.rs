@@ -82,7 +82,7 @@ use axum::{
     routing::post,
 };
 use futures_util::FutureExt as _;
-use host::{Authorization, Connection, Flow, Host, Installation, Pending, Plan, Session, Slot};
+use host::{Authorization, Connection, Flow, Host, Installation, Pending, Plan, Servers, Session, Slot};
 use link::Link;
 use local_gateway_tests::{Managed, Provider, bus, bus_in};
 use managed_broker::NativeBrokerFixture;
