@@ -8392,6 +8392,60 @@ fn a_pause_without_a_credential_asks_for_sign_in_instead_of_continuing() {
     });
 }
 
+/// Selects the built-in `openrouter` provider with no key resolved, the
+/// state #2929 starts from.
+fn give_runtime_openrouter_without_its_key(runtime: &NativeAppRuntimeComposition<'_>) {
+    let mut startup =
+        trogonai_harness_cli::ask::test_fixtures::test_present_key_startup(DEFAULT_MODEL, MaxAgentSteps::default());
+    startup.credential = None;
+    startup.active_provider = ProviderId::parse("openrouter").expect("a configured provider id");
+    startup.configured_providers = trogonai_harness_config::Registry::default();
+    *runtime.startup.lock().unwrap() = Some(Arc::new(startup));
+}
+
+const OPENROUTER_MISSING_KEY: &str =
+    "Provider openrouter has no key. Set OPENROUTER_API_KEY, or save a key with trogonai-agent setup openrouter.";
+
+#[test]
+fn a_prompt_for_a_configured_provider_without_its_key_is_refused_before_it_starts_naming_the_key() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        give_runtime_openrouter_without_its_key(runtime);
+
+        let admitted =
+            block_on(AppRuntimeComposition::ensure_prompt_credential(runtime)).expect("the credential check runs");
+
+        assert!(!admitted, "a prompt with no key for its provider must not be admitted");
+        let mut transcript = runtime.transcript.lock().unwrap();
+        let shown = visible_text(&transcript.prepare_transcript_source(None).bytes)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(shown.contains(OPENROUTER_MISSING_KEY), "{shown}");
+    });
+}
+
+#[test]
+fn a_prompt_for_a_configured_provider_with_its_key_is_admitted() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        give_runtime_a_credential(runtime);
+
+        assert!(block_on(AppRuntimeComposition::ensure_prompt_credential(runtime)).expect("the credential check runs"));
+    });
+}
+
+#[test]
+fn a_key_gone_after_admission_names_the_key_rather_than_an_internal_error() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        give_runtime_openrouter_without_its_key(runtime);
+
+        let error = runtime
+            .live_prompt_route()
+            .expect_err("no route runs without the provider's key");
+
+        assert_eq!(error, OPENROUTER_MISSING_KEY);
+    });
+}
+
 /// Builds a committed-file edit turn whose after-content is small enough
 /// to stay inline on its own, with no externalization pass needed, the
 /// shape a small edit keeps from the moment it is committed.
