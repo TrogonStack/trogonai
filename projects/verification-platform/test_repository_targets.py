@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+import os
 from unittest.mock import patch
 
 import repository_checks as checks
@@ -228,6 +229,7 @@ class TargetTests(RepositoryCase):
         self.assertEqual(observed["observation"]["states"], 12)
         self.assertIn("12 distinct states", self.text(explained))
 
+    @patch.dict(os.environ, {"GITHUB_ACTIONS": "", "CI": ""})
     def test_hydro_preserves_declared_test_and_execution_count_scope(self):
         repo = self.prepare("hydro")
         report = self.command("requirements")
