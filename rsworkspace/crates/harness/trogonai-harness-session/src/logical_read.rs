@@ -717,19 +717,21 @@ pub(crate) fn decode_projection(
 }
 
 /// The line `bytes` of the log `frames` decoded, with its read-result
-/// projection when it is a projection frame.
+/// projection when it is a projection frame. `frame_use` says whether another
+/// reader still needs the frame.
 pub(crate) fn decode_frame(
-    frames: &crate::log_frames::LogFrames<'_>,
+    frames: &mut crate::log_frames::LogFrames<'_>,
     bytes: &str,
+    frame_use: crate::log_frames::FrameUse,
 ) -> Result<(ConversationEnvelope, Option<ReadResultProjection>), ConversationEventError> {
-    let envelope = frames.envelope(bytes)?;
+    let envelope = frames.owned_envelope(bytes, frame_use)?;
     let projection = if is_projection_schema(envelope.schema_version) {
         let value = crate::canonical_checkpoint::strict_json(bytes.trim_end_matches('\n'))?;
         decode_projection(&value, &envelope.event)?
     } else {
         None
     };
-    Ok((envelope.into_owned(), projection))
+    Ok((envelope, projection))
 }
 
 pub(crate) fn encode_frame(

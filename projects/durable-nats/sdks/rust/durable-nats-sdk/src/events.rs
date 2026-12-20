@@ -320,11 +320,14 @@ impl WorkerEventDispatcher {
 
     #[cfg(test)]
     fn wait_until_waiting(&self) {
-        for _ in 0..1_000_000 {
+        // Bound by wall clock, not by iterations: how many yields fit before
+        // a loaded host schedules the dispatcher thread is unbounded.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
             if self.inner.waiting.load(Ordering::SeqCst) {
                 return;
             }
-            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(1));
         }
         panic!("dispatcher did not wait");
     }
@@ -1019,11 +1022,11 @@ mod tests {
         dispatcher.wait_until_waiting();
         dispatcher.shutdown();
         drop(dispatcher);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while (weak.upgrade().is_some() || !dropped.load(Ordering::SeqCst))
             && std::time::Instant::now() < deadline
         {
-            std::thread::yield_now();
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert!(weak.upgrade().is_none(), "observer is still alive");
         assert!(dropped.load(Ordering::SeqCst), "observer drop did not run");

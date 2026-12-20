@@ -61,7 +61,12 @@ oxlint_bin.oxlint_test(
     name = "lint",
     args = ["--deny-warnings", "."],
     chdir = package_name(),
-    data = ["vitest.config.ts", ":sources", ":unit_tests"],
+    data = [
+        "vitest.config.ts",
+        ":sources",
+        ":unit_tests",
+        "//tsworkspace:oxlint_config",
+    ],
 )
 
 npm_package(

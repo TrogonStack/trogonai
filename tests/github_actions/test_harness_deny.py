@@ -18,8 +18,9 @@ GRAPHS = {
     'rsworkspace/Cargo.toml': 'workspace',
     'rsworkspace/fuzz/trogonai-harness-fuzz/Cargo.toml': 'fuzz',
     'rsworkspace/standalone/trogonai-harness-script-sandbox/Cargo.toml': 'sandbox',
+    'rsworkspace/crates/harness/trogonai-harness-sdk/tests/fixtures/consumer/Cargo.toml': 'consumer',
 }
-EXIT_CODES = {'workspace': 17, 'fuzz': 23, 'sandbox': 29}
+EXIT_CODES = {'workspace': 17, 'fuzz': 23, 'sandbox': 29, 'consumer': 31}
 
 DISPATCH = r'''
 import json
@@ -150,7 +151,7 @@ class HarnessDenyTest(unittest.TestCase):
         completed, records, root = self.invoke(TASK)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         scans = self.scans(records, root)
-        for graph in ('fuzz', 'sandbox'):
+        for graph in ('fuzz', 'sandbox', 'consumer'):
             self.assertNotIn('--exclude', scans[graph])
             self.assertNotIn('--workspace', scans[graph])
 

@@ -43,6 +43,24 @@ One JSON object per text frame, tagged by `kind`:
 
 Tool names start with `sandbox_` and cover leases, commands, processes, files, snapshots, tags, drives, entities, operations, terminals, and observability subscriptions. A frame that is not a request is refused with `invalid_frame`.
 
+## Share a terminal between connections
+
+The default `router(state, origins)` creates its own terminal directory. Clone
+that router for multiple listeners. To share persistent terminals across
+separately built routers or custom WebSocket upgrades, construct one
+`TerminalGateway::new(state)` and reuse it or its clones. Call
+`gateway.router(origins)` for each router. For a custom upgrade, check the
+request origin before upgrading and call `gateway.handle_socket(socket, token)`
+with the gateway session token. This method authenticates against the same
+session store and uses the same sandbox backend as the routers. The standalone
+`handle_socket` supports socket-bound terminals only.
+
+Open with `persistent: true` to keep a shell after disconnect. Reconnect
+under the same tenant and service account on the same lease. Route both
+connections to the same gateway instance. Restarting the process loses the
+directory, even when the session store is shared. After five minutes without
+a writer the gateway requests closure. Releasing the lease ends the terminal.
+
 ## Run
 
 ```bash

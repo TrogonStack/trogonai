@@ -22,6 +22,7 @@ fn call_frame(seq: u64, call_id: &str) -> String {
             arguments_json: r#"{"command":"printf done"}"#.to_owned(),
             argument_integrity: trogonai_harness_types::chat::ArgumentIntegrity::Valid,
             provisional_id: None,
+            issued_as: None,
             provider_result: None,
             final_identity: FinalToolIdentity::Valid,
             provenance: ToolExecutionProvenance::TrogonaiLocal,
@@ -335,4 +336,32 @@ fn a_repaired_steps_text_is_not_duplicated_as_a_provider_replay_step() {
         "the repaired step's text must live only on the interrupted turn, not duplicated into a replay step"
     );
     assert_eq!(entry.tool_call.as_ref().map(|call| call.id.as_str()), Some("q-call"));
+}
+
+#[test]
+fn a_renamed_call_keeps_the_id_its_provider_issued_through_the_conversation_log() {
+    let issued = trogonai_harness_types::IssuedCallId {
+        id: trogonai_harness_types::ToolCallId::new("call_0").expect("an id"),
+        source: replay().source,
+    };
+    let call = ConversationToolCall {
+        call_id: "call_0-r2".to_owned(),
+        tool_name: "shell".to_owned(),
+        arguments_json: "{}".to_owned(),
+        argument_integrity: trogonai_harness_types::chat::ArgumentIntegrity::Valid,
+        provisional_id: None,
+        issued_as: Some(issued),
+        provider_result: None,
+        final_identity: FinalToolIdentity::Valid,
+        provenance: ToolExecutionProvenance::TrogonaiLocal,
+    };
+    let written = frame(1, ConversationEvent::ToolCall(call.clone()));
+    let ConversationEvent::ToolCall(read) = crate::conversation_event::decode_conversation_envelope(&written)
+        .expect("a frame")
+        .event
+    else {
+        panic!("a tool call is read back as one");
+    };
+    assert_eq!(read, call);
+    assert!(!call_frame(1, "call_0").contains("issued_as"));
 }

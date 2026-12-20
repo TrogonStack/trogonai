@@ -15,6 +15,9 @@ use serde_json::{Value, json};
 
 use super::terminal_acceptance_tests::{Profile, Provider};
 
+#[path = "agent_binary.rs"]
+mod agent_binary;
+
 pub const FRAME_WAIT: Duration = Duration::from_secs(30);
 
 pub struct AcpClient {
@@ -38,7 +41,7 @@ impl AcpClient {
         )
     )]
     pub fn command(profile: &Profile, cwd: &Path) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+        let mut command = Command::new(agent_binary::path());
         command
             .env_clear()
             .env("HOME", profile.home())

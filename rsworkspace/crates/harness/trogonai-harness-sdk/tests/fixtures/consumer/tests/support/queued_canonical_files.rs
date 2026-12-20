@@ -1,9 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use trogonai_harness_host::{
-    DirectoryBatch, DirectoryEntryLimit, FileReadLimit, FileSystem, FsError, Metadata,
-};
+use trogonai_harness_host::{DirectoryBatch, DirectoryEntryLimit, FileReadLimit, FileSystem, FsError, Metadata};
 use trogonai_harness_host_native::NativeFileSystem;
 use trogonai_harness_types::FileIdentity;
 
@@ -57,29 +55,14 @@ impl FileSystem for ReadOnlyFiles {
     async fn read_prefix(&self, path: &Path, limit: usize) -> Result<Vec<u8>, FsError> {
         self.inner.read_prefix(&self.checked(path)?, limit).await
     }
-    async fn read_prefix_bounded(
-        &self,
-        path: &Path,
-        limit: FileReadLimit,
-    ) -> Result<Vec<u8>, FsError> {
-        self.inner
-            .read_prefix_bounded(&self.checked(path)?, limit)
-            .await
+    async fn read_prefix_bounded(&self, path: &Path, limit: FileReadLimit) -> Result<Vec<u8>, FsError> {
+        self.inner.read_prefix_bounded(&self.checked(path)?, limit).await
     }
     async fn read_range(&self, path: &Path, offset: u64, len: usize) -> Result<Vec<u8>, FsError> {
-        self.inner
-            .read_range(&self.checked(path)?, offset, len)
-            .await
+        self.inner.read_range(&self.checked(path)?, offset, len).await
     }
-    async fn read_range_bounded(
-        &self,
-        path: &Path,
-        offset: u64,
-        limit: FileReadLimit,
-    ) -> Result<Vec<u8>, FsError> {
-        self.inner
-            .read_range_bounded(&self.checked(path)?, offset, limit)
-            .await
+    async fn read_range_bounded(&self, path: &Path, offset: u64, limit: FileReadLimit) -> Result<Vec<u8>, FsError> {
+        self.inner.read_range_bounded(&self.checked(path)?, offset, limit).await
     }
     async fn metadata(&self, path: &Path) -> Result<Metadata, FsError> {
         self.inner.metadata(&self.checked(path)?).await
@@ -87,14 +70,8 @@ impl FileSystem for ReadOnlyFiles {
     async fn read_dir(&self, path: &Path) -> Result<Vec<PathBuf>, FsError> {
         self.inner.read_dir(&self.checked(path)?).await
     }
-    async fn read_dir_bounded(
-        &self,
-        path: &Path,
-        limit: DirectoryEntryLimit,
-    ) -> Result<DirectoryBatch, FsError> {
-        self.inner
-            .read_dir_bounded(&self.checked(path)?, limit)
-            .await
+    async fn read_dir_bounded(&self, path: &Path, limit: DirectoryEntryLimit) -> Result<DirectoryBatch, FsError> {
+        self.inner.read_dir_bounded(&self.checked(path)?, limit).await
     }
     async fn canonicalize(&self, path: &Path) -> Result<PathBuf, FsError> {
         self.checked(path)
