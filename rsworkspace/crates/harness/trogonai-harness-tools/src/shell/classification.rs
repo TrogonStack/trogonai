@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use serde_json::Value;
 use trogonai_harness_contracts::{CallPresentation, LabelArgKind};
 use trogonai_harness_types::ToolActivityKind;
+use trogonai_harness_types::command_tool::carries_shell_input;
 
 use super::fields::infer_action;
 use super::input::{Action, Input};
@@ -20,7 +21,7 @@ pub fn is_captured_command(input: &Input) -> bool {
 pub fn is_process_local(input: &Input) -> bool {
     match input.action {
         Action::Run => !input.tty,
-        Action::Interact => input.chars.as_deref().is_none_or(str::is_empty),
+        Action::Interact => !input.sends_input(),
         Action::Stop => true,
     }
 }
@@ -29,7 +30,7 @@ pub fn is_process_local(input: &Input) -> bool {
 #[must_use]
 pub fn reads_only(input: &Input) -> bool {
     match input.action {
-        Action::Interact => input.chars.as_deref().is_none_or(str::is_empty),
+        Action::Interact => !input.sends_input(),
         Action::Run | Action::Stop => false,
     }
 }
@@ -47,8 +48,7 @@ pub fn presentation(arguments: &Value) -> Option<CallPresentation> {
             .labelled("Running", "Ran")
             .naming(LabelArgKind::Command, "command"),
         Action::Interact => {
-            let chars = arguments.get("chars").and_then(Value::as_str);
-            if chars.is_some_and(|text| !text.is_empty()) {
+            if carries_shell_input(arguments) {
                 session_presentation("Sending input to", "Sent input to")
             } else {
                 session_presentation("Waiting for", "Observed")

@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 anyhow = { workspace = true }
 async-trait = { workspace = true }
+trogon-std = { workspace = true, features = ["tls"] }
 trogonai-harness-contracts = { workspace = true }
 trogonai-harness-host = { workspace = true }
 trogonai-harness-host-native = { workspace = true }
@@ -68,6 +69,7 @@ criterion = { workspace = true }
 # The store tests write their guests as text.
 wasmtime = { workspace = true, features = ["wat"] }
 tempfile = { workspace = true }
+trogon-std = { workspace = true, features = ["tls-test-support"] }
 trogonai-harness-host = { workspace = true, features = ["memory"] }
 rustix = { workspace = true }
 wat = { workspace = true }

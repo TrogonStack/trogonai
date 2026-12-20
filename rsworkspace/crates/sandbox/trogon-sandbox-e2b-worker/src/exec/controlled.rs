@@ -1,21 +1,24 @@
 use std::collections::BTreeMap;
 
 use trogon_sandbox_contract::{
-    CancelCommandLaunchRequest, CancelCommandLaunchResponse, ExecutionId, LeaseError, ProcessState, ProviderKind,
-    RunCommandRequest, SandboxUserName,
+    CancelCommandLaunchRequest, CancelCommandLaunchResponse, ExecutionId, LaunchKey, LeaseError, ProcessState,
+    ProviderKind, RunCommandRequest, SandboxUserName,
 };
-use trogon_sandbox_protocol::{VerifiedVerbScope, subjects};
+use trogon_sandbox_protocol::{
+    LaunchFailure, MAX_CUSTODY_ATTEMPTS, VerifiedVerbScope, failed_launch_retry, settle_failed_launch, subjects,
+};
 
 use super::command_owner::CommandOwner;
 use super::command_phase::CommandPhase;
 use super::command_record::CommandRecord;
-use super::constants::{KILL_SCRIPT, MAX_CUSTODY_ATTEMPTS, RELEASE_SCRIPT};
+use super::constants::{KILL_SCRIPT, RELEASE_SCRIPT};
 use super::deadline::Deadline;
 use super::e2b_exec::E2bExec;
 use super::execution::Execution;
 use super::failure::{custody_unavailable, invalid_spec};
 use super::launch_fingerprint::LaunchFingerprint;
 use super::launch_release::LaunchRelease;
+use super::lost_launch::Launcher;
 use super::stored_command::StoredCommand;
 use crate::LeaseSandbox;
 use crate::snapshots::CapturedExecution;
@@ -35,11 +38,11 @@ fn canceled(record: &CommandRecord) -> CancelCommandLaunchResponse {
     }
 }
 
-/// The record with cancellation requested, and settled at once when nothing was launched yet.
+/// The record with cancellation requested, and settled at once when nothing was launched or the launch left nothing.
 fn cancellation_requested(record: &CommandRecord) -> CommandRecord {
     let mut next = record.clone();
     next.cancel_requested = true;
-    if next.phase == CommandPhase::Reserved {
+    if matches!(next.phase, CommandPhase::Reserved | CommandPhase::Failed) {
         next.phase = CommandPhase::Canceled;
     }
     next
@@ -82,6 +85,9 @@ impl E2bExec {
                 self.restore_controlled_execution(sandbox, &owner, execution).await?;
                 return Ok(ExecutionId::new(execution.execution_id.clone()));
             }
+            if candidate.record.phase == CommandPhase::Failed {
+                return Err(failed_launch_retry());
+            }
             if candidate.record.phase != CommandPhase::Reserved {
                 return Err(LeaseError::Backend {
                     message: "command launch outcome is pending its original native bootstrap".into(),
@@ -97,24 +103,86 @@ impl E2bExec {
         }
         let stored = stored.ok_or_else(custody_unavailable)?;
         let execution_id = stored.record.execution_id.clone().ok_or_else(custody_unavailable)?;
-        self.check_fresh_worker_launch()?;
-        let execution = self
-            .prepare_execution(sandbox, request, &execution_id, LaunchRelease::Deferred)
-            .await?;
-        let captured = CapturedExecution {
-            execution_id: execution_id.to_string(),
-            user: SandboxUserName::new(execution.user.clone()).map_err(|_| custody_unavailable())?,
-            identity: execution.identity,
-            max_output_bytes: execution.max_output_bytes as u64,
-            deadline: Some(execution.deadline.capture().await?),
+        let prepared = match self.check_fresh_worker_launch() {
+            Ok(()) => {
+                self.prepare_execution(sandbox, request, &execution_id, LaunchRelease::Deferred)
+                    .await
+            }
+            Err(error) => Err(LaunchFailure::NothingLeft(error)),
         };
-        let bound = self
-            .bind_launch(&owner, request, &execution_id, &fingerprint, &captured)
-            .await?;
-        if bound.record.cancel_requested {
-            let _ = self.cancel_controlled_record(sandbox, bound).await;
-            return Err(invalid_spec("the command launch was canceled"));
+        let launched = match prepared {
+            Ok(execution) => match self
+                .bind_launch(&owner, key, &execution_id, &fingerprint, &execution)
+                .await
+            {
+                Ok(bound) if bound.record.cancel_requested => {
+                    let _ = self.cancel_controlled_record(sandbox, bound).await;
+                    return Err(invalid_spec("the command launch was canceled"));
+                }
+                Ok(bound) => self
+                    .release_launch(sandbox, &execution_id, &execution, bound)
+                    .await
+                    .map(|()| execution),
+                Err(error) => Err(self
+                    .withdraw_launch(sandbox, &execution_id, &execution, Launcher::Ended, error)
+                    .await),
+            },
+            Err(failure) => Err(failure),
+        };
+        let execution = match launched {
+            Ok(execution) => execution,
+            Err(failure) => {
+                // A record that cannot be written keeps its phase: cancellation then answers that a preparing launch is
+                // pending, and looks for the process of a bound one.
+                if matches!(failure, LaunchFailure::NothingLeft(_))
+                    && let Err(error) = settle_failed_launch(&*self.command_custody, stored).await
+                {
+                    tracing::warn!(%execution_id, %error, "could not record that a command launch failed");
+                }
+                return Err(failure.into());
+            }
+        };
+        self.remember_execution(sandbox, &request.lease_id, &execution_id, execution)
+            .await;
+        Ok(execution_id)
+    }
+
+    /// Records that a bound launch runs, and then lets its command start. A failure withdraws the launch.
+    async fn release_launch(
+        &self,
+        sandbox: &LeaseSandbox,
+        execution_id: &ExecutionId,
+        execution: &Execution,
+        bound: StoredCommand,
+    ) -> Result<(), LaunchFailure> {
+        if let Err(error) = self.record_running(bound).await {
+            return Err(self
+                .withdraw_launch(sandbox, execution_id, execution, Launcher::Ended, error)
+                .await);
         }
+        let released = self
+            .run_script(
+                sandbox,
+                &execution.user,
+                RELEASE_SCRIPT,
+                &[
+                    execution.dir.clone(),
+                    execution.identity.pid.to_string(),
+                    execution.identity.started.to_string(),
+                ],
+                &BTreeMap::new(),
+                None,
+            )
+            .await;
+        match released {
+            Ok(()) => Ok(()),
+            Err(error) => Err(self
+                .withdraw_launch(sandbox, execution_id, execution, Launcher::Releasing, error)
+                .await),
+        }
+    }
+
+    async fn record_running(&self, bound: StoredCommand) -> Result<(), LeaseError> {
         let mut running = bound.record.clone();
         running.phase = CommandPhase::Running;
         if self.command_custody.replace(&bound, running).await?.is_none() {
@@ -122,35 +190,47 @@ impl E2bExec {
                 message: "command launch ownership changed before native release".into(),
             });
         }
-        self.check_fresh_worker_launch()?;
-        self.run_script(
-            sandbox,
-            &execution.user,
-            RELEASE_SCRIPT,
-            &[
-                execution.dir.clone(),
-                execution.identity.pid.to_string(),
-                execution.identity.started.to_string(),
-            ],
-            &BTreeMap::new(),
-            None,
-        )
-        .await?;
-        self.remember_execution(sandbox, &request.lease_id, &execution_id, execution)
-            .await;
-        Ok(execution_id)
+        self.check_fresh_worker_launch()
+    }
+
+    /// Stops and removes the runner of a failed launch, unless its command was released.
+    async fn withdraw_launch(
+        &self,
+        sandbox: &LeaseSandbox,
+        execution_id: &ExecutionId,
+        execution: &Execution,
+        launcher: Launcher,
+        failure: LeaseError,
+    ) -> LaunchFailure {
+        match self
+            .settle_lost_launch(sandbox, &execution.user, &execution.dir, launcher)
+            .await
+        {
+            Ok(None) => LaunchFailure::NothingLeft(failure),
+            Ok(Some(_)) => LaunchFailure::Unproven(failure),
+            Err(error) => {
+                tracing::warn!(%execution_id, %error, "could not withdraw a failed command launch");
+                LaunchFailure::Unproven(failure)
+            }
+        }
     }
 
     /// Records the native process a preparing launch started, so cancellation can find exactly it.
     async fn bind_launch(
         &self,
         owner: &CommandOwner,
-        request: &RunCommandRequest,
+        key: &LaunchKey,
         execution_id: &ExecutionId,
         fingerprint: &LaunchFingerprint,
-        captured: &CapturedExecution,
+        execution: &Execution,
     ) -> Result<StoredCommand, LeaseError> {
-        let key = request.launch_key.as_ref().ok_or_else(custody_unavailable)?;
+        let captured = CapturedExecution {
+            execution_id: execution_id.to_string(),
+            user: SandboxUserName::new(execution.user.clone()).map_err(|_| custody_unavailable())?,
+            identity: execution.identity,
+            max_output_bytes: execution.max_output_bytes as u64,
+            deadline: Some(execution.deadline.capture().await?),
+        };
         for _ in 0..MAX_CUSTODY_ATTEMPTS {
             let current = self
                 .command_custody
@@ -257,10 +337,10 @@ impl E2bExec {
             }
             if let Some(captured) = stored.record.execution.as_ref() {
                 let execution = Self::controlled_execution(&stored.record.owner, captured);
-                let Ok(state) = self.process_state(sandbox, &execution).await else {
+                let Ok(state) = self.proven_state(sandbox, &execution).await else {
                     return pending("exact native command identity could not be confirmed");
                 };
-                if state == ProcessState::Running {
+                if state == Some(ProcessState::Running) {
                     let stopped = self
                         .run_script(
                             sandbox,
@@ -280,9 +360,10 @@ impl E2bExec {
                         return pending("exact native cancellation remains unconfirmed");
                     }
                 }
+                // A runner that never got its release, or was killed, leaves no exit status.
                 if !matches!(
-                    self.process_state(sandbox, &execution).await,
-                    Ok(ProcessState::Exited { .. })
+                    self.proven_state(sandbox, &execution).await,
+                    Ok(None | Some(ProcessState::Exited { .. }))
                 ) {
                     return pending("native completion could not be confirmed");
                 }

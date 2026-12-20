@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::Notify;
-use trogon_sandbox_contract::Digest;
+use trogon_sandbox_contract::{Digest, GuestArchitecture};
 use trogon_sandbox_kubevirt_worker::{
     CLAIM_ANNOTATION, CustodyPhase, CustodyToken, DIGEST_ANNOTATION, KubeVirtOps, KubeVirtOpsError, LEASE_LABEL,
     LeaseResources, ROOT_DV_ANNOTATION, ROOT_DV_UID_ANNOTATION, WARM_POOL_LABEL, WARM_POOL_SLOT_LABEL, WarmCandidate,
@@ -398,6 +398,39 @@ async fn a_warm_vm_is_found_by_digest_and_memory() -> TestResult {
     cluster.inject(Fault::new(Verb::Get, "virtualmachines", replace));
     let result = ops.find_confirmed_warm_vm(&sized, 1024).await;
     assert!(matches!(result, Err(KubeVirtOpsError::HeldVmReplaced)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_worker_takes_only_warm_vms_of_its_own_architecture() -> TestResult {
+    let cluster = FakeCluster::new();
+    let digest = digest('a')?;
+    for (name, architecture) in [("warm-amd64", "amd64"), ("warm-arm64", "arm64")] {
+        seed_warm_vm(&cluster, name, &digest, Some(1024))?;
+        cluster.update("virtualmachines", name, |vm| {
+            vm["spec"]["template"]["spec"]["architecture"] = architecture.into();
+        });
+    }
+    seed_warm_vm(&cluster, "warm-unstated", &digest, Some(1024))?;
+
+    let mut config = support::config(&cluster.namespace())?;
+    config.guest_architecture = Some(GuestArchitecture::Arm64);
+    let arm64 = KubeVirtOps::new(cluster.client(), config);
+    let idle = arm64.confirmed_idle_warm_vms().await?;
+    assert_eq!(
+        idle.iter().map(|idle| idle.vm.name.as_str()).collect::<Vec<_>>(),
+        ["warm-arm64"]
+    );
+    let found = arm64
+        .find_confirmed_warm_vm(&digest, 1024)
+        .await?
+        .ok_or("no arm64 VM")?;
+    assert_eq!(found.vm.name, "warm-arm64");
+    let found = arm64.find_idle_warm_vmi(&digest, 1024).await?.ok_or("no arm64 VM")?;
+    assert_eq!(found.0, "warm-arm64");
+    assert_eq!(arm64.list_idle_warm_vmis().await?.len(), 1);
+
+    assert_eq!(ops(&cluster)?.confirmed_idle_warm_vms().await?.len(), 3);
     Ok(())
 }
 

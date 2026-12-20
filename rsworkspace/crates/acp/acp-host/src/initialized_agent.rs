@@ -10,10 +10,10 @@ use agent_client_protocol::v1::schema::{
     ForkSessionRequest, ForkSessionResponse, InitializeRequest, InitializeResponse, ListProvidersRequest,
     ListProvidersResponse, ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, LoadSessionResponse,
     LogoutRequest, LogoutResponse, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
-    ResumeSessionRequest, ResumeSessionResponse, SessionOptionsRequest, SessionOptionsResponse, SessionStatusRequest,
-    SessionStatusResponse, SetProviderRequest, SetProviderResponse, SetSessionConfigOptionRequest,
-    SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse, SetSessionTitleRequest,
-    SetSessionTitleResponse, UnarchiveSessionRequest, UnarchiveSessionResponse,
+    QuotaStatusRequest, QuotaStatusResponse, ResumeSessionRequest, ResumeSessionResponse, SessionOptionsRequest,
+    SessionOptionsResponse, SessionStatusRequest, SessionStatusResponse, SetProviderRequest, SetProviderResponse,
+    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse,
+    SetSessionTitleRequest, SetSessionTitleResponse, UnarchiveSessionRequest, UnarchiveSessionResponse,
 };
 use std::future::Future;
 use std::sync::Arc;
@@ -195,6 +195,10 @@ impl<A: AgentHandler + Send + Sync> AgentHandler for InitializedAgent<A> {
 
     async fn auth_status(&self, args: AuthStatusRequest) -> Result<AuthStatusResponse> {
         self.forward(self.inner.auth_status(args)).await
+    }
+
+    async fn quota_status(&self, args: QuotaStatusRequest) -> Result<QuotaStatusResponse> {
+        self.forward(self.inner.quota_status(args)).await
     }
 
     async fn archive_session(&self, args: ArchiveSessionRequest) -> Result<ArchiveSessionResponse> {

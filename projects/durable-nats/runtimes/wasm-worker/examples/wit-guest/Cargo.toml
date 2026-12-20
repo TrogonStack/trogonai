@@ -7,6 +7,10 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[[example]]
+name = "checkpoint"
+crate-type = ["cdylib"]
+
 [dependencies]
 wit-bindgen = "=0.64.0"
 

@@ -49,6 +49,20 @@ fn parent_of(pid: i32) -> Option<u32> {
     String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
+/// The state and parent of `pid`, for the message of a test that expected it
+/// to be gone: they tell a process still running from a zombie, and name the
+/// process that was to reap it.
+pub(crate) fn describe(pid: i32) -> String {
+    #[cfg(target_os = "linux")]
+    let seen = std::fs::read_to_string(format!("/proc/{pid}/stat"));
+    #[cfg(not(target_os = "linux"))]
+    let seen = Command::new("/bin/ps")
+        .args(["-o", "pid=,comm=,state=,ppid=", "-p", &pid.to_string()])
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    seen.map_or_else(|error| format!("{pid}: {error}"), |line| line.trim().to_owned())
+}
+
 /// Whether the process at `pid` has stopped running, as far as a test can
 /// judge.
 ///
