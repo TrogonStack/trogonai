@@ -172,7 +172,7 @@ jobs:
         with:
           prefix-key: v1-harness-wasm
           workspaces: rsworkspace -> target
-          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          # Hosted runs only: the repository's cache budget is full (#3726).
           save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Build for wasm32-unknown-unknown
@@ -212,7 +212,7 @@ jobs:
         with:
           prefix-key: v1-harness
           workspaces: rsworkspace -> target
-          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          # Hosted runs only: the repository's cache budget is full (#3726).
           save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Run the agent and CLI tests against the file tool components
@@ -248,7 +248,7 @@ jobs:
         with:
           prefix-key: v1-harness
           workspaces: rsworkspace -> target
-          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          # Hosted runs only: the repository's cache budget is full (#3726).
           save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Run the fixture from its own workspace
@@ -281,7 +281,7 @@ jobs:
         with:
           prefix-key: v1-harness
           workspaces: rsworkspace/fuzz/trogonai-harness-fuzz -> target
-          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          # Hosted runs only: the repository's cache budget is full (#3726).
           save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Replay the seeds and fuzz the Markdown targets
@@ -369,7 +369,7 @@ jobs:
         with:
           prefix-key: v1-harness
           workspaces: rsworkspace -> target
-          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          # Hosted runs only: the repository's cache budget is full (#3726).
           save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Record the walks and check them against the model

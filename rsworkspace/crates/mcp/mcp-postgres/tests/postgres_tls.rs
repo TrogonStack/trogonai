@@ -13,7 +13,7 @@ use testcontainers_modules::{
     postgres::Postgres,
     testcontainers::{ContainerAsync, ImageExt},
 };
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 use url::Url;
 
 struct Permissions;
@@ -66,7 +66,7 @@ impl Fixture {
         })
         .await
         .unwrap();
-        let port = container.get_host_port_ipv4(5432).await.unwrap();
+        let port = published_port(&container, 5432).await;
         let host = container.get_host().await.unwrap();
         let admin = PgPool::connect(&format!(
             "postgres://postgres:postgres@{host}:{port}/postgres?sslmode=disable"
@@ -175,7 +175,7 @@ async fn verify_full_refuses_a_server_without_tls() {
         .await
         .unwrap();
     let host = container.get_host().await.unwrap();
-    let port = container.get_host_port_ipv4(5432).await.unwrap();
+    let port = published_port(&container, 5432).await;
     let dsn = format!("postgres://postgres:postgres@{host}:{port}/postgres");
     let admin = PgPool::connect(&format!("{dsn}?sslmode=disable")).await.unwrap();
     let tls_enabled: String = sqlx::query_scalar("SHOW ssl").fetch_one(&admin).await.unwrap();

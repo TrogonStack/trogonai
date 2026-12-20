@@ -237,26 +237,39 @@ test('the Cargo-only matrix runs every shard of the manual tests task and no oth
   assert.deepEqual([...jobs['manual-tests'].strategy.matrix.shard].sort(), [...shards, 'rest'].sort());
 });
 
-test('each Cargo-only job keeps its rust-cache key and save rule through setup-cargo-only', () => {
+// Evaluating with no `runner`, `env` or `steps` context fails a rule that reads
+// one, so a job saves on whichever runner it lands (#3683).
+async function assertOnlyMainPushSaves(saveIf, context, savesOnMain, id) {
+  const runs = [
+    ['push', 'refs/heads/main', savesOnMain],
+    ['pull_request', 'refs/pull/1/merge', false],
+    ['merge_group', 'refs/heads/gh-readonly-queue/main/pr-1', false],
+    ['push', 'refs/heads/feature', false],
+    ['workflow_dispatch', 'refs/heads/main', false],
+  ];
+  for (const [event_name, ref, saves] of runs) {
+    const value = await evaluate(saveIf, { ...context, github: { event_name, ref } });
+    assert.equal(value.coerceString(), String(saves), `${id}: ${event_name} ${ref}`);
+  }
+}
+
+test('each Cargo-only job keeps its rust-cache key and save rule through setup-cargo-only', async () => {
   const action = load('.github/actions/setup-cargo-only/action.yml');
   assert.deepEqual(Object.fromEntries(Object.entries(action.inputs).map(([name, input]) => [name, input.default])), {
-    key: undefined, 'add-job-id-key': 'true', save: 'true',
+    key: undefined, 'add-job-id-key': 'true', save: 'false',
   });
   const cache = action.runs.steps.find((step) => step.uses?.startsWith('Swatinem/rust-cache@'));
+  const { 'save-if': saveIf } = cache.with;
   assert.deepEqual(cache.with, {
     'prefix-key': 'v1-cargo',
     key: '${{ inputs.key }}',
     'add-job-id-key': '${{ inputs.add-job-id-key }}',
     workspaces: 'rsworkspace -> target',
-    'save-if': "${{ inputs.save == 'true' && steps.cache-writer.outputs.save == 'true' }}",
+    'save-if': saveIf,
   });
-  const writer = action.runs.steps.find((step) => step.id === 'cache-writer');
-  assert.equal(writer.if, "inputs.save == 'true'");
-  assert.deepEqual(writer.env, {
-    CI_REF: '${{ github.ref }}',
-    CI_EVENT_NAME: '${{ github.event_name }}',
-    CI_RUNNER_ENVIRONMENT: '${{ runner.environment }}',
-  });
+  // A composite action reads every input as a string.
+  await assertOnlyMainPushSaves(saveIf, { inputs: { save: 'true' } }, true, 'save: true');
+  await assertOnlyMainPushSaves(saveIf, { inputs: { save: 'false' } }, false, 'save: false');
   const { jobs } = load('.github/workflows/ci-cargo.yml');
   const expected = {
     'wasm-components': { key: 'wasm-components' },
@@ -270,6 +283,12 @@ test('each Cargo-only job keeps its rust-cache key and save rule through setup-c
     assert.deepEqual(setup[0].with, inputs, id);
     assert.equal(jobs[id].steps.some((step) => step.uses?.startsWith('Swatinem/rust-cache@')), false, id);
   }
+});
+
+test('Dylint saves its rust-cache from a push to main only', async () => {
+  const { jobs } = load('.github/workflows/ci-dylint.yml');
+  const cache = jobs.dylint.steps.find((step) => step.uses?.startsWith('Swatinem/rust-cache@'));
+  await assertOnlyMainPushSaves(cache.with['save-if'], {}, true, 'dylint');
 });
 
 test('every Cargo-only job that loads the Wasm components verifies their provenance first', () => {

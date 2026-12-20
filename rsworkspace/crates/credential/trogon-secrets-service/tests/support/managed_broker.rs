@@ -276,7 +276,13 @@ impl NativeBrokerFixture {
         self.broker.jetstream.clone()
     }
 
-    pub(crate) async fn start(tenant: &str, connection: &str, grant: Grant, provider: ChatGpt) -> Self {
+    pub(crate) async fn start(
+        servers: &mut Vec<TlsTestServer>,
+        tenant: &str,
+        connection: &str,
+        grant: Grant,
+        provider: ChatGpt,
+    ) -> Self {
         trogon_std::tls::install_default_crypto_provider();
         let (bao, storage, openbao) = local_openbao().await;
         let registration = grant.registration.clone();
@@ -288,6 +294,7 @@ impl NativeBrokerFixture {
             create: true,
         };
         let broker = Box::pin(BrokerFixture::start(
+            servers,
             tenant,
             connection,
             plan_token(grant),
@@ -307,10 +314,16 @@ impl NativeBrokerFixture {
         }
     }
 
-    pub(crate) async fn start_openrouter(tenant: &str, connection: &str, key: SecretString) -> Self {
+    pub(crate) async fn start_openrouter(
+        servers: &mut Vec<TlsTestServer>,
+        tenant: &str,
+        connection: &str,
+        key: SecretString,
+    ) -> Self {
         trogon_std::tls::install_default_crypto_provider();
         let (bao, storage, openbao) = local_openbao().await;
         let broker = Box::pin(BrokerFixture::start(
+            servers,
             tenant,
             connection,
             router_token(key),
@@ -357,7 +370,6 @@ impl NativeBrokerFixture {
             broker: inputs.broker,
             executor: inputs.executor,
             restore: inputs.restore,
-            servers: None,
         };
         let secret = SecretRef {
             id: durable_secret_ref(connection),
@@ -486,7 +498,6 @@ impl NativeBrokerFixture {
         }
     }
 
-    /// Leaves the fixture's containers running until it is dropped.
     pub(crate) async fn close(&mut self) -> Result<(), ()> {
         self.broker.stop().await;
         self.broker.withdraw().await;

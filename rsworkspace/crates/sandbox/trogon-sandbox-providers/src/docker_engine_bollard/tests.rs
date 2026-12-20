@@ -186,6 +186,15 @@ async fn read_request_head(stream: &mut UnixStream) -> std::io::Result<()> {
     Ok(())
 }
 
+/// A complete reply with `status` and `body`, after which the daemon closes the connection.
+fn whole_reply(status: &str, body: &serde_json::Value) -> String {
+    let body = body.to_string();
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
 /// Runs `call` against a daemon that answers its one request with `status` and a JSON body carrying `message`.
 async fn answered_with<T, F, Fut>(status: &str, message: &str, call: F) -> Result<T, Box<dyn std::error::Error>>
 where
@@ -209,11 +218,7 @@ where
     let socket = dir.path().join("docker.sock");
     let listener = UnixListener::bind(&socket)?;
     let engine = BollardEngine::connect_unix(socket)?;
-    let body = body.to_string();
-    let reply = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
+    let reply = whole_reply(status, &body);
     let daemon = async {
         let (mut stream, _) = listener.accept().await?;
         read_request_head(&mut stream).await?;
@@ -432,9 +437,8 @@ fn one_progress_line() -> String {
 
 #[tokio::test]
 async fn a_pull_that_stalls_mid_body_fails_naming_the_pull() -> Result<(), Box<dyn std::error::Error>> {
-    let missing =
-        "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
-    let result = stalled_after(vec![missing.to_string(), one_progress_line()], |engine| async move {
+    let missing = whole_reply("404 Not Found", &serde_json::json!({}));
+    let result = stalled_after(vec![missing, one_progress_line()], |engine| async move {
         engine.ensure_image("img:1").await
     })
     .await?;
@@ -489,6 +493,65 @@ async fn a_reply_that_stalls_mid_body_fails_naming_the_call() -> Result<(), Box<
                     err.get_ref().and_then(|cause| cause.downcast_ref()),
                     Some(DockerError::StreamStalled { operation: "info", .. })
                 )
+        ),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+fn conflict(message: &str) -> String {
+    whole_reply("409 Conflict", &serde_json::json!({ "message": message }))
+}
+
+#[tokio::test]
+async fn a_remove_waits_out_the_daemons_own_removal() -> Result<(), Box<dyn std::error::Error>> {
+    let in_progress = conflict("removal of container c1 is already in progress");
+    let gone = whole_reply("404 Not Found", &serde_json::json!({}));
+
+    stalled_after(vec![in_progress.clone(), in_progress, gone], |engine| async move {
+        engine.remove("c1").await
+    })
+    .await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_removal_that_never_ends_fails_the_remove() -> Result<(), Box<dyn std::error::Error>> {
+    let in_progress = conflict("removal of container c1 is already in progress");
+
+    let result = stalled_after(
+        vec![in_progress; 100],
+        |engine| async move { engine.remove("c1").await },
+    )
+    .await?;
+
+    assert!(
+        matches!(
+            &result,
+            Err(DockerError::Api {
+                operation: "remove_container",
+                source: bollard::errors::Error::DockerResponseServerError { status_code: 409, .. },
+            })
+        ),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_conflict_fails_the_remove_at_once() -> Result<(), Box<dyn std::error::Error>> {
+    let result = stalled_after(vec![conflict("container is in use")], |engine| async move {
+        engine.remove("c1").await
+    })
+    .await?;
+
+    assert!(
+        matches!(
+            &result,
+            Err(DockerError::Api {
+                source: bollard::errors::Error::DockerResponseServerError { status_code: 409, .. },
+                ..
+            })
         ),
         "{result:?}"
     );

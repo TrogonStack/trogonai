@@ -32,7 +32,7 @@ use crate::log::{AuthorityResolutionError, Boundary, CrashPoints, InterruptedErr
 use crate::log_markers::AUTHORITY_INTENT_FILE;
 use crate::migration::MigrationSettings;
 use crate::root::SessionsRoot;
-use crate::start::start_event_log_session;
+use crate::start::start_legacy_event_log_session;
 use crate::store::SnapshotLeaf;
 
 use super::*;
@@ -153,11 +153,10 @@ fn report_of(store: &SessionStore, harness: &Harness, limit: Option<usize>) -> D
 }
 
 fn started(store: &SessionStore, harness: &Harness, id: &str) {
-    let session = block_on(start_event_log_session(
+    let session = block_on(start_legacy_event_log_session(
         store,
         state(id),
         &Options::default(),
-        harness.wait(),
         &harness.host(),
     ))
     .expect("a fresh session");

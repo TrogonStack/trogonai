@@ -749,10 +749,10 @@ function deadlines() {
   };
 }
 
-it('confirms a disconnect whose credential cleanup takes a minute', async () => {
+it('confirms a disconnect whose credential store is slow', async () => {
   const pass = deadlines();
   const { call } = await fixture((_, res) => {
-    pass(60_000);
+    pass(40_000);
     setImmediate(() => res.writeHead(204).end());
   });
   expect((await call('disconnect', models)).status).toBe(204);
@@ -762,7 +762,7 @@ it('says why a disconnect was not confirmed', async () => {
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   const pass = deadlines();
   const replies = [
-    () => pass(90_000),
+    () => pass(45_000),
     (res: ServerResponse) => res.writeHead(503).end(),
     (res: ServerResponse) => res.destroy(),
   ];

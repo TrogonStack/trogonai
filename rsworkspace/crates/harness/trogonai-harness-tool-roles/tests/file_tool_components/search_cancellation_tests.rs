@@ -88,7 +88,7 @@ impl ReadHook for CancelAt {
 }
 
 /// Greps a target whose match sits in its first window and again past it.
-fn grep_cancelled(at: At, then: Then, context_lines: u32) -> Option<(DispatchOutcome, Arc<CancelAt>)> {
+fn grep_cancelled(at: At, then: Then, context_lines: u32) -> (DispatchOutcome, Arc<CancelAt>) {
     let target = format!("alpha first\n{}\nalpha last\n", "x".repeat(2 * SCAN_WINDOW_BYTES));
     let files = MemoryFileSystem::new()
         .with_file(TARGET, target)
@@ -104,9 +104,9 @@ fn grep_cancelled(at: At, then: Then, context_lines: u32) -> Option<(DispatchOut
     let result = Fixture::new(files)
         .observed(hook.clone())
         .cancelled_by(cancel)
-        .run("grep_files", json!({"pattern":"alpha", "context_lines":context_lines}))?;
+        .run("grep_files", json!({"pattern":"alpha", "context_lines":context_lines}));
     assert!(hook.reached.load(Ordering::SeqCst), "the search reached the read");
-    Some((result, hook))
+    (result, hook)
 }
 
 /// Whether the held read is dropped within a few seconds of the answer.
@@ -133,43 +133,33 @@ fn assert_cancelled_with_no_hits(result: &DispatchOutcome) {
 
 #[test]
 fn cancelling_during_a_context_read_answers_cancelled_with_no_hits() {
-    let Some((result, _)) = grep_cancelled(At::Context, Then::Returns, 1) else {
-        return;
-    };
+    let (result, _) = grep_cancelled(At::Context, Then::Returns, 1);
     assert_cancelled_with_no_hits(&result);
 }
 
 #[test]
 fn cancelling_between_the_scan_windows_of_one_file_answers_cancelled_with_no_hits() {
-    let Some((result, _)) = grep_cancelled(At::Scan, Then::Returns, 0) else {
-        return;
-    };
+    let (result, _) = grep_cancelled(At::Scan, Then::Returns, 0);
     assert_cancelled_with_no_hits(&result);
 }
 
 #[test]
 fn a_pending_data_read_is_dropped_on_cancel() {
-    let Some((result, hook)) = grep_cancelled(At::Scan, Then::Waits, 0) else {
-        return;
-    };
+    let (result, hook) = grep_cancelled(At::Scan, Then::Waits, 0);
     assert_cancelled_with_no_hits(&result);
     assert!(abandoned_soon(&hook), "the held read was never dropped");
 }
 
 #[test]
 fn a_pending_context_read_is_dropped_on_cancel() {
-    let Some((result, hook)) = grep_cancelled(At::Context, Then::Waits, 1) else {
-        return;
-    };
+    let (result, hook) = grep_cancelled(At::Context, Then::Waits, 1);
     assert_cancelled_with_no_hits(&result);
     assert!(abandoned_soon(&hook), "the held read was never dropped");
 }
 
 #[test]
 fn a_pending_root_open_is_dropped_on_cancel() {
-    let Some((result, hook)) = grep_cancelled(At::Root, Then::Waits, 0) else {
-        return;
-    };
+    let (result, hook) = grep_cancelled(At::Root, Then::Waits, 0);
     assert_cancelled_with_no_hits(&result);
     assert!(abandoned_soon(&hook), "the held read was never dropped");
 }

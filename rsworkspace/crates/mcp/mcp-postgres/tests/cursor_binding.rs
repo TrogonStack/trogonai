@@ -2,7 +2,7 @@
 
 use sqlx::{Connection, Executor, PgConnection, Row, SqlSafeStr, Statement};
 use testcontainers_modules::{postgres::Postgres, testcontainers::ImageExt};
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 #[tokio::test]
 async fn cursor_metadata_binds_original_relation_before_namespace_changes() {
@@ -10,7 +10,7 @@ async fn cursor_metadata_binds_original_relation_before_namespace_changes() {
         .await
         .unwrap();
     let host = container.get_host().await.unwrap();
-    let port = container.get_host_port_ipv4(5432).await.unwrap();
+    let port = published_port(&container, 5432).await;
     let mut admin = PgConnection::connect(&format!("postgres://postgres:postgres@{host}:{port}/postgres"))
         .await
         .unwrap();

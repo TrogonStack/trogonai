@@ -5150,18 +5150,10 @@ fn stale_resume_views_are_written_for_current_and_parked_owners() {
                 cancel: &cancel,
                 tracer: &tracer,
             };
-            let wait = HeldCommitWait {
-                within: Duration::from_secs(5),
-                clock: Arc::clone(&runtime.clock_handle),
-                timer: Arc::clone(&runtime.timer),
-                cancel: cancel.clone(),
-            };
             *runtime.writable.lock().unwrap() = Some(trogonai_harness_session::NativeWritableSession::from_event_log(
-                block_on(trogonai_harness_session::start::start_event_log_session(
-                    &runtime.session_store,
+                block_on(runtime.session_store.root().start_writable_session(
                     state,
                     &SessionLogOptions::default(),
-                    wait,
                     &host,
                 ))
                 .unwrap(),
@@ -8389,6 +8381,180 @@ fn a_pause_without_a_credential_asks_for_sign_in_instead_of_continuing() {
             shown.contains("sign in to let the interrupted response continue automatically"),
             "{shown}"
         );
+    });
+}
+
+/// Selects the built-in `openrouter` provider with no key resolved, the
+/// state #2929 starts from.
+fn give_runtime_openrouter_without_its_key(runtime: &NativeAppRuntimeComposition<'_>) {
+    let mut startup =
+        trogonai_harness_cli::ask::test_fixtures::test_present_key_startup(DEFAULT_MODEL, MaxAgentSteps::default());
+    startup.credential = None;
+    startup.active_provider = ProviderId::parse("openrouter").expect("a configured provider id");
+    startup.configured_providers = trogonai_harness_config::Registry::default();
+    *runtime.startup.lock().unwrap() = Some(Arc::new(startup));
+}
+
+const OPENROUTER_MISSING_KEY: &str =
+    "Provider openrouter has no key. Set OPENROUTER_API_KEY, or save a key with trogonai-agent setup openrouter.";
+
+/// The transcript as the person reads it, without its line wrapping.
+fn shown_transcript(runtime: &NativeAppRuntimeComposition<'_>) -> String {
+    visible_text(&runtime.transcript.lock().unwrap().prepare_transcript_source(None).bytes)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn a_prompt_for_a_configured_provider_without_its_key_is_refused_before_it_starts_naming_the_key() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        give_runtime_openrouter_without_its_key(runtime);
+
+        let admitted =
+            block_on(AppRuntimeComposition::ensure_prompt_credential(runtime)).expect("the credential check runs");
+
+        assert!(!admitted, "a prompt with no key for its provider must not be admitted");
+        let shown = shown_transcript(runtime);
+        assert!(shown.contains(OPENROUTER_MISSING_KEY), "{shown}");
+    });
+}
+
+#[test]
+fn a_prompt_for_a_configured_provider_with_its_key_is_admitted() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        let mut startup =
+            trogonai_harness_cli::ask::test_fixtures::test_present_key_startup(DEFAULT_MODEL, MaxAgentSteps::default());
+        assert!(startup.credential.is_some(), "the fixture resolves a key");
+        startup.active_provider = ProviderId::parse("openrouter").expect("a configured provider id");
+        startup.configured_providers = trogonai_harness_config::Registry::default();
+        *runtime.startup.lock().unwrap() = Some(Arc::new(startup));
+
+        assert!(block_on(AppRuntimeComposition::ensure_prompt_credential(runtime)).expect("the credential check runs"));
+    });
+}
+
+#[test]
+fn a_key_gone_after_admission_names_the_key_rather_than_an_internal_error() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        give_runtime_openrouter_without_its_key(runtime);
+
+        let error = runtime
+            .live_prompt_route()
+            .expect_err("no route runs without the provider's key");
+
+        assert_eq!(error, OPENROUTER_MISSING_KEY);
+    });
+}
+
+/// Ticks the facts the render loop collects until `done`, the way the loop
+/// does: the credential and MCP reads land on whichever tick they finish by.
+fn collect_loop_facts_until(
+    runtime: &NativeAppRuntimeComposition<'_>,
+    waiting_for: &str,
+    done: impl Fn(&NativeAppRuntimeComposition<'_>) -> bool,
+) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while !done(runtime) {
+        assert!(std::time::Instant::now() < deadline, "timed out: {waiting_for}");
+        runtime.collect_loop_facts().expect("the loop facts collect");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Submits `prompt` while the stored key is still being read, then ticks
+/// until everything but the key is ready for it.
+fn submit_while_the_key_is_loading(runtime: &NativeAppRuntimeComposition<'_>, holds: &StartupHolds, prompt: &str) {
+    holds.discovery.release();
+    assert!(block_on(AppRuntimeComposition::ensure_prompt_credential(runtime)).expect("the credential check runs"));
+    assert!(
+        runtime
+            .admit_submitted_text_prompt(prompt, &[])
+            .expect("the prompt is taken")
+    );
+    runtime.note_submitted_prompt_frame_committed();
+    collect_loop_facts_until(runtime, "the MCP read the prompt started", |runtime| {
+        let mcp = runtime.mcp_on_use.lock().unwrap();
+        mcp.prompt.is_some() && !mcp.pending()
+    });
+    runtime.collect_loop_facts().expect("the loop facts collect");
+}
+
+#[test]
+fn a_prompt_sent_while_the_key_is_loading_waits_and_runs_with_the_loaded_key() {
+    let resolved = SelectedCredential::new(
+        trogonai_harness_types::Credential::new("late-key").expect("a non-empty credential"),
+        CredentialSource::AiGatewayApiKey,
+    );
+    with_freshly_bootstrapped_native_runtime_resolving_to(
+        CredentialRead::Held,
+        StartupCredentialOutcome {
+            credential: Some(resolved.clone()),
+            stored_key_status: StoredKeyReadStatus::NotAttempted,
+        },
+        |runtime, holds| {
+            submit_while_the_key_is_loading(runtime, holds, "hello");
+            assert!(
+                runtime.submission.lock().unwrap().pending.is_some(),
+                "the prompt must wait for the key, not fail: {}",
+                shown_transcript(runtime)
+            );
+            assert_eq!(runtime.worker.lock().unwrap().queued_prompt_count(), 0);
+
+            holds.credential.release();
+            collect_loop_facts_until(runtime, "the waiting prompt is queued", |runtime| {
+                runtime.worker.lock().unwrap().queued_prompt_count() == 1
+            });
+
+            let queued = runtime
+                .worker
+                .lock()
+                .unwrap()
+                .try_take_next_prompt(&runtime.tracer)
+                .expect("the waiting prompt reaches the worker");
+            assert_eq!(queued.prompt, "hello");
+            assert_eq!(queued.route.authorization, resolved.token.into());
+        },
+    );
+}
+
+#[test]
+fn a_prompt_sent_while_the_key_is_loading_fails_naming_the_key_once_none_is_found() {
+    with_freshly_bootstrapped_native_runtime(CredentialRead::Held, |runtime, holds| {
+        give_runtime_openrouter_without_its_key(runtime);
+        submit_while_the_key_is_loading(runtime, holds, "hello");
+        assert!(
+            runtime.submission.lock().unwrap().pending.is_some(),
+            "the prompt must not fail before the read finishes: {}",
+            shown_transcript(runtime)
+        );
+
+        holds.credential.release();
+        collect_loop_facts_until(runtime, "the waiting prompt fails", |runtime| {
+            runtime.submission.lock().unwrap().pending.is_none()
+        });
+
+        assert_eq!(runtime.worker.lock().unwrap().queued_prompt_count(), 0);
+        let shown = shown_transcript(runtime);
+        assert!(shown.contains(OPENROUTER_MISSING_KEY), "{shown}");
+    });
+}
+
+/// An error here would leave the input loop, so the second prompt is
+/// refused, which keeps it in the composer.
+#[test]
+fn a_second_prompt_sent_while_the_key_is_loading_stays_in_the_composer() {
+    with_freshly_bootstrapped_native_runtime(CredentialRead::Held, |runtime, holds| {
+        submit_while_the_key_is_loading(runtime, holds, "first");
+
+        assert_eq!(runtime.admit_submitted_text_prompt("second", &[]), Ok(false));
+
+        let submission = runtime.submission.lock().unwrap();
+        let waiting = submission.pending.as_ref().expect("the first prompt still waits");
+        assert_eq!(waiting.draft.prompt, "first");
+        drop(submission);
+        let shown = shown_transcript(runtime);
+        assert!(shown.contains("The provider key is still loading."), "{shown}");
     });
 }
 

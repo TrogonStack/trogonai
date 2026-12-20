@@ -10,7 +10,7 @@ use testcontainers_modules::testcontainers::{
     GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
 };
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 const TOKEN: &str = "test-only-token";
 
@@ -56,7 +56,7 @@ async fn actual_spicedb_enforces_schema_grants_denials_and_subject_types() -> Re
     let endpoint = format!(
         "http://{}:{}",
         container.get_host().await?,
-        container.get_host_port_ipv4(50051.tcp()).await?
+        published_port(&container, 50051).await
     );
     let channel = tonic::transport::Channel::from_shared(endpoint.clone())?
         .connect()

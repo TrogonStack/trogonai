@@ -14,7 +14,7 @@ use testcontainers_modules::testcontainers::{
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use trogon_credential_domain::{CredentialKind, CredentialOwnerId, CredentialScope, SourceIntegrationId, SourceKind};
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use super::*;
@@ -736,10 +736,7 @@ impl OpenBaoServer {
         .await
         .expect("start OpenBao testcontainer");
         let host = container.get_host().await.expect("get OpenBao testcontainer host");
-        let port = container
-            .get_host_port_ipv4(OPENBAO_PORT)
-            .await
-            .expect("get OpenBao testcontainer port");
+        let port = published_port(&container, OPENBAO_PORT).await;
         Self {
             _container: container,
             address: format!("http://{host}:{port}"),

@@ -835,15 +835,23 @@ impl AcceptancePty {
         let bytes = read_master_until_with_prefix(&self.master, CHILD_TIMEOUT, prefix, |bytes| {
             needles.iter().all(|needle| contains(bytes, needle.as_bytes())) || find_process_by_pid(self.pid).is_none()
         });
+        // The TUI can write its last output and exit between a read and the
+        // check above, so what it left in the terminal is still unread.
+        let bytes = read_master_until_with_prefix(&self.master, Duration::from_secs(1), bytes, |bytes| {
+            needles.iter().all(|needle| contains(bytes, needle.as_bytes()))
+        });
         diagnostic(
             "marker_wait_return",
             needles.iter().all(|needle| contains(&bytes, needle.as_bytes())),
         );
         assert!(
             needles.iter().all(|needle| contains(&bytes, needle.as_bytes())),
-            "the release TUI did not show {needles:?}: {} stderr={}",
-            String::from_utf8_lossy(&bytes),
-            self.shepherd.stderr_buffer.lock().expect("stderr")
+            "the release TUI did not show {needles:?}: {} stderr={}\n{}",
+            // Escaped, because the control bytes tell an idle TUI from a stuck
+            // one, and test runners strip them from a captured panic.
+            String::from_utf8_lossy(&bytes).escape_debug(),
+            self.shepherd.stderr_buffer.lock().expect("stderr"),
+            thread_states(self.pid)
         );
         bytes
     }
@@ -1604,6 +1612,10 @@ fn a_lost_direct_start_reply_cannot_orphan_its_real_shell_and_child() {
     let provider = terminal_acceptance::Provider::new(vec![Reply::Text("TROGONAI_PTY_AFTER_LOST_START")]);
     let profile = terminal_acceptance::Profile::new("lost-start", Some(provider.url()), false);
     provider.retain_requests(&profile);
+    // The host ends the terminal as soon as its reply is lost, which can be
+    // before the shell records its PIDs. The reply is therefore held back
+    // until this test has read them and creates the release file.
+    let release_path = profile.home().join("lose-start-reply");
     let terminal = AcceptancePty::start_with_environment(
         TEST,
         &profile,
@@ -1611,6 +1623,10 @@ fn a_lost_direct_start_reply_cannot_orphan_its_real_shell_and_child() {
         &[
             ("TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_POINT", "response_write"),
             ("TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_CORRELATION", "1"),
+            (
+                "TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_RELEASE_PATH",
+                release_path.to_str().expect("the isolated home is UTF-8"),
+            ),
         ],
     );
     terminal.submit("!sleep 30 & child=$!; printf '%s\\n' \"$$\" \"$child\" > lost-start.pids; wait \"$child\"");
@@ -1642,7 +1658,11 @@ fn a_lost_direct_start_reply_cannot_orphan_its_real_shell_and_child() {
         }
         output.extend(read_master_for(&terminal.master, Duration::from_millis(20)));
     };
-    assert_eq!(pids.len(), 2);
+    assert!(
+        pids.iter().all(|pid| find_process_by_pid(*pid).is_some()),
+        "the shell and its child must run until the Start reply is lost: {pids:?}"
+    );
+    std::fs::write(&release_path, b"").expect("the held Start reply is released");
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline && pids.iter().any(|pid| find_process_by_pid(*pid).is_some()) {
         output.extend(read_master_for(&terminal.master, Duration::from_millis(20)));
@@ -2084,6 +2104,8 @@ fn assert_fresh_native_resume_command(test_name: &str, startup: ResumeStartup) {
 )]
 fn native_mcp_menu_remove_requires_yes_and_retires_the_removed_server() {
     const TEST: &str = "native_mcp_menu_remove_requires_yes_and_retires_the_removed_server";
+    // Only the changed cells are painted. The open question starts with another mark.
+    const REMOVE_NOT_ASKED: &str = "  Remove\x1b[0m";
     if acceptance_child_or_skip(TEST) {
         return;
     }
@@ -2106,14 +2128,17 @@ fn native_mcp_menu_remove_requires_yes_and_retires_the_removed_server() {
     pty.until("wire");
     write_master(&pty.master, b"\rd");
     pty.until("Remove wire from");
+    // Each answer has to be on screen before the next key: an Esc still being
+    // told apart from an escape sequence makes the next `d` Alt-D, and a question
+    // closed and asked again between two paints prints nothing.
     write_master(&pty.master, b"\x1b[C\r");
-    read_master_for(&pty.master, Duration::from_millis(200));
+    pty.until(REMOVE_NOT_ASKED);
     assert_eq!(std::fs::read(&path).unwrap(), original, "No preserves configuration");
     assert_eq!(fixture.deletes(), 0, "No preserves live authority");
     write_master(&pty.master, b"d");
     pty.until("Remove wire from");
     write_master(&pty.master, b"\x1b");
-    read_master_for(&pty.master, Duration::from_millis(200));
+    pty.until(REMOVE_NOT_ASKED);
     assert_eq!(std::fs::read(&path).unwrap(), original, "Esc preserves configuration");
     assert_eq!(fixture.deletes(), 0, "Esc preserves live authority");
     write_master(&pty.master, b"d");
@@ -2127,7 +2152,8 @@ fn native_mcp_menu_remove_requires_yes_and_retires_the_removed_server() {
     write_master(&pty.master, b"d");
     pty.until("Remove wire from");
     write_master(&pty.master, b"\r");
-    let output = read_master_for(&pty.master, Duration::from_millis(700));
+    let output = read_master_until(&pty.master, CHILD_TIMEOUT, |_| fixture.deletes() > 0);
+    let output = read_master_until_with_prefix(&pty.master, Duration::from_millis(700), output, |_| false);
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert!(
         saved["mcp"].get("wire").is_none(),
@@ -4109,18 +4135,26 @@ impl FakeHerdr {
 
 #[cfg(unix)]
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    all(trogonai_missing_herdr_hook, not(trogonai_skip_release_pty_tests)),
+    ignore = "needs trogonai-herdr-hook.wasm; run mise run harness:component-herdr-hook"
+)]
 #[test]
 fn native_herdr_hook_component_reports_the_session_to_its_pane() {
     const TEST: &str = "native_herdr_hook_component_reports_the_session_to_its_pane";
     if acceptance_child_or_skip(TEST) {
         return;
     }
-    let component = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../target/components/trogonai-herdr-hook.wasm");
-    if !component.is_file() {
-        eprintln!("skipping {TEST}: needs trogonai-herdr-hook.wasm; run mise run harness:component-herdr-hook");
-        return;
-    }
+    // The directory the build script checked, made absolute because the agent
+    // starts in its own workspace.
+    let component = option_env!("TROGONAI_HARNESS_COMPONENTS_DIR")
+        .filter(|directory| !directory.is_empty())
+        .map_or_else(
+            || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components"),
+            std::path::PathBuf::from,
+        )
+        .join("trogonai-herdr-hook.wasm");
+    let component = std::path::absolute(component).expect("the hook path resolves");
     let provider = terminal_acceptance::Provider::new(vec![Reply::Text("HERDR_RESULT")]);
     let profile = terminal_acceptance::Profile::new("herdr-hook", Some(provider.url()), false);
     provider.retain_requests(&profile);
@@ -5998,6 +6032,35 @@ fn read_read_result(
 fn find_process_by_pid(pid: u32) -> Option<u32> {
     let raw = rustix::process::Pid::from_raw(i32::try_from(pid).ok()?)?;
     rustix::process::test_kill_process(raw).ok().map(|()| pid)
+}
+
+/// What each thread of `pid` is doing, for a failure message. A platform
+/// without `/proc`, or a process that is gone, reports the read error.
+fn thread_states(pid: u32) -> String {
+    let tasks = match std::fs::read_dir(format!("/proc/{pid}/task")) {
+        Ok(tasks) => tasks,
+        Err(error) => return format!("threads of {pid}: {error}"),
+    };
+    tasks
+        .flatten()
+        .map(|task| {
+            let read = |name: &str| {
+                std::fs::read_to_string(task.path().join(name)).unwrap_or_else(|error| format!("{name}: {error}"))
+            };
+            let status = read("status");
+            let state = status
+                .lines()
+                .find(|line| line.starts_with("State:"))
+                .unwrap_or(&status);
+            format!(
+                "thread {} {state} wchan={} syscall={}",
+                read("comm").trim(),
+                read("wchan").trim(),
+                read("syscall").trim()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]

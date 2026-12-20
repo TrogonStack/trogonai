@@ -198,12 +198,17 @@ impl SessionJournal {
 
     /// Copies acknowledged state without granting execution authority.
     pub async fn state(&self) -> Option<JournalState> {
+        self.confirmed_state().await.ok()
+    }
+
+    /// [`Self::state`], keeping why the stored journal could not be confirmed.
+    pub(crate) async fn confirmed_state(&self) -> Result<JournalState, JournalError> {
         let mut owner = self.owner.lock().await;
-        let journal = owner.as_mut()?;
-        if self.authority.borrow().is_some() && journal.merge_inputs().await.is_err() {
-            return None;
+        let journal = owner.as_mut().ok_or(JournalError::Invalid)?;
+        if self.authority.borrow().is_some() {
+            journal.merge_inputs().await?;
         }
-        Some(journal.state().clone())
+        Ok(journal.state().clone())
     }
 
     pub(crate) async fn replace_history(
@@ -321,7 +326,7 @@ impl SessionJournal {
         }
         self.ready().await?;
         let meta = &params["_meta"]["trogonai"];
-        let state = self.state().await.ok_or(JournalError::Invalid)?;
+        let state = self.confirmed_state().await?;
         if meta["journalResume"].as_bool() == Some(true) {
             if state.open_turn().is_none() {
                 return Err(JournalError::Invalid);
@@ -573,7 +578,7 @@ impl SessionJournal {
         if !self.is_attached() {
             return Ok(turn);
         }
-        let state = self.state().await.ok_or(JournalError::Invalid)?;
+        let state = self.confirmed_state().await?;
         if let Some(execution) = turn.execution_mut() {
             durable_execution(execution);
         }

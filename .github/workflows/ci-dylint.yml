@@ -89,22 +89,13 @@ jobs:
           install-args: rust python buf cargo:cargo-dylint cargo:dylint-link
           dylint-toolchain-dir: rsworkspace/dylints/trogonai_dylint
 
-      - name: Choose the cache writer
-        id: cache-writer
-        if: ${{ needs.scope.outputs.packages != '' }}
-        env:
-          CI_REF: ${{ github.ref }}
-          CI_EVENT_NAME: ${{ github.event_name }}
-          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: mise run --skip-tools github:workflows:ci-dylint:cache-writer
-
       - name: Cache dependencies
         if: ${{ needs.scope.outputs.packages != '' }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-dylint
           workspaces: rsworkspace -> target
-          save-if: ${{ steps.cache-writer.outputs.save }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       # The check reads only the lint library, its toolchain and the setup, and
       # every change to those selects the whole workspace.

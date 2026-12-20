@@ -51,7 +51,7 @@ mise run check:journal-native
 For the generated Rust suite alone:
 
 ```sh
-mise exec -- cargo test --manifest-path rsworkspace/Cargo.toml --locked -p trogon-scheduler --lib processor::execution::wakeup::journal::tests::codec_properties
+mise exec -- cargo test --manifest-path rsworkspace/Cargo.toml --locked -p trogon-scheduler --lib processor::execution::wakeup::journal::tests::codec_properties_tests
 ```
 
 Cargo uses the managed target store. The complete task copies the reviewed source

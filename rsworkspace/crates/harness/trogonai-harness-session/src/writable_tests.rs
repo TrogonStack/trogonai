@@ -59,40 +59,6 @@ impl CrashPoints for StopsAt {
     }
 }
 
-/// A lifecycle that says what it was told, and may refuse either half.
-#[derive(Default)]
-struct Recording {
-    refuse_prepare: bool,
-    refuse_publish: bool,
-    prepared: Mutex<Vec<SessionId>>,
-    published: Mutex<Vec<SessionId>>,
-}
-
-#[async_trait::async_trait]
-impl CommitLifecycle for Arc<Recording> {
-    async fn prepare(&mut self, commit: &CommitPreparation) -> Result<(), CommitLifecycleError> {
-        if self.refuse_prepare {
-            return Err(CommitLifecycleError::new("LatestCacheUnavailable"));
-        }
-        self.prepared
-            .lock()
-            .expect("nothing panics holding this")
-            .push(commit.session_id.clone());
-        Ok(())
-    }
-
-    async fn publish(&mut self, state: &DurableSessionState) -> Result<(), CommitLifecycleError> {
-        if self.refuse_publish {
-            return Err(CommitLifecycleError::new("LatestCacheWriteFailed"));
-        }
-        self.published
-            .lock()
-            .expect("nothing panics holding this")
-            .push(state.id.clone());
-        Ok(())
-    }
-}
-
 struct Harness {
     clock: Arc<dyn Clock>,
     timer: FixedTimer,
@@ -553,76 +519,6 @@ fn a_parent_sync_that_fails_after_publish_is_indeterminate_over_a_session_alread
 }
 
 #[test]
-fn a_lifecycle_that_will_not_be_readied_takes_the_directory_back_off_the_disk() {
-    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-    let root = root(&home, OpenMode::Writable);
-    let harness = Harness::new();
-    let lifecycle = Arc::new(Recording {
-        refuse_prepare: true,
-        ..Recording::default()
-    });
-
-    let started = block_on(root.start_writable_session_with_lifecycle(
-        state(),
-        &options(Arc::new(NoWatcher)),
-        Some(Box::new(Arc::clone(&lifecycle))),
-        &harness.host(),
-    ));
-
-    assert!(matches!(started.err(), Some(SessionStartError::Lifecycle(_))));
-    let sessions = Arc::clone(root.require_writable().expect("a writable root").handle());
-    assert!(
-        names(sessions.as_ref()).is_empty(),
-        "a name nothing claimed is a name the next attempt may use"
-    );
-}
-
-#[test]
-fn what_rides_along_with_the_first_commit_is_told_the_session_landed() {
-    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-    let root = root(&home, OpenMode::Writable);
-    let harness = Harness::new();
-    let lifecycle = Arc::new(Recording::default());
-
-    let session = block_on(root.start_writable_session_with_lifecycle(
-        state(),
-        &options(Arc::new(NoWatcher)),
-        Some(Box::new(Arc::clone(&lifecycle))),
-        &harness.host(),
-    ))
-    .expect("a session");
-
-    assert_eq!(lifecycle.prepared.lock().expect("nothing panics holding this").len(), 1);
-    assert_eq!(
-        lifecycle.published.lock().expect("nothing panics holding this").len(),
-        1
-    );
-    assert!(!session.needs_final_state_replacement());
-    assert!(session.freshly_started());
-}
-
-#[test]
-fn a_lifecycle_that_could_not_publish_leaves_the_session_owing_a_full_write() {
-    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-    let root = root(&home, OpenMode::Writable);
-    let harness = Harness::new();
-    let lifecycle = Arc::new(Recording {
-        refuse_publish: true,
-        ..Recording::default()
-    });
-
-    let session = block_on(root.start_writable_session_with_lifecycle(
-        state(),
-        &options(Arc::new(NoWatcher)),
-        Some(Box::new(Arc::clone(&lifecycle))),
-        &harness.host(),
-    ))
-    .expect("a commit that landed is not undone by what rides along with it");
-
-    assert!(session.needs_final_state_replacement());
-}
-
-#[test]
 fn a_session_with_no_turns_yet_is_shown_by_nothing_it_has_not_said() {
     let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
     let root = root(&home, OpenMode::Writable);
@@ -641,25 +537,6 @@ fn a_session_with_no_turns_yet_is_shown_by_nothing_it_has_not_said() {
     assert!(!session.resume_view_stale());
     assert!(!session.compaction_warning_active());
     assert_eq!(session.active_id(), session.log().session_id());
-}
-
-#[test]
-fn only_one_thing_may_ride_along_with_a_session_s_commits() {
-    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-    let root = root(&home, OpenMode::Writable);
-    let harness = Harness::new();
-    let mut session = start(&root, &harness, &options(Arc::new(NoWatcher))).expect("a session");
-
-    session
-        .install_commit_lifecycle(Box::new(Arc::new(Recording::default())))
-        .expect("nothing was riding along yet");
-
-    assert_eq!(
-        session
-            .install_commit_lifecycle(Box::new(Arc::new(Recording::default())))
-            .err(),
-        Some(LifecycleAlreadyInstalledError)
-    );
 }
 
 #[test]

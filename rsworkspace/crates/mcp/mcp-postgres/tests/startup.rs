@@ -12,7 +12,7 @@ use testcontainers_modules::{
     },
 };
 use tokio::io::AsyncReadExt;
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 #[test]
 fn invalid_startup_reports_only_safe_failure() {
@@ -55,12 +55,12 @@ async fn configured_binary_authenticates_http_and_stops_on_termination() {
     let endpoint = format!(
         "http://{}:{}",
         spicedb.get_host().await.unwrap(),
-        spicedb.get_host_port_ipv4(50051.tcp()).await.unwrap()
+        published_port(&spicedb, 50051).await
     );
     let dsn = format!(
         "postgres://postgres:postgres@{}:{}/postgres",
         postgres.get_host().await.unwrap(),
-        postgres.get_host_port_ipv4(5432).await.unwrap()
+        published_port(&postgres, 5432).await
     );
     let issuer = common::TestIssuer::new().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
