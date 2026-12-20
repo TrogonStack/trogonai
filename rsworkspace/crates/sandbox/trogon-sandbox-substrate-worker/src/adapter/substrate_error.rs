@@ -1,5 +1,5 @@
 use trogon_sandbox_contract::{SandboxIdError, TenantIdError, TokenError};
-use trogon_sandbox_protocol::AuthorityResourceIdError;
+use trogon_sandbox_protocol::{AuthorityResourceIdError, GuestUnsupportedError};
 
 use crate::agent::AgentError;
 use crate::ate_client::AteError;
@@ -16,6 +16,8 @@ pub enum SubstrateError {
     /// is the defensive copy, because a worker must not assume the broker validated.
     #[error("{0}")]
     InvalidSpec(String),
+    #[error(transparent)]
+    GuestUnsupported(#[from] GuestUnsupportedError),
     #[error(transparent)]
     Config(#[from] SubstrateConfigError),
     #[error(transparent)]

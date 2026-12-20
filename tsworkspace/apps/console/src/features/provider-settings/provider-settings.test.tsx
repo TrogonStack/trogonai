@@ -85,6 +85,13 @@ it('keeps CLI setup out of personal OAuth and project credentials', () => {
   expect(request).not.toHaveBeenCalled();
 });
 
+it('renders the backend-owned public authentication configuration', async () => {
+  setup('bedrock');
+  expect(await screen.findByText('OpenID Connect')).toBeVisible();
+  expect(screen.getByText('https://identity.example')).toBeVisible();
+  expect(screen.getByText('Gateway session')).toBeVisible();
+});
+
 describe('connection revocation', () => {
   it('does not offer revocation until status is checked or on a revoked connection', async () => {
     const { user, request, submit } = statusForm();

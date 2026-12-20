@@ -7,6 +7,7 @@ use super::e2b_exec::E2bExec;
 use super::execution::Execution;
 use super::failure::denied;
 use crate::LeaseSandbox;
+use crate::api::ApiError;
 use crate::envd::{ProcessRequest, ProcessResult};
 
 impl E2bExec {
@@ -38,6 +39,21 @@ impl E2bExec {
         env: &BTreeMap<String, String>,
         cwd: Option<String>,
     ) -> Result<ProcessResult, LeaseError> {
+        self.script_output(sandbox, user, script, args, env, cwd)
+            .await
+            .map_err(|error| denied(&error))
+    }
+
+    /// Like [`Self::script_result`], for callers that need to know whether the script may have run.
+    pub(super) async fn script_output(
+        &self,
+        sandbox: &LeaseSandbox,
+        user: &str,
+        script: &str,
+        args: &[String],
+        env: &BTreeMap<String, String>,
+        cwd: Option<String>,
+    ) -> Result<ProcessResult, ApiError> {
         let mut argv = vec![
             "bash".to_string(),
             "-c".to_string(),
@@ -57,7 +73,6 @@ impl E2bExec {
                 },
             )
             .await
-            .map_err(|error| denied(&error))
     }
 
     /// `None` while the command has not written its exit marker yet.

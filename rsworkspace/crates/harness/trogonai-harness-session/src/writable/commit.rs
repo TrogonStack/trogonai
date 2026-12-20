@@ -21,14 +21,12 @@ use crate::event_log::{
     Envelope, Event, EventIdentifier, EventLogError, IdentifierSequence, ReductionStart, ReplacementReason,
     ReplacementWriteOptions, SessionStarted, apply_event_frame, encode_frame, write_state_replacement,
 };
-use crate::layout::WorkspaceRoot;
 use crate::log::{
-    AuthorityResolutionError, Boundary, CommitLifecycleError, CommitPreparation, FailedTail, FailedTailDisposition,
-    FailedTailKind, InterruptedError, LockKind, MarkerError, Options, PublicationResolutionError, SessionLockError,
-    SessionOpenError, commit_lock_name, create_managed_file, delete_and_sync, entry_exists, load_current_position,
-    load_current_position_reference, managed_leaf, marker_open_failure, open_managed_file, read_log_through,
-    resolve_authority_intent, resolve_publication_intent, rollback_publication_to_prior, rollback_tail, sync_dir,
-    validate_live_position,
+    AuthorityResolutionError, Boundary, FailedTail, FailedTailDisposition, FailedTailKind, InterruptedError, LockKind,
+    MarkerError, Options, PublicationResolutionError, SessionLockError, SessionOpenError, commit_lock_name,
+    create_managed_file, delete_and_sync, entry_exists, load_current_position, load_current_position_reference,
+    managed_leaf, marker_open_failure, open_managed_file, read_log_through, resolve_authority_intent,
+    resolve_publication_intent, rollback_publication_to_prior, rollback_tail, sync_dir, validate_live_position,
 };
 use crate::log_markers::{
     CHECKPOINT_FILE, DecodedWatermark, EVENTS_FILE, OpenMode, PUBLICATION_INTENT_FILE, ProjectionStatus,
@@ -82,9 +80,6 @@ pub enum CommitError {
     /// The session directory would not take a write.
     #[error("the session directory would not take the write: {0}")]
     Unavailable(#[from] DurableError),
-    /// Whatever rides along with the commit refused to be readied for it.
-    #[error(transparent)]
-    Lifecycle(#[from] CommitLifecycleError),
     /// What a reader may start from could not be written beside the log.
     #[error("what a reader may start from could not be written beside the log")]
     ProjectionsUnwritable,
@@ -110,7 +105,6 @@ impl CommitError {
             Self::Authority(_) => "SessionAuthorityIndeterminate",
             Self::Publication(_) => "SessionCommitIndeterminate",
             Self::Unavailable(error) => error.name(),
-            Self::Lifecycle(_) => "SessionCommitLifecycleFailed",
             Self::ProjectionsUnwritable => "SessionProjectionWriteFailed",
             Self::Interrupted(_) => "Interrupted",
         }
@@ -161,41 +155,17 @@ impl WritableSession {
         let keeps_books = event.only_keeps_books();
         let preserves_pristine_start = keeps_books && !matches!(event, Event::ReplyUsageRecorded(_));
         let replacement_was_pending = self.state_replacement_pending;
-        let next_workspace_root = match &event {
-            Event::WorkspaceRebound(payload) => payload.workspace_root.clone(),
-            _ => self.state.workspace_root.clone(),
-        };
-        // A tool step writes several bookkeeping frames, and rewriting the index
-        // and the latest pointer for each costs a handful of synced writes. They
-        // wait for the next commit that changes the listing, or for the run to
-        // settle, so the latest session is the one that last changed it.
-        let defers_listing = keeps_books && self.commit_lifecycle.is_some();
 
         self.state_replacement_pending = true;
-        if defers_listing {
-            self.listing_behind = true;
-        } else {
-            self.prepare_commit_lifecycle(&next_workspace_root, options, host.cancel)
-                .await?;
-        }
-        let written = append_event_impl(self, event, timestamp, failed_tail, options, host).await;
-        if let Err(error) = written {
-            self.abort_commit_lifecycle();
-            return Err(error);
-        }
+        append_event_impl(self, event, timestamp, failed_tail, options, host).await?;
         if !preserves_pristine_start {
             self.freshly_started = false;
         }
-        let lifecycle_published = defers_listing || self.publish_commit_lifecycle(host.tracer).await;
         if let Err(error) = maintain_canonical_log_after_commit(self, options, host).await {
             self.state_replacement_pending = true;
             return Err(error);
         }
-        if lifecycle_published {
-            self.state_replacement_pending = self.state_replacement_pending && replacement_was_pending;
-        } else {
-            self.state_replacement_pending = true;
-        }
+        self.state_replacement_pending = self.state_replacement_pending && replacement_was_pending;
         Ok(self.position)
     }
 
@@ -217,45 +187,14 @@ impl WritableSession {
         {
             return Err(crate::event_log::EventLogError::InvalidReplacement.into());
         }
-        let next_workspace_root = state.workspace_root.clone();
-
         self.state_replacement_pending = true;
-        self.prepare_commit_lifecycle(&next_workspace_root, options, host.cancel)
-            .await?;
-        let written = commit_state_replacement_impl(self, state, reason, failed_tail, options, host).await;
-        if let Err(error) = written {
-            self.abort_commit_lifecycle();
-            return Err(error);
-        }
+        commit_state_replacement_impl(self, state, reason, failed_tail, options, host).await?;
         self.freshly_started = false;
-        let lifecycle_published = self.publish_commit_lifecycle(host.tracer).await;
         if let Err(error) = maintain_canonical_log_after_commit(self, options, host).await {
             self.state_replacement_pending = true;
             return Err(error);
         }
-        if !lifecycle_published {
-            self.state_replacement_pending = true;
-        }
         Ok(self.position)
-    }
-
-    /// Readies whatever rides along with this session's commits.
-    pub(super) async fn prepare_commit_lifecycle(
-        &mut self,
-        next_workspace_root: &WorkspaceRoot,
-        options: &Options,
-        cancel: &trogonai_harness_host::CancelToken,
-    ) -> Result<(), CommitLifecycleError> {
-        let commit = CommitPreparation {
-            session_id: self.active_id.clone(),
-            previous_workspace_root: self.state.workspace_root.clone(),
-            next_workspace_root: next_workspace_root.clone(),
-            commit_lock_deadline: options.commit_lock_deadline,
-        };
-        let Some(lifecycle) = self.commit_lifecycle.as_mut() else {
-            return Ok(());
-        };
-        lifecycle.prepare_with_cancel(&commit, cancel).await
     }
 
     /// Writes what a reader may start from, when the log has grown enough.
@@ -285,43 +224,6 @@ impl WritableSession {
             .map_err(|_| CommitError::ProjectionsUnwritable)?;
         self.projection_status = ProjectionStatus::Current;
         Ok(())
-    }
-
-    /// Brings the index and the latest pointer up to the session, when
-    /// bookkeeping commits have moved it on since they were last written.
-    ///
-    /// A run calls this as it settles, so the next resume of the latest session
-    /// finds a pointer that names this session as it now stands. A catch-up
-    /// that cannot take the boundary is traced and leaves the ready pointer
-    /// behind; one whose publish fails leaves it pending, as any commit whose
-    /// publish fails does. Either way a resume finds the session by walking the
-    /// directories.
-    pub async fn publish_listing_if_behind(&mut self, options: &Options, host: &SessionHost<'_>) {
-        if !self.listing_behind {
-            return;
-        }
-        let workspace_root = self.state.workspace_root.clone();
-        // A run settles after it was cancelled too, and the commits being caught
-        // up have already landed, so the wait for the boundary is bounded by the
-        // commit lock deadline alone rather than by the run's cancellation.
-        let settling = trogonai_harness_host::CancelToken::new();
-        if let Err(error) = self.prepare_commit_lifecycle(&workspace_root, options, &settling).await {
-            let error = error.name();
-            trace_log!(
-                host.tracer,
-                TRACE_SCOPE,
-                "event=latest_cache_prepare_failed err={error}"
-            );
-            return;
-        }
-        self.publish_commit_lifecycle(host.tracer).await;
-    }
-
-    /// Puts back whatever was readied for a commit that did not land.
-    pub(super) fn abort_commit_lifecycle(&mut self) {
-        if let Some(lifecycle) = self.commit_lifecycle.as_mut() {
-            lifecycle.abort();
-        }
     }
 }
 

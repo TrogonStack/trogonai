@@ -43,10 +43,34 @@ pub struct Args {
 }
 
 pub async fn run(a: Args) -> anyhow::Result<()> {
+    // The random part keeps names apart when `dev` runs in containers that share a Docker engine and reuse PIDs.
+    let container_name = format!(
+        "durable-nats-dev-{}-{:08x}",
+        std::process::id(),
+        rand::random::<u32>()
+    );
+    #[cfg(unix)]
+    let _remover = remove_container_when_process_ends(&container_name)?;
+
     let container = GenericImage::new("nats", "2.14.6")
-        .with_exposed_port(4222.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
+        .with_container_name(&container_name)
+        .with_mapped_port(0, 4222.tcp())
+        // Only this host reaches the broker, which has no authentication. Podman 4.9 reports a port published
+        // without an address with an empty one, and testcontainers finds no port in that.
+        .with_host_config_modifier(|host| {
+            host.publish_all_ports = Some(false);
+            for binding in host
+                .port_bindings
+                .iter_mut()
+                .flat_map(|ports| ports.values_mut())
+                .flatten()
+                .flatten()
+            {
+                binding.host_ip = Some("127.0.0.1".to_owned());
+            }
+        })
         .start()
         .await
         .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
@@ -79,6 +103,7 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
     tokio::spawn(async move {
         if started.await.is_ok() {
             println!("durable-nats dev server started (testcontainers NATS, fresh store).");
+            println!("NATS container: {container_name}");
             if debug {
                 println!("Debug endpoints enabled. Press Ctrl+C to stop.");
             } else {
@@ -108,6 +133,25 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
     drop(container);
 
     result
+}
+
+/// Starts a helper that removes the container once this process is gone, for the ends that skip the drop in
+/// [`run`]: SIGKILL, an abort, or the SIGHUP of a closed terminal. The kernel closes the returned child's stdin
+/// pipe however this process ends, so keep the child until then. The helper has its own process group, so a
+/// signal to the terminal's foreground group does not end it first.
+#[cfg(unix)]
+fn remove_container_when_process_ends(name: &str) -> anyhow::Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    Command::new("sh")
+        .args(["-c", r#"cat; exec docker rm --force --volumes "$0""#, name])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map_err(|e| anyhow::anyhow!("start the NATS container remover: {e}"))
 }
 
 /// Resolves when SIGINT or SIGTERM is received.

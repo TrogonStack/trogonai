@@ -14,8 +14,9 @@ pub(crate) struct LeaseInput {
     /// equals that tenant, so a client written for the old contract keeps working.
     pub tenant: Option<String>,
     /// What to boot, as an OCI image reference such as `python:3-slim` or `ghcr.io/team/app:1.0`. Required unless
-    /// `spec.image` names a non-registry image (a snapshot). It sets `required_capabilities.image_kind` to `container`
-    /// unless that is set already; name a Wasm component in `spec.image` instead.
+    /// `spec.image` names a non-registry image (a snapshot). The broker tries providers that boot containers first; set
+    /// `required_capabilities.image_kind` to `wasm_component` for a Wasm component, or to `provider_image` for a
+    /// provider's own template or a program on the worker's host.
     pub image: Option<String>,
     /// Providers to try, most preferred first: `local_docker`, `subprocess`, `k8s_micro_vm`, `docker_sandboxes`,
     /// `daytona`, `modal`, `hyperlight`, `v8_wasm`, `darwin_vm`, `kubevirt`, `azure_container_apps`, `substrate`,

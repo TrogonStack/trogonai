@@ -6,10 +6,11 @@
 The harness crates share rsworkspace with the rest of the monorepo, so that
 graph is checked with every non-harness member excluded as a root; the
 workspace crates the harness depends on still enter the graph as its
-dependencies. The fuzz crate and the script sandbox guest are workspaces of
-their own, with their own lockfiles, and are checked whole. Every graph runs
-even when an earlier one fails, and the first failing exit status is the
-task's.
+dependencies. The fuzz crate, the script sandbox guest and the SDK consumer
+fixture are workspaces of their own, with their own lockfiles, and are checked
+whole; --locked also fails here when one of those lockfiles is stale. Every
+graph runs even when an earlier one fails, and the first failing exit status is
+the task's.
 """
 
 import json
@@ -27,6 +28,7 @@ DEFAULT_CHECKS = ("advisories", "bans", "licenses", "sources")
 STANDALONE = [
     WORKSPACE / "fuzz" / "trogonai-harness-fuzz" / "Cargo.toml",
     WORKSPACE / "standalone" / "trogonai-harness-script-sandbox" / "Cargo.toml",
+    HARNESS / "trogonai-harness-sdk" / "tests" / "fixtures" / "consumer" / "Cargo.toml",
 ]
 
 

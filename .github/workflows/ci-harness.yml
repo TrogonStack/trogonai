@@ -4,7 +4,8 @@ name: CI Harness
 # the generated telemetry constants, the headless binary's dependency tree,
 # the dependency policy, the wasm32 build of the host-independent crates and
 # their clock guard; the fuzz crate's seed replay and Markdown smoke runs,
-# which need a nightly toolchain; the layout and tool-call benchmarks against
+# which need a nightly toolchain; the SDK consumer fixture, which has its own
+# lockfile; the layout and tool-call benchmarks against
 # their ceilings in experiments/harness-benchmarks; the journal handoff walks
 # that everystate checks against their TLA+ model; and the credential seal that
 # eval drivers run their agents under. Nightly, every fuzz target runs from its
@@ -15,6 +16,13 @@ on:
     branches: [main]
     paths: &harness-paths
       - 'rsworkspace/crates/harness/**'
+      # The workspace crates outside crates/harness that the harness crates build
+      # against: `cargo tree -p trogonai-harness-cli -e all` lists them.
+      - 'rsworkspace/crates/platform/trogon-nats/**'
+      - 'rsworkspace/crates/platform/trogon-semconv/**'
+      - 'rsworkspace/crates/platform/trogon-std/**'
+      # Sets the stack size the agent tests need.
+      - 'rsworkspace/.cargo/config.toml'
       - 'rsworkspace/fuzz/trogonai-harness-fuzz/**'
       - 'rsworkspace/standalone/trogonai-harness-script-sandbox/**'
       - 'rsworkspace/wit/**'
@@ -46,6 +54,7 @@ on:
       - '.config/mise/tasks/tla/harness-traces'
       - '.config/mise/tasks/github/workflows/ci-harness/**'
       - '.config/mise/lib/harness-host-independent.sh'
+      - '.config/mise/lib/test-umask.sh'
       - '.github/actions/setup-rust/**'
       - '.github/workflows/ci-harness.yml'
   pull_request:
@@ -163,7 +172,7 @@ jobs:
         with:
           prefix-key: v1-harness-wasm
           workspaces: rsworkspace -> target
-          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          # Hosted runs only: the repository's cache budget is full (#3726).
           save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Build for wasm32-unknown-unknown
@@ -203,11 +212,47 @@ jobs:
         with:
           prefix-key: v1-harness
           workspaces: rsworkspace -> target
-          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          # Hosted runs only: the repository's cache budget is full (#3726).
           save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Run the agent and CLI tests against the file tool components
         run: mise run --skip-tools github:workflows:ci-harness:agent-tests
+
+  relay-sdk-consumer:
+    if: github.event_name != 'schedule'
+    uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
+    with:
+      os: linux
+
+  # The fixture is a workspace of its own that neither Bazel nor a run over
+  # rsworkspace reaches, so a change to the prompt, the agent or the SDK could
+  # break what an application outside this repository sees and still merge.
+  sdk-consumer:
+    name: SDK consumer fixture
+    if: github.event_name != 'schedule'
+    needs: relay-sdk-consumer
+    runs-on: ${{ needs.relay-sdk-consumer.outputs.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          install-args: rust github:bytecodealliance/wasm-tools
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-harness
+          workspaces: rsworkspace -> target
+          # Hosted runs only: the repository's cache budget is full (#3726).
+          save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
+
+      - name: Run the fixture from its own workspace
+        run: mise run --skip-tools github:workflows:ci-harness:sdk-consumer
 
   relay-fuzz-check:
     if: github.event_name != 'schedule'
@@ -236,7 +281,7 @@ jobs:
         with:
           prefix-key: v1-harness
           workspaces: rsworkspace/fuzz/trogonai-harness-fuzz -> target
-          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          # Hosted runs only: the repository's cache budget is full (#3726).
           save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Replay the seeds and fuzz the Markdown targets
@@ -324,7 +369,7 @@ jobs:
         with:
           prefix-key: v1-harness
           workspaces: rsworkspace -> target
-          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          # Hosted runs only: the repository's cache budget is full (#3726).
           save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Record the walks and check them against the model

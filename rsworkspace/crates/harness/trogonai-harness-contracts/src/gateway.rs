@@ -104,7 +104,7 @@ fn replay_part_kept(
             let Some(Value::String(id)) = object.get("toolCallId") else {
                 return Err(ProviderReplayError::InvalidProviderState);
             };
-            calls.iter().any(|call| call.id.as_str() == id)
+            calls.iter().any(|call| call.wire_id().as_str() == id)
         }
         _ => return Err(ProviderReplayError::InvalidProviderState),
     })

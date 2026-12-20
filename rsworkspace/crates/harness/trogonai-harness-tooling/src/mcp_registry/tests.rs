@@ -440,3 +440,65 @@ fn a_journaled_recovery_keeps_its_key_across_a_restart() {
         "a nonce is what tells an unjournaled run apart"
     );
 }
+
+#[test]
+fn a_repeat_carries_the_first_calls_key_and_tells_the_model() {
+    let remembering = Arc::new(Remembering::default());
+    let shared: Arc<dyn DynamicToolCaller> = remembering.clone();
+    let first = ToolCallId::new("first").expect("static call id");
+    let first_context = context().for_call(first.clone());
+    let second_context = context().for_call(ToolCallId::new("second").expect("static call id"));
+    let call = |context: &ToolContext, repeats| {
+        let operation = super::CallOperation {
+            call: first.clone(),
+            repeats,
+        };
+        let tool = tool_for(&shared).for_operation(Some(operation));
+        block_on(tool.call(serde_json::json!({}), context))
+            .expect("the call succeeds")
+            .content
+    };
+
+    assert_eq!(call(&first_context, false), "ok");
+    assert_eq!(call(&second_context, true), format!("{}ok", super::REPEATED_CALL_NOTE));
+    block_on(tool_for(&shared).call(serde_json::json!({}), &first_context)).expect("the call succeeds");
+
+    let keys = keys_of(&remembering);
+    assert_eq!(keys[0], keys[1], "the repeat is the first call's action");
+    assert_eq!(keys[0], keys[2], "a call that is its own operation is keyed by its id");
+}
+
+/// The complete text a repeat's answer keeps when the server's complete text was `complete`.
+fn complete_text_of_a_repeat(complete: String) -> String {
+    let answer = CallResult {
+        model_output: "shortened".to_owned(),
+        durable_text: trogonai_harness_types::DurableToolText::new(complete).ok(),
+        ..CallResult::default()
+    };
+    let shared: Arc<dyn DynamicToolCaller> = Arc::new(Answering(Ok(Some(answer))));
+    let tool = tool_for(&shared).for_operation(Some(super::CallOperation {
+        call: ToolCallId::new("first").expect("static call id"),
+        repeats: true,
+    }));
+    let outcome = block_on(tool.call(serde_json::json!({}), &context())).expect("the call succeeds");
+    let kept = outcome.durable_text.expect("the complete text is kept");
+    kept.as_str().to_owned()
+}
+
+/// The session shows a long answer from its complete text, so the note has to be there as well.
+#[test]
+fn a_long_answer_to_a_repeat_carries_the_note_in_its_complete_text() {
+    assert_eq!(
+        complete_text_of_a_repeat("complete".to_owned()),
+        format!("{}complete", super::REPEATED_CALL_NOTE)
+    );
+}
+
+#[test]
+fn a_repeats_complete_text_with_no_room_for_the_note_is_kept_without_it() {
+    let full = "x".repeat(trogonai_harness_types::DurableToolText::MAX_BYTES);
+    assert!(
+        complete_text_of_a_repeat(full.clone()) == full,
+        "the complete text is unchanged"
+    );
+}

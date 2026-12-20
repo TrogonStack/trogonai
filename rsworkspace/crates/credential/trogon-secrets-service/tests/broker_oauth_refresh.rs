@@ -211,7 +211,9 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
         endpoint: url::Url::parse(&format!("http://{provider_address}/token")).unwrap(),
         http: no_redirect_client().unwrap(),
     };
+    let mut servers = Vec::new();
     let mut broker = BrokerFixture::start(
+        &mut servers,
         &tenant_account,
         "connection-1",
         original,

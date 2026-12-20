@@ -12,9 +12,9 @@ fn attach(child: &str, parent: &str) -> RelationshipEvent {
     event(
         v1::ChildPlaced {
             child: child.into(),
-            parent: parent.into(),
+            parent_issue_id: parent.into(),
             before: None,
-            previous_parent: None,
+            previous_parent_issue_id: None,
         }
         .into(),
     )
@@ -51,9 +51,9 @@ fn full_parent_can_reorder_but_not_insert_an_extra_child() {
     let place = event(
         v1::ChildPlaced {
             child: "99".into(),
-            parent: "parent".into(),
+            parent_issue_id: "parent".into(),
             before: Some("0".into()),
-            previous_parent: Some("parent".into()),
+            previous_parent_issue_id: Some("parent".into()),
         }
         .into(),
     );

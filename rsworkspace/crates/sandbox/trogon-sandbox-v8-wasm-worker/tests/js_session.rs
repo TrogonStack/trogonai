@@ -30,10 +30,8 @@ async fn shutdown_joins_the_thread_even_while_an_eval_borrows_the_session() -> T
     assert!(futures::poll!(eval.as_mut()).is_pending());
     session.shutdown().await?;
     assert!(session.is_closed(), "the native thread must have actually joined");
-    assert!(matches!(
-        eval.await,
-        GuestOutcome::Cancelled { .. } | GuestOutcome::Failed { .. }
-    ));
+    let outcome = eval.await;
+    assert!(matches!(outcome, GuestOutcome::Cancelled { .. }), "{outcome:?}");
     assert!(matches!(
         session.eval("1".into(), Duration::from_secs(1), &cancel).await,
         GuestOutcome::Cancelled { .. }

@@ -90,8 +90,9 @@ mise exec -- bazel test --test_output=errors --test_arg=standalone_binary \
 
 ### Check Console recovery on this computer
 
-Start Docker and install the web dependencies, OpenBao (`bao`) and
-`mkcert` with a trusted local CA. Run this from the repository root.
+Start Docker and install the web dependencies. The task brings its own OpenBao
+(`bao`) and `mkcert`, and creates a CA for `mkcert` if you have none. CI runs it
+in the `Docker execution tests` job. Run this from the repository root.
 
 ```sh
 mise run check:provider-console
@@ -1514,10 +1515,18 @@ out cannot undo an event that was already committed.
 
 Serve the Console production build at a dedicated HTTPS origin. Serve its
 entry document at `/provider-settings` and its static assets under the same
-origin. Keep demo routes off this origin. Forward these paths to the relay on
-loopback, preserving the browser's Origin and cookie headers. Exclude callback
-query strings, request bodies, cookies and redirect locations from proxy logs
-and traces.
+origin. Keep demo routes off this origin. Exclude query strings, request
+bodies, cookies and redirect locations from proxy logs and traces.
+
+Forward `GET /.well-known/trogonai-authentication` and its compatibility
+alias `GET /auth/config` to the loopback relay before requiring sign-in.
+Strip `Cookie` and `Authorization` from these requests and preserve
+`Cache-Control: no-store` on responses. Before deploying the UI, verify that
+both paths on the public origin return the `DashboardAuthentication` JSON
+document without a session or a redirect.
+
+For the following routes, forward requests to the same loopback relay and
+preserve the browser's Origin and cookie headers.
 
 - `POST /auth/login`
 - `GET /auth/callback`

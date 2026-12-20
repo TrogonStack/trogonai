@@ -59,6 +59,8 @@ ENGINE_KV_STREAM = "KV_WORKFLOW_STATE"
 ENGINE_STREAM_NAMES = frozenset({ENGINE_STREAM, ENGINE_KV_STREAM})
 ENGINE_CONSUMER_PREFIX = "workflow-consumer-"
 ENGINE_SUBJECTS = ("workflow.requests.", "workflow.timeouts.")
+ENGINE_START_ATTEMPTS = 3
+ENGINE_READY_BANNER = b"Server started."
 CONTAINER_LABEL = "durable-python-live-run"
 
 REASON_CONTAINER_RUNTIME = "container runtime unavailable: docker CLI or daemon not reachable"
@@ -166,6 +168,21 @@ def _wait_for_tcp_sync(host: str, port: int, timeout: float = 30.0) -> bool:
         except OSError:
             time.sleep(0.1)
     return False
+
+
+def _engine_logged_ready(log_path: Path, offset: int) -> bool:
+    """True when the engine wrote its start-up banner after ``offset``.
+
+    The banner is printed only once the engine has bound its own listener, so
+    unlike a TCP connect it cannot be satisfied by another process that took the
+    port.
+    """
+    try:
+        with open(log_path, "rb") as log:
+            log.seek(offset)
+            return ENGINE_READY_BANNER in log.read()
+    except OSError:
+        return False
 
 
 def _pid_alive(pid: int) -> bool:
@@ -983,12 +1000,40 @@ class LiveHarness:
         raise LivePrerequisiteError("broker container did not become ready")
 
     def _start_engine(self, binary: Path, nats_url: str) -> None:
+        # The engine binds its own port, so the one picked by _free_port can be
+        # taken before it does. Retry a failed start on a fresh port.
+        for attempt in range(ENGINE_START_ATTEMPTS):
+            try:
+                self._start_engine_once(binary, nats_url)
+                return
+            except LivePrerequisiteError:
+                self._abandon_engine_attempt()
+                if attempt == ENGINE_START_ATTEMPTS - 1:
+                    raise
+
+    def _abandon_engine_attempt(self) -> None:
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+        if self._engine_log is not None:
+            self._engine_log.close()
+            self._engine_log = None
+
+    def _start_engine_once(self, binary: Path, nats_url: str) -> None:
         http_port = _free_port()
         http_addr = f"127.0.0.1:{http_port}"
         self._record["http_addr"] = http_addr
         self._record["engine_pid"] = None
         self._write_record()
         log_path = self.record_path.with_name(self.record_path.name + ".engine.log")
+        log_offset = log_path.stat().st_size if log_path.exists() else 0
         self._engine_log = open(log_path, "ab", buffering=0)
         command = [
             str(binary),
@@ -1025,7 +1070,7 @@ class LiveHarness:
                 raise LivePrerequisiteError(
                     f"{REASON_ENGINE_START}: exit status {self._proc.returncode}"
                 )
-            if _wait_for_tcp_sync("127.0.0.1", http_port, timeout=0.5):
+            if _engine_logged_ready(log_path, log_offset):
                 return
             time.sleep(0.05)
         raise LivePrerequisiteError(

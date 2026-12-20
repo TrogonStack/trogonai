@@ -1,9 +1,11 @@
 mod support;
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use secrecy::SecretString;
 use support::{FakeRegistry, TestResult, unreachable_ref};
+use tokio::net::TcpListener;
 use trogon_sandbox_contract::EnvDigest;
 use trogon_sandbox_cosign::{
     CosignError, CosignSigner, CosignVerifier, attach_cosign_signature, attach_cosign_signature_with_annotations,
@@ -142,6 +144,41 @@ async fn verification_fails_for_a_bad_reference_or_unreachable_registry() -> Tes
     let verifier = verifier.with_insecure_registries(registry.insecure());
     let outcome = verify_snapshot_signature(&verifier, &missing).await;
     assert!(matches!(outcome, Err(CosignError::VerifyFailed(_))), "{outcome:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn verification_gives_up_on_a_registry_that_never_replies() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?.to_string();
+    let silent = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((connection, _)) = listener.accept().await {
+            held.push(connection);
+        }
+    });
+    let (_, public) = generate_test_key_pair()?;
+    let deadline = Duration::from_millis(200);
+    let verifier = CosignVerifier::from_pem(public)
+        .with_insecure_registries(vec![address.clone()])
+        .with_deadline(deadline);
+    let subject = unreachable_ref(&address)?;
+
+    let outcome = tokio::time::timeout(Duration::from_secs(20), verify_snapshot_signature(&verifier, &subject)).await;
+    silent.abort();
+
+    let error = outcome?.err().ok_or("a silent registry verified")?;
+    assert!(
+        matches!(&error, CosignError::VerifyTimedOut { digest, deadline: limit } if *digest == subject.digest && *limit == deadline),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "registry did not return the cosign signature for digest {} within 200ms",
+            subject.digest
+        )
+    );
     Ok(())
 }
 

@@ -2,7 +2,7 @@ use buffa::MessageField;
 use trogonai_proto::convert::{DurationConversionError, duration_from_std, timestamp_from_datetime};
 use trogonai_proto::scheduler::schedules::v1;
 
-use super::{CronExpression, EveryDuration, RRuleExpression, RRuleTimezone, ScheduleTimezone, TimeZone};
+use super::{CronExpression, EveryDuration, EveryStartsAt, RRuleExpression, RRuleTimezone, ScheduleTimezone, TimeZone};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScheduleEventSchedule {
@@ -11,6 +11,7 @@ pub enum ScheduleEventSchedule {
     },
     Every {
         every: EveryDuration,
+        starts_at: Option<EveryStartsAt>,
     },
     Cron {
         expr: CronExpression,
@@ -34,8 +35,11 @@ impl TryFrom<&ScheduleEventSchedule> for v1::Schedule {
                 at: MessageField::some(timestamp_from_datetime(at)),
             }
             .into(),
-            ScheduleEventSchedule::Every { every } => v1::schedule::Every {
+            ScheduleEventSchedule::Every { every, starts_at } => v1::schedule::Every {
                 every: MessageField::some(duration_from_std(every.as_duration())?),
+                starts_at: starts_at
+                    .map(|starts_at| timestamp_from_datetime(&starts_at.as_datetime()))
+                    .into(),
             }
             .into(),
             ScheduleEventSchedule::Cron { expr, timezone } => v1::schedule::Cron {
