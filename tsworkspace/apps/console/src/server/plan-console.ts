@@ -174,8 +174,9 @@ export function planConsole(
   }
 
   async function control(path: string, body: string, cookie: string, key: string, res: ServerResponse) {
-    // Disconnect answers once its cleanup is done, which took 13 seconds on a busy machine.
-    const deadline = AbortSignal.timeout(path === '/auth/chatgpt/disconnect' ? 85_000 : 12_000);
+    // Disconnect answers once its cleanup is done. That can wait 5 seconds for the broker to stop and
+    // 10 seconds for each of two credential store calls. Cleanup goes on after this deadline.
+    const deadline = AbortSignal.timeout(path === '/auth/chatgpt/disconnect' ? 45_000 : 12_000);
     const unconfirmed = (reason: 'timeout' | 'unavailable' | 'failed') => {
       console.error(`Could not confirm ${path}: ${reason}`);
       return json(res, 503, { error: reason });

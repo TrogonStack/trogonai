@@ -81,7 +81,7 @@ it('offers local OAuth without the hosted directory, then checks and forgets the
   request.mockResolvedValueOnce(new Response(null, { status: 204 }));
   fireEvent.click(button('Confirm disconnection'));
   expect(await screen.findByText('Disconnected from this browser.')).toBeVisible();
-  expect(timeout).toHaveBeenLastCalledWith(90_000);
+  expect(timeout).toHaveBeenLastCalledWith(50_000);
   timeout.mockRestore();
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     '/auth/provider/status',
