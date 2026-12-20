@@ -284,15 +284,55 @@ class RepositoryPreflightTest(unittest.TestCase):
         self.assertEqual(rows["java-image"]["actual"], "uncached")
         self.assertFalse(rows["java-image"]["ready"])
 
-    def test_invalid_tool_pins_cannot_become_output_or_process_arguments(self):
+    def test_lean_does_not_read_other_pin_sources(self):
+        with patch.object(Path, "read_text", side_effect=AssertionError("unrelated pin read")):
+            self.inspect("removal", ready=True)
+            self.repo.checks = [LEAN]
+            self.inspect(ready=True)
+
+    def test_selected_pin_files_are_required_only_for_their_method(self):
+        tlc = self.cache / ".config/mise/tasks/tla/check"
+        hydro = self.cache / "projects/hydro-verification/.config/mise/config.toml"
         with (
-            patch.object(preflight.diagnostics, "pins", return_value={**self.pins, "lean": "/private"}),
-            self.assertRaisesRegex(
-                ValueError, "^Restore the verification tool pins in the trusted installation$"
-            ),
+            patch.object(preflight.diagnostics.catalog, "ROOT", self.cache),
+            patch.object(preflight, "TLC", tlc),
         ):
-            preflight.inspect(self.repo, "removal")
-        self.launch.assert_not_called()
+            for path, check in ((tlc, TLC), (hydro, HYDRO)):
+                for state in ("missing", "malformed"):
+                    if state == "malformed":
+                        path.parent.mkdir(parents=True)
+                        path.write_text("[invalid")
+                    with self.subTest(method=check["method"], state=state):
+                        self.launch.reset_mock()
+                        with self.assertRaisesRegex(ValueError, "Restore the verification tool pins"):
+                            preflight.inspect(self.repo, check["id"])
+                        self.launch.assert_not_called()
+                        self.inspect("removal", ready=True)
+            hydro.write_text(f'[tools.rust]\nversion = "{self.pins["hydro-rust"]}"')
+            self.inspect("interleavings", ready=True)
+            hydro.unlink()
+            tlc.write_text(
+                f'readonly TLA_TOOLS_VERSION={self.pins["tlc"]}\n'
+                "readonly JAVA_IMAGE=eclipse-temurin@sha256:" + "a" * 64
+            )
+            self.assertEqual(self.inspect("journal")["tlc"]["actual"], "uncached")
+
+    def test_invalid_tool_pins_cannot_become_output_or_process_arguments(self):
+        for key, check in (("lean", LEAN), ("hydro-rust", HYDRO), ("tlc", TLC)):
+            for broken in ("/private", None):
+                pins = {**self.pins, key: broken}
+                with (
+                    self.subTest(key=key, broken=broken),
+                    patch.object(preflight.diagnostics, "pins", return_value=pins),
+                ):
+                    self.launch.reset_mock()
+                    for only in (check["id"], None):
+                        with self.assertRaisesRegex(
+                            ValueError, "^Restore the verification tool pins in the trusted installation$"
+                        ):
+                            preflight.inspect(self.repo, only)
+                    self.launch.assert_not_called()
+                    self.inspect("interleavings" if key == "lean" else "removal", ready=True)
 
     def test_local_missing_compiler_and_wrong_version_are_distinct(self):
         self.launch.side_effect = [b"2026.12.6", FileNotFoundError("private"), b"cargo 1.0.0 (private)"]
