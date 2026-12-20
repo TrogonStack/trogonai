@@ -42,22 +42,6 @@ pub enum ModelCommitError {
     Commit(#[from] CommitError),
 }
 
-impl ModelCommitError {
-    /// Whether the connection can no longer be trusted after this failure:
-    /// `modelCommitFailureTerminatesConnection`.
-    ///
-    /// A commit whose outcome cannot be told leaves the log and the session's
-    /// idea of its model possibly disagreeing, and the only safe answer is to
-    /// end the connection so the next one replays the log.
-    #[must_use]
-    pub const fn terminates_connection(&self) -> bool {
-        matches!(
-            self,
-            Self::Commit(CommitError::Indeterminate | CommitError::CompactionIndeterminate)
-        )
-    }
-}
-
 /// The session operations one arm of the server carries.
 ///
 /// Every session method defaults to [`SessionBackendError::Unsupported`], so

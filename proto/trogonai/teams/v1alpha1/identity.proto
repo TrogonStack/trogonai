@@ -1,0 +1,19 @@
+edition = "2024";
+
+package trogonai.teams.v1alpha1;
+
+import "trogon/hierarchy/v1alpha1/node.proto";
+import "trogonai/projects/projects/v1alpha1/identity.proto";
+
+// A TeamId is opaque. Compare it only within its tenant and project.
+message TeamId {
+  string value = 1;
+}
+
+// The service binds the authenticated tenant and verifies project access
+// before calling the Decider. The scope identifies one membership history.
+message TeamScope {
+  trogon.hierarchy.v1alpha1.NodeId tenant_id = 1;
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 2;
+  TeamId team_id = 3;
+}

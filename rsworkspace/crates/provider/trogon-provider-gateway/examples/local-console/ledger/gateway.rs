@@ -42,20 +42,31 @@ pub(super) fn describe(stream: &str, message: &StreamMessage) -> Detail {
 
 // The catalog release is published only on first use. A new enrollment
 // reuses that release, with the previous connection below the saved boundary.
+// A disconnect that did not finish leaves the connection's revocation last.
 pub(super) fn matches_enrollment(events: &[StreamMessage], id: &str) -> bool {
+    let subject = format!("connections.project.{id}");
+    let connection = |message| {
+        let (ConnectionEvent(event), _) = decode::<ConnectionEvent>(data(message))?;
+        event.event
+    };
+    let events = match events {
+        [enrolled @ .., last]
+            if last.subject.as_str() == subject
+                && matches!(connection(last), Some(Account::Revoked(revoked))
+                    if revoked.connection_id.value == id && revoked.resource_parent.project_id.value == "project") =>
+        {
+            enrolled
+        }
+        _ => events,
+    };
     let (release, reserved, active) = match events {
         [reserved, active] => (None, reserved, active),
         [release, reserved, active] => (Some(release), reserved, active),
         _ => return false,
     };
-    let subject = format!("connections.project.{id}");
     if reserved.subject.as_str() != subject || active.subject.as_str() != subject {
         return false;
     }
-    let connection = |message| {
-        let (ConnectionEvent(event), _) = decode::<ConnectionEvent>(data(message))?;
-        event.event
-    };
     let (Some(Account::Reserved(reserved)), Some(Account::Activated(active))) =
         (connection(reserved), connection(active))
     else {
@@ -276,7 +287,7 @@ mod tests {
     use trogonai_proto::connections::{
         audit::v1alpha1::{ConnectionUseCompleted, ConnectionUseDenied, ModelInferenceUse},
         catalog::v1alpha1::ConnectorReleasePublished,
-        connections::v1alpha1::{ConnectionActivated, ConnectionReserved},
+        connections::v1alpha1::{ConnectionActivated, ConnectionReserved, ConnectionRevoked},
         grants::v1alpha1::ConnectionGrantActivated,
     };
 
@@ -340,6 +351,20 @@ mod tests {
         assert!(matches_enrollment(&entries[1..], "current"));
         assert!(!matches_enrollment(&entries, "other"));
         assert!(!matches_enrollment(&entries[..2], "current"));
+        let mut revoked = ConnectionRevoked {
+            resource_parent: reserved.resource_parent.clone(),
+            connection_id: reserved.connection_id.clone(),
+            ..Default::default()
+        };
+        let [release, first, second] = &entries;
+        let removed = |last| [release.clone(), first.clone(), second.clone(), last];
+        let events = removed(stored(subject, &revoked));
+        assert!(matches_enrollment(&events, "current"));
+        assert!(matches_enrollment(&events[1..], "current"));
+        assert!(!matches_enrollment(&events[2..], "current"));
+        assert!(!matches_enrollment(&removed(stored(subject, &active)), "current"));
+        revoked.connection_id.get_or_insert_default().value = "other".into();
+        assert!(!matches_enrollment(&removed(stored(subject, &revoked)), "current"));
         entries[0] = stored("catalog.other.6f6e65", &published);
         assert!(!matches_enrollment(&entries, "current"));
         published.definition_digest.get_or_insert_default().value = vec![4; 32];
