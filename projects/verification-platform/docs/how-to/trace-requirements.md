@@ -77,6 +77,10 @@ unselected rule cannot disappear behind `--only`.
 
 Use [manifest version 2](record-domain-decisions.md) to give a question a stable ID, name its responsible expert and retain an answer with its rationale. An unanswered question stays visible and does not close a proof obligation. Version 1 remains supported.
 
+## Find the next work
+
+Use [`trogon verify plan`](plan-verification-work.md) to separate questions for a domain expert from proposed checks, assumption work and implementation bindings. It preserves missing work without executing or assigning it.
+
 ## Read the evidence
 
 Before a full check, the report identifies the configured checks as not run.
