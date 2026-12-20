@@ -403,12 +403,13 @@ async fn foreground(scenario: Scenario) -> TestResult {
     .await;
     server.shutdown().await;
     adopt(&guest, &root)?;
+    let directory = execution_directory(&root).map(|directory| (directory.exists(), directory));
     plain(guest.cleanup())?;
     plain(observed)?;
-    let directory = plain(execution_directory(&root))?;
+    let (survived, directory) = plain(directory)?;
     plain(require(
-        !directory.exists(),
-        format!("{} outlived the test", directory.display()),
+        !survived,
+        format!("{} outlived the command", directory.display()),
     ))
 }
 
