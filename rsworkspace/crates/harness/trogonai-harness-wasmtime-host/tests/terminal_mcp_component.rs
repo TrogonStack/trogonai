@@ -61,7 +61,7 @@ const WAIT: Duration = Duration::from_secs(60);
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-term.wasm")]
 #[tokio::test]
 async fn built_terminal_answers_mcp_from_the_hosts_configured_servers() -> anyhow::Result<()> {
-    let path = required_component("trogonai-term.wasm").expect("component required");
+    let path = required_component("trogonai-term.wasm");
     let (broker, mut owner) = McpBrokerHandle::channel(capacity(8), capacity(8));
     let keys = Keys::default();
     let screen = Screen::default();
@@ -143,7 +143,7 @@ async fn built_terminal_answers_mcp_from_the_hosts_configured_servers() -> anyho
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-term.wasm")]
 #[tokio::test]
 async fn built_terminal_streams_a_prompt_and_refuses_a_command_it_cannot_run() -> anyhow::Result<()> {
-    let path = required_component("trogonai-term.wasm").expect("component required");
+    let path = required_component("trogonai-term.wasm");
     let keys = Keys::default();
     let screen = Screen::default();
     let wasi = WasiCtx::builder()
@@ -209,7 +209,7 @@ async fn built_terminal_makes_no_mcp_call_the_person_denies() -> anyhow::Result<
 /// the terminal is asked, and the call reaches the host's broker only if they
 /// approve.
 async fn mcp_call_journey(approve: bool) -> anyhow::Result<()> {
-    let path = required_component("trogonai-term.wasm").expect("component required");
+    let path = required_component("trogonai-term.wasm");
     let (broker, mut owner) = McpBrokerHandle::channel(capacity(8), capacity(8));
     let keys = Keys::default();
     let screen = Screen::default();
@@ -371,7 +371,7 @@ fn scripted_program() -> Arc<dyn ScriptSandbox> {
 /// The person is asked about that call, as about a direct one, and it reaches
 /// the broker only if they approve it.
 async fn code_mode_journey(sandbox: Arc<dyn ScriptSandbox>, approve: bool) -> anyhow::Result<()> {
-    let path = required_component("trogonai-term.wasm").expect("component required");
+    let path = required_component("trogonai-term.wasm");
     let (broker, mut owner) = McpBrokerHandle::channel(capacity(8), capacity(8));
     let keys = Keys::default();
     let screen = Screen::default();
@@ -604,7 +604,7 @@ async fn terminal_eof_before_image_finished_preserves_interruption() -> anyhow::
 }
 
 async fn image_journey(exit: ImageExit) -> anyhow::Result<()> {
-    let path = required_component("trogonai-term.wasm").expect("component required");
+    let path = required_component("trogonai-term.wasm");
     let workspace = ImageWorkspace::create()?;
     let image = trogonai_harness_text::base64::decode(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",

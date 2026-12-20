@@ -110,9 +110,7 @@ async fn active_linkers_refuse_an_oauth_store_import() -> anyhow::Result<()> {
 )]
 #[tokio::test]
 async fn the_built_core_guest_runs_its_full_lifecycle() -> anyhow::Result<()> {
-    let Some(component) = required_component("trogonai-core.wasm") else {
-        return Ok(());
-    };
+    let component = required_component("trogonai-core.wasm");
 
     run_core(component).await
 }
@@ -126,9 +124,7 @@ async fn the_built_core_guest_runs_its_full_lifecycle() -> anyhow::Result<()> {
 )]
 #[tokio::test]
 async fn the_built_terminal_guest_links() -> anyhow::Result<()> {
-    let Some(path) = required_component("trogonai-term.wasm") else {
-        return Ok(());
-    };
+    let path = required_component("trogonai-term.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, path)?;
     let linker = terminal_linker(&engine)?;

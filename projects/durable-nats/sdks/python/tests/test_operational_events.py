@@ -42,6 +42,7 @@ from durable_nats_sdk.network import Network, ServerError, UnknownReplyError
 from durable_nats_sdk.retry import ExponentialRetry
 from durable_nats_sdk.wire import Value
 from durable_nats_sdk.worker import Worker
+from tests._timeouts import HANG_DEADLINE
 from tests.test_retry import _make_task
 
 pytestmark = pytest.mark.asyncio
@@ -50,7 +51,7 @@ CODEC = JsonCodec()
 WAIT_ID = "order-1/approval"
 
 
-async def _wait_until(predicate, timeout: float = 5.0) -> None:
+async def _wait_until(predicate, timeout: float = HANG_DEADLINE) -> None:
     async def poll() -> None:
         while not predicate():
             await asyncio.sleep(0.005)
@@ -381,7 +382,7 @@ async def test_heartbeat_fencing_conflict_emits_ownership_lost_once(monkeypatch)
         HandlerFinished(HandlerOutcome.LOST_OWNERSHIP),
     ]
     await worker.stop()
-    await asyncio.wait_for(start_task, 2.0)
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
 
 
 async def test_replay_performed_counts_journal_steps() -> None:
@@ -546,7 +547,7 @@ async def test_heartbeat_fencing_conflict_emits_ownership_lost(monkeypatch) -> N
         HandlerFinished(HandlerOutcome.LOST_OWNERSHIP),
     ]
     await worker.stop()
-    await asyncio.wait_for(start_task, 2.0)
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
 
 
 async def test_child_replay_counts_into_parent_tracker() -> None:
@@ -681,7 +682,7 @@ async def test_wait_latency_event_sequence_end_to_end() -> None:
 
         clock.now += 1.5
         await client.waits.resolve(WAIT_ID, 41)
-        assert await asyncio.wait_for(handle.result(), 5.0) == 42
+        assert await asyncio.wait_for(handle.result(), HANG_DEADLINE) == 42
         await _wait_until(
             lambda: HandlerFinished(HandlerOutcome.COMPLETED)
             in collector.snapshot()
@@ -696,7 +697,7 @@ async def test_wait_latency_event_sequence_end_to_end() -> None:
             HandlerFinished(HandlerOutcome.COMPLETED),
         ]
         await worker.stop()
-        await asyncio.wait_for(start_task, 2.0)
+        await asyncio.wait_for(start_task, HANG_DEADLINE)
 
 
 class _Clock:
@@ -893,7 +894,7 @@ async def test_no_observer_start_creates_no_dispatcher() -> None:
 
     assert worker._event_state is None
     await worker.stop()
-    await asyncio.wait_for(start_task, 2.0)
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
 
 
 async def test_never_returning_observer_does_not_delay_handler_settle_or_heartbeat(
@@ -946,7 +947,7 @@ async def test_never_returning_observer_does_not_delay_handler_settle_or_heartbe
         stop_elapsed = time.monotonic() - stopped
         assert result.outcome == "drained"
         assert stop_elapsed < DEFAULT_EVENT_SHUTDOWN_TIMEOUT_SECS + 0.5
-        await asyncio.wait_for(start_task, 2.0)
+        await asyncio.wait_for(start_task, HANG_DEADLINE)
     finally:
         release.set()
 
@@ -986,7 +987,7 @@ async def _run_parity(observer_factory, monkeypatch) -> tuple[object, list]:
     await _wait_until(lambda: inner._promises["parity-task"]["state"] == "resolved")
     result = CODEC.decode(Value.model_validate(inner._promises["parity-task"]["value"]))
     await worker.stop()
-    await asyncio.wait_for(start_task, 2.0)
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
     return result, network.requests
 
 

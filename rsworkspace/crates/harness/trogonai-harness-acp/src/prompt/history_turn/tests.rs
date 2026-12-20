@@ -121,11 +121,13 @@ fn writable_native_session(host: &ServerHost) -> ActiveSessionState {
     let dir = MemoryPrivateDir::with_mode(trogonai_harness_host::Mode::PRIVATE_DIR);
     let store = PrivateStore::new(dir);
     let root = SessionsRoot::over(store, "/home/ada", OpenMode::Writable);
-    let writable = block_on(root.start_writable_session(initial_state(), &host.log_options, &host.session_host()))
+    let writable = block_on(root.start_conversation_session(initial_state(), &host.log_options, &host.session_host()))
         .expect("a fresh session starts writable");
     ActiveSessionState::detached(
         SessionId::new("s1").expect("a session id"),
-        SessionLog::writable(trogonai_harness_session::NativeWritableSession::EventLog(writable)),
+        SessionLog::writable(trogonai_harness_session::NativeWritableSession::from_conversation(
+            writable,
+        )),
         native_session_settings(),
         SessionRuntime::new(8),
         Rc::new(mcp_session_seams()),

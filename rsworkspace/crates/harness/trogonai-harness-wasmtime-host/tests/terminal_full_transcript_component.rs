@@ -51,7 +51,7 @@ const TOOL_CALL_DELAY: Duration = Duration::from_secs(2);
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-term.wasm")]
 #[tokio::test]
 async fn built_terminal_opens_the_full_transcript_on_ctrl_o_and_closes_it_on_escape_or_ctrl_o() -> anyhow::Result<()> {
-    let path = required_component("trogonai-term.wasm").expect("component required");
+    let path = required_component("trogonai-term.wasm");
     let keys = Keys::default();
     let screen = Screen::default();
     let wasi = WasiCtx::builder()
@@ -195,7 +195,7 @@ struct Handoff {
 /// then checks that the prompt it raises closes the screen, shows on the
 /// inline view, takes the answer, and that the result reaches the provider.
 async fn prompt_arriving_under_the_full_transcript_takes_the_terminal(handoff: Handoff) -> anyhow::Result<()> {
-    let path = required_component("trogonai-term.wasm").expect("component required");
+    let path = required_component("trogonai-term.wasm");
     let workspace = tempfile::Builder::new()
         .prefix("trogonai-full-transcript-handoff")
         .tempdir()?;

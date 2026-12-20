@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from tests._timeouts import HANG_DEADLINE
 from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = pytest.mark.asyncio
@@ -77,7 +78,7 @@ async def test_real_workflow_local_network_worker():
             handle = r.promises.handle(promise_id, reregister_interval=5.0)
 
             start_mono = time.monotonic()
-            result = await asyncio.wait_for(handle.result(), timeout=30.0)
+            result = await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE)
             elapsed = time.monotonic() - start_mono
 
             # (5 * 2) + 1 = 11
@@ -113,5 +114,5 @@ async def test_real_server_promise_create_resolve_handle(live_engine):
         resolved = await r.promises.resolve(promise_id, value=42)
         assert resolved.is_resolved
 
-        result = await asyncio.wait_for(handle.result(), timeout=15.0)
+        result = await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE)
         assert result == 42
