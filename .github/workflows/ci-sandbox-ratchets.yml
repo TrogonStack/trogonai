@@ -55,13 +55,17 @@ jobs:
       - name: Ignored-test inventory is current
         run: mise run --skip-tools github:workflows:ci-sandbox-ratchets:ignored-tests
 
+  # CI Bazel calls this workflow for every pull request. This job installs buf,
+  # Rust and two Cargo plugins, so a pull request needs ci:full to run it.
   relay-substrate-bindings:
+    if: &full ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
     uses: relayrunner/actions/.github/workflows/relay.yml@75ca5b9bd0fefa7ef9d4dcac71d8d25841d70edf # v1.4.0
     with:
       os: linux
 
   substrate-bindings:
     name: Substrate worker bindings are current
+    if: *full
     needs: relay-substrate-bindings
     runs-on: ${{ needs.relay-substrate-bindings.outputs.runner }}
     timeout-minutes: 20

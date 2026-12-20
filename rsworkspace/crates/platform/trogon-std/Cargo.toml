@@ -10,9 +10,11 @@ workspace = true
 [features]
 test-support = ["dep:log", "dep:tracing", "dep:tracing-subscriber", "tracing/log"]
 clap = ["dep:clap"]
+docker = ["dep:bollard"]
 uuid = ["dep:uuid"]
 signal = ["dep:tokio", "dep:tracing"]
 tls = ["dep:rustls"]
+tls-test-support = ["tls", "dep:rcgen"]
 telemetry-http = [
     "dep:axum",
     "dep:opentelemetry",
@@ -25,10 +27,12 @@ telemetry-http = [
 [dependencies]
 thiserror = { workspace = true }
 axum = { workspace = true, optional = true }
+bollard = { workspace = true, optional = true }
 bytesize = "2.3.1"
 clap = { workspace = true, optional = true }
 log = { version = "=0.4.32", features = ["std"], optional = true }
 opentelemetry = { workspace = true, optional = true }
+rcgen = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 trogon-semconv = { workspace = true, optional = true }
 serde = { workspace = true }

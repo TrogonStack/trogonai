@@ -38,16 +38,18 @@ async fn spin_for(engine: &Engine, spin: Duration) -> Result<(), wasmtime::Error
 #[tokio::test]
 async fn a_held_engine_ticks_and_interrupts_a_spinning_guest() {
     let engine = engine().expect("engine");
-    let _hold = EpochHold::new(&engine).expect("hold");
-    let spun = spin_for(&engine, EPOCH_TICK * 50).await;
+    let _hold = EpochHold::new(&EPOCH_CLOCK, &engine).expect("hold");
+    // Only a failure spins this long; a ticker that load keeps off the CPU
+    // still gets there.
+    let spun = spin_for(&engine, Duration::from_secs(60)).await;
     assert!(spun.is_err(), "a held engine's epoch must reach the guest");
 }
 
 #[tokio::test]
 async fn an_engine_without_a_hold_does_not_tick() {
     let engine = engine().expect("engine");
-    drop(EpochHold::new(&engine).expect("hold"));
-    let _other = EpochHold::new(&crate::engine().expect("another engine")).expect("hold");
+    drop(EpochHold::new(&EPOCH_CLOCK, &engine).expect("hold"));
+    let _other = EpochHold::new(&EPOCH_CLOCK, &crate::engine().expect("another engine")).expect("hold");
     spin_for(&engine, EPOCH_TICK * 5)
         .await
         .expect("no tick reaches an engine after its last hold is dropped");
@@ -55,36 +57,26 @@ async fn an_engine_without_a_hold_does_not_tick() {
 
 #[test]
 fn taking_and_dropping_a_hold_does_not_wait_for_a_tick() {
+    // The clock ticks so rarely that a hold which waits for a tick, or for the
+    // ticker to stop, cannot be mistaken for one that load slowed down.
+    const SLOW_TICK: Duration = Duration::from_secs(120);
+    static SLOW_CLOCK: EpochClock = EpochClock::new(SLOW_TICK);
     let engine = engine().expect("engine");
-    // A hold that joins its ticker takes at least one whole tick, because the
-    // ticker sleeps a tick before it can be joined. So a single take and drop
-    // that finishes inside a tick shows that holds do not wait. Load stalls
-    // some holds, which a bound on the total time counts against the test,
-    // but it rarely stalls all of them.
-    let mut fastest = Duration::MAX;
-    for _ in 0..100 {
-        let started = Instant::now();
-        drop(EpochHold::new(&engine).expect("hold"));
-        fastest = fastest.min(started.elapsed());
-        if fastest < EPOCH_TICK {
-            break;
-        }
-    }
-    assert!(
-        fastest < EPOCH_TICK,
-        "every hold took a whole epoch tick or longer; the fastest took {fastest:?}"
-    );
+    let started = Instant::now();
+    drop(EpochHold::new(&SLOW_CLOCK, &engine).expect("hold"));
+    let took = started.elapsed();
+    assert!(took < SLOW_TICK, "the hold waited for an epoch tick; it took {took:?}");
 }
 
 #[test]
 fn overlapping_holds_keep_one_entry_until_the_last_is_dropped() {
     let engine = engine().expect("engine");
     let count = || {
-        let held = held();
+        let held = EPOCH_CLOCK.held();
         slot(&held, &engine).map_or(0, |index| held[index].1)
     };
-    let first = EpochHold::new(&engine).expect("hold");
-    let second = EpochHold::new(&engine).expect("hold");
+    let first = EpochHold::new(&EPOCH_CLOCK, &engine).expect("hold");
+    let second = EpochHold::new(&EPOCH_CLOCK, &engine).expect("hold");
     assert_eq!(count(), 2);
     drop(first);
     assert_eq!(count(), 1);

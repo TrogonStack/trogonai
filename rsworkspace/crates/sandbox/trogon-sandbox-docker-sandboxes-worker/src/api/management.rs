@@ -21,6 +21,8 @@ struct CreateSandbox<'a> {
     labels: BTreeMap<&'static str, &'a str>,
     resources: Resources,
     #[serde(skip_serializing_if = "Option::is_none")]
+    platform: Option<Platform>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     startup_execution: Option<StartupExecution>,
     #[serde(skip_serializing_if = "Option::is_none")]
     features: Option<CreateFeatures>,
@@ -31,6 +33,14 @@ struct CreateSandbox<'a> {
 struct Resources {
     cpus: u32,
     memory_mib: u32,
+}
+
+/// Docker requires both fields and refuses the create when the account or image cannot run the pair:
+/// <https://docs.docker.com/reference/api/sandboxes/legacy/>.
+#[derive(Serialize)]
+struct Platform {
+    os: &'static str,
+    architecture: &'static str,
 }
 
 #[derive(Serialize)]
@@ -83,6 +93,10 @@ impl CloudApi {
                 cpus: request.cpus,
                 memory_mib: request.memory_mib,
             },
+            platform: request.guest_architecture.map(|architecture| Platform {
+                os: "linux",
+                architecture: architecture.as_str(),
+            }),
             startup_execution: match request.boot_mode {
                 BootMode::EntrypointDefault => None,
                 BootMode::Bare => Some(StartupExecution::RawImage {

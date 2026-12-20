@@ -14,7 +14,7 @@ use std::time::Duration;
 use bollard::Docker;
 use bollard::models::ContainerInspectResponse;
 use tracing::warn;
-use trogon_sandbox_providers::is_missing_container;
+use trogon_sandbox_providers::{BoundedDocker, in_unknown_state, is_missing_container};
 
 use super::{DEFERRED_REMOVAL_POLL, STOP_POLL};
 
@@ -40,17 +40,34 @@ pub(super) fn stopped(container_id: &str, inspected: &ContainerInspectResponse) 
     Ok(state.running == Some(false) && state.restarting != Some(true))
 }
 
+/// Whether the engine no longer knows `container_id`.
+pub(super) async fn absent(docker: &Docker, container_id: &str) -> anyhow::Result<bool> {
+    match docker.bounded_inspect_container(container_id, None).await {
+        Err(error) if is_missing_container(&error, container_id) => Ok(true),
+        Err(error) if in_unknown_state(&error) => Ok(false),
+        Ok(container) => {
+            anyhow::ensure!(
+                container.id.as_deref() == Some(container_id),
+                "container cleanup inspection returned another identity"
+            );
+            Ok(false)
+        }
+        Err(error) => Err(anyhow::Error::new(error).context("container absence could not be confirmed")),
+    }
+}
+
 /// Waits up to `limit` until `container_id` is gone or stopped.
 pub(super) async fn confirm_stopped(docker: &Docker, container_id: &str, limit: Duration) -> anyhow::Result<()> {
     let confirmation = async {
         loop {
-            match docker.inspect_container(container_id, None).await {
+            match docker.bounded_inspect_container(container_id, None).await {
                 Err(error) if is_missing_container(&error, container_id) => return Ok(()),
                 Ok(inspected) => {
                     if stopped(container_id, &inspected)? {
                         return Ok(());
                     }
                 }
+                Err(error) if in_unknown_state(&error) => {}
                 Err(error) => {
                     return Err(anyhow::Error::new(error).context("container stop could not be confirmed"));
                 }
@@ -65,17 +82,19 @@ pub(super) async fn confirm_stopped(docker: &Docker, container_id: &str, limit: 
 
 /// Waits up to `limit` until Docker no longer knows `container_id`.
 pub(super) async fn wait_until_absent(docker: &Docker, container_id: &str, limit: Duration) -> bool {
-    let absent = async {
+    let removed = async {
         loop {
-            match docker.inspect_container(container_id, None).await {
-                Err(error) if is_missing_container(&error, container_id) => return,
-                Ok(_) => {}
-                Err(error) => warn!(container_id, %error, "deferred container removal could not inspect"),
+            match absent(docker, container_id).await {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(error) => {
+                    warn!(container_id, error = %format!("{error:#}"), "deferred container removal could not inspect");
+                }
             }
             tokio::time::sleep(DEFERRED_REMOVAL_POLL).await;
         }
     };
-    tokio::time::timeout(limit, absent).await.is_ok()
+    tokio::time::timeout(limit, removed).await.is_ok()
 }
 
 #[cfg(test)]
