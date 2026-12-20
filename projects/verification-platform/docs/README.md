@@ -8,6 +8,8 @@
 
 [Record unanswered domain questions and reviewed answers](how-to/record-domain-decisions.md) with stable IDs linked to the affected requirements. These authoring records carry no approval authority.
 
+[Plan the remaining verification work](how-to/plan-verification-work.md) with separate domain questions, engineering gaps and reusable check references. The preview executes and assigns nothing.
+
 ## Follow a change from Atlas to production
 
 [Run a signed Scheduler release](how-to/workflow.md) and [follow it on the dashboard](how-to/dashboard.md#start-a-signed-release). [Run the command service](how-to/run-platform.md) to inspect the underlying decisions.

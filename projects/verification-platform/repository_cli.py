@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import dashboard
 import repository_explain
+import repository_gap_plan
 import repository_impact
 import repository_preflight
 import repository_receipt
@@ -91,6 +92,8 @@ def parse():
         "requirements", "Trace agreed behavior to source, checks, assumptions and unknowns without running checks"
     )
     requirements.add_argument("--only", metavar="ID", help="Show one declared requirement")
+    plan = command("plan", "Preview unresolved questions and engineering work without running checks")
+    plan.add_argument("--only", metavar="ID", help="Plan work for one declared requirement")
     graph = command("graph", "List dependencies, consumer checks and missing implications")
     graph.add_argument("--only", metavar="ID", help="Start from one configured check")
     selection = check.add_mutually_exclusive_group()
@@ -294,6 +297,8 @@ def dispatch(args):
         return repository_explain.explain(Project.load(root, state), args.only, args.submission)
     if args.action == "requirements":
         return repository_requirements.describe(Project.load(root, state, allow_empty_checks=True), args.only)
+    if args.action == "plan":
+        return repository_gap_plan.describe(Project.load(root, state, allow_empty_checks=True), args.only)
     if args.action == "graph":
         repo = Project.load(root, state)
         require(repo.profile == "checks", "The dependency graph requires the checks profile")
@@ -409,6 +414,9 @@ def show(result, machine):
         return
     if result.get("stage") == "requirements":
         repository_requirements.show(result)
+        return
+    if result.get("stage") == "requirement-plan":
+        repository_gap_plan.show(result)
         return
     if result.get("stage") == "evidence":
         repository_explain.show(result)
