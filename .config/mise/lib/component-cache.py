@@ -309,6 +309,12 @@ def restore(cache, key):
 
 
 def store(cache, key):
+    if intact(cache / key):
+        return 0
+    # First, so that no refusal below leaves a cut-off download for CI to upload.
+    if (cache / key).exists():
+        shutil.rmtree(cache / key)
+
     now, files, targets = compute_key()
     if now != key:
         print('component-cache: the sources changed during the build; not storing it', file=sys.stderr)
@@ -322,11 +328,6 @@ def store(cache, key):
         print(f'component-cache: the builds read files the key does not cover; not storing: {unhashed}',
               file=sys.stderr)
         return 0
-    if intact(cache / key):
-        return 0
-    # A cut-off download or a damaged entry would otherwise block this key.
-    if (cache / key).exists():
-        shutil.rmtree(cache / key)
 
     def place(copy):
         if not matches_provenance(copy):

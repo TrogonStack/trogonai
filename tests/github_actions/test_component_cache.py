@@ -141,16 +141,21 @@ class RestoreTest(unittest.TestCase):
         (built / 'tool.wasm').write_bytes(b'rebuilt')
         (built / 'provenance.json').write_text(json.dumps({'artifacts': {'tool.wasm': self.cache.sha256(b'rebuilt')}}))
 
-        def store():
+        def store(read=frozenset()):
             with mock.patch.object(self.cache, 'compute_key', lambda: ('key', [], [])), \
-                    mock.patch.object(self.cache, 'dep_info_paths', lambda _: set()):
+                    mock.patch.object(self.cache, 'dep_info_paths', lambda _: set(read)):
                 self.assertEqual(self.cache.store(self.store, 'key'), 0)
-            return (self.entry / 'tool.wasm').read_bytes()
 
-        self.assertEqual(store(), b'tool.wasm')
+        store()
+        self.assertEqual((self.entry / 'tool.wasm').read_bytes(), b'tool.wasm')
         (self.entry / self.cache.MANIFEST).unlink()
-        self.assertEqual(store(), b'rebuilt')
+        store()
+        self.assertEqual((self.entry / 'tool.wasm').read_bytes(), b'rebuilt')
         self.assertTrue(self.cache.intact(self.entry))
+        # A build the cache refuses must not leave the damaged entry to be uploaded.
+        (self.entry / self.cache.MANIFEST).unlink()
+        store(read={self.cache.REPO / 'uncovered.rs'})
+        self.assertFalse(self.entry.exists())
 
 
 if __name__ == '__main__':
