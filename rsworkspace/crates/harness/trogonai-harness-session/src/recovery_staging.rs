@@ -165,10 +165,7 @@ impl RecoveryStaging {
         options: &Options,
         host: &SessionHost<'_>,
     ) -> Result<WritableSession, StartError> {
-        let mut session = self
-            .root
-            .start_writable_session_with_lifecycle(initial_state, options, None, host)
-            .await?;
+        let mut session = self.root.start_writable_session(initial_state, options, host).await?;
         attach_writable_child_capability(self.root.display_root(), &mut session).await?;
         Ok(session)
     }
@@ -243,12 +240,10 @@ impl RecoveryStaging {
     /// Throws away a session that was staged and will not be moved into place.
     ///
     /// Takes the session by value for the same reason [a discarded pristine
-    /// session][SessionStore::discard_pristine_started_session] is taken by
-    /// value. A staged session that is keeping something in step with its
-    /// commits is retained rather than removed, because something outside the
-    /// staging directory has been told about it.
-    pub async fn discard(&self, mut session: WritableSession, tracer: &Tracer) -> PristineDiscardDisposition {
-        if !matches!(self.root.mode(), OpenMode::Writable) || session.commit_lifecycle_mut().is_some() {
+    /// session][SessionStore::discard_pristine_native_session] is taken by
+    /// value: a discarded session is not one anybody may go on writing to.
+    pub async fn discard(&self, session: WritableSession, tracer: &Tracer) -> PristineDiscardDisposition {
+        if !matches!(self.root.mode(), OpenMode::Writable) {
             trace_log!(
                 tracer,
                 TRACE_SCOPE,
