@@ -441,10 +441,7 @@ async fn built_guest_refuses_conflicting_canonical_and_journal_history_without_w
     );
     state.admit_session_root(id.clone())?;
     let engine = engine()?;
-    let component = Component::from_file(
-        &engine,
-        support::required_component("trogonai-embed.wasm").expect("embed component"),
-    )?;
+    let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
     let mut guest = store(&engine, state);
     let instance = embed::Embed::instantiate_async(&mut guest, &component, &embed_linker(&engine)?).await?;
     let result = guest
@@ -541,10 +538,7 @@ async fn built_guest_reopens_disk_queue_without_implicit_work_and_drains_each_id
     let calls = Arc::new(AtomicUsize::new(0));
     let service = support::host_provider_service(Arc::new(Provider(calls.clone())));
     let engine = engine()?;
-    let component = Component::from_file(
-        &engine,
-        support::required_component("trogonai-embed.wasm").expect("embed component"),
-    )?;
+    let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
     let state = HostState::native(
         HostStores::in_memory().with_sessions(backend.clone()),
         NativeCapabilityOptions::default().with_workspace_info(disk.info()),
@@ -881,10 +875,7 @@ async fn projection_failure(after_write: bool) -> anyhow::Result<()> {
     .with_store_scope(scope.clone())
     .with_provider_service(support::host_provider_service(Arc::new(Provider(calls.clone()))));
     let engine = engine()?;
-    let component = Component::from_file(
-        &engine,
-        support::required_component("trogonai-embed.wasm").expect("embed component"),
-    )?;
+    let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
     let mut guest = store(&engine, state);
     let instance = embed::Embed::instantiate_async(&mut guest, &component, &embed_linker(&engine)?).await?;
     let agent = instance.trogonstack_trogonai_agent();

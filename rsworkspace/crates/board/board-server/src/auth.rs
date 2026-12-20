@@ -14,8 +14,12 @@ use board_domain::board::{AccessContext, Grantee, Permission, Principal, Princip
 use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode};
 
-use crate::sign_in::{BrowserSessions, SessionId, SignInReadiness};
+use crate::sign_in::{BrowserRoutes, BrowserSessions, PublicUrl, SessionId, SignInReadiness};
 use serde::Deserialize;
+use trogon_dashboard_auth::{
+    DashboardAuthentication,
+    proxy::{ProxyIdentity, TrustedProxy},
+};
 
 mod github;
 
@@ -27,6 +31,24 @@ pub(crate) fn valid_profile(p: &str) -> bool {
 pub trait Authority: Send + Sync {
     fn supports_github_claims(&self) -> bool {
         false
+    }
+
+    /// An ingress bearer is an ambient browser credential, never a workload handle.
+    fn trusted_proxy(&self) -> Option<&TrustedProxy> {
+        None
+    }
+
+    async fn external_caller(
+        &self,
+        _store: &Store,
+        _board: &str,
+        _identity: &ProxyIdentity,
+        _profile: Option<&str>,
+    ) -> Result<Caller, ConnectError> {
+        Err(ConnectError::new(
+            ErrorCode::Unauthenticated,
+            "external sessions disabled",
+        ))
     }
 
     async fn caller(
@@ -98,6 +120,7 @@ fn graph_client(roots: SpiceDbRoots) -> Result<reqwest::Client> {
         .build()?)
 }
 
+#[derive(Clone)]
 pub struct TenantAuthority {
     verifier: Arc<dyn OidcVerifier>,
     github_verifier: Option<Arc<JwksOidcVerifier>>,
@@ -110,7 +133,9 @@ pub struct TenantAuthority {
 
 /// Where browser session cookies resolve. Sign-in that is still pending refuses every cookie as unavailable rather
 /// than letting it through or reading it as a missing credential.
+#[derive(Clone)]
 enum SessionSource {
+    External(TrustedProxy),
     Ready(Box<BrowserSessions>),
     SignIn(SignInReadiness),
 }
@@ -161,6 +186,19 @@ impl TenantAuthority {
             graph_token,
             sessions: None,
         })
+    }
+
+    /// Share the API's issuer discovery and tenant between HTTP authentication and session discovery.
+    pub fn with_trusted_proxy(self, config: &DashboardAuthentication) -> Result<(Self, BrowserRoutes)> {
+        let proxy = TrustedProxy::with_verifier(config, self.account.as_str(), self.verifier.clone())?;
+        let routes = BrowserRoutes::TrustedProxy(proxy.clone(), PublicUrl::parse(&config.spec.public_origin)?);
+        Ok((
+            Self {
+                sessions: Some(SessionSource::External(proxy)),
+                ..self
+            },
+            routes,
+        ))
     }
 
     /// Accept browser session cookies minted by sign-in.
@@ -242,6 +280,38 @@ impl TenantAuthority {
 
 #[async_trait::async_trait]
 impl Authority for TenantAuthority {
+    fn trusted_proxy(&self) -> Option<&TrustedProxy> {
+        match &self.sessions {
+            Some(SessionSource::External(proxy)) => Some(proxy),
+            _ => None,
+        }
+    }
+
+    async fn external_caller(
+        &self,
+        store: &Store,
+        board: &str,
+        identity: &ProxyIdentity,
+        profile: Option<&str>,
+    ) -> Result<Caller, ConnectError> {
+        if profile.is_some_and(|p| !valid_profile(p)) {
+            return Err(ConnectError::new(
+                ErrorCode::InvalidArgument,
+                "invalid principal-scoped profile",
+            ));
+        }
+        let subject = identity.credential().claims().caller_id.as_str();
+        let mut caller = self.membership(store, board, subject, profile).await?;
+        if !identity.is_live() {
+            return Err(ConnectError::new(
+                ErrorCode::Unauthenticated,
+                "external session expired",
+            ));
+        }
+        caller.credential_until = Some(identity.session().expires_at_ms / 1000);
+        Ok(caller)
+    }
+
     fn supports_github_claims(&self) -> bool {
         self.github_verifier.is_some()
     }
@@ -312,7 +382,7 @@ impl Authority for TenantAuthority {
         }
         let unauthenticated = || ConnectError::new(ErrorCode::Unauthenticated, "browser session expired or unknown");
         let sessions = match &self.sessions {
-            None => return Err(unauthenticated()),
+            None | Some(SessionSource::External(_)) => return Err(unauthenticated()),
             Some(SessionSource::Ready(sessions)) => sessions,
             Some(SessionSource::SignIn(sign_in)) => sign_in
                 .sessions()

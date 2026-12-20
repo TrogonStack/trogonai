@@ -83,15 +83,15 @@ impl Drop for Workspace {
 }
 
 fn write_artifact() -> PathBuf {
-    required_component("trogonai-write-tool.wasm").expect("component required")
+    required_component("trogonai-write-tool.wasm")
 }
 
 fn edit_artifact() -> PathBuf {
-    required_component("trogonai-edit-tool.wasm").expect("component required")
+    required_component("trogonai-edit-tool.wasm")
 }
 
 fn create_folder_artifact() -> PathBuf {
-    required_component("trogonai-create-folder-tool.wasm").expect("component required")
+    required_component("trogonai-create-folder-tool.wasm")
 }
 
 async fn folder_roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> {
@@ -106,7 +106,7 @@ async fn folder_roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> 
 }
 
 fn delete_artifact() -> PathBuf {
-    required_component("trogonai-delete-tool.wasm").expect("component required")
+    required_component("trogonai-delete-tool.wasm")
 }
 
 async fn delete_roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> {
@@ -114,11 +114,11 @@ async fn delete_roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> 
 }
 
 fn rename_artifact() -> PathBuf {
-    required_component("trogonai-rename-tool.wasm").expect("component required")
+    required_component("trogonai-rename-tool.wasm")
 }
 
 fn copy_artifact() -> PathBuf {
-    required_component("trogonai-copy-tool.wasm").expect("component required")
+    required_component("trogonai-copy-tool.wasm")
 }
 
 async fn move_roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> {
@@ -309,7 +309,7 @@ async fn drive_turn_with_parent(
     permission_mode: Option<&str>,
     parent_exists: bool,
 ) -> anyhow::Result<Turn> {
-    let embed_path = required_component("trogonai-embed.wasm").expect("component required");
+    let embed_path = required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, embed_path)?;
     let workspace = Workspace::new();
