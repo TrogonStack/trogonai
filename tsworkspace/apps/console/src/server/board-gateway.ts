@@ -1,0 +1,315 @@
+import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+
+import { RelayStartupError } from './provider-relay.ts';
+
+export const boardServiceName = 'trogonai.board.v1.BoardService';
+export const boardStatusPath = '/board/status';
+
+// Every unary and streaming method of trogonai.board.v1.BoardService. The test beside this file compares the
+// list with the generated service descriptor in both directions, so a method added to the proto fails the
+// build until it is reviewed here.
+export const boardMethods = [
+  'MoveIssueArtifact',
+  'ListTenantIssueDefinitions',
+  'InitializeTenantIssueDefinitions',
+  'SaveTenantIssueDefinition',
+  'DeleteTenantIssueDefinition',
+  'BindGatewayLocation',
+  'UnbindGatewayLocation',
+  'ListGatewayBindings',
+  'ListGatewayPoisonRecords',
+  'DismissGatewayPoisonRecord',
+  'ReplayGatewayPoisonRecord',
+  'ListArtifactVersions',
+  'GetArtifactVersion',
+  'GetArtifactMedia',
+  'RestoreArtifactVersion',
+  'CreateIssueArtifact',
+  'GetIssueArtifact',
+  'ListIssueArtifacts',
+  'UpdateIssueArtifact',
+  'DeleteIssueArtifact',
+  'ListIssueMetadata',
+  'GetIssueMetadata',
+  'LinkIssueWork',
+  'ListIssueWork',
+  'GetGitHubAutomation',
+  'SaveGitHubAutomationRule',
+  'SaveGitHubIssueLink',
+  'RevokeGitHubIssueLink',
+  'ReevaluateGitHubAutomation',
+  'ProposeIssueSuggestion',
+  'ListIssueSuggestions',
+  'ApproveIssueSuggestion',
+  'DismissIssueSuggestion',
+  'ListIssueForms',
+  'GetIssueAttachment',
+  'GetIssueForm',
+  'SaveIssueForm',
+  'DeleteIssueForm',
+  'SubmitIssueForm',
+  'ListBoardProjects',
+  'GetBoardProject',
+  'CreateBoardProject',
+  'ChangeBoardProject',
+  'GetIssueTriage',
+  'ListIssueTriage',
+  'TakeIssueTriage',
+  'ReassignIssueTriage',
+  'AcceptIssueTriage',
+  'DeclineIssueTriage',
+  'DuplicateIssueTriage',
+  'SnoozeIssueTriage',
+  'SaveIssueMetadata',
+  'DeleteIssueMetadata',
+  'CreateIssue',
+  'ListIssueComments',
+  'GetIssueComment',
+  'UpdateIssueComment',
+  'DeleteIssueComment',
+  'GetBoardEvent',
+  'ListMilestoneLabels',
+  'GetIssue',
+  'DeleteIssue',
+  'GetIssueDeletion',
+  'UpdateIssue',
+  'PrepareIssueClone',
+  'CloneIssue',
+  'TransferIssue',
+  'ResolveIssueLocation',
+  'CloseIssue',
+  'ReopenIssue',
+  'ListIssues',
+  'GetBoardInsights',
+  'DiscoverIssues',
+  'ListIssueAssignees',
+  'GetIssueAssignee',
+  'AssignIssue',
+  'SearchIssues',
+  'GetRepositoryBoard',
+  'GetBoardWorkflow',
+  'CreateBoardWorkflowStep',
+  'UpdateBoardWorkflowStep',
+  'RetireBoardWorkflowStep',
+  'SetBoardWorkflowReference',
+  'ClearBoardWorkflowReference',
+  'GetIssueRelationships',
+  'ChangeIssueRelationships',
+  'EnqueueIssue',
+  'ListIssueViews',
+  'SaveIssueView',
+  'DuplicateDashboardView',
+  'SetIssueViewPin',
+  'DeleteIssueView',
+  'GetIssueCollaboration',
+  'ChangeIssueCollaboration',
+  'SetIssueSubscription',
+  'ReadIssueNotifications',
+  'ReadInbox',
+  'MarkInboxRead',
+  'AcknowledgeInbox',
+  'DismissInboxItem',
+  'SnoozeInboxItem',
+  'SetInboxReminder',
+  'NarrowHandle',
+  'MutateBoard',
+  'ListActors',
+  'ListWatchers',
+  'RegisterSchema',
+  'GetSchema',
+  'CreateSchedule',
+  'GetSchedule',
+  'CancelSchedule',
+  'ListSchedules',
+  'ListBoards',
+  'GetBoard',
+  'ExplainAccess',
+  'WriteMessage',
+  'ChangeMessageReaction',
+  'ListThreads',
+  'GetThread',
+  'ListTasks',
+  'ChangeTask',
+  'CompleteTaskWithArtifacts',
+  'CreatePlan',
+  'ClaimNext',
+  'ReadEvents',
+  'Wait',
+  'Tail',
+] as const;
+
+// Long-lived calls end when the browser disconnects, not on the unary deadline.
+const longLived = new Set<string>(['Tail', 'Wait']);
+
+export const boardPaths: ReadonlySet<string> = new Set(boardMethods.map((method) => `/${boardServiceName}/${method}`));
+
+export type BoardCredentials = 'trusted-proxy' | 'oidc' | 'dev-token';
+export type BoardState = 'ready' | 'not-configured' | 'credential-unavailable';
+export type BoardStatus = { state: BoardState; credentials: 'proxy' | 'server' | 'none' };
+
+const bearer = /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i;
+const sessionTag = /^[A-Za-z0-9_-]+$/;
+const forwarded = ['accept', 'content-type', 'content-length', 'connect-protocol-version', 'connect-timeout-ms'];
+
+function plaintextAllowed({ hostname }: URL) {
+  return (
+    ['localhost', '127.0.0.1', '[::1]'].includes(hostname) ||
+    !hostname.includes('.') ||
+    hostname.endsWith('.svc') ||
+    hostname.endsWith('.svc.cluster.local')
+  );
+}
+
+// TROGONAI_BOARD_UPSTREAM_URL names the Board gateway origin the Console server forwards to.
+export function boardUpstream(value: string | undefined): URL | undefined {
+  if (value === undefined || value === '') return undefined;
+  const invalid = () =>
+    new RelayStartupError(
+      'Set TROGONAI_BOARD_UPSTREAM_URL to the Board gateway origin, for example https://board.internal, with no credentials, path, query or fragment. Plain http is only for loopback and in-cluster service names.',
+    );
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw invalid();
+  }
+  if (
+    (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+    url.username ||
+    url.password ||
+    url.pathname !== '/' ||
+    url.search ||
+    url.hash ||
+    (url.protocol === 'http:' && !plaintextAllowed(url))
+  ) {
+    throw invalid();
+  }
+  return url;
+}
+
+function refuse(res: ServerResponse, status: number, code: string, message: string, state: string) {
+  res
+    .writeHead(status, { 'Content-Type': 'application/json', 'TrogonAI-Board-State': state })
+    .end(JSON.stringify({ code, message }));
+}
+
+export type BoardGatewayOptions = {
+  upstream?: URL;
+  credentials: BoardCredentials;
+  // Only the local development server holds a static Board token. A deployment never sets it.
+  devToken?: string;
+  // The caller proves the request came from the Console page. Board calls are POST only.
+  sameOrigin: (req: IncomingMessage) => boolean;
+};
+
+export function boardGateway(options: BoardGatewayOptions) {
+  const { upstream, credentials, devToken, sameOrigin } = options;
+  const state: BoardState = !upstream
+    ? 'not-configured'
+    : credentials === 'oidc' || (credentials === 'dev-token' && !devToken)
+      ? 'credential-unavailable'
+      : 'ready';
+  const status: BoardStatus = {
+    state,
+    credentials: state !== 'ready' ? 'none' : credentials === 'trusted-proxy' ? 'proxy' : 'server',
+  };
+
+  function forward(req: IncomingMessage, res: ServerResponse, target: URL, method: string) {
+    const headers: Record<string, string> = {};
+    for (const name of forwarded) {
+      const values = req.headersDistinct[name];
+      if (!values) continue;
+      if (values.length !== 1) return res.writeHead(400).end();
+      headers[name] = values[0];
+    }
+    if (credentials === 'trusted-proxy') {
+      // Only the Board gateway verifies the signature and authorizes the subject.
+      const authorization = req.headersDistinct.authorization;
+      if (authorization?.length !== 1 || !bearer.test(authorization[0])) {
+        return refuse(res, 401, 'unauthenticated', 'Sign in to use Board.', 'sign-in-required');
+      }
+      headers.authorization = authorization[0];
+      const tags = req.headersDistinct['trogonai-session'];
+      if (tags) {
+        if (tags.length !== 1 || !sessionTag.test(tags[0])) return res.writeHead(409).end();
+        headers['board-session'] = tags[0];
+      }
+    } else {
+      headers.authorization = `Bearer ${devToken}`;
+    }
+    const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
+    const call = send({
+      hostname: target.hostname.replace(/^\[|\]$/g, ''),
+      port: target.port || (target.protocol === 'https:' ? 443 : 80),
+      method: 'POST',
+      path: `/${boardServiceName}/${method}`,
+      headers,
+      agent: false,
+      signal: longLived.has(method) ? undefined : AbortSignal.timeout(75_000),
+    });
+    const fail = () => {
+      if (res.headersSent) res.destroy();
+      else refuse(res, 502, 'unavailable', 'The Board gateway did not answer.', 'unavailable');
+    };
+    req.once('error', () => call.destroy());
+    res.once('close', () => call.destroy());
+    call.once('error', fail);
+    call.once('response', (reply) => {
+      reply.once('error', fail);
+      // Board never sets a Console cookie and never redirects the browser.
+      const type = reply.headers['content-type'];
+      if (type !== undefined) res.setHeader('content-type', type);
+      res.writeHead(reply.statusCode ?? 502);
+      reply.pipe(res);
+    });
+    req.pipe(call);
+  }
+
+  return {
+    status,
+    // Returns false for any request that is not a Board path so the caller can keep its own routing.
+    handle(req: IncomingMessage, res: ServerResponse): boolean {
+      const target = req.url ?? '';
+      if (target === boardStatusPath) {
+        if (req.method !== 'GET') res.writeHead(405, { Allow: 'GET' }).end();
+        else res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(status));
+        return true;
+      }
+      if (!boardPaths.has(target)) return false;
+      if (req.method !== 'POST') {
+        res.writeHead(405, { Allow: 'POST' }).end();
+        return true;
+      }
+      if (!sameOrigin(req)) {
+        res.writeHead(403).end();
+      } else if (state === 'not-configured' || !upstream) {
+        refuse(res, 503, 'unavailable', 'Board is not configured for this Console.', 'not-configured');
+      } else if (state === 'credential-unavailable') {
+        refuse(res, 503, 'unavailable', 'This Console has no Board credential configured.', 'credential-unavailable');
+      } else {
+        forward(req, res, upstream, target.slice(boardServiceName.length + 2));
+      }
+      return true;
+    },
+  };
+}
+
+export function isBoardRequest(target: string) {
+  return target === boardStatusPath || boardPaths.has(target);
+}
+
+// The local Compose Console forwards with one static token from its own environment. The token never reaches
+// the page, and the Console only calls this after its own session check and for same-origin requests.
+export function localBoardGateway(env: NodeJS.ProcessEnv, origin: string) {
+  const devToken = env.TROGONAI_BOARD_DEV_TOKEN || undefined;
+  if (devToken !== undefined && !/^[\x21-\x7e]{16,}$/.test(devToken)) {
+    throw new RelayStartupError('TROGONAI_BOARD_DEV_TOKEN must be at least 16 printable characters.');
+  }
+  return boardGateway({
+    upstream: boardUpstream(env.TROGONAI_BOARD_UPSTREAM_URL),
+    credentials: 'dev-token',
+    devToken,
+    sameOrigin: (req) => req.headersDistinct.origin?.length === 1 && req.headers.origin === origin,
+  });
+}
