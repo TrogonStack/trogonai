@@ -15,11 +15,11 @@ use bollard::{API_DEFAULT_VERSION, Docker, body_full};
 use bytes::Bytes;
 use futures::StreamExt;
 use trogon_sandbox_contract::GuestRuntime;
-use trogon_std::docker::{TEST_LIFELINE_LABEL, is_missing_container};
+use trogon_std::docker::{TEST_LIFELINE_LABEL, is_missing_container, is_removal_in_progress};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use crate::BoundedDocker;
-use crate::docker::constants::{CPU_LIMIT_PROBE_IMAGE, DEFAULT_DOCKER_SOCKET, REQUEST_TIMEOUT_SECS};
+use crate::docker::constants::{CPU_LIMIT_PROBE_IMAGE, DEFAULT_DOCKER_SOCKET, REMOVAL_POLL, REQUEST_TIMEOUT_SECS};
 use crate::{
     CheckpointCreateSpec, CheckpointRestoreSpec, ContainerRunSpec, ContainerStartResult, DockerEngine, DockerError,
     InspectStatus, LifelineTie, next_within_idle,
@@ -445,10 +445,21 @@ impl DockerEngine for BollardEngine {
 
     async fn remove(&self, container_id: &str) -> Result<(), DockerError> {
         let options = RemoveContainerOptionsBuilder::default().force(true).build();
-        match self.client.bounded_remove_container(container_id, Some(options)).await {
-            Ok(()) => Ok(()),
-            Err(error) if is_missing_container(&error, container_id) => Ok(()),
-            Err(error) => Err(DockerError::api("remove_container")(error)),
+        let deadline = tokio::time::Instant::now() + self.client.timeout();
+        loop {
+            match self
+                .client
+                .bounded_remove_container(container_id, Some(options.clone()))
+                .await
+            {
+                Ok(()) => return Ok(()),
+                Err(error) if is_missing_container(&error, container_id) => return Ok(()),
+                // The container is still there, and callers take `Ok` to mean it is gone.
+                Err(error) if is_removal_in_progress(&error) && tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(REMOVAL_POLL).await;
+                }
+                Err(error) => return Err(DockerError::api("remove_container")(error)),
+            }
         }
     }
 

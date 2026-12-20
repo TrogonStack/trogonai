@@ -11,16 +11,19 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
-use bollard::query_parameters::{ListContainersOptionsBuilder, RemoveContainerOptionsBuilder};
+use bollard::models::{ContainerSummary, ContainerSummaryStateEnum};
+use bollard::query_parameters::ListContainersOptionsBuilder;
 use serde::Deserialize;
-use trogon_nats::test_support::ConfigFileTestServer;
+use trogon_nats::test_support::{ConfigFileTestServer, kill_then_remove};
 use trogon_sandbox_contract::{
     BootMode, DispatchTarget, LeaseId, LeaseRequest, LeaseRequestKey, NetworkPolicy, OciImageRef,
     ProviderDispatchPayload, ProviderKind, SandboxImage, SandboxSpec, SandboxSpecParts, SandboxTags, TenantId,
     WorkspaceSource,
 };
 use trogon_sandbox_protocol::DispatchSigner;
-use trogon_sandbox_providers::{LifelineTie, TEST_LIFELINE_LABEL_ONLY_ENV, in_unknown_state, is_missing_container};
+use trogon_sandbox_providers::{
+    LifelineTie, TEST_LIFELINE_LABEL_ONLY_ENV, in_unknown_state, is_missing_container, is_removal_in_progress,
+};
 
 /// How long a freshly started worker may take to publish its first heartbeat. The worker probes
 /// live checkpoint support against the Docker daemon before it serves, so the budget covers a
@@ -511,14 +514,11 @@ impl Native {
     }
 
     pub async fn owned(&self) -> anyhow::Result<Vec<String>> {
-        self.owned_in(&[]).await
+        self.owned_where(|_| true).await
     }
 
-    async fn owned_in(&self, states: &[&str]) -> anyhow::Result<Vec<String>> {
-        let mut filters = HashMap::from([("label".to_owned(), vec![format!("{OWNER_LABEL}={}", self.owner)])]);
-        if !states.is_empty() {
-            filters.insert("status".to_owned(), states.iter().map(ToString::to_string).collect());
-        }
+    async fn owned_where(&self, wanted: impl Fn(&ContainerSummary) -> bool) -> anyhow::Result<Vec<String>> {
+        let filters = HashMap::from([("label".to_owned(), vec![format!("{OWNER_LABEL}={}", self.owner)])]);
         let options = ListContainersOptionsBuilder::new().all(true).filters(&filters).build();
         let containers = settled("list owned containers", || {
             self.docker.list_containers(Some(options.clone()))
@@ -533,6 +533,7 @@ impl Native {
                     .and_then(|labels| labels.get(ROLE_LABEL))
                     .map(String::as_str)
                     != Some(PROBE_ROLE)
+                    && wanted(container)
             })
             .map(|container| container.id.context("owned container has no canonical ID"))
             .collect()
@@ -596,11 +597,23 @@ impl Native {
     }
 
     /// Waits for the containers of an answered cleanup to disappear: it answers once they have stopped, with Docker
-    /// still removing them. Podman refuses a `dead` status filter, and Docker lists a removal in progress as `removing`.
+    /// still removing them. Docker lists a container it is removing as `dead`, although an inspect says `removing`.
     async fn wait_stopped_removed(&self) -> anyhow::Result<()> {
-        // The filter below leaves out a container Podman is still stopping; listing all of them waits for it.
-        self.owned().await?;
-        for id in self.owned_in(&["exited", "removing"]).await? {
+        // The states are picked here and not by the engine: Podman refuses a `dead` status filter, and a filtered
+        // listing would leave out a container Podman is still stopping instead of waiting for it.
+        let stopped = self
+            .owned_where(|container| {
+                matches!(
+                    container.state,
+                    Some(
+                        ContainerSummaryStateEnum::EXITED
+                            | ContainerSummaryStateEnum::REMOVING
+                            | ContainerSummaryStateEnum::DEAD
+                    )
+                )
+            })
+            .await?;
+        for id in stopped {
             self.wait_absent(&id).await?;
         }
         Ok(())
@@ -611,13 +624,26 @@ impl Native {
             eprintln!("targeted intake reconciliation: stopped containers remain: {error:#}");
         }
         let remaining = self.owned().await?;
-        let fallback = !remaining.is_empty();
+        let mut fallback = false;
         for id in remaining {
-            let inspected = settled(
+            self.ids.push(id.clone());
+            let inspected = match settled(
                 &format!("inspect remaining container {id} during reconciliation"),
                 || self.docker.inspect_container(&id, None),
             )
-            .await?;
+            .await
+            {
+                // The engine finished removing it after the listing.
+                Err(error)
+                    if error
+                        .downcast_ref()
+                        .is_some_and(|error| is_missing_container(error, &id)) =>
+                {
+                    continue;
+                }
+                inspected => inspected?,
+            };
+            fallback = true;
             let labels = inspected.config.as_ref().and_then(|config| config.labels.as_ref());
             ensure!(
                 inspected.id.as_deref() == Some(id.as_str())
@@ -637,19 +663,23 @@ impl Native {
                 inspected.created,
             );
             eprintln!("targeted intake reconciliation ownership: owned_container_id={id}");
-            self.ids.push(id.clone());
-            // Podman's forced removal waits out the container's 10 s stop timeout, so kill it first. A container that
-            // is not running refuses the kill, and the removal below reports any real failure.
-            let _ = tokio::time::timeout(Duration::from_secs(10), self.docker.kill_container(&id, None)).await;
-            bounded(
+            let removed = bounded(
                 &format!("force-remove container {id} during reconciliation"),
-                ENGINE_CALL_LIMIT,
-                self.docker.remove_container(
-                    &id,
-                    Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-                ),
+                ENGINE_CALL_LIMIT * 2,
+                kill_then_remove(&self.docker, &id),
             )
-            .await?;
+            .await;
+            match removed {
+                // The kill makes the engine remove an auto-remove container by itself, and it may be done or still at it.
+                Err(error)
+                    if error
+                        .downcast_ref()
+                        .is_some_and(|error| is_missing_container(error, &id) || is_removal_in_progress(error)) =>
+                {
+                    self.wait_absent(&id).await?;
+                }
+                removed => removed?,
+            }
         }
         self.ids.sort();
         self.ids.dedup();
