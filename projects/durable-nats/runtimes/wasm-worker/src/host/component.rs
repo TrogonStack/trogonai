@@ -93,6 +93,30 @@ impl workflow::Host for HostState {
         Ok(version)
     }
 
+    async fn restore_checkpoint(&mut self) -> wasmtime::Result<Option<i64>> {
+        if !self.trace.is_empty() {
+            return Err(self.fail(ClientError::Terminal(
+                "restore-checkpoint must precede other workflow calls".into(),
+            )));
+        }
+        self.ctx
+            .restore_checkpoint::<i64>()
+            .await
+            .map_err(|e| self.fail(e))
+    }
+
+    async fn checkpoint(&mut self, state: i64) -> wasmtime::Result<()> {
+        coarse(
+            self,
+            ChildIdentity::Function(durable_nats_sdk::context::CHECKPOINT_FUNCTION.into()),
+            "checkpoint",
+            |ctx, headers| async move { ctx.checkpoint_with_headers(&state, &headers).await },
+        )
+        .await
+        .and_then(|(_, outcome)| outcome)
+        .map_err(|e| self.fail(e))
+    }
+
     async fn call(&mut self, function: String, arg: i64) -> wasmtime::Result<i64> {
         let result = call_child(self, &function, arg, "call")
             .await

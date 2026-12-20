@@ -139,6 +139,20 @@ nav h2 { margin-top: 1.5rem; color: var(--muted); font-size: .9rem; }
 }
 #task-metadata dt { color: var(--muted); }
 #task-metadata dd { margin: 0; overflow-wrap: anywhere; }
+#task-terminal { display: grid; gap: .5rem; margin-top: .875rem; }
+#task-terminal p { margin: 0; }
+#terminal-gap { color: #843e08; }
+#terminal-log {
+  max-height: 18rem;
+  margin: 0;
+  padding: .75rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #f7faf8;
+  background: #20302f;
+  border-radius: .45rem;
+}
 #task-lease-controls { display: grid; gap: .75rem; margin-top: .875rem; }
 #task-lease-status { margin: 0; }
 #task-lease-status:empty { display: none; }
@@ -150,8 +164,10 @@ nav h2 { margin-top: 1.5rem; color: var(--muted); font-size: .9rem; }
 .search-scope input { width: auto; }
 #label-filter-help { color: var(--muted); }
 #post, #reply { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line); }
-#post-kind { display: flex; align-items: center; gap: .5rem; }
-#post-kind input { width: auto; }
+#post-kind, #task-permission-verification { display: flex; align-items: center; gap: .5rem; }
+#post-kind input, #task-permission-verified { width: auto; }
+#task-permission-options button { overflow-wrap: anywhere; }
+#task-permission-options button:disabled { cursor: not-allowed; }
 #post-task-options { width: 100%; }
 #post-task-options[open] { display: grid; gap: .75rem; }
 #post-task-options summary { cursor: pointer; }

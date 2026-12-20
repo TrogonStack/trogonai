@@ -13,7 +13,7 @@ mod docker_support;
 
 use std::collections::BTreeMap;
 use std::panic::AssertUnwindSafe;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,6 +30,7 @@ use trogon_sandbox_docker_worker::digest_cache::DigestCache;
 use trogon_sandbox_protocol::Provider as _;
 use trogon_sandbox_providers::ContainerHardening;
 use trogon_sandbox_volumes::VolumeRegion;
+use trogon_std::{DockerContainer, docker_stdout};
 
 const STUB_IMAGE: &str = "busybox:1.36.1";
 const DEFAULT_EGRESS_IMAGE: &str = "trogon-sandbox-egress-proxy:dev";
@@ -49,11 +50,7 @@ fn egress_image() -> String {
 
 /// Runs the Docker CLI and returns its trimmed stdout, or `None` when it fails.
 fn docker(args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new("docker")
-        .args(args)
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let out = Command::new("docker").args(args).stderr(Stdio::null()).output().ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -63,53 +60,32 @@ fn image_present(image: &str) -> bool {
     docker(&["image", "inspect", "--format", "{{.Id}}", image]).is_some()
 }
 
-/// Removes the stub server container, by name, when the test ends.
+/// A container that answers on both test ports, removed when the test ends.
 struct StubServer {
-    name: String,
+    container: DockerContainer,
     ip: String,
 }
 
 impl StubServer {
     /// Serves a fixed body on both test ports, so a refused connection can only come from the egress proxy, never
     /// from a closed port.
-    async fn start(prefix: &str) -> TestResult<Self> {
-        let name = format!("{prefix}-{}", fresh_id().to_ascii_lowercase());
+    async fn start() -> TestResult<Self> {
         let lifeline_label = trogon_nats::test_support::process_lifeline_label().await;
-        docker(&[
-            "run",
-            "-d",
-            "--label",
-            &lifeline_label,
-            "--name",
-            &name,
-            STUB_IMAGE,
-            "sh",
-            "-c",
-            &format!(
+        let started = Command::new("docker")
+            .args(["run", "--detach", "--label", &lifeline_label, STUB_IMAGE, "sh", "-c"])
+            .arg(format!(
                 "mkdir /www && echo stub-ok > /www/index.html && \
                  (nc -l -u -p {UDP_PROBE_PORT} > {UDP_PROBE_FILE} &) && \
                  httpd -p {ALLOWED_PORT} -h /www && httpd -f -p {DENIED_PORT} -h /www"
-            ),
-        ])
-        .ok_or("start the stub server")?;
-        let mut stub = Self {
-            name,
-            ip: String::new(),
-        };
-        stub.ip = docker(&[
-            "inspect",
-            "--format",
-            "{{.NetworkSettings.Networks.bridge.IPAddress}}",
-            &stub.name,
-        ])
-        .ok_or("inspect the stub server address")?;
-        Ok(stub)
-    }
-}
-
-impl Drop for StubServer {
-    fn drop(&mut self) {
-        let _ = docker(&["rm", "-f", &self.name]);
+            ))
+            .output();
+        let container = DockerContainer::from_run("the stub server", started)?;
+        let address = Command::new("docker")
+            .args(["inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}"])
+            .arg(container.id())
+            .output();
+        let ip = docker_stdout("find the stub server address", address)?;
+        Ok(Self { container, ip })
     }
 }
 
@@ -261,9 +237,9 @@ async fn the_egress_sidecar_is_hardened_and_enforces_the_policy() -> TestResult 
     }
     let server = JetStreamTestServer::start().await;
     let provider = build_provider(&server).await?;
-    let stub = StubServer::start("egress-stub").await?;
+    let stub = StubServer::start().await?;
     // A second host serving the same port, which the policy never mentions.
-    let unlisted = StubServer::start("egress-unlisted").await?;
+    let unlisted = StubServer::start().await?;
 
     let lease_id = fresh_lease_id();
     provider.lease(&lease_request(&stub.ip)?, &lease_id).await?;
@@ -398,7 +374,7 @@ async fn only_proxied_tcp_leaves_the_sandbox() -> TestResult {
     }
     let server = JetStreamTestServer::start().await;
     let provider = build_provider(&server).await?;
-    let stub = StubServer::start("egress-udp-stub").await?;
+    let stub = StubServer::start().await?;
 
     let rules = vec![
         DomainRule {
@@ -471,7 +447,7 @@ async fn egress_bypass_assertions(provider: &DockerWorkerProvider, lease: &Lease
     )
     .await?;
     tokio::time::sleep(Duration::from_secs(1)).await;
-    let received = docker(&["exec", &stub.name, "cat", UDP_PROBE_FILE]).unwrap_or_default();
+    let received = docker(&["exec", stub.container.id(), "cat", UDP_PROBE_FILE]).unwrap_or_default();
     assert!(
         !received.contains("udp-probe"),
         "a UDP datagram reached a host outside the sandbox"

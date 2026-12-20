@@ -6,6 +6,7 @@ license = "Apache-2.0"
 description = "Durable execution SDK over NATS JetStream: client-side companion to durable-nats server."
 
 [dependencies]
+durable-nats-tracing = { path = "../../../telemetry" }
 anyhow = "1"
 async-nats = "0.42"
 async-trait = "0.1"
@@ -27,13 +28,8 @@ tracing = "0.1"
 
 [dev-dependencies]
 durable-nats-macros = { path = "../durable-nats-macros" }
-testcontainers = "0.20"
 tokio = { version = "1", features = ["full", "test-util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-
-# Removes test containers when a test run is interrupted or times out; Unix-only (signal-hook).
-[target.'cfg(unix)'.dev-dependencies]
-testcontainers = { version = "0.20", features = ["watchdog"] }
 
 [features]
 default = []

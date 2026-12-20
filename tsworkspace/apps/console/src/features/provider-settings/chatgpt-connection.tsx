@@ -207,7 +207,11 @@ function PlanAccount({
     setError(undefined);
     setAccount(undefined);
     try {
-      await clearPlan(slot, account, controller.signal);
+      const outcome = await clearPlan(slot, account, controller.signal);
+      if (outcome === 'removing') {
+        if (!controller.signal.aborted) setError('The change is still finishing. Check the ChatGPT connection soon.');
+        return;
+      }
     } catch {
       if (!controller.signal.aborted) setError('Could not confirm the change. Check the ChatGPT connection.');
       return;
@@ -383,8 +387,8 @@ function PlanAccount({
       )}
       {requiresReconnection && (
         <p role="alert" className="text-danger-ink">
-          This connection was saved before TrogonAI recorded service permissions. Disconnect ChatGPT, then reconnect
-          using the saved registration to grant access.
+          This connection can only be removed. It was saved before TrogonAI recorded service permissions, or an earlier
+          disconnect did not finish. Disconnect ChatGPT, then reconnect using the saved registration to grant access.
         </p>
       )}
       {account?.state === 'active' && !requiresReconnection && (

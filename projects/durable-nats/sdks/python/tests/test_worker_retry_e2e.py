@@ -16,6 +16,7 @@ import time
 
 import pytest
 
+from tests._timeouts import HANG_DEADLINE
 from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = pytest.mark.asyncio
@@ -55,7 +56,7 @@ async def test_always_failing_function_is_rejected_after_max_attempts(live_engin
             handle = r.promises.handle(promise_id, reregister_interval=1.0)
 
             with pytest.raises(ValueError, match="promise rejected"):
-                await asyncio.wait_for(handle.result(), timeout=20.0)
+                await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE)
 
             await asyncio.sleep(0.5)
             assert len(calls) == 3

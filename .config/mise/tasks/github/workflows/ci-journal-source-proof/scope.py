@@ -14,6 +14,7 @@ PREFIXES = (
     "proto/",
     "projects/scheduler-journal-proof/",
     "projects/scheduler-journal-rust-proof/",
+    "projects/scheduler-journal-native-checks/",
     "projects/scheduler-proof/",
     ".config/mise/",
     ".github/workflows/",

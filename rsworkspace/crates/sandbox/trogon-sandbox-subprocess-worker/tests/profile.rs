@@ -1,5 +1,5 @@
 use trogon_sandbox_contract::{
-    CapabilityNeed, CapabilityRequirements, CapabilitySupport, EgressCapability, EgressEnforcementLevel,
+    CapabilityNeed, CapabilityRequirements, CapabilitySupport, EgressCapability, EgressEnforcementLevel, ImageKind,
 };
 #[cfg(windows)]
 use trogon_sandbox_contract::{IsolationTier, ResourceLimitMechanism};
@@ -98,4 +98,18 @@ fn profile_egress_detail_follows_the_proxy_the_platform_can_run() {
     assert_eq!(egress.cidr_allowlist, proxy);
     assert_eq!(egress.proxy_mediated, proxy);
     assert_eq!(egress.host_allowlist, PROFILE.isolation.supports_domain_allowlist);
+}
+
+#[test]
+fn only_images_the_host_already_holds_are_advertised() {
+    for image_kind in [ImageKind::Container, ImageKind::WasmComponent] {
+        assert!(!PROFILE.satisfies(&CapabilityRequirements {
+            image_kind: Some(image_kind),
+            ..Default::default()
+        }));
+    }
+    assert!(PROFILE.satisfies(&CapabilityRequirements {
+        image_kind: Some(ImageKind::ProviderImage),
+        ..Default::default()
+    }));
 }

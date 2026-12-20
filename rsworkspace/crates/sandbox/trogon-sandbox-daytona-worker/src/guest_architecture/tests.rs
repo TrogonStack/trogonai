@@ -19,15 +19,15 @@ fn elf(machine: u16, program_type: u32) -> Vec<u8> {
 
 #[test]
 fn static_x64_and_arm64_executables_are_accepted() -> Result<(), Box<dyn std::error::Error>> {
-    assert_eq!(GuestArchitecture::from_elf(&elf(62, 1))?, GuestArchitecture::X64);
-    assert_eq!(GuestArchitecture::from_elf(&elf(183, 1))?, GuestArchitecture::Arm64);
+    assert_eq!(architecture_from_elf(&elf(62, 1))?, GuestArchitecture::Amd64);
+    assert_eq!(architecture_from_elf(&elf(183, 1))?, GuestArchitecture::Arm64);
     Ok(())
 }
 
 #[test]
 fn an_executable_that_asks_for_an_interpreter_is_refused() {
     assert!(matches!(
-        GuestArchitecture::from_elf(&elf(62, 3)),
+        architecture_from_elf(&elf(62, 3)),
         Err(OrdinaryCommandRuntimeError::GuestInterpreter)
     ));
 }
@@ -35,17 +35,17 @@ fn an_executable_that_asks_for_an_interpreter_is_refused() {
 #[test]
 fn other_machines_and_other_formats_are_refused() {
     assert!(matches!(
-        GuestArchitecture::from_elf(&elf(40, 1)),
+        architecture_from_elf(&elf(40, 1)),
         Err(OrdinaryCommandRuntimeError::ArchitectureUnsupported)
     ));
     assert!(matches!(
-        GuestArchitecture::from_elf(b"#!/bin/sh\n"),
+        architecture_from_elf(b"#!/bin/sh\n"),
         Err(OrdinaryCommandRuntimeError::NotLinuxElf64)
     ));
     let mut big_endian = elf(62, 1);
     big_endian[5] = 2;
     assert!(matches!(
-        GuestArchitecture::from_elf(&big_endian),
+        architecture_from_elf(&big_endian),
         Err(OrdinaryCommandRuntimeError::NotLinuxElf64)
     ));
 }
@@ -55,7 +55,7 @@ fn a_truncated_program_header_table_is_refused() {
     let mut bytes = elf(62, 1);
     bytes.truncate(100);
     assert!(matches!(
-        GuestArchitecture::from_elf(&bytes),
+        architecture_from_elf(&bytes),
         Err(OrdinaryCommandRuntimeError::ArtifactTruncated)
     ));
 }
@@ -65,7 +65,7 @@ fn bad_program_header_geometry_is_refused() {
     let mut bytes = elf(62, 1);
     bytes[54..56].copy_from_slice(&40u16.to_le_bytes());
     assert!(matches!(
-        GuestArchitecture::from_elf(&bytes),
+        architecture_from_elf(&bytes),
         Err(OrdinaryCommandRuntimeError::ElfHeadersInvalid)
     ));
 }
@@ -75,15 +75,15 @@ fn an_unknown_abi_is_refused() {
     let mut bytes = elf(62, 1);
     bytes[16..18].copy_from_slice(&1u16.to_le_bytes());
     assert!(matches!(
-        GuestArchitecture::from_elf(&bytes),
+        architecture_from_elf(&bytes),
         Err(OrdinaryCommandRuntimeError::ElfAbiUnsupported)
     ));
 }
 
 #[test]
 fn node_names_map_to_architectures() -> Result<(), Box<dyn std::error::Error>> {
-    assert_eq!(GuestArchitecture::from_node("x64")?, GuestArchitecture::X64);
-    assert_eq!(GuestArchitecture::from_node("arm64")?, GuestArchitecture::Arm64);
-    assert!(GuestArchitecture::from_node("ia32").is_err());
+    assert_eq!(architecture_from_node("x64")?, GuestArchitecture::Amd64);
+    assert_eq!(architecture_from_node("arm64")?, GuestArchitecture::Arm64);
+    assert!(architecture_from_node("ia32").is_err());
     Ok(())
 }

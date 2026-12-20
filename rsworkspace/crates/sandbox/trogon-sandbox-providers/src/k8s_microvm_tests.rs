@@ -15,8 +15,8 @@ use k8s_openapi::jiff::Timestamp;
 use tokio::sync::watch;
 use trogon_sandbox_contract::{
     BootMode, CloneAuth, CredentialInjection, CredentialProvider, CredentialRequest, CredentialScope,
-    CredentialTransform, DomainPattern, DomainRule, DomainRuleAction, HeaderName, IsolationTier, NetworkPolicy,
-    OutputRetention, PrivilegedAccess, PullSecretId, SecretRef, UnixSignal,
+    CredentialTransform, DomainPattern, DomainRule, DomainRuleAction, GuestArchitecture, HeaderName, IsolationTier,
+    NetworkPolicy, OutputRetention, PrivilegedAccess, PullSecretId, SecretRef, UnixSignal,
 };
 use trogon_sandbox_protocol::{CA_TRUST_ENV_VARS, DEFAULT_MAX_OUTPUT_BYTES};
 

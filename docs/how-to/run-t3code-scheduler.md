@@ -81,6 +81,11 @@ the task. The service accepts only the caller's own delivery subjects and
 disables source sampling. Set a ten-minute catch-up window explicitly for
 T3 Code tasks.
 
+For interval tasks, set `Every.starts_at` to a stable instant, such as the
+task's original start. Recreating a schedule with a fresh ID then keeps the
+cadence, instead of restarting it from the moment of creation. See
+[Interval cadence](../reference/scheduler.md#interval-cadence).
+
 Use `GetSchedule` to look up the next due time. When a message arrives,
 deduplicate by schedule ID and occurrence sequence. Persist the run or
 missed-run decision before acknowledging the message. Acknowledging first

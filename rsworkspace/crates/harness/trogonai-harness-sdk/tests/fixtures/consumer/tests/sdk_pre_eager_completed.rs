@@ -16,9 +16,7 @@ use trogonai_harness_host::private_state::{LeafName, PrivateStore};
 use trogonai_harness_host::{CancelToken, Tracer};
 use trogonai_harness_host_native::{BlockingTimer, SystemClock, SystemEntropy};
 use trogonai_harness_session::SessionStore;
-use trogonai_harness_session::child_store::{
-    ManagedChildKind, ManagedName, Mode as ChildMode, SessionChildCapability,
-};
+use trogonai_harness_session::child_store::{ManagedChildKind, ManagedName, Mode as ChildMode, SessionChildCapability};
 use trogonai_harness_session::conversation_event::{
     ConversationEvent, append_history_turn_conversation_events, decode_conversation_envelope,
 };
@@ -37,8 +35,8 @@ use trogonai_harness_session::root::SessionsRoot;
 use trogonai_harness_session::store_types::MAX_SESSION_BYTES;
 use trogonai_harness_types::execution::ToolExecutionStep;
 use trogonai_harness_types::{
-    ArtifactHandle, AssistantHistoryTurn, ContentHash, ContextHistoryCut, HistoryTurn,
-    PersistedToolResult, PersistedToolStatus, ToolCall, ToolCallId, ToolName, UnixMillis, UserTurn,
+    ArtifactHandle, AssistantHistoryTurn, ContentHash, ContextHistoryCut, HistoryTurn, PersistedToolResult,
+    PersistedToolStatus, ToolCall, ToolCallId, ToolName, UnixMillis, UserTurn,
 };
 use trogonai_native::LocalHost;
 
@@ -49,16 +47,10 @@ fn bounded<F: Future>(future: F) -> F::Output {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut future = Box::pin(future);
     loop {
-        if let Poll::Ready(value) = future
-            .as_mut()
-            .poll(&mut Context::from_waker(noop_waker_ref()))
-        {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut Context::from_waker(noop_waker_ref())) {
             return value;
         }
-        assert!(
-            Instant::now() < deadline,
-            "existing10second public operation bound"
-        );
+        assert!(Instant::now() < deadline, "existing10second public operation bound");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -93,10 +85,7 @@ fn read_turn(id: &str, byte: char) -> HistoryTurn {
         PersistedToolStatus::Success,
         byte.to_string().repeat(BODY_BYTES),
     );
-    let mut turn = AssistantHistoryTurn::new(
-        UserTurn::new("Retain this native fixture read"),
-        "Read complete.",
-    );
+    let mut turn = AssistantHistoryTurn::new(UserTurn::new("Retain this native fixture read"), "Read complete.");
     turn.execution
         .tool_steps
         .push(ToolExecutionStep::new(vec![call], vec![result]));
@@ -134,15 +123,9 @@ impl Fixture {
         private_directory(&root.join("state"));
         std::fs::write(root.join("workspace/fixture.txt"), "native fixture source").unwrap();
         let workspace = WorkspaceRoot::new(root.join("workspace").to_str().unwrap()).unwrap();
-        let directory =
-            trogonai_harness_host_native::private_state::open_private_dir(&root.join("state"))
-                .unwrap();
+        let directory = trogonai_harness_host_native::private_state::open_private_dir(&root.join("state")).unwrap();
         let store = SessionStore::new(
-            SessionsRoot::over(
-                PrivateStore::new(directory),
-                root.join("state"),
-                OpenMode::Writable,
-            ),
+            SessionsRoot::over(PrivateStore::new(directory), root.join("state"), OpenMode::Writable),
             workspace.clone(),
             Arc::new(Settings),
         );
@@ -183,13 +166,9 @@ impl Fixture {
         let mut pending = read_turn("pending-read", 'z');
         bounded(writer.prepare_history_turn_for_commit(&mut pending)).unwrap();
         base.history = DurableHistory::new(completed);
-        bounded(writer.commit_durable_state_replacement(base.clone(), base.updated_at.as_millis()))
-            .unwrap();
+        bounded(writer.commit_durable_state_replacement(base.clone(), base.updated_at.as_millis())).unwrap();
         drop(writer);
-        let summary = trogonai_harness_session::compaction::build_compacted_summary_turn(
-            None,
-            base.history.turns(),
-        );
+        let summary = trogonai_harness_session::compaction::build_compacted_summary_turn(None, base.history.turns());
         assert_eq!(summary.removed_turn_count, 2);
         assert_eq!(summary.compaction_count, 1);
         assert!(!summary.legacy.root_user_messages_complete);
@@ -239,20 +218,15 @@ impl Fixture {
         assert_eq!(archive.turn_open(), !settled);
         drop(archive);
         drop(owner);
-        let metadata: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(root.join("state").join(id.as_str()).join("session.json")).unwrap(),
-        )
-        .unwrap();
+        let metadata: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join("state").join(id.as_str()).join("session.json")).unwrap())
+                .unwrap();
         assert_eq!(metadata["schema_version"], 7);
         assert!(metadata.get("read_projection").is_none());
-        let physical =
-            std::fs::read(root.join("state").join(id.as_str()).join(EVENTS_FILE)).unwrap();
+        let physical = std::fs::read(root.join("state").join(id.as_str()).join(EVENTS_FILE)).unwrap();
         assert!(physical.len() < MAX_SESSION_BYTES);
         let mut pending_results = 0;
-        for line in std::str::from_utf8(&physical)
-            .unwrap()
-            .split_inclusive('\n')
-        {
+        for line in std::str::from_utf8(&physical).unwrap().split_inclusive('\n') {
             assert!(!line.contains("read_projection"));
             let frame = decode_conversation_envelope(line).unwrap();
             if let ConversationEvent::ToolResult(result) = frame.event {
@@ -281,12 +255,7 @@ impl Fixture {
         assert_eq!(admitted.history.context_start(), 2);
         if settled {
             assert_eq!(admitted.history.turns().len(), 4);
-            assert!(
-                admitted
-                    .history
-                    .turns()
-                    .starts_with(completed_value.history.turns())
-            );
+            assert!(admitted.history.turns().starts_with(completed_value.history.turns()));
         } else {
             assert_eq!(admitted, completed_value);
             assert_eq!(loaded.value, encoded(&completed_value));
@@ -301,26 +270,17 @@ impl Fixture {
         assert_eq!(turns.len(), 4);
         assert!(matches!(turns[2], HistoryTurn::CompactedSummary(_)));
         let directory = bounded(native.session_store().open_session_dir(&id)).unwrap();
-        let mut capability = bounded(SessionChildCapability::init(
-            directory,
-            "/session",
-            ChildMode::ReadOnly,
-        ))
-        .unwrap();
+        let mut capability = bounded(SessionChildCapability::init(directory, "/session", ChildMode::ReadOnly)).unwrap();
         let mut bodies = 0usize;
         for turn in &mut turns {
             if let Some(execution) = turn.execution_mut() {
-                for result in execution
-                    .tool_steps
-                    .iter_mut()
-                    .flat_map(|step| &mut step.tool_results)
-                {
+                for result in execution.tool_steps.iter_mut().flat_map(|step| &mut step.tool_results) {
                     assert_eq!(result.memory.stored_output_bytes(), BODY_BYTES);
                     let handle = result.memory.output().handle().unwrap();
-                    let file = bounded(capability.open_file_read_only(
-                        ManagedChildKind::ToolResults,
-                        &ManagedName::new(handle).unwrap(),
-                    ))
+                    let file = bounded(
+                        capability
+                            .open_file_read_only(ManagedChildKind::ToolResults, &ManagedName::new(handle).unwrap()),
+                    )
                     .unwrap();
                     let body = bounded(file.read_to_end(BODY_BYTES)).unwrap();
                     assert_eq!(body.len(), BODY_BYTES);
@@ -373,9 +333,7 @@ fn witness(root: &Path) -> BTreeMap<PathBuf, Node> {
         assert!(!stat.file_type().is_symlink() && (stat.is_dir() || stat.is_file()));
         let bytes = if stat.is_file() {
             assert!(stat.len() <= 16 * 1024 * 1024);
-            *total = total
-                .checked_add(usize::try_from(stat.len()).unwrap())
-                .unwrap();
+            *total = total.checked_add(usize::try_from(stat.len()).unwrap()).unwrap();
             assert!(*total <= 32 * 1024 * 1024);
             std::fs::read(path).unwrap()
         } else {
@@ -490,10 +448,7 @@ fn sdk_completed_reopen_refuses_hidden_under_budget_pending_work_without_normali
     );
     assert_unchanged(&fixture, before);
     assert_eq!(witness(&fixture.workspace()), workspace_before);
-    assert!(matches!(
-        result,
-        Err(Error::Reopen(SessionReopenError::InvalidState))
-    ));
+    assert!(matches!(result, Err(Error::Reopen(SessionReopenError::InvalidState))));
     assert_eq!(provider.streams.load(Ordering::SeqCst), 0);
     assert_eq!(provider.models.load(Ordering::SeqCst), 0);
 }
@@ -507,17 +462,14 @@ fn sdk_completed_reopen_accepts_the_paired_settled_compacted_native_archive() {
     let provider = Arc::new(Provider::default());
     let system = system(&fixture, provider.clone());
     println!("SDK_PRE_EAGER_PAIRED_SETTLED_BELOW_BUDGET_AND_CONTEXT_VERIFIED");
-    let session = bounded(system.reopen(&fixture.id))
-        .expect("paired supported completed archive must reopen");
+    let session = bounded(system.reopen(&fixture.id)).expect("paired supported completed archive must reopen");
     assert_eq!(session.id(), &fixture.id);
     drop(session);
     assert_unchanged(&fixture, before);
     assert_eq!(witness(&fixture.workspace()), workspace_before);
     assert_eq!(provider.streams.load(Ordering::SeqCst), 0);
     assert_eq!(provider.models.load(Ordering::SeqCst), 0);
-    let loaded = bounded(fixture.native.load_encoded(&fixture.id))
-        .unwrap()
-        .unwrap();
+    let loaded = bounded(fixture.native.load_encoded(&fixture.id)).unwrap().unwrap();
     assert_eq!(loaded.revision, fixture.admitted_revision);
     let actual = decode_state(
         std::str::from_utf8(&loaded.value).unwrap(),

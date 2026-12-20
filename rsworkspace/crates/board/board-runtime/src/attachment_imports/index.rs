@@ -2,6 +2,7 @@ use anyhow::{Result, anyhow};
 use async_nats::jetstream::kv::{self, CreateErrorKind, Operation, UpdateErrorKind};
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use trogon_decider_nats::ensure_bucket;
 
 use super::constants::{INDEX_BUCKET, INDEX_RETRIES};
@@ -97,21 +98,22 @@ pub(crate) fn scan_error(context: &str, failures: &[IndexFailure]) -> anyhow::Er
 /// The tenant-wide index of attachments waiting for an import outcome.
 #[derive(Clone)]
 pub(crate) struct AttachmentIndex {
-    bucket: kv::Store,
+    bucket: Arc<kv::Store>,
 }
 
 impl AttachmentIndex {
     pub(crate) async fn open(js: &async_nats::jetstream::Context) -> Result<Self> {
+        let bucket = ensure_bucket(
+            js,
+            kv::Config {
+                bucket: INDEX_BUCKET.into(),
+                history: 1,
+                ..Default::default()
+            },
+        )
+        .await?;
         Ok(Self {
-            bucket: ensure_bucket(
-                js,
-                kv::Config {
-                    bucket: INDEX_BUCKET.into(),
-                    history: 1,
-                    ..Default::default()
-                },
-            )
-            .await?,
+            bucket: Arc::new(bucket),
         })
     }
 

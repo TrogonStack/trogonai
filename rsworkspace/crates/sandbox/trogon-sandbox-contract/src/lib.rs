@@ -995,5 +995,5 @@ pub use guest_git_relay_grant::GuestGitRelayGrant;
 pub use guest_model_relay_grant::GuestModelRelayGrant;
 pub use guest_preview_request::GuestPreviewRequest;
 pub use guest_preview_response::GuestPreviewResponse;
-pub use guest_target::{GuestAccelerator, GuestArchitecture, GuestExecutionMode, GuestOs, GuestRuntime, GuestTarget};
+pub use guest_target::*;
 pub use preview_http_result::PreviewHttpResult;
