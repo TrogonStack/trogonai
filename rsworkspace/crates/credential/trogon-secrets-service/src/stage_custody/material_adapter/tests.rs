@@ -388,6 +388,7 @@ impl StageMetadata for FakeLifecycle {
             .and_then(|bundle| bundle.secret_version_ref.as_option().cloned())
             .unwrap_or_default();
         let metadata = StagedBundleMetadata {
+            recorded_at: std::time::UNIX_EPOCH,
             attempt_ref: command.attempt_ref.as_option().cloned().unwrap_or_default(),
             staged_bundle_ref: staged_bundle_ref.clone(),
             bundle: command.bundle.as_option().cloned().unwrap_or_default(),
