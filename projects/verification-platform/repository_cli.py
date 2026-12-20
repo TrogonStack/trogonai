@@ -120,6 +120,10 @@ def parse():
         "--analyze", action="store_true",
         help="Run bounded native model and scenario analysis with a feature-enabled inspector",
     )
+    native.add_argument(
+        "--check-storage-keys", action="store_true",
+        help="Check exported entry keys with the native owner's canonical storage codec",
+    )
     graph = command("graph", "List dependencies, consumer checks and missing implications")
     graph.add_argument("--only", metavar="ID", help="Start from one configured check")
     selection = check.add_mutually_exclusive_group()
@@ -337,7 +341,7 @@ def dispatch(args):
         return repository_atlas_native_origin.describe(
             Project.load(root, state, allow_empty_checks=True), args.inspector, args.bundle, args.issuer,
             args.issuer_digest, args.requirement, args.model, args.decision, args.command_slice, args.scenario,
-            analyze=args.analyze,
+            analyze=args.analyze, check_storage_keys=args.check_storage_keys,
         )
     if args.action == "graph":
         repo = Project.load(root, state)

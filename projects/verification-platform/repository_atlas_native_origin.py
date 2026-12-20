@@ -24,19 +24,28 @@ SERVICE_LEVEL_OBJECTIVE ALERT_POLICY ALERT_NOTIFICATION_TARGET TYPE_LIBRARY CHAN
 DATA_STORE SPECIFICATION DATA_PRODUCT TEAM PERSON DECISION DOCUMENT DESIGN_GRAPH
 SYSTEM_GROUP ENUMERATION
 """.split())
-SCOPE = (
-    "The native Decision and scenario occur in issuer-authenticated manifest text. "
-    "Their kind, identity and owner-derived semantic content hash match the bundle snapshot entries. "
-    "That hash excludes server-owned system metadata and does not establish byte equality. "
-    "Entry keys remain opaque and the whole snapshot ID was not recomputed. Their "
-    "requirement association is declared only. No native model analysis or implementation "
-    "proof was executed. This inspection grants no approval or release authority."
-)
-ANALYSIS_SCOPE = SCOPE.replace(
-    "No native model analysis or implementation proof was executed.",
-    "Native model and scenario analysis ran on the exported closure with builtin types only. "
-    "It does not establish full server RPC parity or prove the original Rust implementation.",
-)
+
+
+def _scope(analyze, check_storage_keys):
+    key_scope = (
+        "Exported entry keys match the owner's canonical storage codec. "
+        "The whole stored snapshot ID was not recomputed. "
+        if check_storage_keys else
+        "Entry keys remain opaque and the whole snapshot ID was not recomputed. "
+    )
+    analysis_scope = (
+        "Native model and scenario analysis ran on the exported closure with builtin types only. "
+        "It does not establish full server RPC parity or prove the original Rust implementation. "
+        if analyze else
+        "No native model analysis or implementation proof was executed. "
+    )
+    return (
+        "The native Decision and scenario occur in issuer-authenticated manifest text. "
+        "Their kind, identity and owner-derived semantic content hash match the bundle snapshot entries. "
+        "That hash excludes server-owned system metadata and does not establish byte equality. "
+        + key_scope + "Their requirement association is declared only. " + analysis_scope
+        + "This inspection grants no approval or release authority."
+    )
 
 
 def identity(value):
@@ -98,10 +107,16 @@ def _run(argv, timeout=120):
         raise ValueError("Native Atlas inspection failed or exceeded its execution bounds") from None
 
 
-def _inspect(inspector, bundle, issuer, *, analyze=False):
+def _inspect(inspector, bundle, issuer, *, analyze=False, check_storage_keys=False):
+    require(
+        type(analyze) is bool and type(check_storage_keys) is bool,
+        "Native analysis and storage-key checks require explicit boolean selections",
+    )
     arguments = [str(inspector), "--bundle", str(bundle), "--trusted-key", str(issuer)]
     if analyze:
         arguments.append("--analyze")
+    if check_storage_keys:
+        arguments.append("--check-storage-keys")
     try:
         result = json.loads(
             _run(arguments),
@@ -110,14 +125,17 @@ def _inspect(inspector, bundle, issuer, *, analyze=False):
     except (ValueError, UnicodeError):
         raise ValueError("Invalid or unsuccessful native Atlas inspection response") from None
     expected = {
-        "schema": 3 if analyze else 2, "owner_revision": OWNER_REVISION, "input_kind": "trusted-native-bundle",
+        "schema": 4 if check_storage_keys else 3 if analyze else 2, "owner_revision": OWNER_REVISION, "input_kind": "trusted-native-bundle",
         "authenticity": "authenticated", "approval": "none", "source_correspondence": "unproved",
         "mathematical_verification": False, "snapshot_entry_correspondence": "checked",
-        "snapshot_identity_correspondence": "not-checked", "storage_key_correspondence": "not-checked",
+        "snapshot_identity_correspondence": "not-checked",
+        "storage_key_correspondence": "checked" if check_storage_keys else "not-checked",
     }
     fields = {*expected, "owner_verification", "scope", "state", "sources", "snapshot_entries"}
     if analyze:
         fields.add("native_analysis")
+    if check_storage_keys:
+        fields.add("storage_keys")
     require(
         isinstance(result, dict) and result.keys() == fields,
         "Invalid native Atlas inspection response",
@@ -160,6 +178,8 @@ def _inspect(inspector, bundle, issuer, *, analyze=False):
             "Invalid native Atlas typed entities",
         )
     _snapshot_entries(result)
+    if check_storage_keys:
+        _storage_keys(result)
     if analyze:
         _analysis(result)
     return result
@@ -241,6 +261,36 @@ def _selected_snapshot_entry(checked, kind, native_id):
     reference = _entity_reference({kind: {"id": native_id}})
     matches = [row for row in checked["snapshot_entries"] if row["entry"]["entity"] == reference]
     require(len(matches) == 1, "Select exactly one native snapshot correspondence entry")
+    return matches[0]
+
+
+def _storage_keys(checked):
+    keys = checked["storage_keys"]
+    require(
+        isinstance(keys, dict) and keys.keys() == {"execution", "input_scope", "entries_examined", "subjects"}
+        and keys["execution"] == "executed" and keys["input_scope"] == "exported-entries-only"
+        and type(keys["entries_examined"]) is int
+        and keys["entries_examined"] == len(checked["snapshot_entries"])
+        and isinstance(keys["subjects"], list) and len(keys["subjects"]) == keys["entries_examined"],
+        "Invalid native storage-key correspondence response",
+    )
+    for subject, row in zip(keys["subjects"], checked["snapshot_entries"]):
+        require(
+            isinstance(subject, dict)
+            and subject.keys() == {"source_role", "entity_index", "key", "canonical_key", "entity"}
+            and subject["source_role"] == row["source_role"] and type(subject["entity_index"]) is int
+            and subject["entity_index"] == row["entity_index"]
+            and subject["entity"] == row["entry"]["entity"]
+            and isinstance(subject["key"], str) and subject["key"] == row["entry"].get("key", "")
+            and isinstance(subject["canonical_key"], str) and subject["canonical_key"] == subject["key"],
+            "Native storage-key correspondence does not match the exported entry",
+        )
+
+
+def _selected_storage_key(checked, kind, native_id):
+    reference = _entity_reference({kind: {"id": native_id}})
+    matches = [subject for subject in checked["storage_keys"]["subjects"] if subject["entity"] == reference]
+    require(len(matches) == 1, "Select exactly one native storage-key correspondence subject")
     return matches[0]
 
 
@@ -336,8 +386,12 @@ def _names_slice(subject, slice_id):
 
 
 def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_digest: str,
-             requirement: str, model: str, decision: str, command_slice: str, scenario: str, *, analyze=False) -> dict:
-    require(type(analyze) is bool, "Native analysis requires an explicit boolean selection")
+             requirement: str, model: str, decision: str, command_slice: str, scenario: str, *,
+             analyze=False, check_storage_keys=False) -> dict:
+    require(
+        type(analyze) is bool and type(check_storage_keys) is bool,
+        "Native analysis and storage-key checks require explicit boolean selections",
+    )
     require(
         isinstance(issuer_digest, str) and re.fullmatch(r"[0-9a-f]{64}", issuer_digest),
         "Supply the independently obtained lowercase issuer digest",
@@ -371,7 +425,10 @@ def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_
             0 < len(openssl_version.encode()) <= 512 and openssl_version.isprintable(),
             "Invalid OpenSSL version response",
         )
-        checked = _inspect(executable, retained_bundle, retained_issuer, analyze=analyze)
+        checked = _inspect(
+            executable, retained_bundle, retained_issuer,
+            analyze=analyze, check_storage_keys=check_storage_keys,
+        )
         require(
             _file(retained_bundle, MAX_BUNDLE, "native bundle")[1] == bundle_bytes
             and _file(retained_issuer, 4096, "issuer public key")[1] == issuer_bytes,
@@ -416,7 +473,7 @@ def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_
         )
     repo.clean()
     report = {
-        "schema": 3 if analyze else 2, "stage": "atlas-native-origin", "project": repo.name,
+        "schema": 4 if check_storage_keys else 3 if analyze else 2, "stage": "atlas-native-origin", "project": repo.name,
         "commit": repo.commit, "tree": repo.tree, "config": repo.config, "manifest": requirements["manifest"],
         "requirement": {"id": rule["id"], "status": "unproved"},
         "inspector": {
@@ -431,17 +488,22 @@ def describe(repo: Project, inspector: Path, bundle: Path, issuer: Path, issuer_
             "scenario": matches[0], "decision_source": decision_source, "scenario_source": slice_source,
             "sources": [{key: source[key] for key in ("role", "sha256")} for source in checked["sources"]],
             "text_membership": "issuer-attested", "snapshot_entry_correspondence": "checked",
-            "snapshot_identity_correspondence": "not-checked", "storage_key_correspondence": "not-checked",
+            "snapshot_identity_correspondence": "not-checked",
+            "storage_key_correspondence": "checked" if check_storage_keys else "not-checked",
             "decision_snapshot_entry": _selected_snapshot_entry(checked, "decision", decision_id),
             "command_slice_snapshot_entry": _selected_snapshot_entry(checked, "commandSlice", slice_id),
             "native_verification_execution": "executed", "native_model_analysis": "executed" if analyze else "not-executed",
         },
         "approval": "not-established", "requirement_binding": "declared-only",
         "source_correspondence": "unproved", "mathematical_verification": False,
-        "scope": ANALYSIS_SCOPE if analyze else SCOPE,
+        "scope": _scope(analyze, check_storage_keys),
     }
     if analyze:
         report["origin"]["native_analysis"] = checked["native_analysis"]
+    if check_storage_keys:
+        report["origin"]["storage_keys"] = checked["storage_keys"]
+        report["origin"]["decision_storage_key"] = _selected_storage_key(checked, "decision", decision_id)
+        report["origin"]["command_slice_storage_key"] = _selected_storage_key(checked, "commandSlice", slice_id)
     return report
 
 
