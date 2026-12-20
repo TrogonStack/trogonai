@@ -73,6 +73,12 @@ def describe(repo: Project, only: str | None) -> dict:
                 engineering, "link-implementation", name, name,
                 requirement=name,
             )
+        if "obligations" in row and not row["obligations"]:
+            _entry(
+                engineering, "define-formal-obligation", name, name,
+                requirement=name,
+                scope="Link an exact pinned Lean proposition; the binding remains a declaration, not implementation proof.",
+            )
         for assumption in row["assumptions"]:
             _entry(
                 engineering, "establish-assumption", assumption, name,

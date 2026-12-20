@@ -26,8 +26,8 @@ existing repository CLI. It can show missing check or implementation links,
 or a check that has no evidence yet, without halting inspection of the other
 requirements.
 
-The manifest is not an attested Atlas export or a recorded domain decision.
-It provides a portable traceability surface while those integrations retain
+The manifest is not an attested Atlas export or a journal-authorized domain
+decision. It provides a portable traceability surface while those integrations retain
 their separate acceptance criteria. Existing projects can continue to use
 the CLI without a requirements manifest.
 
@@ -35,7 +35,7 @@ the CLI without a requirements manifest.
 
 | Capability | Current boundary | Remaining obligation |
 | --- | --- | --- |
-| Requirement traceability | Declared rules, committed source references and validated local check observations | Review the rule, its formal statement and its applicability to the implementation |
+| Requirement traceability | Declared rules, version 3 matched proposition bindings, committed source references and validated local observations | Establish the rule's meaning and its applicability to the implementation |
 | Lean and TLA+ checks | Named theorems or a declared explored model | Connect the representation to the behavior of the original code |
 | Source-connected Scheduler proofs | Supported compiler-derived definitions with explicit trusted contracts | Discharge the remaining translation, library and storage premises |
 | Native journal codec checks | Finite generated executions and compiled mutation controls | Discharge the codec properties required by the agreed claims |
@@ -65,11 +65,13 @@ The [supported origin inspector](../how-to/inspect-atlas-origin.md) associates a
 
 ## Next product boundaries
 
-The read-only report does not decide whether an obligation has been
-mathematically discharged. The next integration must bind a reviewed Atlas
-requirement and formal statement to admissible implementation evidence.
-That binding must distinguish proof, model exploration, finite tests,
-assumptions, counterexamples and missing evidence.
+[Version 3 bindings](../how-to/bind-formal-statements.md) enforce that each
+declared obligation names the exact independently pinned Lean proposition.
+This mechanical match does not decide whether a requirement has been
+mathematically discharged. The remaining integration must establish the
+reviewed Atlas rule's meaning and connect it to admissible implementation
+evidence. Keep proof, model exploration, finite tests, assumptions,
+counterexamples and missing evidence distinct.
 
 The [existing work items](../../_TODO.md) retain the requirements for typed
 evidence import, source applicability, composition, product exports and

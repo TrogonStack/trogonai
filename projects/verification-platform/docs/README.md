@@ -8,6 +8,8 @@
 
 [Record unanswered domain questions and reviewed answers](how-to/record-domain-decisions.md) with stable IDs linked to the affected requirements. These authoring records carry no approval authority.
 
+[Bind a requirement to a formal statement](how-to/bind-formal-statements.md) with an exact pinned Lean proposition and its hypotheses.
+
 [Plan the remaining verification work](how-to/plan-verification-work.md) with separate domain questions, engineering gaps and reusable check references. The preview executes and assigns nothing.
 
 [Inspect an authenticated Atlas scenario origin](how-to/inspect-atlas-origin.md) while retaining the separate approval and implementation-correspondence boundaries.

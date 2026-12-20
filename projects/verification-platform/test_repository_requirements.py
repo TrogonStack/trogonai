@@ -345,7 +345,7 @@ class RequirementsTests(RepositoryCase):
         outside.write_text(json.dumps({"version": 1, "requirements": [self.requirement]}))
         self.manifest.symlink_to(outside)
         self.commit()
-        with self.assertRaisesRegex(ValueError, "unlinked"):
+        with self.assertRaisesRegex(ValueError, "expected a committed regular file without links"):
             self.command()
 
     def test_dirty_source_manifest_and_untracked_inputs_are_refused(self):
@@ -358,7 +358,7 @@ class RequirementsTests(RepositoryCase):
         source.write_bytes(original)
         original = self.manifest.read_bytes()
         self.manifest.write_text("{}")
-        with self.assertRaisesRegex(ValueError, "Commit or set aside"):
+        with self.assertRaisesRegex(ValueError, "Expected requirements manifest version 1, 2 or 3"):
             self.command()
         self.manifest.write_bytes(original)
         untracked = self.root / "new"
@@ -388,7 +388,7 @@ class RequirementsTests(RepositoryCase):
         self.prepare()
         self.manifest.write_bytes(b" " * ((128 << 10) + 1))
         self.commit()
-        with self.assertRaisesRegex(ValueError, "Missing or invalid requirements.json"):
+        with self.assertRaisesRegex(ValueError, "input exceeds the supported size"):
             self.command()
         for change in (
             {"unknowns": [str(i) for i in range(65)]},
