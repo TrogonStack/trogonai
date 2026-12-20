@@ -23,6 +23,7 @@ from durable_nats_sdk.local_network import LocalNetwork
 from durable_nats_sdk.network import ServerError, worker_address, worker_subject
 from durable_nats_sdk.retry import ExponentialRetry, FailedAttempts, NeverRetry
 from durable_nats_sdk.worker import Worker
+from tests._timeouts import HANG_DEADLINE
 
 pytestmark = pytest.mark.asyncio
 
@@ -175,7 +176,7 @@ async def _run_until_settled(network: LocalNetwork, worker: Worker, group: str, 
     try:
         await asyncio.sleep(0.05)
         await _send_execute(worker_subject(group), task_id, 0, network)
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(HANG_DEADLINE):
             while (await _promise_get(network, task_id)).is_pending:
                 await asyncio.sleep(0.01)
     finally:
@@ -383,7 +384,7 @@ class TestSuspendFailure:
         network = FaultyNetwork("task.suspend", ServerError(409, "task.suspend", {}))
         _make_task(network, "t", "wf", [])
 
-        await asyncio.wait_for(self._worker(network)._execute_task("t", 0), timeout=2)
+        await asyncio.wait_for(self._worker(network)._execute_task("t", 0), timeout=HANG_DEADLINE)
 
         assert (await _promise_get(network, "t")).is_pending
         assert network._tasks["t"]["state"] == "acquired"
@@ -419,7 +420,7 @@ class TestSuspendFailure:
 
         network.send = record
 
-        await asyncio.wait_for(self._nested_worker(network)._execute_task("t", 0), timeout=2)
+        await asyncio.wait_for(self._nested_worker(network)._execute_task("t", 0), timeout=HANG_DEADLINE)
 
         assert [(s["id"], s["actions"][0]["data"]) for s in suspended] == [
             ("t", {"awaiter": "t", "awaited": "t/0/0"})
@@ -429,7 +430,7 @@ class TestSuspendFailure:
         network = FaultyNetwork("task.suspend", ServerError(409, "task.suspend", {}))
         _make_task(network, "t", "wf", [])
 
-        await asyncio.wait_for(self._nested_worker(network)._execute_task("t", 0), timeout=2)
+        await asyncio.wait_for(self._nested_worker(network)._execute_task("t", 0), timeout=HANG_DEADLINE)
 
         assert (await _promise_get(network, "t")).is_pending
         assert (await _promise_get(network, "t/0")).is_pending
@@ -441,7 +442,7 @@ class TestSuspendFailure:
         _make_task(network, "t", "wf", [])
         worker = self._nested_worker(network)
 
-        await asyncio.wait_for(worker._execute_task("t", 0), timeout=2)
+        await asyncio.wait_for(worker._execute_task("t", 0), timeout=HANG_DEADLINE)
 
         assert network._tasks["t"]["state"] == "pending"
         assert len(worker._failed_attempts) == 0
@@ -469,7 +470,7 @@ class TestSuspendFailure:
         try:
             await asyncio.sleep(0.05)
             await _send_execute(worker_subject(group), "t", 0, network)
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(HANG_DEADLINE):
                 while (await _promise_get(network, "t")).is_pending:
                     await asyncio.sleep(0.01)
                 while (await _promise_get(network, "t/0")).is_pending:
@@ -489,7 +490,7 @@ class TestSuspendFailure:
         _make_task(network, "t", "wf", [])
         worker = self._worker(network)
 
-        await asyncio.wait_for(worker._execute_task("t", 0), timeout=2)
+        await asyncio.wait_for(worker._execute_task("t", 0), timeout=HANG_DEADLINE)
 
         assert (await _promise_get(network, "t")).is_pending
         assert network._tasks["t"]["state"] == "pending"

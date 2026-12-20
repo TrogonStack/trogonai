@@ -78,6 +78,7 @@ fn run(work: &Path, command: &str) -> serde_json::Value {
             reload: false,
             session_id: None,
             chars: None,
+            keys: Vec::new(),
             force: false,
         },
         ShellExecutionContext {

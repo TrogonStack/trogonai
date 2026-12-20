@@ -156,6 +156,23 @@ Before upgrading an installation with unlabeled resources, inventory its live le
 
 By default an agent whose lease names no user runs as uid 65532, whatever the image's `USER`, so images that default to root start. Set `honorImageUser: true` (`SANDBOX_K8S_HONOR_IMAGE_USER`) to keep the image's own non-root `USER`. An image whose `USER` is root, unset or not a numeric id falls back to uid 65532 with a warning, so the agent never runs as root. A lease that names a user always gets that user.
 
+### Choose the CPU architecture
+
+By default the Kubernetes scheduler may place a sandbox pod on any node, so the worker does not tell the broker which architecture a sandbox gets, and a lease that names a guest platform (`spec.platform.guest`) is never placed on it. Set `guestArchitecture` (`SANDBOX_K8S_GUEST_ARCHITECTURE`) to `arm64` or `amd64` to pin every sandbox pod, warm ones included, to Linux nodes of that architecture and advertise it:
+
+```yaml
+trogon-sandbox-k8s-worker:
+  guestArchitecture: arm64
+```
+
+In a cluster with both, install one worker release per architecture. They can share a namespace: a worker only claims and counts warm pods of its own architecture. The worker's own pod can run on any node its image supports.
+
+The KubeVirt worker has the same setting, `guestArchitecture` (`SANDBOX_KUBEVIRT_GUEST_ARCHITECTURE`). It creates every VM with that `architecture`, and KubeVirt schedules the VM on a matching node. Leave it unset if the cluster enables KubeVirt's `CrossArchitectureVirtualization` feature gate: KubeVirt may then emulate the architecture on another node, and the worker advertises native execution.
+
+The Docker Sandboxes and Daytona workers have a `guestArchitecture` value too. Docker Sandboxes creates every sandbox with it. Daytona only advertises it, because its API takes no architecture. See [Run the Docker Sandboxes worker](./docker-sandboxes-worker.md) and [Run the Daytona worker](./daytona-worker.md).
+
+The broker sends guest leases only to workers with targeted dispatch, so enable `dispatchStorage` and `global.dispatchAuth.verify` as described above.
+
 ### Verify cross-node recovery before rollout
 
 Use a disposable cluster with its own kubeconfig and a single-replica worker StatefulSet. Two local VMs with a shared CSI block storage backend can exercise node recovery. Pick two schedulable nodes in the volume's topology. For a zonal disk, both nodes must be in the disk's zone. Record the CSI driver, storage class, filesystem, and worker image digest with the result.

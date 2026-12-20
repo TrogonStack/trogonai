@@ -1,4 +1,4 @@
-//! Compaction work, steering admission, and history publication on the worker queue.
+//! Compaction activity, steering admission, and history publication on the worker queue.
 
 use trogonai_harness_host::trace::TraceContext;
 use trogonai_harness_host::trace::Tracer;
@@ -8,23 +8,9 @@ use trogonai_harness_output::compaction_activity::{self, Feedback, OperationId, 
 use trogonai_harness_types::TurnId;
 use trogonai_harness_types::lifecycle::ToolLifecycleEvent;
 
-use crate::prompt_queue::{
-    ContextCompactionTask, PromptDelivery, QueuedPrompt, SteeringBoundaryKind, SteeringBoundaryResult, WorkItem,
-};
+use crate::prompt_queue::{PromptDelivery, QueuedPrompt, SteeringBoundaryKind, SteeringBoundaryResult};
 use crate::worker_event::WorkerEvent;
 use crate::worker_runtime::{EnqueueRefusedError, WORKER_TRACE_SCOPE, WorkerRuntime};
-
-/// Whether manual context compaction is waiting or underway.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ContextCompactionStatus {
-    /// No context compaction is waiting or running.
-    #[default]
-    Idle,
-    /// A context compaction is waiting to start.
-    Queued,
-    /// A context compaction is in flight.
-    Running,
-}
 
 /// What a surface reads about steering waiting behind the active turn.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -39,20 +25,6 @@ pub struct SteeringPresentationSnapshot {
 
 pub use crate::worker_event::{ContextCompaction, FreshPromptHistory, FreshPromptPreparation};
 pub use crate::worker_history_publication::{HistoryPublicationError, HistoryPublicationWait};
-
-/// Why context compaction could not be queued.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum ContextCompactionEnqueueError {
-    #[error("a turn could not be finalized, so compaction cannot start")]
-    /// A prior turn could not be finalized.
-    FinalizationFailed,
-    #[error("the worker has been asked to stop")]
-    /// The worker is stopping.
-    Stopped,
-    #[error("the worker is already busy")]
-    /// Other work is already queued or running.
-    Busy,
-}
 
 pub use crate::worker_history_publication::ContextCompactionHandler;
 
@@ -154,52 +126,6 @@ impl WorkerRuntime {
         tracer: &Tracer,
     ) -> Result<TurnId, EnqueueRefusedError> {
         self.admit_prompt_internal(prompt, true, tracer)
-    }
-
-    /// Queues context compaction when no other work is active.
-    pub fn enqueue_context_compaction(
-        &mut self,
-        mut task: ContextCompactionTask,
-        tracer: &Tracer,
-    ) -> Result<(), ContextCompactionEnqueueError> {
-        if self.finalization_failure.is_some() {
-            return Err(ContextCompactionEnqueueError::FinalizationFailed);
-        }
-        if self.stop_requested {
-            return Err(ContextCompactionEnqueueError::Stopped);
-        }
-        if self.processing || !self.queued.is_empty() || self.queued_context_compaction.is_some() {
-            return Err(ContextCompactionEnqueueError::Busy);
-        }
-        if task.turn_id.get() == 0 {
-            task.turn_id = TurnId::new(tracer.next_turn().get());
-        }
-        if task.operation_id.is_none() {
-            task.operation_id = Some(self.begin_compaction_activity(
-                Origin::Manual,
-                Some(task.turn_id),
-                trogonai_harness_types::UnixMillis::new(0),
-            ));
-        }
-        if let Some(id) = task.operation_id {
-            self.compaction_presentation
-                .queued(id, task.turn_id.get(), trogonai_harness_types::UnixMillis::new(0));
-        }
-        self.queued_context_compaction = Some(task);
-        trace_log!(tracer, WORKER_TRACE_SCOPE, "context compaction enqueued");
-        Ok(())
-    }
-
-    #[must_use]
-    /// Whether context compaction is idle, queued, or running.
-    pub fn context_compaction_status(&self) -> ContextCompactionStatus {
-        if self.active_context_compaction {
-            ContextCompactionStatus::Running
-        } else if self.queued_context_compaction.is_some() {
-            ContextCompactionStatus::Queued
-        } else {
-            ContextCompactionStatus::Idle
-        }
     }
 
     /// Takes steering eligible at this turn boundary.
@@ -305,27 +231,6 @@ impl WorkerRuntime {
         messages
     }
 
-    /// Takes the next compaction or prompt the worker may start.
-    pub fn try_take_next_work(&mut self, tracer: &Tracer) -> Option<WorkItem> {
-        if (self.queued.is_empty() && self.queued_context_compaction.is_none())
-            || self.turn_start_held
-            || self.stop_requested
-        {
-            return None;
-        }
-        if let Some(task) = self.queued_context_compaction.take() {
-            self.signals.clear_for_new_turn();
-            self.processing = true;
-            self.active_turn_id = Some(task.turn_id);
-            self.active_context_compaction = true;
-            if let Some(id) = task.operation_id {
-                self.compaction_presentation.running(id, Stage::Preparation);
-            }
-            return Some(WorkItem::CompactContext(task));
-        }
-        self.try_take_next_prompt(tracer).map(WorkItem::Prompt)
-    }
-
     /// Marks a directly driven turn as processing.
     pub fn begin_direct_processing(&mut self, turn_id: TurnId) -> bool {
         if self.processing || self.stop_requested {
@@ -394,8 +299,6 @@ impl WorkerRuntime {
     ) {
         self.clear_queued_prompts(retained_images, discarder, tracer);
         self.queued_history.clear();
-        self.queued_context_compaction = None;
-        self.active_context_compaction = false;
     }
 }
 

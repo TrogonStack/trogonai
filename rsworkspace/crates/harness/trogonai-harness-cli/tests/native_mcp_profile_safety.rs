@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/private_modes.rs"]
 mod private_modes;
 
@@ -39,7 +41,7 @@ impl Home {
     }
 
     fn command(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+        Command::new(agent_binary::path())
             .args(args)
             .env_clear()
             .env("HOME", &self.0)

@@ -331,6 +331,14 @@ impl<T> Opened<T> {
 /// every call and can mean something different each time.
 #[async_trait]
 pub trait PrivateDirHandle: Send + Sync + Any {
+    /// The handle this one forwards to, when it wraps another.
+    ///
+    /// A host renames only between its own directories, so a wrapper that
+    /// leaves this at `None` cannot be moved into from an unwrapped handle.
+    fn wrapped_dir(&self) -> Option<&dyn PrivateDirHandle> {
+        None
+    }
+
     /// Describes this directory.
     async fn stat(&self) -> Result<Stat, HostFailureError>;
 
@@ -464,8 +472,9 @@ pub trait PrivateDirHandle: Send + Sync + Any {
     /// names are in two directories.
     ///
     /// Both directories have to belong to the same host, because a name cannot
-    /// be moved between filesystems. A host handed a directory that is not its
-    /// own reports [`HostFailureError::Other`] rather than copying.
+    /// be moved between filesystems. A host looks through any wrappers around
+    /// `into`, and one handed a directory that is not its own reports
+    /// [`HostFailureError::Other`] rather than copying.
     async fn rename_child_into(
         &self,
         from: &LeafName,
@@ -497,6 +506,18 @@ pub trait PrivateDirHandle: Send + Sync + Any {
             Ok(()) | Err(HostFailureError::NotFound) => Ok(()),
             Err(failure) => Err(failure),
         }
+    }
+}
+
+impl dyn PrivateDirHandle {
+    /// The host's own handle under every wrapper around this one.
+    #[must_use]
+    pub fn host_dir(&self) -> &dyn PrivateDirHandle {
+        let mut dir = self;
+        while let Some(inner) = dir.wrapped_dir() {
+            dir = inner;
+        }
+        dir
     }
 }
 

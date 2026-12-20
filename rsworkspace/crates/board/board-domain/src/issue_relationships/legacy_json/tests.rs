@@ -45,9 +45,9 @@ fn relationship_feed_json_keeps_the_pre_protobuf_shape() {
         (
             event(RelationshipEventCase::ChildPlaced(Box::new(v1::ChildPlaced {
                 child: "a".into(),
-                parent: "b".into(),
+                parent_issue_id: "b".into(),
                 before: Some("c".into()),
-                previous_parent: Some("d".into()),
+                previous_parent_issue_id: Some("d".into()),
             }))),
             json!({"ChildPlaced": {
                 "child": "a",
@@ -59,7 +59,7 @@ fn relationship_feed_json_keeps_the_pre_protobuf_shape() {
         (
             event(RelationshipEventCase::ChildRemoved(Box::new(v1::ChildRemoved {
                 child: "a".into(),
-                parent: "b".into(),
+                parent_issue_id: "b".into(),
             }))),
             json!({"ChildRemoved": {"child": "a", "parent": "b"}}),
         ),

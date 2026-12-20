@@ -5,9 +5,10 @@
 //! call did to a file.
 
 use crate::constants::RESULT_KEYS_V1;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use trogonai_harness_contracts::is_captured_command_call;
-use trogonai_harness_types::chat::{ArgumentIntegrity, ImageAttachment, ProviderReplay, ToolCall};
+use trogonai_harness_types::chat::{ArgumentIntegrity, ImageAttachment, IssuedCallId, ProviderReplay, ToolCall};
 use trogonai_harness_types::completion::MAX_CONVERSATION_IDENTITY_BYTES;
 use trogonai_harness_types::execution::{
     ExecutionMemory, FileEvidence, PersistedSteering, ToolExecutionStep, UserTurn,
@@ -916,17 +917,39 @@ pub fn parse_durable_tool_call(value: &Value) -> Result<ToolCall, SessionFormatE
 
 /// One call, and whether its stored arguments could be read.
 fn parse_tool_call(value: &Value) -> Result<(ToolCall, bool), SessionFormatError> {
-    let entry = exact_object(value, &["id", "name", "arguments_json", "provider_result"])?;
+    let entry = require_object(value)?;
+    let issued_as = issued_call_id(entry)?;
+    let known: &[&str] = if entry.contains_key("issued_as") {
+        &["id", "name", "arguments_json", "provider_result", "issued_as"]
+    } else {
+        &["id", "name", "arguments_json", "provider_result"]
+    };
+    exact_object(value, known)?;
     let stored_arguments = text_at(entry, "arguments_json")?;
     let malformed = ArgumentIntegrity::classify(&stored_arguments) == ArgumentIntegrity::MalformedJson;
     let arguments = if malformed { "{}".to_owned() } else { stored_arguments };
     let id = ToolCallId::new(text_at(entry, "id")?).map_err(|_| SessionFormatError::Malformed)?;
     let name = ToolName::new(text_at(entry, "name")?).map_err(|_| SessionFormatError::Malformed)?;
-    let call = match optional_text_at(entry, "provider_result")? {
+    let mut call = match optional_text_at(entry, "provider_result")? {
         None => ToolCall::local(id, name, arguments),
         Some(result) => ToolCall::provider_executed(id, name, arguments, result),
     };
+    call.issued_as = issued_as;
     Ok((call, malformed))
+}
+
+/// The provider's id for a stored call the runtime renamed, absent when it kept the provider's.
+pub(crate) fn issued_call_id(entry: &Map<String, Value>) -> Result<Option<IssuedCallId>, SessionFormatError> {
+    let Some(value) = entry.get("issued_as") else {
+        return Ok(None);
+    };
+    let issued = IssuedCallId::deserialize(value).map_err(|_| SessionFormatError::Malformed)?;
+    if issued.id.as_str().len() > MAX_CONVERSATION_IDENTITY_BYTES
+        || issued.source.model.as_str().len() > MAX_CONVERSATION_IDENTITY_BYTES
+    {
+        return Err(SessionFormatError::Malformed);
+    }
+    Ok(Some(issued))
 }
 
 /// One answer, and what its text no longer states.

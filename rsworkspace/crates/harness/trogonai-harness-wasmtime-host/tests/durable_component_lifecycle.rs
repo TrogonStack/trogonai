@@ -190,6 +190,14 @@ struct Activity {
     remote_dispatches: AtomicUsize,
     admitted: AtomicUsize,
     streams: AtomicUsize,
+    inbox_failures: Mutex<Vec<String>>,
+}
+impl Activity {
+    /// Keeps what the guest cannot be told, so a failed wait can name it.
+    fn inbox_failed(&self, step: &str, error: &dyn std::error::Error) -> host_tools::ToolError {
+        self.inbox_failures.lock().unwrap().push(format!("{step}: {error}"));
+        host_tools::ToolError::Failed
+    }
 }
 struct Pending(Arc<Activity>);
 impl Drop for Pending {
@@ -275,7 +283,7 @@ impl HostPolicy for ToolHost {
                         inbox
                             .register(&claim, operation())
                             .await
-                            .map_err(|_| host_tools::ToolError::Failed)?;
+                            .map_err(|error| activity.inbox_failed("register", &error))?;
                         let service = RemoteService {
                             activity: activity.clone(),
                             producer: producer(),
@@ -283,7 +291,7 @@ impl HostPolicy for ToolHost {
                         let accepted = inbox
                             .dispatch(&claim, &operation().id, &service)
                             .await
-                            .map_err(|_| host_tools::ToolError::Failed)?;
+                            .map_err(|error| activity.inbox_failed("dispatch", &error))?;
                         assert!(matches!(accepted, DispatchState::Accepted(_)));
                         activity.admitted.fetch_add(1, Ordering::SeqCst);
                         Ok::<_, host_tools::ToolError>(())
@@ -372,7 +380,7 @@ impl HostProviderBackend for Provider {
 fn component() -> &'static (wasmtime::Engine, Component) {
     static COMPONENT: OnceLock<(wasmtime::Engine, Component)> = OnceLock::new();
     COMPONENT.get_or_init(|| {
-        let path = support::required_component("trogonai-durable-embed.wasm").expect("fresh built component");
+        let path = support::required_component("trogonai-durable-embed.wasm");
         let engine = engine().unwrap();
         let component = Component::from_file(&engine, path).unwrap();
         (engine, component)
@@ -541,7 +549,7 @@ impl Harness {
                     let status = agent.session().call_command_status(accessor, session, "turn".into()).await.unwrap();
                     if status.disposition != Disposition::Pending {
                         let observed: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
-                        panic!("pending tool ended: status={status:?}; source_tool_started={tool_started}; host_calls={:?}; live={}; dropped={}; admitted={}; provider_request_count={}; observations={observed:?}", activity.calls.lock().unwrap(), activity.live.load(Ordering::SeqCst), activity.dropped.load(Ordering::SeqCst), activity.admitted.load(Ordering::SeqCst), activity.requests.lock().unwrap().len());
+                        panic!("pending tool ended: status={status:?}; source_tool_started={tool_started}; host_calls={:?}; live={}; dropped={}; admitted={}; provider_request_count={}; inbox_failures={:?}; observations={observed:?}", activity.calls.lock().unwrap(), activity.live.load(Ordering::SeqCst), activity.dropped.load(Ordering::SeqCst), activity.admitted.load(Ordering::SeqCst), activity.requests.lock().unwrap().len(), activity.inbox_failures.lock().unwrap());
                     }
                     if tool_started && ready(&activity) { break; }
                     tokio::select! {
@@ -1070,8 +1078,7 @@ async fn durable_remote_lifecycle(kill_acceptor: bool, artifact: &Path) {
 )]
 #[tokio::test]
 async fn suspended_remote_work_survives_no_guest_callback_ack_and_acceptor_process_loss() {
-    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT)
-        .expect("official trogonai-durable-bound-embed.wasm");
+    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT);
     durable_remote_lifecycle(true, &artifact).await;
 }
 
@@ -1081,8 +1088,7 @@ async fn suspended_remote_work_survives_no_guest_callback_ack_and_acceptor_proce
 )]
 #[tokio::test]
 async fn suspended_remote_work_without_process_loss_has_the_same_once_only_outcome() {
-    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT)
-        .expect("official trogonai-durable-bound-embed.wasm");
+    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT);
     durable_remote_lifecycle(false, &artifact).await;
 }
 
@@ -1365,6 +1371,9 @@ async fn durable_reopen_keeps_canonical_preference_bytes_and_revision() {
 
 #[path = "support/durable_claim_contention.rs"]
 mod durable_claim_contention;
+
+#[path = "support/durable_busy_store_tests.rs"]
+mod durable_busy_store_tests;
 
 #[path = "support/transient_authority_tests.rs"]
 mod transient_authority_tests;

@@ -79,7 +79,8 @@ pub fn absolute(path: &str) -> std::io::Result<PathBuf> {
 }
 
 /// The egress proxy binary: `SANDBOX_EGRESS_PROXYD` when set, the one Bazel
-/// names, or else the one Cargo builds and reports, built once per test binary.
+/// names, or else the one Cargo builds and reports, built once per test binary. Under nextest the `lease-proxy`
+/// setup script builds it before any test starts.
 #[allow(dead_code)]
 pub fn proxy_binary() -> Result<PathBuf, Box<dyn std::error::Error>> {
     static PROXY: OnceLock<Result<PathBuf, String>> = OnceLock::new();
@@ -95,6 +96,10 @@ fn find_proxy_binary() -> Result<PathBuf, Box<dyn std::error::Error>> {
     }
     if let Some(path) = option_env!("EGRESS_PROXYD_BIN") {
         return Ok(absolute(path)?);
+    }
+    // Nextest runs each test in its own process, so a build here would be repeated and queued in every one.
+    if SystemEnv.var("NEXTEST").is_ok() {
+        return Err("add this test binary to the `lease-proxy` filter in .config/nextest.toml".into());
     }
     // Only Cargo reaches this, and Bazel does not set CARGO at compile time.
     // Cargo names the executable it built, since where the test binary sits

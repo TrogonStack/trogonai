@@ -38,6 +38,12 @@ trogonai-harness-types = { path = "../../crates/harness/trogonai-harness-types" 
 [workspace]
 members = ["."]
 
+# For the build cache, not speed; see the same override in rsworkspace/Cargo.toml
+# (#3586). It is not left to rsworkspace/.cargo/config.toml because
+# `harness:fuzz-promote` and the fuzzing guides run Cargo from the repository root.
+[profile.dev.package.aws-lc-sys]
+opt-level = 3
+
 [[bin]]
 name = "markdown_inline"
 path = "fuzz_targets/markdown_inline.rs"

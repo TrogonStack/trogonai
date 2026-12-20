@@ -122,23 +122,17 @@ fn call(input_json: &str) -> ToolRoleCall {
     }
 }
 
-fn built() -> anyhow::Result<Option<(Engine, Component)>> {
-    let Some(path) = required_component("trogonai-process-tool.wasm") else {
-        return Ok(None);
-    };
+fn built() -> anyhow::Result<(Engine, Component)> {
+    let path = required_component("trogonai-process-tool.wasm");
     let engine = engine()?;
     let component =
         load_tool_component(&engine, &path).map_err(|error| anyhow::anyhow!("tool component load refused: {error}"))?;
-    Ok(Some((engine, component)))
+    Ok((engine, component))
 }
 
-async fn run(state: ToolRoleState, command: &str) -> anyhow::Result<Option<ToolRoleRun>> {
-    let Some((engine, component)) = built()? else {
-        return Ok(None);
-    };
-    Ok(Some(
-        describe_and_call(&engine, &component, state, call(&input(command))).await?,
-    ))
+async fn run(state: ToolRoleState, command: &str) -> anyhow::Result<ToolRoleRun> {
+    let (engine, component) = built()?;
+    describe_and_call(&engine, &component, state, call(&input(command))).await
 }
 
 fn success(run: &ToolRoleRun) -> &str {
@@ -199,9 +193,7 @@ async fn started_within<F: Future>(future: F) -> F::Output {
 #[tokio::test]
 async fn the_process_role_describes_the_native_workspace_execute_contract() -> anyhow::Result<()> {
     let root = TempRoot::new("describe");
-    let Some(described) = run(root.approving(), "true").await? else {
-        return Ok(());
-    };
+    let described = run(root.approving(), "true").await?;
     let definition = described.definition;
     assert_eq!(definition.name, NAME);
     assert_eq!(
@@ -229,9 +221,7 @@ async fn the_process_role_describes_the_native_workspace_execute_contract() -> a
 #[tokio::test]
 async fn stdout_stderr_and_the_exit_code_reach_the_caller() -> anyhow::Result<()> {
     let root = TempRoot::new("happy");
-    let Some(run) = run(root.approving(), "echo out; echo err >&2; exit 0").await? else {
-        return Ok(());
-    };
+    let run = run(root.approving(), "echo out; echo err >&2; exit 0").await?;
     assert_eq!(success(&run), "out\nerr\n\n[exit code: 0]");
     assert_eq!(run.state.processes.held(), 0, "the guest released the child");
     Ok(())
@@ -241,12 +231,10 @@ async fn stdout_stderr_and_the_exit_code_reach_the_caller() -> anyhow::Result<()
 #[tokio::test]
 async fn a_nonzero_exit_and_a_signal_are_reported_not_hidden() -> anyhow::Result<()> {
     let root = TempRoot::new("exit");
-    let Some(failed) = run(root.approving(), "echo before; exit 7").await? else {
-        return Ok(());
-    };
+    let failed = run(root.approving(), "echo before; exit 7").await?;
     assert_eq!(success(&failed), "before\n\n[exit code: 7]");
 
-    let signalled = run(root.approving(), "kill -9 $$").await?.expect("built above");
+    let signalled = run(root.approving(), "kill -9 $$").await?;
     assert!(
         success(&signalled).ends_with("[terminated by signal: 9]"),
         "{}",
@@ -264,14 +252,11 @@ async fn output_past_the_host_cap_is_truncated_and_reported() -> anyhow::Result<
         ..ProcessLimits::default()
     };
     let state = root.state_with(limits, shell_command);
-    let Some(run) = run(
+    let run = run(
         state,
         "head -c 5000 /dev/zero | tr '\\0' x; head -c 3000 /dev/zero | tr '\\0' y >&2",
     )
-    .await?
-    else {
-        return Ok(());
-    };
+    .await?;
     let content = success(&run);
     let run_of = |letter: char| {
         content
@@ -294,9 +279,7 @@ async fn output_past_the_host_cap_is_truncated_and_reported() -> anyhow::Result<
 #[tokio::test]
 async fn a_result_budget_bounds_what_the_guest_returns() -> anyhow::Result<()> {
     let root = TempRoot::new("budget-result");
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     let mut request = call(&input("head -c 4000 /dev/zero | tr '\\0' z"));
     request.max_result_bytes = 256;
     let run = describe_and_call(&engine, &component, root.approving(), request).await?;
@@ -312,9 +295,7 @@ async fn a_command_past_its_timeout_is_killed_with_its_children() -> anyhow::Res
     let root = TempRoot::new("timeout");
     let state = root.approving();
     let settle = state.processes.settle();
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     let request = serde_json::json!({"command": BACKGROUND_CHILD, "timeoutMs": 500}).to_string();
     let run = started_within(describe_and_call(&engine, &component, state, call(&request))).await?;
     match failure(run) {
@@ -335,9 +316,7 @@ async fn the_host_wall_time_caps_what_the_guest_asks_for() -> anyhow::Result<()>
     };
     let state = root.state_with(limits, shell_command);
     let settle = state.processes.settle();
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     let request = serde_json::json!({"command": BACKGROUND_CHILD, "timeoutMs": 4_000_000}).to_string();
     let run = started_within(describe_and_call(&engine, &component, state, call(&request))).await?;
     assert!(matches!(failure(run), CallError::Failed(message) if message.contains("timed out")));
@@ -352,9 +331,7 @@ async fn cancelling_the_invocation_kills_the_child_and_its_group() -> anyhow::Re
     let state = root.approving();
     let settle = state.processes.settle();
     let cancellation = state.cancellation();
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     let request = input(BACKGROUND_CHILD);
     let canceller = async {
         pid_of(&root.marker("child.pid")).await;
@@ -381,9 +358,7 @@ async fn a_cancellation_before_the_call_never_spawns() -> anyhow::Result<()> {
     let root = TempRoot::new("precancel");
     let state = root.approving();
     state.cancellation().cancel();
-    let Some(run) = run(state, "touch spawned").await? else {
-        return Ok(());
-    };
+    let run = run(state, "touch spawned").await?;
     assert!(matches!(failure(run), CallError::Cancelled));
     assert!(!root.marker("spawned").exists());
     Ok(())
@@ -396,9 +371,7 @@ async fn an_interrupted_store_kills_the_child_and_the_host_stays_usable() -> any
     let state = root.approving();
     let settle = state.processes.settle();
     let interruption = state.interruption();
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     let request = input(BACKGROUND_CHILD);
     let interrupter = async {
         pid_of(&root.marker("child.pid")).await;
@@ -425,9 +398,7 @@ async fn an_interrupted_store_kills_the_child_and_the_host_stays_usable() -> any
 #[tokio::test]
 async fn a_guest_that_cannot_grow_inside_its_budget_never_spawns() -> anyhow::Result<()> {
     let root = TempRoot::new("budget");
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     let below_initial = ResourceBudget {
         memory_bytes: 64 * 1024,
         ..ResourceBudget::default()
@@ -452,9 +423,7 @@ async fn a_guest_that_cannot_grow_inside_its_budget_never_spawns() -> anyhow::Re
 #[tokio::test]
 async fn a_child_sees_only_the_allowlisted_host_environment() -> anyhow::Result<()> {
     let root = TempRoot::new("env");
-    let Some(run) = run(root.approving(), "env").await? else {
-        return Ok(());
-    };
+    let run = run(root.approving(), "env").await?;
     let content = success(&run);
     assert!(content.contains("HOME=/tmp/trogonai-process-home"), "{content}");
     assert!(content.contains("PATH=/usr/bin:/bin"), "{content}");
@@ -468,9 +437,7 @@ async fn a_child_sees_only_the_allowlisted_host_environment() -> anyhow::Result<
 #[tokio::test]
 async fn a_child_starts_in_the_admitted_workspace_root() -> anyhow::Result<()> {
     let root = TempRoot::new("cwd");
-    let Some(run) = run(root.approving(), "pwd -P").await? else {
-        return Ok(());
-    };
+    let run = run(root.approving(), "pwd -P").await?;
     let expected = root.workspace().canonicalize()?;
     assert_eq!(success(&run), format!("{}\n\n[exit code: 0]", expected.display()));
     Ok(())
@@ -481,14 +448,12 @@ async fn a_child_starts_in_the_admitted_workspace_root() -> anyhow::Result<()> {
 async fn a_command_the_host_does_not_authorize_never_spawns() -> anyhow::Result<()> {
     let root = TempRoot::new("denied");
     let denied = root.state_with(ProcessLimits::default(), |_| false);
-    let Some(refused) = run(denied, "touch spawned").await? else {
-        return Ok(());
-    };
+    let refused = run(denied, "touch spawned").await?;
     assert!(matches!(failure(refused), CallError::Denied(_)));
     assert!(!root.marker("spawned").exists());
 
     let ungranted = ToolRoleState::new(WorkspaceFileLimits::default());
-    let refused = run(ungranted, "touch spawned").await?.expect("built above");
+    let refused = run(ungranted, "touch spawned").await?;
     assert!(matches!(failure(refused), CallError::Denied(_)));
     assert!(!root.marker("spawned").exists());
     Ok(())
@@ -498,9 +463,7 @@ async fn a_command_the_host_does_not_authorize_never_spawns() -> anyhow::Result<
 #[tokio::test]
 async fn malformed_arguments_and_foreign_tool_names_are_refused() -> anyhow::Result<()> {
     let root = TempRoot::new("arguments");
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     for bad in [
         "{",
         "{}",
@@ -524,9 +487,7 @@ async fn malformed_arguments_and_foreign_tool_names_are_refused() -> anyhow::Res
 #[tokio::test]
 async fn a_command_that_reads_input_sees_it_closed_not_hung() -> anyhow::Result<()> {
     let root = TempRoot::new("stdin-closed");
-    let Some(run) = run(root.approving(), "cat; echo done").await? else {
-        return Ok(());
-    };
+    let run = run(root.approving(), "cat; echo done").await?;
     assert_eq!(success(&run), "done\n\n[exit code: 0]");
     Ok(())
 }
@@ -536,9 +497,7 @@ async fn a_command_that_reads_input_sees_it_closed_not_hung() -> anyhow::Result<
 async fn approved_input_the_guest_never_writes_is_not_delivered() -> anyhow::Result<()> {
     let root = TempRoot::new("stdin-unwritten");
     let state = root.approving().with_process_input(b"approved\n".to_vec());
-    let Some(run) = run(state, "cat; echo done").await? else {
-        return Ok(());
-    };
+    let run = run(state, "cat; echo done").await?;
     assert_eq!(success(&run), "done\n\n[exit code: 0]");
     assert_eq!(run.state.processes.held(), 0);
     Ok(())
@@ -548,9 +507,7 @@ async fn approved_input_the_guest_never_writes_is_not_delivered() -> anyhow::Res
 #[tokio::test]
 async fn an_input_argument_is_ignored_and_never_reaches_the_child() -> anyhow::Result<()> {
     let root = TempRoot::new("stdin-argument");
-    let Some((engine, component)) = built()? else {
-        return Ok(());
-    };
+    let (engine, component) = built()?;
     let state = root.approving().with_process_input(b"approved\n".to_vec());
     let run = describe_and_call(
         &engine,

@@ -3,7 +3,7 @@
 use trogonai_harness_contracts::ToolContext;
 use trogonai_harness_types::{ToolCall, ToolName};
 use trogonai_harness_workspace::{
-    ChangeTracker, FileChange, PathResolver, Preimage, ResolveMode, ResolvedPath, WorkspaceRoot,
+    ChangeTracker, FileChange, MovedEntry, PathResolver, Preimage, ResolveMode, ResolvedPath, WorkspaceRoot,
 };
 
 use crate::dispatch::{DispatchOutcome, Dispatcher};
@@ -74,10 +74,12 @@ impl TrackedTool {
                 let to = self
                     .locate(&arguments, "new_path", ResolveMode::Create, &root, context)
                     .await?;
+                let moved = MovedEntry::capture(files, from.as_path()).await;
                 let overwritten = Preimage::capture(files, to.as_path()).await;
                 Some(FileChange::Renamed {
                     from: from.into_path(),
                     to: to.into_path(),
+                    moved,
                     overwritten,
                 })
             }

@@ -6,6 +6,8 @@
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/private_modes.rs"]
 mod private_modes;
 
@@ -41,7 +43,7 @@ impl Drop for Home {
     )
 )]
 fn run(home: &Home, args: &[&str]) -> (Option<i32>, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    let output = Command::new(agent_binary::path())
         .args(args)
         .env_clear()
         .env("HOME", &home.0)

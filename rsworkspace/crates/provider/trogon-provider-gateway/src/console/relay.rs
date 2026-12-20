@@ -24,7 +24,11 @@ use super::constants::{
     ACTIVATION_RPC, CREDENTIAL_RPC, ENROLLMENT_METHOD, ENROLLMENT_RPC, MAX_SESSION_REPLY_BYTES, REGISTRATION_RPC,
     REVOCATION_RPC, SESSION_METHOD, SESSION_RPC, SESSION_SUBJECT, SESSION_TIMEOUT, STATUS_RPC, VALIDATION_RPC,
 };
-use super::{Sessions, same_origin};
+use super::{
+    Authenticator,
+    authentication::{AuthenticationError, mismatch_headers},
+    same_origin,
+};
 use crate::constants::{
     ACTIVATION_METHOD, CREDENTIAL_METHOD, MAX_CONTROL_RECORD_BYTES, NATS_TIMEOUT, REGISTRATION_METHOD,
     REVOCATION_METHOD, STATUS_METHOD, VALIDATION_METHOD,
@@ -65,15 +69,15 @@ fn valid_reference(id: &str) -> bool {
 struct BrowserRelay {
     relay: Relay,
     origin: HeaderValue,
-    sessions: Sessions,
+    auth: Authenticator,
 }
 
 impl Relay {
-    pub(super) fn service(self, origin: HeaderValue, sessions: Sessions) -> Router {
+    pub(super) fn service(self, origin: HeaderValue, auth: Authenticator) -> Router {
         let browser = Arc::new(BrowserRelay {
             relay: self,
             origin,
-            sessions,
+            auth,
         });
         let reader = browser.clone();
         let lookup = handler_fn(move |ctx: RequestContext, query: Lookup| {
@@ -149,8 +153,17 @@ impl BrowserRelay {
         if !same_origin(ctx.headers(), &self.origin) {
             return Err(ConnectError::new(ErrorCode::PermissionDenied, "same origin required"));
         }
-        let authenticate = || self.sessions.authenticate(ctx.headers()).ok_or_else(unauthenticated);
-        let person = authenticate()?;
+        let session = self
+            .auth
+            .authenticate(ctx.headers())
+            .await
+            .map_err(|error| match error {
+                AuthenticationError::Unauthorized => unauthenticated(),
+                AuthenticationError::SessionChanged => {
+                    ConnectError::new(ErrorCode::Aborted, "dashboard session changed").with_headers(mismatch_headers())
+                }
+            })?;
+        let person = &session.person;
         let nats = &self.relay.nats;
         let tenant = &self.relay.tenant;
         let inbox = DottedNatsToken::new(format!("_INBOX.{tenant}.{person}")).map_err(|_| unavailable())?;
@@ -159,7 +172,7 @@ impl BrowserRelay {
                 .await
                 .map_err(|_| unavailable())?;
             // Connecting may have waited for the broker while the user signed out.
-            if authenticate()? != person {
+            if !session.is_live() {
                 return Err(unauthenticated());
             }
             let subject = format!("{tenant}.model_access.v1.{person}.{method}");
@@ -171,7 +184,7 @@ impl BrowserRelay {
             decode_reply(reply.headers.as_ref(), &reply.payload, ContentType::Protobuf).map_err(fault)
         };
         let result = tokio::time::timeout(timeout, request).await;
-        if authenticate()? != person {
+        if !session.is_live() {
             return Err(unauthenticated());
         }
         result.map_err(|_| unavailable())?
