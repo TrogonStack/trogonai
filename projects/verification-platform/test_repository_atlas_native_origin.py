@@ -23,6 +23,20 @@ def native_id(slug, version="1"):
     return {"namespace": "checkout", "slug": slug, "version": version}
 
 
+def snapshot_entries(sources):
+    return [
+        {
+            "source_role": source["role"], "entity_index": index,
+            "entry": {
+                "key": source["role"] + "/" + str(index), "entity": origin._entity_reference(entity),
+                "contentHash": project.digest(json.dumps(entity, sort_keys=True).encode()),
+            },
+            "entity_content_hash": project.digest(json.dumps(entity, sort_keys=True).encode()),
+        }
+        for source in sources for index, entity in enumerate(source["entities"])
+    ]
+
+
 def response():
     scenario = {
         "id": "refused", "title": "A cancelled order stays cancelled",
@@ -47,10 +61,11 @@ def response():
         "metadata": [{"@type": "type.googleapis.com/trogonatlas.annotation.v1alpha1.OpenQuestionAnnotation",
                       "question": "Which implementation enforces the policy?"}],
     }
-    return {
-        "schema": 1, "owner_revision": origin.OWNER_REVISION, "input_kind": "trusted-native-bundle",
+    checked = {
+        "schema": 2, "owner_revision": origin.OWNER_REVISION, "input_kind": "trusted-native-bundle",
         "authenticity": "authenticated", "approval": "none", "source_correspondence": "unproved",
-        "mathematical_verification": False, "snapshot_entry_correspondence": "not-checked",
+        "mathematical_verification": False, "snapshot_entry_correspondence": "checked",
+        "snapshot_identity_correspondence": "not-checked", "storage_key_correspondence": "not-checked",
         "owner_verification": {
             "bundle_digest": "a" * 64, "complete": True, "incomplete_reasons": [], "unresolved": [],
             "authenticity": "authenticated", "signing_key_id": "b" * 64,
@@ -66,6 +81,9 @@ def response():
             {"role": "external", "sha256": "f" * 64, "entities": [{"decision": decision}]},
         ],
     }
+
+    checked["snapshot_entries"] = snapshot_entries(checked["sources"])
+    return checked
 
 
 class NativeOriginCase(RepositoryCase):
@@ -144,7 +162,12 @@ class NativeOriginTests(NativeOriginCase):
         self.assertEqual(report["origin"]["state"], self.checked["state"])
         self.assertNotEqual(report["origin"]["issuer_digest"], report["origin"]["owner_verification"]["signing_key_id"])
         self.assertEqual(report["origin"]["text_membership"], "issuer-attested")
-        self.assertEqual(report["origin"]["snapshot_entry_correspondence"], "not-checked")
+        self.assertEqual(report["schema"], 2)
+        self.assertEqual(report["origin"]["snapshot_entry_correspondence"], "checked")
+        self.assertEqual(report["origin"]["snapshot_identity_correspondence"], "not-checked")
+        self.assertEqual(report["origin"]["storage_key_correspondence"], "not-checked")
+        self.assertEqual(report["origin"]["decision_snapshot_entry"], self.checked["snapshot_entries"][1])
+        self.assertEqual(report["origin"]["command_slice_snapshot_entry"], self.checked["snapshot_entries"][0])
         self.assertEqual(report["origin"]["native_verification_execution"], "executed")
         self.assertEqual(report["origin"]["native_model_analysis"], "not-executed")
         self.assertEqual(report["inspector"]["sha256"], project.digest(self.inspector.read_bytes()))
@@ -159,7 +182,7 @@ class NativeOriginTests(NativeOriginCase):
         with redirect_stdout(output):
             cli.show(report, False)
         for text in ("DECISION_STATUS_ACCEPTED", "ORDER_CANCELLED", "issuer-attested",
-                     "not-checked", "not-executed", "declared-only", "unproved", "trusted-not-proved"):
+                     "checked", "not-executed", "declared-only", "unproved", "trusted-not-proved"):
             self.assertIn(text, output.getvalue())
         output = StringIO()
         with redirect_stdout(output):
@@ -191,12 +214,14 @@ class NativeOriginTests(NativeOriginCase):
                     self.checked["sources"][1 if kind == "decision" else 0]["entities"].append(copy.deepcopy(entities[0]))
                 else:
                     entities[0][kind]["id"]["version"] = "7"
+                self.checked["snapshot_entries"] = snapshot_entries(self.checked["sources"])
                 with self.subTest(kind=kind, change=change), self.assertRaisesRegex(ValueError, "exactly one"):
                     self.command()
 
     def test_scenario_is_local_to_selected_slice_and_preserves_emit(self):
         other = {"commandSlice": {"id": native_id("other", "3"), "scenarios": [{"id": "refused"}]}}
         self.checked["sources"][0]["entities"].append(other)
+        self.checked["snapshot_entries"] = snapshot_entries(self.checked["sources"])
         self.assertEqual(self.command()["origin"]["scenario"]["reject"]["reasonCode"], "ORDER_CANCELLED")
         emitted = self.command(scenario="paid")["origin"]["scenario"]
         self.assertEqual(emitted, {"id": "paid", "emit": {"events": []}})
@@ -215,7 +240,9 @@ class NativeOriginTests(NativeOriginCase):
         edits = [
             ("authenticity", "unattested"), ("approval", "approved"),
             ("mathematical_verification", True), ("schema", True), ("owner_revision", "0" * 40),
-            ("snapshot_entry_correspondence", "verified"), ("sources", []),
+            ("snapshot_entry_correspondence", "not-checked"), ("sources", []),
+            ("schema", 1), ("snapshot_entries", []),
+            ("snapshot_identity_correspondence", "checked"), ("storage_key_correspondence", "checked"),
             ("owner_verification", {}),
         ]
         for key, value in edits:
@@ -232,6 +259,89 @@ class NativeOriginTests(NativeOriginCase):
         self.checked = response()
         self.checked["sources"][1]["role"] = "primary"
         with self.assertRaisesRegex(ValueError, "source role"):
+            self.command()
+
+    def test_unselected_owner_identity_does_not_inherit_selector_grammar(self):
+        self.checked["sources"][0]["entities"].append({
+            "uiSlice": {"id": {
+                "namespace": "owner namespace/external", "slug": "a" * 200,
+                "version": "18446744073709551615",
+            }},
+        })
+        self.checked["snapshot_entries"] = snapshot_entries(self.checked["sources"])
+        self.assertEqual(self.command()["origin"]["command_slice"], native_id("pay", "3"))
+        self.assertEqual(origin._entity_reference({"ui": {"id": native_id("screen")}})["kind"], "ENTITY_KIND_UI")
+        with self.assertRaisesRegex(ValueError, "Unsupported native snapshot entity kind"):
+            origin._entity_reference({"ui_slice": {"id": native_id("screen")}})
+
+    def test_owner_snapshot_keys_are_opaque_and_proto_default_omission_is_preserved(self):
+        for key in ("", "line\nbreak", "long" * 1025):
+            self.checked = response()
+            self.checked["snapshot_entries"][0]["entry"]["key"] = key
+            with self.subTest(key_bytes=len(key.encode())):
+                retained = self.command()["origin"]["command_slice_snapshot_entry"]["entry"]
+                self.assertEqual(retained["key"], key)
+        self.checked = response()
+        del self.checked["snapshot_entries"][0]["entry"]["key"]
+        retained = self.command()["origin"]["command_slice_snapshot_entry"]["entry"]
+        self.assertNotIn("key", retained)
+        self.checked["snapshot_entries"][1]["entry"]["key"] = ""
+        with self.assertRaisesRegex(ValueError, "unique native entity"):
+            self.command()
+
+    def test_snapshot_mapping_requires_complete_unique_ordered_positions(self):
+        edits = [
+            lambda rows: rows.pop(),
+            lambda rows: rows.append(copy.deepcopy(rows[0])),
+            lambda rows: rows.reverse(),
+            lambda rows: rows[0].update(entity_index=True),
+            lambda rows: rows[0].update(entity_index=-1),
+            lambda rows: rows[0].update(entity_index=1),
+            lambda rows: rows[0].update(source_role="external"),
+            lambda rows: rows[0].update(approval="approved"),
+            lambda rows: rows[1]["entry"].update(key=rows[0]["entry"]["key"]),
+        ]
+        for index, edit in enumerate(edits):
+            self.checked = response()
+            edit(self.checked["snapshot_entries"])
+            with self.subTest(edit=index), self.assertRaises(ValueError):
+                self.command()
+        self.checked = response()
+        duplicate = copy.deepcopy(self.checked["sources"][0]["entities"][0])
+        self.checked["sources"][1]["entities"].append(duplicate)
+        self.checked["snapshot_entries"] = snapshot_entries(self.checked["sources"])
+        with self.assertRaisesRegex(ValueError, "unique native entity"):
+            self.command()
+
+    def test_snapshot_mapping_rejects_malformed_or_mismatched_owner_entries(self):
+        edits = [
+            lambda row: row.update(entry=None),
+            lambda row: row["entry"].pop("contentHash"),
+            lambda row: row["entry"].update(extra="unrecognized"),
+            lambda row: row["entry"].update(key=None),
+            lambda row: row["entry"].update(key=17),
+            lambda row: row["entry"].update(entity={}),
+            lambda row: row["entry"]["entity"].update(kind="ENTITY_KIND_EVENT"),
+            lambda row: row["entry"]["entity"]["id"].update(version="2"),
+            lambda row: row["entry"]["entity"]["id"].update(version=3),
+            lambda row: row["entry"].update(contentHash="0" * 64),
+            lambda row: row.update(entity_content_hash="A" * 64),
+            lambda row: row.update(entity_content_hash=None),
+        ]
+        for index, edit in enumerate(edits):
+            self.checked = response()
+            edit(self.checked["snapshot_entries"][0])
+            with self.subTest(edit=index), self.assertRaises(ValueError):
+                self.command()
+        for invalid_id in ({}, {"namespace": "checkout", "slug": "pay", "version": True},
+                           native_id("pay", "0"), dict(native_id("pay", "3"), extra="field")):
+            self.checked = response()
+            self.checked["sources"][0]["entities"][0]["commandSlice"]["id"] = invalid_id
+            with self.subTest(native_id=invalid_id), self.assertRaises(ValueError):
+                self.command()
+        self.checked = response()
+        self.checked["sources"][0]["entities"][0] = {"unknownEntity": {"id": native_id("pay", "3")}}
+        with self.assertRaisesRegex(ValueError, "Unsupported native snapshot entity kind"):
             self.command()
 
     def test_wrong_pin_and_unselected_invalid_requirement_fail_before_native_execution(self):
@@ -318,6 +428,19 @@ class NativePublicFixtureTests(NativeOriginCase):
         self.assertEqual(result["origin"]["scenario"], expected)
         for key in ("scope", "state", "owner_verification"):
             self.assertEqual(result["origin"][key], owner[key])
+        self.assertEqual(result["origin"]["snapshot_entry_correspondence"], "checked")
+        self.assertEqual(result["origin"]["snapshot_identity_correspondence"], "not-checked")
+        self.assertEqual(result["origin"]["storage_key_correspondence"], "not-checked")
+        for field, kind, native_id_value in (
+            ("decision_snapshot_entry", "ENTITY_KIND_DECISION", native_id("cancelled-payment", "2")),
+            ("command_slice_snapshot_entry", "ENTITY_KIND_COMMAND_SLICE", native_id("pay", "3")),
+        ):
+            expected_entry = next(
+                row for row in owner["snapshot_entries"]
+                if row["entry"]["entity"] == {"kind": kind, "id": native_id_value}
+            )
+            self.assertEqual(result["origin"][field], expected_entry)
+            self.assertEqual(expected_entry["entity_content_hash"], expected_entry["entry"]["contentHash"])
         self.assertEqual(result["origin"]["native_verification_execution"], "executed")
         self.assertEqual(result["origin"]["native_model_analysis"], "not-executed")
         self.assertFalse(result["mathematical_verification"])
