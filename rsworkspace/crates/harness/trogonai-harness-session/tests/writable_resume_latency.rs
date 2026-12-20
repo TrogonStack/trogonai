@@ -190,6 +190,7 @@ fn generate_session(home: &Path, target_mb: usize) -> Generated {
                 arguments_json: arguments.clone(),
                 argument_integrity: ArgumentIntegrity::Valid,
                 provisional_id: None,
+                issued_as: None,
                 provider_result: None,
                 final_identity: FinalToolIdentity::Valid,
                 provenance: ToolExecutionProvenance::TrogonaiLocal,

@@ -8,6 +8,15 @@ publish = false
 
 [workspace]
 
+# This package stands for an outside application built on the SDK. Its
+# [dependencies] are what such an application declares: the facade, the native
+# adapter and ordinary async helpers. They stay here, rather than in
+# [dev-dependencies], even though only tests/ uses them, so the manifest keeps
+# stating that public surface apart from the harness internals the tests inspect.
+# That is why cargo's unused-dependency lint is allowed below.
+[lints.cargo]
+unused_dependencies = "allow"
+
 [dependencies]
 trogonai = { package = "trogonai-harness-sdk", path = "../../.." }
 trogonai-native = { package = "trogonai-harness-sdk-native", path = "../../../../trogonai-harness-sdk-native" }

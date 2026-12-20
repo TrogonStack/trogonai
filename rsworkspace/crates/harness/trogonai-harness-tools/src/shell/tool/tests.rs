@@ -396,6 +396,7 @@ fn shell_refuses_the_interactive_fields_and_points_at_shell_session() {
         json!({"action": "run", "command": "ls", "profile": "clean"}),
         json!({"action": "run", "command": "ls", "reload": true}),
         json!({"action": "interact", "session_id": "shell-r", "chars": "q"}),
+        json!({"action": "interact", "session_id": "shell-r", "keys": ["ctrl-c"]}),
         json!({"request": {"action": "run", "command": "python3", "tty": true}}),
     ] {
         let refusal = shell

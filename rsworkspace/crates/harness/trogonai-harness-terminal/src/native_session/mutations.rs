@@ -14,11 +14,11 @@ use crate::result::SessionFacts;
 use crate::store::durable_session::{DurableSession, OwnerCatalogVerifier, ProfileCapacity, StoreError};
 use crate::store::proof::Authorization;
 use crate::tmux_session::{
-    Backend as TmuxBackend, BackendSeams as TmuxBackendSeams, TmuxCommandError, WriteTmuxBufferError,
+    Backend as TmuxBackend, BackendSeams as TmuxBackendSeams, InspectPaneError, TmuxCommandError, WriteTmuxBufferError,
 };
 
 use super::recovery::force_close_signal_incomplete;
-use super::write_payload::encode_write_payload;
+use super::write_payload::{CursorKeyMode, encode_write_payload, follows_cursor_key_mode};
 use crate::request::WriteIntent;
 
 /// Resolves what `intent` asks of a session's write lease.
@@ -60,7 +60,12 @@ pub(crate) enum WriteTarget<'a> {
         seams: &'a TmuxBackendSeams<'a>,
     },
     /// The session runs its own native pty.
-    Native(&'a dyn TerminalHandle),
+    Native {
+        /// The pty to write to.
+        handle: &'a dyn TerminalHandle,
+        /// What the program in it last asked the cursor keys to send.
+        cursor_keys: CursorKeyMode,
+    },
 }
 
 /// Why [`dispatch_write`] could not deliver `payload`.
@@ -69,27 +74,42 @@ pub(crate) enum WriteDispatchError {
     /// The tmux backend refused or could not take the write.
     #[error(transparent)]
     Tmux(#[from] WriteTmuxBufferError),
+    /// tmux could not say which cursor-key mode the pane is in.
+    #[error(transparent)]
+    Pane(#[from] InspectPaneError),
     /// The native pty seam refused or could not take the write.
     #[error(transparent)]
     Native(#[from] TerminalSessionError),
 }
 
-/// Encodes `payload` and writes it to `target`, returning how many bytes
-/// were accepted.
+/// Encodes `payload` for the cursor-key mode `target` is in and writes it there, returning how
+/// many bytes were accepted.
+///
+/// tmux holds its pane's mode, so it is asked only when the payload's bytes depend on it.
 ///
 /// # Errors
 ///
 /// A [`WriteDispatchError`] when the backend `target` names refused or could
 /// not take the write.
 pub(crate) async fn dispatch_write(target: WriteTarget<'_>, payload: &WritePayload) -> Result<u32, WriteDispatchError> {
-    let encoded = encode_write_payload(payload);
-    match target {
+    let encoded = match target {
         WriteTarget::Tmux { backend, seams } => {
+            let cursor_keys = if follows_cursor_key_mode(payload) {
+                CursorKeyMode::from_application(backend.application_cursor_keys(seams).await?)
+            } else {
+                CursorKeyMode::Normal
+            };
+            let encoded = encode_write_payload(payload, cursor_keys);
             let paste = matches!(payload, WritePayload::Paste(_));
             backend.write(seams, &encoded, paste).await?;
+            encoded
         }
-        WriteTarget::Native(handle) => handle.write(&encoded).await?,
-    }
+        WriteTarget::Native { handle, cursor_keys } => {
+            let encoded = encode_write_payload(payload, cursor_keys);
+            handle.write(&encoded).await?;
+            encoded
+        }
+    };
     Ok(encoded.len() as u32)
 }
 

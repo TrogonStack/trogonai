@@ -14,9 +14,35 @@ struct Fixture {
     account: String,
 }
 
-async fn body(response: Response) -> Value {
+pub(super) async fn body(response: Response) -> Value {
     let bytes = axum::body::to_bytes(response.into_body(), 65536).await.unwrap();
     serde_json::from_slice(&bytes).unwrap()
+}
+
+pub(super) fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap()
+}
+
+/// Follows a started sign-in through the local issuer, back to the callback.
+pub(super) async fn follow_grant(http: &reqwest::Client, started: &Response) -> Url {
+    let mut url = Url::parse(started.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+    for _ in 0..2 {
+        assert_eq!(url.host_str(), Some("127.0.0.1"));
+        let response = http
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| ())
+            .expect("loopback grant failed");
+        assert_eq!(response.status(), Code::SEE_OTHER);
+        url = Url::parse(response.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+    }
+    url
 }
 
 impl Fixture {
@@ -44,24 +70,7 @@ impl Fixture {
             .await
             .unwrap();
         assert_eq!(start.status(), Code::SEE_OTHER);
-        let http = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(15))
-            .build()
-            .unwrap();
-        let mut url = Url::parse(start.headers()[header::LOCATION].to_str().unwrap()).unwrap();
-        for _ in 0..2 {
-            assert_eq!(url.host_str(), Some("127.0.0.1"));
-            let response = http
-                .get(url)
-                .send()
-                .await
-                .map_err(|_| ())
-                .expect("loopback grant failed");
-            assert_eq!(response.status(), Code::SEE_OTHER);
-            url = Url::parse(response.headers()[header::LOCATION].to_str().unwrap()).unwrap();
-        }
+        let url = follow_grant(&http_client(), &start).await;
         assert_eq!(url.origin().ascii_serialization(), host.origin);
         assert_eq!(url.path(), "/auth/provider/callback");
         let receipt = Form::parse(url.query().unwrap().as_bytes()).unwrap();
@@ -346,4 +355,140 @@ async fn recovery_honors_the_issuers_earliest_refresh_even_after_a_confirmed_401
     );
     f.issuer.check(1, 1);
     Box::pin(f.stop()).await;
+}
+
+const BLOCKING_THREADS: usize = 4;
+
+fn bounded_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .max_blocking_threads(BLOCKING_THREADS)
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// Takes every blocking thread, so no removal can run until the result is dropped.
+fn hold_removals() -> Vec<std::sync::mpsc::Sender<()>> {
+    let (hold, held): (Vec<_>, Vec<_>) = (0..BLOCKING_THREADS).map(|_| std::sync::mpsc::channel()).unzip();
+    for held in held {
+        tokio::task::spawn_blocking(move || held.recv());
+    }
+    hold
+}
+
+/// `tokio::net` would look the name up on a blocking thread, and they may all be taken.
+fn running(addresses: &[String]) -> usize {
+    addresses
+        .iter()
+        .filter(|address| std::net::TcpStream::connect(address).is_ok())
+        .count()
+}
+
+fn addresses(servers: &Servers) -> Vec<String> {
+    servers
+        .running
+        .iter()
+        .map(|server| server.address().to_owned())
+        .collect()
+}
+
+/// An isolated connection refuses to start against a live provider.
+async fn live_host(home: &tempfile::TempDir, provider: ChatGpt) -> Arc<Host> {
+    Host::start(home.path().to_owned(), 8443, provider, false)
+        .await
+        .unwrap()
+}
+
+#[test]
+#[ignore = "requires Docker, OpenBao and Node"]
+fn a_disconnect_answers_before_its_containers_are_removed_and_shutdown_removes_them() {
+    bounded_runtime().block_on(async {
+        let mut f = Box::pin(Fixture::enroll()).await;
+        let servers = addresses(f.connection().servers.as_ref().unwrap());
+        let hold = hold_removals();
+        let form = Form::parse(f.account.as_bytes()).unwrap();
+        let reply = tokio::time::timeout(
+            Duration::from_secs(60),
+            Box::pin(f.slot.operate("disconnect", &form, true)),
+        )
+        .await
+        .expect("the disconnect waits for the removals")
+        .unwrap();
+        assert_eq!(reply.status(), Code::NO_CONTENT);
+        assert_eq!(running(&servers), 4);
+        drop(hold);
+        Box::pin(f.stop()).await;
+        assert_eq!(running(&servers), 0);
+    });
+}
+
+#[test]
+#[ignore = "requires Docker, OpenBao and Node"]
+fn a_failed_enrollment_answers_before_its_containers_are_removed_and_shutdown_removes_them() {
+    trogon_std::tls::install_default_crypto_provider();
+    bounded_runtime().block_on(async {
+        let home = tempfile::Builder::new().prefix("recovery").tempdir_in("/tmp").unwrap();
+        let (_issuer, provider, listener) = issuer::Provider::start().await;
+        let host = live_host(&home, provider.clone()).await;
+        let mut servers = Servers::new(host.removals.clone());
+        let key = SecretString::new(local_stack_tests::rotated_access()).unwrap();
+        let enrollment = Box::pin(connection::Enrollment::start(
+            &mut servers,
+            &host.tenant,
+            provider,
+            Authorization::Router(key),
+        ))
+        .await;
+        let started = addresses(&servers);
+        let hold = hold_removals();
+        let result = tokio::time::timeout(
+            Duration::from_secs(60),
+            Box::pin(enrollment.activate(&host.tenant, host.person.clone(), host.simulated, servers)),
+        )
+        .await
+        .expect("the failed enrollment waits for the removals");
+        assert!(result.is_err());
+        assert_eq!(running(&started), 4);
+        drop(hold);
+        host.shutdown().await;
+        assert_eq!(running(&started), 0);
+        listener.abort();
+    });
+}
+
+#[test]
+#[ignore = "requires Docker, OpenBao and Node"]
+fn a_panic_while_the_broker_starts_leaves_its_containers_for_shutdown_to_remove() {
+    trogon_std::tls::install_default_crypto_provider();
+    bounded_runtime().block_on(async {
+        let home = tempfile::Builder::new().prefix("recovery").tempdir_in("/tmp").unwrap();
+        let (_issuer, provider, listener) = issuer::Provider::start().await;
+        let host = live_host(&home, provider.clone()).await;
+        let mut servers = Servers::new(host.removals.clone());
+        // The last step of the broker's start panics on a subject it can't decode.
+        let grant = Grant {
+            registration: Registration {
+                client_id: "registered".into(),
+                subject_hash: String::new(),
+            },
+            access: SecretString::new(rotated_access()).unwrap(),
+            refresh: SecretString::new(rotated_access()).unwrap(),
+            expires_at: i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()).unwrap() + 3600,
+            earliest_refresh_at: None,
+            scopes: vec!["openid".into()],
+        };
+        let start = connection::Enrollment::start(&mut servers, &host.tenant, provider, Authorization::Plan(grant));
+        let started = std::panic::AssertUnwindSafe(Box::pin(start)).catch_unwind().await;
+        assert!(started.is_err());
+        let started = addresses(&servers);
+        assert_eq!(running(&started), 4);
+        let hold = hold_removals();
+        drop(servers);
+        assert_eq!(running(&started), 4);
+        drop(hold);
+        host.shutdown().await;
+        assert_eq!(running(&started), 0);
+        listener.abort();
+    });
 }

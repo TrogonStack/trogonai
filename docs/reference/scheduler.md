@@ -52,7 +52,8 @@ error handling as commands.
 
 Only the principal's own schedules are visible. A foreign ID and a missing ID
 return the same error. Summaries include the ID, enabled and completed flags,
-and the next and last occurrence times when available. The read model can
+and the next and last occurrence times when available. For an interval
+schedule with a start time, the summary also carries `every_starts_at`. The read model can
 lag an accepted command while its projection catches up. Lists are
 unpaginated. If a reply exceeds the broker's payload limit the caller
 receives `RESOURCE_EXHAUSTED`. Use `GetSchedule` for individual IDs.
@@ -96,3 +97,22 @@ A later recording carries the expiry header. Zero permits no delay. Omission
 keeps the five-minute grace for initial planning, including completing a
 one-shot already five minutes overdue without sending it. A previously armed
 slot recorded more than five minutes late carries the expiry header by default.
+
+## Interval cadence
+
+`Schedule.Every` carries an optional `starts_at` timestamp. Without it, an
+interval is anchored at the instant the schedule is created, so recreating a
+schedule moves its cadence. Clients that recreate schedules, such as on
+owner changes or first opt-in, should set `starts_at` to a stable instant.
+
+With `starts_at`, the occurrences are `starts_at + k * every` for `k >= 0`. The
+first planned occurrence is the earliest slot that is not before the
+schedule's creation time. The scheduler never invents slots earlier than
+creation. A start in the past is valid and only fixes the phase. A start in the
+future delays the first occurrence until that instant. `catchup_window`
+applies as it does for any slot that becomes due while the schedule exists.
+Occurrence timestamps and sequences follow the anchored slots.
+
+The command host rejects a `starts_at` outside the protobuf timestamp range
+(years 0001 to 9999) with `INVALID_ARGUMENT`. Schedules, events and
+checkpoints written without `starts_at` keep their creation-anchored cadence.

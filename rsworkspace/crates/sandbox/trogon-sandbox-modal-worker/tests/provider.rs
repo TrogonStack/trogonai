@@ -231,6 +231,24 @@ async fn a_size_outside_the_advertised_ranges_is_refused_before_a_sandbox_is_cre
 }
 
 #[tokio::test]
+async fn a_lease_for_another_guest_platform_is_refused_before_a_sandbox_is_created() -> TestResult {
+    let env = Env::start()?;
+    let guest = |architecture: &str| {
+        request_with(|wire| wire["spec"]["platform"] = json!({"guest": {"os": "linux", "architecture": architecture}}))
+    };
+    let error = env
+        .provider
+        .lease(&guest("arm64")?, &lease_id("lease-1"))
+        .await
+        .err()
+        .ok_or("the lease was granted")?;
+    assert!(matches!(error, ProviderError::GuestUnsupported(_)), "{error}");
+    assert_eq!(env.api.with(|state| state.created.len()), 0);
+    env.provider.lease(&guest("amd64")?, &lease_id("lease-1")).await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_lease_that_is_still_held_cannot_be_leased_again() -> TestResult {
     let env = Env::start()?;
     env.provider.lease(&request()?, &lease_id("lease-1")).await?;

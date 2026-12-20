@@ -245,17 +245,34 @@ impl WasmWorker {
     }
 
     pub fn registry(&self, function: &str) -> Registry {
+        self.registry_with_options(function, RegistrationOptions::new())
+    }
+
+    /// Load only the latest completed checkpoint and the journal tail.
+    /// The guest must call restore-checkpoint before any other workflow import.
+    pub fn checkpoint_registry(&self, function: &str) -> Registry {
+        self.registry_with_options(
+            function,
+            RegistrationOptions::new().application_checkpoints(),
+        )
+    }
+
+    fn registry_with_options(&self, function: &str, options: RegistrationOptions) -> Registry {
         let mut registry = Registry::new();
         self.register_effects(&mut registry);
         let worker = self.clone();
-        registry.register(function, move |ctx, args| {
-            let worker = worker.clone();
-            async move {
-                let execution = worker.execute(ctx, args).await?;
-                let value = codec::encode(&execution.output)?;
-                Ok(execution.tail.headers()?.apply(value))
-            }
-        });
+        registry.register_with_options(
+            function,
+            move |ctx, args| {
+                let worker = worker.clone();
+                async move {
+                    let execution = worker.execute(ctx, args).await?;
+                    let value = codec::encode(&execution.output)?;
+                    Ok(execution.tail.headers()?.apply(value))
+                }
+            },
+            options,
+        );
         registry
     }
 

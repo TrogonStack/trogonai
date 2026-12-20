@@ -84,10 +84,7 @@ async fn typed(scenario: Scenario) -> anyhow::Result<()> {
 
 async fn typed_observed(scenario: Scenario, stderr: MemoryOutputPipe) -> anyhow::Result<()> {
     let engine = engine()?;
-    let component = Component::from_file(
-        &engine,
-        support::required_component("trogonai-embed.wasm").expect("built embed required"),
-    )?;
+    let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
     let provider = content::Provider::new(scenario);
     let stores = content::stores();
     let scope = content::scope();
@@ -340,10 +337,7 @@ async fn acp(scenario: Scenario) -> anyhow::Result<()> {
 
 async fn acp_observed(scenario: Scenario, stderr: MemoryOutputPipe) -> anyhow::Result<()> {
     let engine = engine()?;
-    let component = Component::from_file(
-        &engine,
-        support::required_component("trogonai-core.wasm").expect("built core required"),
-    )?;
+    let component = Component::from_file(&engine, support::required_component("trogonai-core.wasm"))?;
     let provider = content::Provider::new(scenario);
     let stores = content::stores();
     let scope = content::scope();

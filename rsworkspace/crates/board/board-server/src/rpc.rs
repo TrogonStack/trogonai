@@ -7,6 +7,7 @@ use board_domain::gateway_ingress::GatewayIngressError;
 use board_domain::issue::IssueError;
 use board_domain::schedule::ScheduleError;
 use board_domain::schedule::{ScheduleSpec, ScheduleStatus, ScheduleTarget};
+use board_domain::task::TaskExt;
 use board_domain::triage::TriageError;
 use board_domain::watcher::{Target, Watcher};
 use board_domain::workflow::WorkflowError;
@@ -50,6 +51,28 @@ use trogonai_proto::board::threads::{ConversationActionCase, TaskStatusCase};
 
 type RpcResult<T> = Result<T, ConnectError>;
 
+fn task_error_code(e: &t::TaskError) -> ErrorCode {
+    match e {
+        t::TaskError::InvalidDuration
+        | t::TaskError::InvalidActor
+        | t::TaskError::InvalidReason
+        | t::TaskError::InvalidSession
+        | t::TaskError::InvalidPermission
+        | t::TaskError::InvalidDependencies => ErrorCode::InvalidArgument,
+        t::TaskError::InvalidState
+        | t::TaskError::StaleLease
+        | t::TaskError::ClaimHeld
+        | t::TaskError::ClaimAssigned
+        | t::TaskError::ClaimWaiting
+        | t::TaskError::ClaimBlocked
+        | t::TaskError::ClaimFinished
+        | t::TaskError::PermissionPending
+        | t::TaskError::PermissionMismatch
+        | t::TaskError::PermissionOption
+        | t::TaskError::TooManyAttempts => ErrorCode::FailedPrecondition,
+    }
+}
+
 fn invalid(message: impl ToString) -> ConnectError {
     ConnectError::new(ErrorCode::InvalidArgument, message.to_string())
 }
@@ -75,6 +98,9 @@ fn denied() -> ConnectError {
 
 pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
     for cause in error.chain() {
+        if let Some(e) = cause.downcast_ref::<board_runtime::SupervisionWritesDisabledError>() {
+            return ConnectError::new(ErrorCode::FailedPrecondition, e.to_string());
+        }
         if let Some(e) = cause.downcast_ref::<board_runtime::issues::cloning::ClosedSource>() {
             return ConnectError::new(ErrorCode::FailedPrecondition, e.to_string());
         }
@@ -113,21 +139,7 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             return ConnectError::new(code, e.to_string());
         }
         if let Some(e) = cause.downcast_ref::<t::TaskError>() {
-            let code = match e {
-                t::TaskError::InvalidDuration
-                | t::TaskError::InvalidActor
-                | t::TaskError::InvalidReason
-                | t::TaskError::InvalidSession
-                | t::TaskError::InvalidDependencies => ErrorCode::InvalidArgument,
-                t::TaskError::InvalidState
-                | t::TaskError::StaleLease
-                | t::TaskError::ClaimHeld
-                | t::TaskError::ClaimAssigned
-                | t::TaskError::ClaimWaiting
-                | t::TaskError::ClaimBlocked
-                | t::TaskError::ClaimFinished
-                | t::TaskError::TooManyAttempts => ErrorCode::FailedPrecondition,
-            };
+            let code = task_error_code(e);
             return ConnectError::new(code, e.to_string());
         }
         if let Some(e) = cause.downcast_ref::<WorkflowError>() {
@@ -231,6 +243,7 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
         }
         if let Some(e) = cause.downcast_ref::<th::ThreadError>() {
             let code = match e {
+                th::ThreadError::Task(error) => task_error_code(error),
                 th::ThreadError::TransferFenced | th::ThreadError::Enrolled => ErrorCode::FailedPrecondition,
                 th::ThreadError::Locked | th::ThreadError::WorkloadRequired => ErrorCode::PermissionDenied,
                 th::ThreadError::NoMessage | th::ThreadError::NoTask | th::ThreadError::NoThread => ErrorCode::NotFound,
@@ -492,6 +505,58 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
             epoch: c.epoch,
             session: c.session,
         },
+        ChangeTaskAction::RequestPermission(c) => Cmd::RequestPermission {
+            request_id: c.request_id,
+            expires_at_ms: c.expires_at_ms,
+            epoch: c.epoch,
+            session: c.session,
+            tool_call: c.tool_call,
+            operation: (!c.operation.trim().is_empty()).then_some(c.operation),
+            options: c
+                .options
+                .into_iter()
+                .map(|option| t::v1::TaskPermissionOption {
+                    option_id: option.option_id,
+                    label: option.label,
+                    kind: option.kind,
+                })
+                .collect(),
+        },
+        ChangeTaskAction::AnswerPermission(c) => Cmd::AnswerPermission {
+            request_id: c.request_id,
+            epoch: c.epoch,
+            session: c.session,
+            tool_call: c.tool_call,
+            option_id: c.option_id,
+            cancelled: c.cancelled,
+        },
+        ChangeTaskAction::ClearPermission(c) => Cmd::ClearPermission {
+            request_id: c.request_id,
+            epoch: c.epoch,
+            session: c.session,
+            tool_call: c.tool_call,
+        },
+        ChangeTaskAction::RecordLiveRun(c) => Cmd::RecordLiveRun {
+            epoch: c.epoch,
+            session: c.session,
+            live_run: c
+                .live_run
+                .into_option()
+                .ok_or_else(|| invalid("live_run is required"))
+                .map(|live_run| t::v1::TaskLiveRun {
+                    checkout: (!live_run.checkout.is_empty()).then_some(live_run.checkout),
+                    machine: Some(live_run.machine),
+                    agent: Some(live_run.agent),
+                    liveness: Some(live_run.liveness),
+                    terminal: Some(live_run.terminal),
+                    diff: Some(live_run.diff),
+                    result: Some(live_run.result),
+                })?,
+        },
+        ChangeTaskAction::ClearLiveRun(c) => Cmd::ClearLiveRun {
+            epoch: c.epoch,
+            session: c.session,
+        },
         ChangeTaskAction::Release(c) => Cmd::Release { epoch: c.epoch },
         ChangeTaskAction::Block(c) => Cmd::Block {
             epoch: c.epoch,
@@ -689,6 +754,43 @@ fn task_out(task: &t::Task) -> api::Task {
         lease: lease.into(),
         reason,
         session: task.session.clone(),
+        permission: task.permission.as_option().map(task_permission_out).into(),
+        live_run: task.live_run().map(task_live_run_out).into(),
+        ..Default::default()
+    }
+}
+fn task_permission_out(permission: &t::v1::TaskPermission) -> api::TaskPermission {
+    api::TaskPermission {
+        request_id: permission.request_id.clone().unwrap_or_default(),
+        expires_at_ms: permission.expires_at_ms.unwrap_or_default(),
+        epoch: permission.epoch,
+        session: permission.session.clone(),
+        tool_call: permission.tool_call.clone(),
+        operation: permission.operation.clone().unwrap_or_default(),
+        options: permission
+            .options
+            .iter()
+            .map(|option| api::TaskPermissionOption {
+                option_id: option.option_id.clone(),
+                label: option.label.clone(),
+                kind: option.kind.clone(),
+                ..Default::default()
+            })
+            .collect(),
+        response_option_id: permission.response_option_id.clone().unwrap_or_default(),
+        response_cancelled: permission.response_cancelled.unwrap_or(false),
+        ..Default::default()
+    }
+}
+fn task_live_run_out(live_run: &t::v1::TaskLiveRun) -> api::TaskLiveRun {
+    api::TaskLiveRun {
+        checkout: live_run.checkout.clone().unwrap_or_default(),
+        machine: live_run.machine.clone().unwrap_or_default(),
+        agent: live_run.agent.clone().unwrap_or_default(),
+        liveness: live_run.liveness.clone().unwrap_or_default(),
+        terminal: live_run.terminal.clone().unwrap_or_default(),
+        diff: live_run.diff.clone().unwrap_or_default(),
+        result: live_run.result.clone().unwrap_or_default(),
         ..Default::default()
     }
 }
@@ -850,7 +952,7 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             out.kind = change.kind().into();
             if let Some(board_domain::issue_relationships::RelationshipEventCase::ChildPlaced(event)) = change.event {
                 detail.before = event.before;
-                detail.previous_parent = event.previous_parent;
+                detail.previous_parent_issue_id = event.previous_parent_issue_id;
             }
             out.relationship = Some(detail).into();
             out.channel = Some(channel.into());
@@ -1502,6 +1604,7 @@ impl Gateway {
                     can_unblock: access.can_unblock,
                     can_reopen: access.can_reopen,
                     can_cancel: access.can_cancel,
+                    can_answer_permission: access.can_answer_permission,
                     ..Default::default()
                 })
         } else {

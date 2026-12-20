@@ -4,7 +4,7 @@ import { isAbsolute, resolve } from 'node:path';
 
 import { localhostTLS } from './localhost-tls.ts';
 import { providerConsole } from './provider-console.ts';
-import { RelayStartupError, checkProviderRelay, relayPort } from './provider-relay.ts';
+import { RelayStartupError, checkProviderRelay, consoleListener } from './provider-relay.ts';
 
 function requiredFile(name: string) {
   const path = process.env[name];
@@ -18,14 +18,14 @@ async function start() {
   if (args.length && !development) throw new RelayStartupError('Expected only the optional --mkcert flag.');
   const defaultOrigin = 'https://localhost:8443';
   const origin = development ? defaultOrigin : (process.env.VITE_PROVIDER_CONSOLE_ORIGIN ?? defaultOrigin);
-  const relay = relayPort(process.env.TROGONAI_PROVIDER_RELAY_PORT, origin);
-  if (development) await checkProviderRelay(relay, origin);
+  const { authMode, relayPort, port } = consoleListener(origin, process.env);
+  if (development) await checkProviderRelay(relayPort, origin);
   const handler = providerConsole({
     dist: resolve(import.meta.dirname, '../../dist'),
     origin,
-    relayPort: relay,
+    relayPort,
+    authMode,
   });
-  const port = Number(new URL(origin).port || 443);
   const tls = development
     ? localhostTLS()
     : { cert: requiredFile('TROGONAI_PROVIDER_TLS_CERT_FILE'), key: requiredFile('TROGONAI_PROVIDER_TLS_KEY_FILE') };
@@ -47,7 +47,7 @@ try {
       ? error.message
       : process.argv.includes('--mkcert')
         ? 'Cannot start managed Provider Settings. Check the Console build and the mkcert development CA.'
-        : 'Cannot start Provider Settings. Check the Console build, HTTPS loopback origin and absolute TROGONAI_PROVIDER_TLS_CERT_FILE and TROGONAI_PROVIDER_TLS_KEY_FILE paths.',
+        : 'Cannot start Provider Settings. Check the Console build, HTTPS origin and absolute TROGONAI_PROVIDER_TLS_CERT_FILE and TROGONAI_PROVIDER_TLS_KEY_FILE paths.',
   );
   process.exitCode = 1;
 }

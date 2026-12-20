@@ -16,7 +16,7 @@ use trogonai_harness_session::child_store::SessionChildCapability;
 use trogonai_harness_session::log::{FailedTailDisposition, Options as SessionLogOptions};
 use trogonai_harness_session::resume::WritableResumeError;
 use trogonai_harness_session::runtime::{InvalidContextHistoryStart, RestoredSession, SessionRuntime};
-use trogonai_harness_session::writable::commit::{CheckpointDemand, CommitError};
+use trogonai_harness_session::writable::commit::CommitError;
 use trogonai_harness_session::writable::{SessionHost, SessionStartError};
 use trogonai_harness_session::{
     DisplayMetadata, DurableHistory, DurableSessionPreferences, DurableSessionState, Event, HistoryTurnCommitted,
@@ -117,8 +117,6 @@ pub enum ResumeHandoffState {
     MissingWritableSession,
     /// An ordinary relaunch found a pristine session.
     PristineSession,
-    /// The writable session still has a degraded tail.
-    DegradedSession,
     /// The session is safe to hand to a relaunch.
     Ready {
         /// The exact session the next process should resume.
@@ -129,18 +127,15 @@ pub enum ResumeHandoffState {
 impl ResumeHandoffState {
     /// Classifies handoff facts, checking guards in priority order.
     #[must_use]
-    pub fn from_facts(intent: ResumeHandoffIntent, writable_session: Option<(&SessionId, bool, bool)>) -> Self {
+    pub fn from_facts(intent: ResumeHandoffIntent, writable_session: Option<(&SessionId, bool)>) -> Self {
         if intent == ResumeHandoffIntent::None {
             return Self::NotRequested;
         }
-        let Some((session_id, is_pristine, has_unresolved_degraded_tail)) = writable_session else {
+        let Some((session_id, is_pristine)) = writable_session else {
             return Self::MissingWritableSession;
         };
         if is_pristine && intent != ResumeHandoffIntent::UpgradeRequested {
             return Self::PristineSession;
-        }
-        if has_unresolved_degraded_tail {
-            return Self::DegradedSession;
         }
         Self::Ready {
             session_id: session_id.clone(),
@@ -354,28 +349,6 @@ pub enum NativeSessionError {
     Commit(#[from] CommitError),
 }
 
-/// Why final native-state settlement could not reach a known boundary.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub enum NativeSettlementError {
-    /// The caller had no whole-state snapshot for a required replacement.
-    #[error("the current session state is required to settle native persistence")]
-    CurrentStateRequired,
-    /// The session store refused the settlement.
-    #[error(transparent)]
-    Commit(#[from] CommitError),
-}
-
-/// What happened while a native writable session was closed.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct NativeSessionCloseOutcome {
-    /// A relaunch handoff, only when settlement reached a valid boundary.
-    pub handoff: Option<ResumeHandoff>,
-    /// Why final state settlement failed, while close still proceeded.
-    pub settlement_error: Option<NativeSettlementError>,
-    /// Why the final checkpoint failed, while close still proceeded.
-    pub checkpoint_error: Option<CommitError>,
-}
-
 /// Why a durable state could not be projected from the live session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CurrentStateError {
@@ -390,7 +363,7 @@ pub enum HistoryCommitError {
     /// No active durable state was available after a writable was found.
     #[error(transparent)]
     CurrentState(#[from] CurrentStateError),
-    /// The native event log refused the commit.
+    /// The native session refused the commit.
     #[error(transparent)]
     Native(#[from] CommitError),
     /// The host-backed store refused the snapshot.
@@ -615,54 +588,15 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         self.writable.as_mut()
     }
 
-    /// Settles, checkpoints, and releases the native writable session.
-    pub async fn close_native_session(
-        &mut self,
-        current_state: Option<DurableSessionState>,
-        options: &SessionLogOptions,
-        host: &SessionHost<'_>,
-    ) -> NativeSessionCloseOutcome {
+    /// Releases the native writable session, returning the relaunch handoff
+    /// that was requested for it.
+    pub fn close_native_session(&mut self) -> Option<ResumeHandoff> {
         let intent = self.take_resume_handoff_intent();
-        let Some(mut writable) = self.writable.take() else {
-            return NativeSessionCloseOutcome::default();
-        };
-
-        let mut settlement = settle_native(
-            &mut writable,
-            current_state,
-            options,
-            host,
-            &mut self.degraded_warning_emitted,
-        )
-        .await;
-        writable.publish_listing_if_behind(options, host).await;
-        if settlement.is_ok() && intent != ResumeHandoffIntent::None {
-            settlement = writable
-                .validate_resume_boundary(options, host)
-                .await
-                .map_err(Into::into);
-        }
-        let checkpoint_error = writable
-            .write_checkpoint_if_due(CheckpointDemand::EnsurePresent, options, host)
-            .await
-            .err();
-        let handoff = if settlement.is_ok() {
-            ResumeHandoff::from_state(ResumeHandoffState::from_facts(
-                intent,
-                Some((
-                    writable.active_id(),
-                    writable.is_pristine_started(),
-                    writable.degraded_tail().is_some(),
-                )),
-            ))
-        } else {
-            None
-        };
-        NativeSessionCloseOutcome {
-            handoff,
-            settlement_error: settlement.err(),
-            checkpoint_error,
-        }
+        let writable = self.writable.take()?;
+        ResumeHandoff::from_state(ResumeHandoffState::from_facts(
+            intent,
+            Some((writable.active_id(), writable.is_pristine_started())),
+        ))
     }
 
     /// Installs one host snapshot and its matching compare-and-swap revision.
@@ -865,18 +799,9 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
             return Ok(self.commit_live(session, prepared));
         };
         let mut prepared = prepared;
-        let degraded = writable.degraded_tail().is_some();
-        if !degraded {
-            // Cleared before the first await so a cancelled healthy write leaves no stale warning.
-            self.degraded_warning_emitted = false;
-        }
-        let result = if degraded {
-            writable
-                .retry_degraded_with_state_replacement(current, options, host)
-                .await
-                .map(|_| ())
-                .map_err(HistoryCommitError::from)
-        } else if let Err(error) = writable.prepare_history_turn_for_commit(&mut prepared).await {
+        // Cleared before the first await so a cancelled healthy write leaves no stale warning.
+        self.degraded_warning_emitted = false;
+        let result = if let Err(error) = writable.prepare_history_turn_for_commit(&mut prepared).await {
             // Nothing was written yet, so this failure is definite whatever its kind.
             self.degraded_warning_emitted = true;
             return self.fail_append(session, prepared, mode, error.into());
@@ -905,10 +830,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         self.degraded_warning_emitted = result.is_err();
         match result {
             Ok(()) => Ok(self.commit_live(session, prepared)),
-            // A write that may have landed must not be committed live as if it failed.
-            Err(error) if mode == HistoryAppendMode::FinishedPrompt && history_commit_is_uncertain(&error) => {
-                Err(error)
-            }
             Err(error) => self.fail_append(session, prepared, mode, error),
         }
     }
@@ -941,12 +862,10 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
                 host,
             )
             .await;
-        let accepted = match &outcome {
-            Ok(HistoryAppendOutcome::Committed | HistoryAppendOutcome::CommittedWithPersistenceFailure(_)) => true,
-            Ok(HistoryAppendOutcome::Uncommitted) => false,
-            Err(error) => history_commit_is_uncertain(error),
-        };
-        if accepted {
+        if matches!(
+            outcome,
+            Ok(HistoryAppendOutcome::Committed | HistoryAppendOutcome::CommittedWithPersistenceFailure(_))
+        ) {
             finished.accept_snapshot_files();
         }
         outcome
@@ -964,11 +883,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         let Some(writable) = self.writable.as_mut() else {
             return Err(NativeSessionError::StoreUnavailable);
         };
-        if writable.degraded_tail().is_some() {
-            writable
-                .retry_degraded_with_state_replacement(current_state.clone(), options, host)
-                .await?;
-        }
         let event = Event::RecoveryCheckpointSet(Box::new(RecoveryCheckpointSet {
             checkpoint: checkpoint.clone(),
         }));
@@ -1029,11 +943,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
             .snapshot_current_state(session, total_input_tokens, total_output_tokens, timestamp)
             .map_err(|_| NativeSessionError::StoreUnavailable)?;
         let writable = self.writable.as_mut().expect("the writable was checked above");
-        if writable.degraded_tail().is_some() {
-            writable
-                .retry_degraded_with_state_replacement(current.clone(), options, host)
-                .await?;
-        }
         writable
             .commit_state_replacement(
                 current,
@@ -1148,45 +1057,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
     pub fn take_shutdown_failure(&mut self) -> Option<String> {
         self.shutdown_failure.take()
     }
-}
-
-/// Brings a closing writable session to a durable boundary using `current_state`.
-async fn settle_native(
-    writable: &mut NativeWritableSession,
-    current_state: Option<DurableSessionState>,
-    options: &SessionLogOptions,
-    host: &SessionHost<'_>,
-    degraded_warning_emitted: &mut bool,
-) -> Result<(), NativeSettlementError> {
-    if writable.degraded_tail().is_some() {
-        let state = current_state
-            .clone()
-            .ok_or(NativeSettlementError::CurrentStateRequired)?;
-        writable
-            .retry_degraded_with_state_replacement(state, options, host)
-            .await?;
-        *degraded_warning_emitted = false;
-    }
-    if writable.needs_final_state_replacement() {
-        let state = current_state.ok_or(NativeSettlementError::CurrentStateRequired)?;
-        writable
-            .commit_state_replacement(
-                state,
-                ReplacementReason::Compaction,
-                FailedTailDisposition::RetryExpectedTail,
-                options,
-                host,
-            )
-            .await?;
-    }
-    Ok(())
-}
-
-fn history_commit_is_uncertain(error: &HistoryCommitError) -> bool {
-    matches!(
-        error,
-        HistoryCommitError::Native(CommitError::Indeterminate | CommitError::CompactionIndeterminate)
-    )
 }
 
 fn replace_preferences(target: &mut Option<DurableSessionPreferences>, source: &DurableSessionPreferences) {

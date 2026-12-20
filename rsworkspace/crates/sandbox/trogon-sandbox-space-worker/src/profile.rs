@@ -1,16 +1,16 @@
-use crate::MaxLeases;
 use crate::constants::MAX_VCPU;
+use crate::{MaxLeases, SpaceTemplate};
 use trogon_sandbox_contract::{
     CapabilitySupport, DormancyCapability, EgressCapability, EgressEnforcementLevel, IngressCapability,
-    IsolationCapability, IsolationTier, LifecycleCapability, PerformanceProfile, ProviderCapabilityProfile,
-    ProviderKind, ResourceCapability, ResourceLimitMechanism, ResourceRange, SnapshotCapability, SuspendLevel,
-    VolumeCapability,
+    IsolationCapability, IsolationTier, LifecycleCapability, PerformanceProfile, PlacementCapability,
+    ProviderCapabilityProfile, ProviderKind, ResourceCapability, ResourceLimitMechanism, ResourceRange,
+    SnapshotCapability, SuspendLevel, VolumeCapability,
 };
 
 /// What this worker does today, not what SPACE could do. Each unsupported entry is a
 /// feature the worker does not wire, even where SPACE offers a native form of it;
 /// advertising it would route work here that the worker would then have to refuse.
-pub fn capability_profile(max_leases: MaxLeases) -> ProviderCapabilityProfile {
+pub fn capability_profile(template: &SpaceTemplate, max_leases: MaxLeases) -> ProviderCapabilityProfile {
     let no = CapabilitySupport::Unsupported;
     ProviderCapabilityProfile {
         provider: ProviderKind::Space,
@@ -102,7 +102,10 @@ pub fn capability_profile(max_leases: MaxLeases) -> ProviderCapabilityProfile {
             vcpu_millis: ResourceRange::new(1000, MAX_VCPU * 1000).ok(),
             ..ResourceCapability::default()
         },
-        placement: Default::default(),
+        placement: PlacementCapability {
+            template: Some(template.reference().to_owned()),
+            ..PlacementCapability::provider_image_only()
+        },
         ingress: IngressCapability {
             max_exposed_ports: Some(0),
         },

@@ -925,6 +925,46 @@ fn task_payload(
         }
         TaskEventCase::DependencyChanged(change) if change.position_only == Some(true) => return None,
         TaskEventCase::SessionRecorded(_) => return None,
+        TaskEventCase::PermissionRequested(requested) => {
+            let permission = requested.permission.as_option()?;
+            payload["request_id"] = json!(permission.request_id);
+            payload["expires_at_ms"] = json!(permission.expires_at_ms);
+            payload["epoch"] = json!(permission.epoch);
+            payload["session"] = json!(permission.session);
+            payload["tool_call"] = json!(permission.tool_call);
+            payload["options"] = json!(permission.options);
+        }
+        TaskEventCase::PermissionAnswered(answered) => {
+            payload["request_id"] = json!(answered.request_id);
+            if let Some(permission) = task.permission.as_option()
+                && answered.request_id.is_some()
+                && permission.request_id == answered.request_id
+                && permission.epoch == answered.epoch
+                && permission.session == answered.session
+                && permission.tool_call == answered.tool_call
+            {
+                payload["expires_at_ms"] = json!(permission.expires_at_ms);
+            }
+            payload["epoch"] = json!(answered.epoch);
+            payload["session"] = json!(answered.session);
+            payload["tool_call"] = json!(answered.tool_call);
+            payload["option_id"] = json!(answered.option_id);
+            payload["cancelled"] = json!(answered.cancelled);
+        }
+        TaskEventCase::PermissionCleared(cleared) => {
+            payload["request_id"] = json!(cleared.request_id);
+        }
+        TaskEventCase::LiveRunRecorded(recorded) => {
+            let live_run = recorded.live_run.as_option()?;
+            payload["checkout"] = json!(live_run.checkout);
+            payload["machine"] = json!(live_run.machine);
+            payload["agent"] = json!(live_run.agent);
+            payload["liveness"] = json!(live_run.liveness);
+            payload["terminal"] = json!(live_run.terminal);
+            payload["diff"] = json!(live_run.diff);
+            payload["result"] = json!(live_run.result);
+        }
+        TaskEventCase::LiveRunCleared(_) => (),
         TaskEventCase::DependencyChanged(_) => {
             payload["needs"] = json!(task.needs());
             return Some(("task.needs_changed", payload));

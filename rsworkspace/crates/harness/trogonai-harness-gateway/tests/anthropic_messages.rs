@@ -1495,3 +1495,24 @@ fn a_tool_search_settles_on_the_call_it_found_and_goes_back_with_the_turn() {
         ]})
     );
 }
+
+#[test]
+fn a_saved_turn_still_matches_a_call_the_runtime_renamed() {
+    let replay = saved_replay(&spec(), TWO_CALL_REPLAY);
+    let mut renamed = call("a-r2");
+    renamed.issued_as = Some(trogonai_harness_types::IssuedCallId {
+        id: ToolCallId::new("a").expect("id"),
+        source: replay.source.clone(),
+    });
+
+    let kept = project_configured_replay(Some(&replay), &[renamed.clone(), call("b")], true, true).expect("projects");
+    assert_eq!(kept, Some(replay.clone()));
+
+    let fewer = project_configured_replay(Some(&replay), &[renamed], true, true)
+        .expect("projects")
+        .expect("something is kept");
+    assert_eq!(
+        serde_json::from_str::<Value>(&fewer.parts_json).expect("json")["_tool_call_ids"],
+        json!(["a"])
+    );
+}

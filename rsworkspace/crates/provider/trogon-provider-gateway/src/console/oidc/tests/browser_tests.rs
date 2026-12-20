@@ -10,6 +10,7 @@ use buffa::Message;
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
+use trogon_dashboard_auth::{AUTHENTICATION_CONFIG_PATH, WELL_KNOWN_AUTHENTICATION_PATH};
 use trogon_model_access::provider_connection::custody_inventory::{CustodyEntry, ProviderCustodyInventory};
 use trogon_nats::{Location, NKeySeed, NatsAuth, NatsConfig, NatsTls, test_support::TlsTestServer};
 use trogonai_proto::model_access::provider_management::v1alpha1::{
@@ -155,6 +156,7 @@ struct BrowserFixture {
     tenant: TenantAccount,
     client: async_nats::Client,
     subject: String,
+    relay_nats: NatsConfig,
     sessions: Sessions,
     app: Router,
 }
@@ -195,6 +197,7 @@ async fn browser_fixture() -> BrowserFixture {
         .await
         .unwrap();
     let sessions = Sessions::default();
+    let relay_nats = config(&relay);
     let app = router(
         Console {
             origin: public_origin(CONSOLE).unwrap(),
@@ -204,17 +207,44 @@ async fn browser_fixture() -> BrowserFixture {
         },
         Relay {
             tenant: tenant.clone(),
-            nats: config(&relay),
+            nats: relay_nats.clone(),
         },
     );
     BrowserFixture {
         _server: server,
+        relay_nats,
         issuer,
         tenant,
         client,
         subject,
         sessions,
         app,
+    }
+}
+
+#[tokio::test]
+async fn public_auth_config_returns_only_browser_safe_configuration() {
+    let fixture = browser_fixture().await;
+    for path in [WELL_KNOWN_AUTHENTICATION_PATH, AUTHENTICATION_CONFIG_PATH] {
+        let response = send(
+            &fixture.app,
+            Request::get(path).body(Body::empty()).unwrap(),
+            StatusCode::OK,
+        )
+        .await;
+        let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        let value: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["kind"], "DashboardAuthentication", "{path}");
+        assert_eq!(value["spec"]["methods"][0]["kind"], "oidc", "{path}");
+        assert_eq!(value["spec"]["methods"][0]["spec"]["clientId"], CLIENT, "{path}");
+        assert_eq!(
+            value["spec"]["methods"][0]["spec"]["scopeSource"], "effective",
+            "{path}"
+        );
+        assert!(
+            value["spec"]["methods"][0]["spec"].get("clientSecretRef").is_none(),
+            "{path}"
+        );
     }
 }
 
@@ -228,6 +258,7 @@ async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_p
         subject,
         sessions,
         app,
+        ..
     } = browser_fixture().await;
     let reference = "A".repeat(43);
     let credential = publish_entry(&inventory(&client).await, &tenant, "project-a", &reference).await;
@@ -320,6 +351,7 @@ async fn switching_oidc_accounts_replaces_directory_access_and_discards_the_prev
         subject,
         sessions,
         app,
+        ..
     } = browser_fixture().await;
     let expected = |subject: &str| {
         TenantMembership::for_oidc_subject(
@@ -402,6 +434,7 @@ async fn switching_oidc_accounts_replaces_directory_access_and_discards_the_prev
 mod activation;
 mod enrollment;
 mod oauth_tests;
+mod proxy_tests;
 mod registration_tests;
 mod revocation_tests;
 mod session_tests;

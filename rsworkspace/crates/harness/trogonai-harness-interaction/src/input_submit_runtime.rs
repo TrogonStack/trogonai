@@ -304,35 +304,11 @@ pub enum PendingSkillRefresh {
     Current,
 }
 
-/// Process-local compaction identity stored with submission state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct CompactionOperationId(u64);
-
-impl CompactionOperationId {
-    /// Wraps a process-local compaction counter value.
-    #[must_use]
-    pub const fn from_raw(value: u64) -> Self {
-        Self(value)
-    }
-
-    /// The raw counter value.
-    #[must_use]
-    pub const fn raw(self) -> u64 {
-        self.0
-    }
-}
-
-/// Submission-side state shared between install, adoption, and compaction.
+/// Submission-side state shared between install and adoption.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct State {
     /// Prompt waiting for frame commit, adoption, or queueing.
     pub pending: Option<PendingSubmission>,
-    /// Whether auth retry should re-offer the pending prompt.
-    pub retry_after_auth: bool,
-    /// Whether manual compaction is waiting on auth or queue admission.
-    pub compaction_pending: bool,
-    /// Identity only; auth retains its existing pending execution flag.
-    pub compaction_operation: Option<CompactionOperationId>,
 }
 
 /// Why [`build_pending_prompt_draft`] refused to construct a draft.

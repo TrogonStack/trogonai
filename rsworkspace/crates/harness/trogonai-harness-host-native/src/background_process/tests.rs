@@ -8,6 +8,7 @@ use crate::scratch::TempTree;
 #[cfg(target_os = "macos")]
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+use std::sync::Arc;
 
 fn prepared(tree: &TempTree) -> Box<dyn PreparedProcess> {
     NativeBackgroundProcesses::new(Tracer::disabled())
@@ -207,27 +208,55 @@ fn a_zombie_awaiting_its_parent_is_not_running() {
 }
 
 #[test]
-fn stopping_a_tree_whose_members_already_exited_does_not_wait_out_the_grace() {
+fn waiting_on_a_tree_ends_once_every_member_has_exited_even_unreaped() {
+    let tree = TempTree::new("background-wait-zombies");
+    let (mut parent, child) = never_reaping_parent(&tree);
+    // This test reaps the root only at the end, and the child's parent never
+    // reaps it, so both stay zombies once they are signalled.
+    let mut root = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("sleep is available on this host");
+    let root_pid = i32::try_from(root.id()).expect("a positive pid");
+
+    // The grace never runs out, so only seeing the tree exit ends the wait.
+    // The first pause ends the tree, so a second one means it was not seen.
+    let mut pauses = 0;
+    wait_for_process_tree_exit(root_pid, &[child], Duration::MAX, |_| {
+        pauses += 1;
+        assert_eq!(pauses, 1, "the wait went on after every member had exited");
+        for pid in [root_pid, child] {
+            kill_process(process_id(pid).expect("a positive pid"), RawSignal::TERM).expect("it can be signalled");
+            wait_until_zombie(pid);
+        }
+    });
+
+    assert_eq!(pauses, 1, "a running tree is waited on");
+    let _ = root.wait();
+    let _ = parent.kill();
+    let _ = parent.wait();
+}
+
+#[test]
+fn stopping_a_tree_whose_members_already_exited_does_not_force_kill_it() {
     let tree = TempTree::new("background-stop-zombies");
     let (mut parent, child) = never_reaping_parent(&tree);
-    let processes = NativeBackgroundProcesses::new(Tracer::disabled());
-    let root = parent.id().to_string();
+    let trace = tree.path("trace.log");
+    let sink = crate::FileTraceSink::create(&trace).expect("the log is creatable");
+    let processes =
+        NativeBackgroundProcesses::new(Tracer::new(Arc::new(crate::SystemClock::new())).with_sink(Arc::new(sink)));
+    let root = child.to_string();
     let token = processes.capture_token(&root).expect("the root has a checked identity");
+    kill_process(process_id(child).expect("a positive pid"), RawSignal::TERM).expect("the root can be signalled");
+    wait_until_zombie(child);
 
-    // TERM ends both at once, and neither is reaped right away: the child
-    // waits on a parent that never reaps, the root waits on this test.
-    let started = Instant::now();
     processes
         .signal_process(&root, &token)
         .expect("the tree can be signalled");
-    let elapsed = started.elapsed();
 
-    assert!(
-        elapsed < TERMINATION_GRACE,
-        "a tree whose members had already exited waited {elapsed:?}"
-    );
-    let parent_pid = i32::try_from(parent.id()).expect("a positive pid");
-    assert!(!is_pid_running(child) && !is_pid_running(parent_pid));
+    let written = std::fs::read_to_string(&trace).expect("the log exists");
+    assert!(!written.contains("force-killed"), "{written}");
+    let _ = parent.kill();
     let _ = parent.wait();
 }
 

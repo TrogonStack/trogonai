@@ -51,6 +51,8 @@
 //! `trogonai_missing_tool_components`, and each of those
 //! tests is `#[cfg_attr(trogonai_missing_tool_components, ignore = "..")]`, so
 //! it lands in the ignored column rather than failing or passing unrun.
+//! `trogonai_missing_check_tool` does the same for the `run_check` component,
+//! which `mise run harness:file-tool-components` does not build.
 //!
 //! Bazel also sets `TROGONAI_EXACT_TOOL_COMPONENTS`, and then a file in that
 //! directory that is not one of those components or the `run_check` one fails
@@ -216,6 +218,12 @@ fn main() -> io::Result<()> {
             missing_tool_components_message(&test_components, &missing)
         );
         writeln!(directives, "cargo:rustc-cfg=trogonai_missing_tool_components")?;
+    }
+    writeln!(directives, "cargo:rustc-check-cfg=cfg(trogonai_missing_check_tool)")?;
+    let test_check_tool = test_components.join(CHECK_TOOL_COMPONENT);
+    writeln!(directives, "cargo:rerun-if-changed={}", test_check_tool.display())?;
+    if !test_check_tool.is_file() {
+        writeln!(directives, "cargo:rustc-cfg=trogonai_missing_check_tool")?;
     }
     // Only Bazel sets this: its directory is built from labels copied out of
     // the list, while cargo's `target/components` holds every component.

@@ -5,6 +5,7 @@ use trogonai_harness_host::Mode;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer};
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::CapturingTraceSink;
+use trogonai_harness_types::ContentHash;
 use trogonai_harness_types::ModelId;
 use trogonai_harness_types::config::{ConversationLanguage, EffortName, ReasoningEffort};
 use trogonai_harness_types::time::UnixMillis;
@@ -216,29 +217,32 @@ impl CrashPoints for StopsAt {
 fn a_run_with_nobody_watching_passes_every_point() {
     let watching = NoCrashPoints;
 
-    assert!(watching.at(Boundary::AfterEventSync).is_ok());
+    assert!(watching.at(Boundary::BeforeStagedSessionLock).is_ok());
     watching.locking(LockKind::Commit);
 }
 
 #[test]
 fn a_watcher_stops_the_run_only_at_the_point_it_named() {
-    let watching = StopsAt::new(Boundary::AfterWatermarkRename);
+    let watching = StopsAt::new(Boundary::BeforeStagedSessionPublish);
 
     watching
-        .at(Boundary::AfterEventSync)
+        .at(Boundary::BeforeStagedSessionLock)
         .expect("a point it does not care about");
     let stopped = watching
-        .at(Boundary::AfterWatermarkRename)
+        .at(Boundary::BeforeStagedSessionPublish)
         .expect_err("the point it named");
 
-    assert_eq!(stopped, InterruptedError(Boundary::AfterWatermarkRename));
-    assert_eq!(stopped.to_string(), "the run was stopped at after_watermark_rename");
+    assert_eq!(stopped, InterruptedError(Boundary::BeforeStagedSessionPublish));
+    assert_eq!(
+        stopped.to_string(),
+        "the run was stopped at before_staged_session_publish"
+    );
     assert_eq!(watching.reached.load(Ordering::Relaxed), 2);
 }
 
 #[test]
 fn a_watcher_is_told_which_lock_is_about_to_be_waited_for() {
-    let watching = StopsAt::new(Boundary::AfterEventAppend);
+    let watching = StopsAt::new(Boundary::BeforeStagedSessionLock);
 
     watching.locking(LockKind::Session);
     watching.locking(LockKind::Commit);
@@ -254,9 +258,6 @@ fn the_settings_a_run_writes_under_are_the_references_own() {
 
     assert_eq!(options.session_lock_deadline, Duration::from_millis(LOCK_DEADLINE_MS));
     assert_eq!(options.commit_lock_deadline, Duration::from_millis(LOCK_DEADLINE_MS));
-    assert_eq!(options.checkpoint_interval, 32);
-    assert_eq!(options.compaction_frame_threshold, 4096);
-    assert_eq!(options.compaction_byte_threshold, 128 * 1024 * 1024);
     assert!(options.resolve_authority_intent);
     assert!(options.crash_points.at(Boundary::LatestBarrierCompleted).is_ok());
 }
@@ -264,23 +265,6 @@ fn the_settings_a_run_writes_under_are_the_references_own() {
 #[test]
 fn every_point_is_spelled_the_way_the_contract_spells_it() {
     let every = [
-        Boundary::AfterEventAppend,
-        Boundary::AfterEventSync,
-        Boundary::AfterCommitIntentSync,
-        Boundary::AfterWatermarkRename,
-        Boundary::AfterTargetNamespaceSync,
-        Boundary::AfterCommitIntentRemove,
-        Boundary::AfterAuthorityIntentSync,
-        Boundary::AfterAuthorityMarkerRename,
-        Boundary::AfterAuthorityNamespaceSync,
-        Boundary::AfterAuthorityIntentRemove,
-        Boundary::AfterCompactionTempSync,
-        Boundary::AfterCompactionWatermarkSync,
-        Boundary::AfterCompactionIntentSync,
-        Boundary::AfterCompactionLogRename,
-        Boundary::AfterCompactionNamespaceSync,
-        Boundary::AfterCompactionLiveConfirmation,
-        Boundary::AfterCompactionIntentRemove,
         Boundary::BeforeRecoveryProposedValidation,
         Boundary::BeforeRecoveryPriorValidation,
         Boundary::BeforeRecoveryLatestPublication,
@@ -295,7 +279,7 @@ fn every_point_is_spelled_the_way_the_contract_spells_it() {
         assert!(point.label().is_ascii() && !point.label().is_empty(), "{point}");
         assert!(seen.insert(point.label()), "two points share a name: {point}");
     }
-    assert_eq!(seen.len(), 24);
+    assert_eq!(seen.len(), 7);
 }
 
 fn named(seed: u8) -> EventIdentifier {
@@ -1828,131 +1812,10 @@ fn a_replacement_between_two_runs_the_log_is_not_on_leaves_the_commit_undecided(
     assert!(pending(&held));
 }
 
-fn root(path: &str) -> WorkspaceRoot {
-    WorkspaceRoot::new(path).expect("an absolute root")
-}
-
-fn preparation() -> CommitPreparation {
-    CommitPreparation {
-        session_id: session(),
-        previous_workspace_root: root("/w"),
-        next_workspace_root: root("/w2"),
-        commit_lock_deadline: Duration::from_millis(LOCK_DEADLINE_MS),
-    }
-}
-
-fn committed_state() -> DurableSessionState {
-    DurableSessionState::new(
-        session(),
-        root("/w"),
-        UnixMillis::new(100),
-        DurableSessionPreferences {
-            provider: None,
-            service_tier: trogonai_harness_types::service_tier::ServiceTierPreference::Off,
-            model: ModelId::new("r-model").expect("a model name"),
-            effort: ReasoningEffort::Named(EffortName::new("medium").expect("an effort level")),
-            fast_mode: true,
-        },
-    )
-}
-
-struct Indifferent;
-
-impl CommitLifecycle for Indifferent {}
-
-#[derive(Default)]
-struct Attentive {
-    prepared: Vec<CommitPreparation>,
-    published: Vec<WorkspaceRoot>,
-    aborts: usize,
-    refuse_prepare: bool,
-    refuse_publish: bool,
-}
-
-#[async_trait::async_trait]
-impl CommitLifecycle for Attentive {
-    async fn prepare(&mut self, commit: &CommitPreparation) -> Result<(), CommitLifecycleError> {
-        self.prepared.push(commit.clone());
-        if self.refuse_prepare {
-            return Err(CommitLifecycleError::new("CommitLockBusy"));
-        }
-        Ok(())
-    }
-
-    async fn publish(&mut self, state: &DurableSessionState) -> Result<(), CommitLifecycleError> {
-        self.published.push(state.workspace_root.clone());
-        if self.refuse_publish {
-            return Err(CommitLifecycleError::new("LatestPointerUnwritable"));
-        }
-        Ok(())
-    }
-
-    fn abort(&mut self) {
-        self.aborts += 1;
-    }
-}
-
 #[test]
-fn a_lifecycle_with_nothing_to_do_lets_every_commit_through() {
-    let mut lifecycle = Indifferent;
-    assert_eq!(block_on(lifecycle.prepare(&preparation())), Ok(()));
-    assert_eq!(block_on(lifecycle.publish(&committed_state())), Ok(()));
-    lifecycle.abort();
-}
-
-#[test]
-fn a_lifecycle_is_told_which_boundary_the_commit_moves_the_session_across() {
-    let mut lifecycle = Attentive::default();
-
-    block_on(lifecycle.prepare(&preparation())).expect("a preparation that holds");
-
-    assert_eq!(lifecycle.prepared, vec![preparation()]);
-    assert_eq!(lifecycle.prepared[0].previous_workspace_root, root("/w"));
-    assert_eq!(lifecycle.prepared[0].next_workspace_root, root("/w2"));
-}
-
-#[test]
-fn a_lifecycle_is_handed_the_state_the_commit_landed() {
-    let mut lifecycle = Attentive::default();
-
-    block_on(lifecycle.publish(&committed_state())).expect("a publication that holds");
-
-    assert_eq!(lifecycle.published, vec![root("/w")]);
-}
-
-#[test]
-fn a_commit_whose_side_effect_refuses_says_the_word_the_trace_prints() {
-    let mut lifecycle = Attentive {
-        refuse_prepare: true,
-        ..Attentive::default()
-    };
-
-    let refusal = block_on(lifecycle.prepare(&preparation())).expect_err("a refusal");
+fn a_side_effect_that_refuses_says_the_word_the_trace_prints() {
+    let refusal = CommitLifecycleError::new("CommitLockBusy");
 
     assert_eq!(refusal.name(), "CommitLockBusy");
     assert_eq!(refusal.to_string(), "the commit's side effect failed: CommitLockBusy");
-}
-
-#[test]
-fn a_publication_that_refuses_leaves_the_commit_that_already_landed_alone() {
-    let mut lifecycle = Attentive {
-        refuse_publish: true,
-        ..Attentive::default()
-    };
-
-    let refusal = block_on(lifecycle.publish(&committed_state())).expect_err("a refusal");
-
-    assert_eq!(refusal.name(), "LatestPointerUnwritable");
-    assert_eq!(lifecycle.published, vec![root("/w")]);
-}
-
-#[test]
-fn a_prepared_commit_that_does_not_land_puts_back_what_it_readied() {
-    let mut lifecycle = Attentive::default();
-
-    block_on(lifecycle.prepare(&preparation())).expect("a preparation that holds");
-    lifecycle.abort();
-
-    assert_eq!(lifecycle.aborts, 1);
-    assert!(lifecycle.published.is_empty());
 }

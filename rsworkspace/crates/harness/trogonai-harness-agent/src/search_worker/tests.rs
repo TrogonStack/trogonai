@@ -108,6 +108,7 @@ fn searched(body: &str) -> WorkerAnswer {
                     result: body.to_owned(),
                 },
                 provisional_id: None,
+                issued_as: None,
                 resolved_display_target: None,
             }],
             finish_reason: Some(FinishReason::Stop),

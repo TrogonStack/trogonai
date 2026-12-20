@@ -9,7 +9,7 @@ pub enum PublishError {
     Config(serde_json::Error),
     /// The registry refused the push or could not be reached.
     #[error("pushing to the registry failed: {0}")]
-    Push(oci_client::errors::OciDistributionError),
+    Push(trogon_sandbox_oci::OciError),
     /// The pushed manifest's digest could not be read back.
     #[error("reading the pushed manifest digest failed: {0}")]
     Digest(oci_client::errors::OciDistributionError),
