@@ -12490,9 +12490,17 @@ dependencies = [
 name = "trogon-dashboard-auth"
 version = "0.1.0"
 dependencies = [
+ "a2a-auth-callout",
+ "base64 0.23.1",
+ "http",
+ "jsonwebtoken",
+ "rand_core 0.6.4",
+ "rsa",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
+ "tokio",
  "url",
 ]
 
