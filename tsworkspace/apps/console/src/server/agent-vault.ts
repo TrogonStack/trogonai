@@ -46,7 +46,6 @@ import { isLocalRequest } from './llm-gateway';
 
 const SERVICE = 'AgentVaultService';
 const REQUEST_SUBJECT_ROOT = 'agent_vault';
-const ID_NAMESPACE = Buffer.from('trogonai-agentv1', 'ascii');
 const MAX_BODY_BYTES = 64 * 1024;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const SERVICE_ERROR_CODE_HEADER = 'Nats-Service-Error-Code';
@@ -120,30 +119,6 @@ function parseAgents(raw: string | undefined): readonly BridgeAgent[] {
 export function subjectPrincipalToken(id: string): string {
   const verbatim = id.length >= 1 && id.length <= 64 && !id.startsWith('~') && /^[!-~]+$/.test(id) && !/[.*>]/.test(id);
   return verbatim ? id : '~' + createHash('sha256').update(id, 'utf8').digest('base64url');
-}
-
-function lengthPrefixed(...fields: string[]): Buffer {
-  return Buffer.concat(
-    fields.map((field) => {
-      const bytes = Buffer.from(field, 'utf8');
-      const length = Buffer.alloc(8);
-      length.writeBigUInt64BE(BigInt(bytes.length));
-      return Buffer.concat([length, bytes]);
-    }),
-  );
-}
-
-/** The service's `VaultId::for_owner`: a UUIDv5 of the project and the owner under its namespace. */
-export function vaultIdFor(projectId: string, principalToken: string): string {
-  const digest = createHash('sha1')
-    .update(ID_NAMESPACE)
-    .update(lengthPrefixed('vault', projectId, principalToken))
-    .digest()
-    .subarray(0, 16);
-  digest[6] = (digest[6]! & 0x0f) | 0x50;
-  digest[8] = (digest[8]! & 0x3f) | 0x80;
-  const hex = digest.toString('hex');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 /** A requester over an open connection. It sends the protobuf content type the service expects. */
@@ -319,7 +294,7 @@ export function agentVaultBridge(
     }
   }
 
-  async function handle(req: IncomingMessage, res: ServerResponse, route: string, search: URLSearchParams) {
+  async function handle(req: IncomingMessage, res: ServerResponse, route: string) {
     res.setHeader('Cache-Control', 'no-store');
     if (!isLocalRequest(req)) return void res.writeHead(403).end();
 
@@ -328,17 +303,8 @@ export function agentVaultBridge(
       if (!config || !principalToken) {
         return sendFailure(res, unavailable('The Agent Vault service is not configured.').failure);
       }
-      const projectId = search.get('projectId');
-      if (!projectId) {
-        return sendFailure(res, {
-          code: rpcCode.invalidArgument,
-          reason: 'COMMAND_INVALID',
-          message: 'projectId is required.',
-        });
-      }
       const identity: BridgeIdentity = {
         principalId: config.principalId,
-        vaultId: vaultIdFor(projectId, principalToken),
         agents: config.agents,
       };
       return sendJson(res, 200, identity);
@@ -369,7 +335,7 @@ export function agentVaultBridge(
     middleware(req, res, next) {
       const url = new URL(req.url ?? '/', 'http://bridge.invalid');
       if (url.pathname !== agentVaultBridgePath && !url.pathname.startsWith(agentVaultBridgePath + '/')) return next();
-      void handle(req, res, url.pathname.slice(agentVaultBridgePath.length), url.searchParams).catch(() => {
+      void handle(req, res, url.pathname.slice(agentVaultBridgePath.length)).catch(() => {
         if (!res.headersSent) res.writeHead(500).end();
       });
     },

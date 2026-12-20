@@ -27,11 +27,13 @@ export const lifecycleLabels: Record<ItemLifecycle, string> = {
 export const useFailureLabels: Record<UseFailureReason, string> = {
   item_unavailable: 'The item was disabled or removed before the use reached the processor.',
   grant_revoked: 'The grant was revoked before the use reached the processor.',
-  site_rejected: 'The website rejected the sign in.',
+  credentials_rejected: 'The website rejected the sign in.',
+  site_unreachable: 'The website could not be reached.',
   fill_incomplete: 'The form could not be filled completely.',
-  bind_failed: 'The sandbox could not bind the variable.',
+  lease_unavailable: 'The sandbox could not bind the variable.',
   card_declined: 'The payment processor declined the charge.',
   processor_unavailable: 'The processor could not be reached.',
+  secret_unavailable: 'The stored secret could not be read.',
 };
 
 export const writeAbortLabels: Record<WriteAbortReason, string> = {

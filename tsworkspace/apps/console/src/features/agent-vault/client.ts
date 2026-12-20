@@ -1,9 +1,9 @@
 import type { ProjectId } from '@/features/projects/domain/project-id';
 
-import type { StoredEvent } from './domain/events';
 import type { ItemKind, UseKind } from './domain/types';
 import type {
   AgentVaultSummary,
+  VaultHistoryPage,
   VaultItemDetail,
   VaultItemListEntry,
   VaultUseAttemptView,
@@ -94,7 +94,8 @@ export interface AgentVaultClient {
   listGrants(): Promise<readonly VaultUseGrantEntry[]>;
   listAttempts(itemId?: string): Promise<readonly VaultUseAttemptView[]>;
   listAgents(): Promise<readonly AgentDirectoryEntry[]>;
-  history(): Promise<readonly StoredEvent[]>;
+  /** One page of the vault's facts, newest first. Pass the previous page's `nextPageToken` for the next. */
+  listHistory(pageToken?: string): Promise<VaultHistoryPage>;
 
   // Vault owner and administrator commands
   openVault(): Promise<AgentVaultSummary>;

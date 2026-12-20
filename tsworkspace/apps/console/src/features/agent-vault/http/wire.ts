@@ -12,10 +12,9 @@ export interface BridgeAgent {
   readonly name: string;
 }
 
-/** Who the bridge acts as, the vault that principal owns in a project, and the agents a grant can name. */
+/** Who the bridge acts as and the agents a grant can name. */
 export interface BridgeIdentity {
   readonly principalId: string;
-  readonly vaultId: string;
   readonly agents: readonly BridgeAgent[];
 }
 
@@ -49,8 +48,8 @@ export function parseBridgeError(value: unknown): BridgeError | undefined {
 
 export function parseBridgeIdentity(value: unknown): BridgeIdentity | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { principalId, vaultId, agents } = value as Record<string, unknown>;
-  if (typeof principalId !== 'string' || typeof vaultId !== 'string' || !Array.isArray(agents)) return undefined;
+  const { principalId, agents } = value as Record<string, unknown>;
+  if (typeof principalId !== 'string' || !Array.isArray(agents)) return undefined;
   const parsed: BridgeAgent[] = [];
   for (const agent of agents) {
     if (typeof agent !== 'object' || agent === null) return undefined;
@@ -58,5 +57,5 @@ export function parseBridgeIdentity(value: unknown): BridgeIdentity | undefined 
     if (typeof agentId !== 'string' || typeof name !== 'string') return undefined;
     parsed.push({ agentId, name });
   }
-  return { principalId, vaultId, agents: parsed };
+  return { principalId, agents: parsed };
 }

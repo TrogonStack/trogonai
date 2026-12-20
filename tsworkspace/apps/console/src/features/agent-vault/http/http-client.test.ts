@@ -13,7 +13,7 @@ import { selectAgentVaultClients } from '.';
 import { AgentVaultServiceError, isAgentVaultFault } from '../domain/faults';
 import { HttpAgentVaultClient } from './http-client';
 
-const identity = { principalId: 'alice', vaultId: 'vault-1', agents: [{ agentId: 'agent-1', name: 'Agent One' }] };
+const identity = { principalId: 'alice', agents: [{ agentId: 'agent-1', name: 'Agent One' }] };
 
 interface Call {
   readonly url: string;
@@ -21,7 +21,7 @@ interface Call {
   readonly type: string | undefined;
 }
 
-function harness(reply: (call: Call) => Response) {
+function harness(reply: (call: Call) => Response, mine = true) {
   const calls: Call[] = [];
   const client = new HttpAgentVaultClient(mintProjectId('project-1'), {
     fetch: async (url, init) => {
@@ -33,11 +33,23 @@ function harness(reply: (call: Call) => Response) {
       };
       calls.push(call);
       if (url.includes('/identity')) return Response.json(identity);
+      if (call.body && url.endsWith('/query')) {
+        const query = fromBinary(AgentVaultQuerySchema, call.body);
+        if (mine && query.query.case === 'myVault') return summary('vault-1');
+      }
       return reply(call);
     },
   });
   return { client, calls };
 }
+
+const summary = (vaultId: string, open = true) =>
+  new Response(
+    toBinary(
+      AgentVaultQueryReplySchema,
+      create(AgentVaultQueryReplySchema, { reply: { case: 'vaultSummary', value: { vaultId, open } } }),
+    ),
+  );
 
 const accepted = (value: Parameters<typeof create<typeof AgentVaultAcceptedSchema>>[1]) =>
   new Response(toBinary(AgentVaultAcceptedSchema, create(AgentVaultAcceptedSchema, value)));
@@ -79,7 +91,7 @@ describe('HttpAgentVaultClient commands', () => {
     await client.enableItem('i-1');
     await client.destroyItem('i-1');
     await client.revokeGrant('g-1');
-    expect(calls.filter((c) => c.body).map((c) => sent(c).command.case)).toEqual([
+    expect(calls.filter((c) => c.url.endsWith('/execute')).map((c) => sent(c).command.case)).toEqual([
       'disableItem',
       'enableItem',
       'destroyItem',
@@ -165,10 +177,12 @@ describe('HttpAgentVaultClient queries', () => {
   });
 
   it('treats a missing vault as empty', async () => {
-    const { client } = harness(() => failure(5, 'VAULT_NOT_FOUND', 404));
+    const { client } = harness(() => failure(5, 'NOT_FOUND', 404), false);
     expect(await client.getVault()).toBeUndefined();
     expect(await client.listItems()).toEqual([]);
     expect(await client.listGrants()).toEqual([]);
+    expect(await client.listAttempts()).toEqual([]);
+    expect((await client.listHistory()).entries).toEqual([]);
   });
 
   it('rejects an item with an unknown lifecycle', async () => {
@@ -178,11 +192,135 @@ describe('HttpAgentVaultClient queries', () => {
     await expect(client.listItems()).rejects.toMatchObject({ reason: 'MALFORMED_REPLY' });
   });
 
-  it('answers agents from the bridge and history as empty', async () => {
+  it('answers agents from the bridge', async () => {
     const { client } = harness(() => accepted({}));
     expect(await client.listAgents()).toEqual(identity.agents);
-    expect(await client.history()).toEqual([]);
-    expect(await client.listAttempts()).toEqual([]);
+  });
+
+  it('asks the service for the vault of the project instead of deriving its id', async () => {
+    const { client, calls } = harness(() => accepted({}));
+    await client.closeVault();
+    const lookup = fromBinary(AgentVaultQuerySchema, calls.find((c) => c.url.endsWith('/query'))!.body!);
+    expect(lookup.query).toMatchObject({ case: 'myVault', value: { projectId: 'project-1' } });
+    expect(sent(calls.at(-1)).command.value).toMatchObject({ vaultId: 'vault-1' });
+  });
+
+  it('lists attempts with agent names, failure reasons and timestamps', async () => {
+    const { client, calls } = harness(() =>
+      reply({
+        reply: {
+          case: 'attemptList',
+          value: {
+            attempts: [
+              {
+                attemptId: 'a-1',
+                useKind: 'login_sign_in',
+                status: 'failed',
+                failureReason: 'credentials_rejected',
+                itemId: 'i-1',
+                agentId: 'agent-1',
+                startedAt: { seconds: 1_700_000_000n },
+                finishedAt: { seconds: 1_700_000_060n },
+              },
+              {
+                attemptId: 'a-2',
+                useKind: 'card_charge',
+                status: 'started',
+                itemId: 'i-2',
+                agentId: 'agent-x',
+                startedAt: { seconds: 1_700_000_100n },
+              },
+            ],
+          },
+        },
+      }),
+    );
+    const attempts = await client.listAttempts('i-1');
+    expect(attempts[0]).toMatchObject({
+      attemptId: 'a-1',
+      status: 'failed',
+      reason: 'credentials_rejected',
+      agentName: 'Agent One',
+      startedAt: new Date(1_700_000_000_000),
+      completedAt: new Date(1_700_000_060_000),
+    });
+    expect(attempts[1]).toMatchObject({ status: 'started', agentId: 'agent-x' });
+    expect(attempts[1]?.completedAt).toBeUndefined();
+    const last = fromBinary(AgentVaultQuerySchema, calls.at(-1)!.body!);
+    expect(last.query).toMatchObject({ case: 'listAttempts', value: { vaultId: 'vault-1', itemId: 'i-1' } });
+  });
+
+  it('rejects an attempt with a failure reason the console does not know', async () => {
+    const { client } = harness(() =>
+      reply({
+        reply: {
+          case: 'attemptList',
+          value: { attempts: [{ attemptId: 'a', useKind: 'login_sign_in', status: 'failed', failureReason: 'weird' }] },
+        },
+      }),
+    );
+    await expect(client.listAttempts()).rejects.toMatchObject({ reason: 'MALFORMED_REPLY' });
+  });
+
+  it('pages the vault history newest first', async () => {
+    const { client, calls } = harness(() =>
+      reply({
+        reply: {
+          case: 'vaultHistory',
+          value: {
+            entries: [
+              {
+                position: 7n,
+                kind: 'VaultUseGranted',
+                stream: 'grant',
+                itemId: 'i-1',
+                grantId: 'g-1',
+                agentId: 'agent-1',
+                occurredAt: { seconds: 1_700_000_000n },
+              },
+              { position: 6n, kind: 'LoginReserved', stream: 'item', itemId: 'i-1' },
+            ],
+            nextPageToken: 'tok-2',
+          },
+        },
+      }),
+    );
+    const page = await client.listHistory('tok-1');
+    expect(page.nextPageToken).toBe('tok-2');
+    expect(page.entries.map((e) => [e.position, e.kind, e.stream])).toEqual([
+      [7, 'VaultUseGranted', 'grant'],
+      [6, 'LoginReserved', 'item'],
+    ]);
+    expect(page.entries[0]).toMatchObject({ grantId: 'g-1', occurredAt: new Date(1_700_000_000_000) });
+    const query = fromBinary(AgentVaultQuerySchema, calls.at(-1)!.body!);
+    expect(query.query).toMatchObject({ case: 'listVaultHistory', value: { vaultId: 'vault-1', pageToken: 'tok-1' } });
+  });
+
+  it('maps the view timestamps', async () => {
+    const { client } = harness((call) =>
+      fromBinary(AgentVaultQuerySchema, call.body!).query.case === 'listItems'
+        ? reply({ reply: { case: 'itemList', value: { items: [] } } })
+        : reply({
+            reply: {
+              case: 'grantList',
+              value: {
+                grants: [
+                  {
+                    grantId: 'g',
+                    itemId: 'i',
+                    agentId: 'agent-1',
+                    useKind: 'login_sign_in',
+                    live: false,
+                    grantedAt: { seconds: 10n },
+                    revokedAt: { seconds: 20n },
+                  },
+                ],
+              },
+            },
+          }),
+    );
+    const [grant] = await client.listGrants();
+    expect(grant).toMatchObject({ grantedAt: new Date(10_000), revokedAt: new Date(20_000), live: false });
   });
 });
 

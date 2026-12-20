@@ -37,6 +37,7 @@ import {
   toListEntry,
   toSummary,
   type AgentVaultSummary,
+  type VaultHistoryPage,
   type VaultItemDetail,
   type VaultItemListEntry,
   type VaultUseAttemptView,
@@ -294,6 +295,28 @@ export class InMemoryAgentVaultClient implements AgentVaultClient {
   async listAgents(): Promise<readonly AgentDirectoryEntry[]> {
     await this.pause();
     return this.agents;
+  }
+
+  async listHistory(): Promise<VaultHistoryPage> {
+    const stored = await this.history();
+    return {
+      entries: [...stored].reverse().map(({ stream, sequence, event, occurredAt }) => {
+        const ids = event as unknown as Record<string, unknown>;
+        const text = (key: string) => (typeof ids[key] === 'string' ? (ids[key] as string) : undefined);
+        return {
+          position: sequence,
+          kind: event.type,
+          stream,
+          occurredAt,
+          ...(text('itemId') ? { itemId: text('itemId') } : {}),
+          ...(text('grantId') ? { grantId: text('grantId') } : {}),
+          ...(text('attemptId') ? { attemptId: text('attemptId') } : {}),
+          ...(text('agentId') ? { agentId: text('agentId') } : {}),
+          ...(text('useKind') ? { useKind: text('useKind') } : {}),
+          ...(text('reason') ? { reason: text('reason') } : {}),
+        };
+      }),
+    };
   }
 
   async history(): Promise<readonly StoredEvent[]> {

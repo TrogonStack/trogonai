@@ -576,7 +576,7 @@ describe('VaultUseAttempt stream', () => {
         decideAttempt(foldAttempt(history), {
           type: 'CompleteLoginSignIn',
           attemptId: 'a1',
-          result: { ok: false, reason: 'site_rejected' },
+          result: { ok: false, reason: 'credentials_rejected' },
         }),
       ),
     );

@@ -30,11 +30,26 @@ export type WriteAbortReason = 'secret_store_unavailable' | 'card_rejected' | 'c
 export type UseFailureReason =
   | 'item_unavailable'
   | 'grant_revoked'
-  | 'site_rejected'
+  | 'credentials_rejected'
+  | 'site_unreachable'
   | 'fill_incomplete'
-  | 'bind_failed'
+  | 'lease_unavailable'
   | 'card_declined'
-  | 'processor_unavailable';
+  | 'processor_unavailable'
+  | 'secret_unavailable';
+
+/** The failure reasons the service's `AttemptView.failure_reason` names. */
+export const useFailureReasons: readonly UseFailureReason[] = [
+  'item_unavailable',
+  'grant_revoked',
+  'credentials_rejected',
+  'site_unreachable',
+  'fill_incomplete',
+  'lease_unavailable',
+  'card_declined',
+  'processor_unavailable',
+  'secret_unavailable',
+];
 
 /** Who issued a command. The console resolves this from the session, never from a form. */
 export interface Caller {

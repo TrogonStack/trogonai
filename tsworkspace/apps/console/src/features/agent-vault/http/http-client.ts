@@ -6,6 +6,7 @@ import {
   type MessageInitShape,
   type MessageShape,
 } from '@bufbuild/protobuf';
+import { timestampDate } from '@bufbuild/protobuf/wkt';
 import {
   AgentVaultAcceptedSchema,
   AgentVaultQueryReplySchema,
@@ -13,7 +14,10 @@ import {
   AgentVaultRequestSchema,
   type AgentVaultAccepted,
   type AgentVaultQueryReply,
+  type AttemptView,
   type ItemView,
+  type VaultHistoryEntry as ServiceHistoryEntry,
+  type VaultSummaryView,
 } from '@trogonai/proto';
 
 import type { ProjectId } from '@/features/projects/domain/project-id';
@@ -33,12 +37,21 @@ import type {
   ReplaceSecretInput,
   RequestUseInput,
 } from '../client';
-import type { StoredEvent } from '../domain/events';
-import { AgentVaultServiceError, isAgentVaultFault } from '../domain/faults';
+import type { StreamName } from '../domain/events';
+import { AgentVaultFault, AgentVaultServiceError, isAgentVaultFault } from '../domain/faults';
 import { profileFields, type Profile } from '../domain/profile';
-import { itemKinds, useKinds, type ItemKind, type ItemLifecycle } from '../domain/types';
+import {
+  itemKinds,
+  useFailureReasons,
+  useKinds,
+  type ItemKind,
+  type ItemLifecycle,
+  type UseKind,
+} from '../domain/types';
 import {
   type AgentVaultSummary,
+  type VaultHistoryEntry,
+  type VaultHistoryPage,
   type VaultItemDetail,
   type VaultItemListEntry,
   type VaultUseAttemptView,
@@ -66,7 +79,6 @@ type Request = MessageInitShape<typeof AgentVaultRequestSchema>;
 
 const lifecycles: readonly ItemLifecycle[] = [
   'reserved',
-  'secret_stored',
   'active',
   'disabled',
   'write_aborted',
@@ -133,6 +145,7 @@ function listEntry(view: ItemView): VaultItemListEntry {
     secondary: secondary(view, kind),
     usageHint: view.usageHint,
     websites: view.websites,
+    ...(view.createdAt ? { createdAt: timestampDate(view.createdAt) } : {}),
     ...(view.variableName ? { variableName: view.variableName } : {}),
     ...(view.lastFour ? { lastFour: view.lastFour } : {}),
     ...(view.expiryMonth ? { expiryMonth: view.expiryMonth } : {}),
@@ -169,7 +182,61 @@ function detail(view: ItemView): VaultItemDetail {
   return {
     ...entry,
     profile: profileFields(profileOf(view, entry.kind)),
+    ...(view.updatedAt ? { updatedAt: timestampDate(view.updatedAt) } : {}),
     ...(view.secretVersion ? { secretVersion: view.secretVersion } : {}),
+  };
+}
+
+const attemptStatuses = { pending: 'started', started: 'started', succeeded: 'succeeded', failed: 'failed' } as const;
+
+function attemptView(view: AttemptView, agentNames: ReadonlyMap<string, string>): VaultUseAttemptView {
+  const status = attemptStatuses[view.status as keyof typeof attemptStatuses];
+  if (status === undefined) throw malformed('an attempt status');
+  const useKind = oneOf(useKinds, view.useKind, 'a use kind');
+  return {
+    attemptId: view.attemptId,
+    itemId: view.itemId,
+    agentId: view.agentId,
+    ...(agentNames.has(view.agentId) ? { agentName: agentNames.get(view.agentId) } : {}),
+    useKind,
+    status,
+    ...(view.failureReason ? { reason: oneOf(useFailureReasons, view.failureReason, 'a failure reason') } : {}),
+    detail: status === 'succeeded' ? attemptDetail(view, useKind) : '',
+    startedAt: view.startedAt ? timestampDate(view.startedAt) : new Date(0),
+    ...(view.finishedAt ? { completedAt: timestampDate(view.finishedAt) } : {}),
+  };
+}
+
+/** What happened, without a value: the website, the variable, the amount. */
+function attemptDetail(view: AttemptView, useKind: UseKind): string {
+  switch (useKind) {
+    case 'login_sign_in':
+      return view.website ? `Signed in to ${view.website}` : 'Signed in';
+    case 'environment_bind':
+      return view.variableName ? `Bound ${view.variableName}` : 'Bound';
+    case 'contact_fill':
+      return 'Contact form filled';
+    case 'card_charge':
+      return view.amountMinor > 0n
+        ? `Charged ${(Number(view.amountMinor) / 100).toFixed(2)} ${view.currency}`.trim()
+        : 'Charged';
+  }
+}
+
+const streams: readonly StreamName[] = ['vault', 'item', 'grant', 'attempt'];
+
+function historyEntry(entry: ServiceHistoryEntry): VaultHistoryEntry {
+  return {
+    position: Number(entry.position),
+    kind: entry.kind,
+    stream: oneOf(streams, entry.stream, 'a history stream'),
+    ...(entry.occurredAt ? { occurredAt: timestampDate(entry.occurredAt) } : {}),
+    ...(entry.itemId ? { itemId: entry.itemId } : {}),
+    ...(entry.grantId ? { grantId: entry.grantId } : {}),
+    ...(entry.attemptId ? { attemptId: entry.attemptId } : {}),
+    ...(entry.agentId ? { agentId: entry.agentId } : {}),
+    ...(entry.useKind ? { useKind: entry.useKind } : {}),
+    ...(entry.reason ? { reason: entry.reason } : {}),
   };
 }
 
@@ -179,14 +246,14 @@ function detail(view: ItemView): VaultItemDetail {
  * never does. A value a person types goes out in the one request that carries
  * it and is kept nowhere. Nothing the service returns holds a secret.
  *
- * The service has no query for attempt history, an event history, a card
- * capture or an agent session, so those answer empty or refuse (see each
- * method).
+ * A card capture and a use request are not available to a person at the
+ * console, so those refuse (see each method).
  */
 export class HttpAgentVaultClient implements AgentVaultClient {
   private readonly send: Fetch;
   private readonly base: string;
   private identity: Promise<BridgeIdentity> | undefined;
+  private resolved: string | undefined;
 
   constructor(
     private readonly projectId: ProjectId,
@@ -212,7 +279,7 @@ export class HttpAgentVaultClient implements AgentVaultClient {
     this.identity ??= (async () => {
       let response: Response;
       try {
-        response = await this.send(`${this.base}/identity?projectId=${encodeURIComponent(this.projectId)}`, {
+        response = await this.send(`${this.base}/identity`, {
           headers: { Accept: 'application/json' },
         });
       } catch {
@@ -227,6 +294,26 @@ export class HttpAgentVaultClient implements AgentVaultClient {
       throw error;
     });
     return this.identity;
+  }
+
+  /** The caller's own vault in this project, resolved by the service; nothing is derived here. */
+  private async myVault(): Promise<VaultSummaryView | undefined> {
+    const reply = await this.queryOrMissing({ case: 'myVault', value: { projectId: this.projectId } });
+    if (!reply) return undefined;
+    if (reply.reply.case !== 'vaultSummary') throw malformed('an unexpected reply');
+    this.resolved = reply.reply.value.vaultId;
+    return reply.reply.value;
+  }
+
+  /** The vault id is stable once the vault is open, so it is looked up once. */
+  private async vaultId(): Promise<string | undefined> {
+    return this.resolved ?? (await this.myVault())?.vaultId;
+  }
+
+  private async requireVaultId(): Promise<string> {
+    const vaultId = await this.vaultId();
+    if (vaultId === undefined) throw new AgentVaultFault('NOT_FOUND', 'The vault is not open yet.');
+    return vaultId;
   }
 
   private async call<I extends DescMessage, O extends DescMessage>(
@@ -274,7 +361,8 @@ export class HttpAgentVaultClient implements AgentVaultClient {
   }
 
   private async items(): Promise<readonly ItemView[]> {
-    const { vaultId } = await this.who();
+    const vaultId = await this.vaultId();
+    if (vaultId === undefined) return [];
     const reply = await this.queryOrMissing({
       case: 'listItems',
       value: { vaultId, kind: '', search: '' },
@@ -285,11 +373,9 @@ export class HttpAgentVaultClient implements AgentVaultClient {
   }
 
   async getVault(): Promise<AgentVaultSummary | undefined> {
-    const { vaultId, principalId } = await this.who();
-    const reply = await this.queryOrMissing({ case: 'vaultSummary', value: { vaultId } });
-    if (!reply) return undefined;
-    if (reply.reply.case !== 'vaultSummary') throw malformed('an unexpected reply');
-    const { open, counts } = reply.reply.value;
+    const [{ principalId }, view] = await Promise.all([this.who(), this.myVault()]);
+    if (!view) return undefined;
+    const { vaultId, open, counts } = view;
     return {
       vaultId,
       projectId: this.projectId,
@@ -310,7 +396,8 @@ export class HttpAgentVaultClient implements AgentVaultClient {
   }
 
   async getItem(itemId: string): Promise<VaultItemDetail | undefined> {
-    const { vaultId } = await this.who();
+    const vaultId = await this.vaultId();
+    if (vaultId === undefined) return undefined;
     const reply = await this.queryOrMissing({ case: 'getItem', value: { vaultId, itemId } });
     if (!reply) return undefined;
     if (reply.reply.case !== 'item') throw malformed('an unexpected reply');
@@ -318,7 +405,9 @@ export class HttpAgentVaultClient implements AgentVaultClient {
   }
 
   async listGrants(): Promise<readonly VaultUseGrantEntry[]> {
-    const { vaultId, agents } = await this.who();
+    const { agents } = await this.who();
+    const vaultId = await this.vaultId();
+    if (vaultId === undefined) return [];
     const reply = await this.queryOrMissing({ case: 'listGrants', value: { vaultId, itemId: '' } });
     if (!reply) return [];
     if (reply.reply.case !== 'grantList') throw malformed('an unexpected reply');
@@ -332,21 +421,43 @@ export class HttpAgentVaultClient implements AgentVaultClient {
       agentName: names.get(grant.agentId) ?? grant.agentId,
       useKind: oneOf(useKinds, grant.useKind, 'a use kind'),
       live: grant.live,
+      ...(grant.grantedAt ? { grantedAt: timestampDate(grant.grantedAt) } : {}),
+      ...(grant.revokedAt ? { revokedAt: timestampDate(grant.revokedAt) } : {}),
     }));
   }
 
-  /** The service answers one attempt by id and lists none, so there is no history to show. */
-  async listAttempts(): Promise<readonly VaultUseAttemptView[]> {
-    return [];
+  async listAttempts(itemId?: string): Promise<readonly VaultUseAttemptView[]> {
+    const { agents } = await this.who();
+    const vaultId = await this.vaultId();
+    if (vaultId === undefined) return [];
+    const reply = await this.queryOrMissing({
+      case: 'listAttempts',
+      value: { vaultId, itemId: itemId ?? '', status: '' },
+    });
+    if (!reply) return [];
+    if (reply.reply.case !== 'attemptList') throw malformed('an unexpected reply');
+    const names = new Map(agents.map((agent) => [agent.agentId, agent.name]));
+    return reply.reply.value.attempts.map((attempt) => attemptView(attempt, names));
   }
 
   async listAgents(): Promise<readonly AgentDirectoryEntry[]> {
     return (await this.who()).agents;
   }
 
-  /** The service has no event history query. */
-  async history(): Promise<readonly StoredEvent[]> {
-    return [];
+  async listHistory(pageToken?: string): Promise<VaultHistoryPage> {
+    const vaultId = await this.vaultId();
+    if (vaultId === undefined) return { entries: [] };
+    const reply = await this.queryOrMissing({
+      case: 'listVaultHistory',
+      value: { vaultId, pageSize: 0, pageToken: pageToken ?? '' },
+    });
+    if (!reply) return { entries: [] };
+    if (reply.reply.case !== 'vaultHistory') throw malformed('an unexpected reply');
+    const { entries, nextPageToken } = reply.reply.value;
+    return {
+      entries: entries.map(historyEntry),
+      ...(nextPageToken === '' ? {} : { nextPageToken }),
+    };
   }
 
   async openVault(): Promise<AgentVaultSummary> {
@@ -357,7 +468,7 @@ export class HttpAgentVaultClient implements AgentVaultClient {
   }
 
   async closeVault(): Promise<void> {
-    const { vaultId } = await this.who();
+    const vaultId = await this.requireVaultId();
     await this.execute({ case: 'closeVault', value: { vaultId } });
   }
 
@@ -375,7 +486,7 @@ export class HttpAgentVaultClient implements AgentVaultClient {
   }
 
   async addLogin(input: AddLoginInput): Promise<AddedItem> {
-    const { vaultId } = await this.who();
+    const vaultId = await this.requireVaultId();
     const usageHint = present(input.usageHint);
     return this.added(
       {
@@ -393,7 +504,7 @@ export class HttpAgentVaultClient implements AgentVaultClient {
   }
 
   async addPaymentCard(input: AddPaymentCardInput): Promise<AddedItem> {
-    const { vaultId } = await this.who();
+    const vaultId = await this.requireVaultId();
     const billingAddress = present(input.billingAddress);
     const usageHint = present(input.usageHint);
     return this.added(
@@ -413,7 +524,7 @@ export class HttpAgentVaultClient implements AgentVaultClient {
   }
 
   async addContact(input: AddContactInput): Promise<AddedItem> {
-    const { vaultId } = await this.who();
+    const vaultId = await this.requireVaultId();
     const usageHint = present(input.usageHint);
     return this.added(
       {
@@ -435,7 +546,7 @@ export class HttpAgentVaultClient implements AgentVaultClient {
   }
 
   async addEnvironmentSecret(input: AddEnvironmentSecretInput): Promise<AddedItem> {
-    const { vaultId } = await this.who();
+    const vaultId = await this.requireVaultId();
     const label = present(input.label);
     const usageHint = present(input.usageHint);
     return this.added(
@@ -460,32 +571,32 @@ export class HttpAgentVaultClient implements AgentVaultClient {
         'Replacing a card is not available through the service yet.',
       );
     }
-    const { vaultId } = await this.who();
+    const vaultId = await this.requireVaultId();
     await this.execute({ case: 'replaceSecret', value: { vaultId, itemId: input.itemId, value: input.secret } });
   }
 
   async reviseHint(itemId: string, usageHint: string): Promise<void> {
-    const { vaultId } = await this.who();
+    const vaultId = await this.requireVaultId();
     await this.execute({ case: 'reviseHint', value: { vaultId, itemId, usageHint } });
   }
 
   async disableItem(itemId: string): Promise<void> {
-    const { vaultId } = await this.who();
+    const vaultId = await this.requireVaultId();
     await this.execute({ case: 'disableItem', value: { vaultId, itemId } });
   }
 
   async enableItem(itemId: string): Promise<void> {
-    const { vaultId } = await this.who();
+    const vaultId = await this.requireVaultId();
     await this.execute({ case: 'enableItem', value: { vaultId, itemId } });
   }
 
   async destroyItem(itemId: string): Promise<void> {
-    const { vaultId } = await this.who();
+    const vaultId = await this.requireVaultId();
     await this.execute({ case: 'destroyItem', value: { vaultId, itemId } });
   }
 
   async grantUse(input: GrantUseInput): Promise<VaultUseGrantEntry> {
-    const { vaultId } = await this.who();
+    const vaultId = await this.requireVaultId();
     const accepted = await this.execute({
       case: 'grantUse',
       value: { vaultId, itemId: input.itemId, agentId: input.agentId },
@@ -496,7 +607,7 @@ export class HttpAgentVaultClient implements AgentVaultClient {
   }
 
   async revokeGrant(grantId: string): Promise<void> {
-    const { vaultId } = await this.who();
+    const vaultId = await this.requireVaultId();
     await this.execute({ case: 'revokeGrant', value: { vaultId, grantId } });
   }
 

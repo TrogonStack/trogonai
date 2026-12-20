@@ -1,4 +1,5 @@
 import type { AttemptState } from './attempt';
+import type { StreamName } from './events';
 import type { GrantState } from './grant';
 import type { ItemState } from './item';
 import { profileFields, type Profile } from './profile';
@@ -34,7 +35,7 @@ export interface VaultItemListEntry {
   readonly lastFour?: string;
   readonly expiryMonth?: number;
   readonly expiryYear?: number;
-  /** The service read models do not report timestamps, so a live client leaves this unset. */
+  /** Absent only when the service has no stamp for the item. */
   readonly createdAt?: Date;
 }
 
@@ -63,8 +64,11 @@ export interface VaultUseGrantEntry {
 export interface VaultUseAttemptView {
   readonly attemptId: string;
   readonly itemId: string;
-  readonly grantId: string;
-  readonly sessionId: string;
+  /** The fake reports the grant and session; the service reports the agent instead. */
+  readonly grantId?: string;
+  readonly sessionId?: string;
+  readonly agentId?: string;
+  readonly agentName?: string;
   readonly useKind: UseKind;
   readonly status: 'started' | 'succeeded' | 'failed';
   readonly reason?: UseFailureReason;
@@ -72,6 +76,27 @@ export interface VaultUseAttemptView {
   readonly detail: string;
   readonly startedAt: Date;
   readonly completedAt?: Date;
+}
+
+/** One fact of a vault, newest first. It names ids and enums, never a label or a value. */
+export interface VaultHistoryEntry {
+  readonly position: number;
+  /** The event name, for example `LoginReserved`. */
+  readonly kind: string;
+  readonly stream: StreamName;
+  readonly occurredAt?: Date;
+  readonly itemId?: string;
+  readonly grantId?: string;
+  readonly attemptId?: string;
+  readonly agentId?: string;
+  readonly useKind?: string;
+  readonly reason?: string;
+}
+
+export interface VaultHistoryPage {
+  readonly entries: readonly VaultHistoryEntry[];
+  /** Absent on the last page. */
+  readonly nextPageToken?: string;
 }
 
 export interface AgentVaultSummary {

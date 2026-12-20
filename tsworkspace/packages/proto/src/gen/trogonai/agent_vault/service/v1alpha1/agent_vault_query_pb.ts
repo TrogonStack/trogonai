@@ -4,13 +4,15 @@
 
 import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file trogonai/agent_vault/service/v1alpha1/agent_vault_query.proto.
  */
 export const file_trogonai_agent_vault_service_v1alpha1_agent_vault_query: GenFile = /*@__PURE__*/
-  fileDesc("Cj10cm9nb25haS9hZ2VudF92YXVsdC9zZXJ2aWNlL3YxYWxwaGExL2FnZW50X3ZhdWx0X3F1ZXJ5LnByb3RvEiV0cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExIjEKFkdldFZhdWx0U3VtbWFyeVJlcXVlc3QSFwoIdmF1bHRfaWQYASABKAlCBaoBAggDIkkKEExpc3RJdGVtc1JlcXVlc3QSFwoIdmF1bHRfaWQYASABKAlCBaoBAggDEgwKBGtpbmQYAiABKAkSDgoGc2VhcmNoGAMgASgJIkEKDkdldEl0ZW1SZXF1ZXN0EhcKCHZhdWx0X2lkGAEgASgJQgWqAQIIAxIWCgdpdGVtX2lkGAIgASgJQgWqAQIIAyI9ChFMaXN0R3JhbnRzUmVxdWVzdBIXCgh2YXVsdF9pZBgBIAEoCUIFqgECCAMSDwoHaXRlbV9pZBgCIAEoCSIuChFHZXRBdHRlbXB0UmVxdWVzdBIZCgphdHRlbXB0X2lkGAEgASgJQgWqAQIIAyKuAwoPQWdlbnRWYXVsdFF1ZXJ5ElYKDXZhdWx0X3N1bW1hcnkYASABKAsyPS50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkdldFZhdWx0U3VtbWFyeVJlcXVlc3RIABJNCgpsaXN0X2l0ZW1zGAIgASgLMjcudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5MaXN0SXRlbXNSZXF1ZXN0SAASSQoIZ2V0X2l0ZW0YAyABKAsyNS50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkdldEl0ZW1SZXF1ZXN0SAASTwoLbGlzdF9ncmFudHMYBCABKAsyOC50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkxpc3RHcmFudHNSZXF1ZXN0SAASTwoLZ2V0X2F0dGVtcHQYBSABKAsyOC50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkdldEF0dGVtcHRSZXF1ZXN0SABCBwoFcXVlcnkilgEKDkl0ZW1Db3VudHNWaWV3EhIKA2FsbBgBIAEoDUIFqgECCAMSFQoGbG9naW5zGAIgASgNQgWqAQIIAxIcCg1wYXltZW50X2NhcmRzGAMgASgNQgWqAQIIAxIXCghjb250YWN0cxgEIAEoDUIFqgECCAMSIgoTZW52aXJvbm1lbnRfc2VjcmV0cxgFIAEoDUIFqgECCAMihwEKEFZhdWx0U3VtbWFyeVZpZXcSFwoIdmF1bHRfaWQYASABKAlCBaoBAggDEhMKBG9wZW4YAiABKAhCBaoBAggDEkUKBmNvdW50cxgDIAEoCzI1LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuSXRlbUNvdW50c1ZpZXciuAMKCEl0ZW1WaWV3EhYKB2l0ZW1faWQYASABKAlCBaoBAggDEhMKBGtpbmQYAiABKAlCBaoBAggDEhgKCWxpZmVjeWNsZRgDIAEoCUIFqgECCAMSFQoNZGlzcGxheV9sYWJlbBgEIAEoCRISCgp1c2FnZV9oaW50GAUgASgJEhAKCHdlYnNpdGVzGAYgAygJEhAKCHVzZXJuYW1lGAcgASgJEhUKDXZhcmlhYmxlX25hbWUYCCABKAkSEQoJbGFzdF9mb3VyGAkgASgJEhQKDGV4cGlyeV9tb250aBgKIAEoDRITCgtleHBpcnlfeWVhchgLIAEoDRIVCg1jYXJkX25pY2tuYW1lGAwgASgJEhcKD2NhcmRob2xkZXJfbmFtZRgNIAEoCRIXCg9iaWxsaW5nX2FkZHJlc3MYDiABKAkSGQoRY29udGFjdF9mdWxsX25hbWUYDyABKAkSFQoNY29udGFjdF9lbWFpbBgQIAEoCRIVCg1jb250YWN0X3Bob25lGBEgASgJEhcKD2NvbnRhY3RfYWRkcmVzcxgSIAEoCRIWCg5zZWNyZXRfdmVyc2lvbhgTIAEoDSKVAQoMSXRlbUxpc3RWaWV3EkUKBmNvdW50cxgBIAEoCzI1LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuSXRlbUNvdW50c1ZpZXcSPgoFaXRlbXMYAiADKAsyLy50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkl0ZW1WaWV3IoMBCglHcmFudFZpZXcSFwoIZ3JhbnRfaWQYASABKAlCBaoBAggDEhYKB2l0ZW1faWQYAiABKAlCBaoBAggDEhcKCGFnZW50X2lkGAMgASgJQgWqAQIIAxIXCgh1c2Vfa2luZBgEIAEoCUIFqgECCAMSEwoEbGl2ZRgFIAEoCEIFqgECCAMiUQoNR3JhbnRMaXN0VmlldxJACgZncmFudHMYASADKAsyMC50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkdyYW50VmlldyLmAQoLQXR0ZW1wdFZpZXcSGQoKYXR0ZW1wdF9pZBgBIAEoCUIFqgECCAMSFwoIdXNlX2tpbmQYAiABKAlCBaoBAggDEhUKBnN0YXR1cxgDIAEoCUIFqgECCAMSFgoOZmFpbHVyZV9yZWFzb24YBCABKAkSDwoHd2Vic2l0ZRgFIAEoCRIVCg12YXJpYWJsZV9uYW1lGAYgASgJEhAKCGxlYXNlX2lkGAcgASgJEhIKCmNoYXJnZV9yZWYYCCABKAkSFAoMYW1vdW50X21pbm9yGAkgASgEEhAKCGN1cnJlbmN5GAogASgJIo8DChRBZ2VudFZhdWx0UXVlcnlSZXBseRJQCg12YXVsdF9zdW1tYXJ5GAEgASgLMjcudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5WYXVsdFN1bW1hcnlWaWV3SAASSAoJaXRlbV9saXN0GAIgASgLMjMudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5JdGVtTGlzdFZpZXdIABI/CgRpdGVtGAMgASgLMi8udHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5JdGVtVmlld0gAEkoKCmdyYW50X2xpc3QYBCABKAsyNC50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkdyYW50TGlzdFZpZXdIABJFCgdhdHRlbXB0GAUgASgLMjIudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5BdHRlbXB0Vmlld0gAQgcKBXJlcGx5YghlZGl0aW9uc3DpBw");
+  fileDesc("Cj10cm9nb25haS9hZ2VudF92YXVsdC9zZXJ2aWNlL3YxYWxwaGExL2FnZW50X3ZhdWx0X3F1ZXJ5LnByb3RvEiV0cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExIjEKFkdldFZhdWx0U3VtbWFyeVJlcXVlc3QSFwoIdmF1bHRfaWQYASABKAlCBaoBAggDIkkKEExpc3RJdGVtc1JlcXVlc3QSFwoIdmF1bHRfaWQYASABKAlCBaoBAggDEgwKBGtpbmQYAiABKAkSDgoGc2VhcmNoGAMgASgJIkEKDkdldEl0ZW1SZXF1ZXN0EhcKCHZhdWx0X2lkGAEgASgJQgWqAQIIAxIWCgdpdGVtX2lkGAIgASgJQgWqAQIIAyI9ChFMaXN0R3JhbnRzUmVxdWVzdBIXCgh2YXVsdF9pZBgBIAEoCUIFqgECCAMSDwoHaXRlbV9pZBgCIAEoCSIuChFHZXRBdHRlbXB0UmVxdWVzdBIZCgphdHRlbXB0X2lkGAEgASgJQgWqAQIIAyIuChFHZXRNeVZhdWx0UmVxdWVzdBIZCgpwcm9qZWN0X2lkGAEgASgJQgWqAQIIAyJPChNMaXN0QXR0ZW1wdHNSZXF1ZXN0EhcKCHZhdWx0X2lkGAEgASgJQgWqAQIIAxIPCgdpdGVtX2lkGAIgASgJEg4KBnN0YXR1cxgDIAEoCSJZChdMaXN0VmF1bHRIaXN0b3J5UmVxdWVzdBIXCgh2YXVsdF9pZBgBIAEoCUIFqgECCAMSEQoJcGFnZV9zaXplGAIgASgNEhIKCnBhZ2VfdG9rZW4YAyABKAkirwUKD0FnZW50VmF1bHRRdWVyeRJWCg12YXVsdF9zdW1tYXJ5GAEgASgLMj0udHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5HZXRWYXVsdFN1bW1hcnlSZXF1ZXN0SAASTQoKbGlzdF9pdGVtcxgCIAEoCzI3LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuTGlzdEl0ZW1zUmVxdWVzdEgAEkkKCGdldF9pdGVtGAMgASgLMjUudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5HZXRJdGVtUmVxdWVzdEgAEk8KC2xpc3RfZ3JhbnRzGAQgASgLMjgudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5MaXN0R3JhbnRzUmVxdWVzdEgAEk8KC2dldF9hdHRlbXB0GAUgASgLMjgudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5HZXRBdHRlbXB0UmVxdWVzdEgAEkwKCG15X3ZhdWx0GAYgASgLMjgudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5HZXRNeVZhdWx0UmVxdWVzdEgAElMKDWxpc3RfYXR0ZW1wdHMYByABKAsyOi50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkxpc3RBdHRlbXB0c1JlcXVlc3RIABJcChJsaXN0X3ZhdWx0X2hpc3RvcnkYCCABKAsyPi50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkxpc3RWYXVsdEhpc3RvcnlSZXF1ZXN0SABCBwoFcXVlcnkilgEKDkl0ZW1Db3VudHNWaWV3EhIKA2FsbBgBIAEoDUIFqgECCAMSFQoGbG9naW5zGAIgASgNQgWqAQIIAxIcCg1wYXltZW50X2NhcmRzGAMgASgNQgWqAQIIAxIXCghjb250YWN0cxgEIAEoDUIFqgECCAMSIgoTZW52aXJvbm1lbnRfc2VjcmV0cxgFIAEoDUIFqgECCAMi5wEKEFZhdWx0U3VtbWFyeVZpZXcSFwoIdmF1bHRfaWQYASABKAlCBaoBAggDEhMKBG9wZW4YAiABKAhCBaoBAggDEkUKBmNvdW50cxgDIAEoCzI1LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuSXRlbUNvdW50c1ZpZXcSLgoKY3JlYXRlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKdXBkYXRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAimAQKCEl0ZW1WaWV3EhYKB2l0ZW1faWQYASABKAlCBaoBAggDEhMKBGtpbmQYAiABKAlCBaoBAggDEhgKCWxpZmVjeWNsZRgDIAEoCUIFqgECCAMSFQoNZGlzcGxheV9sYWJlbBgEIAEoCRISCgp1c2FnZV9oaW50GAUgASgJEhAKCHdlYnNpdGVzGAYgAygJEhAKCHVzZXJuYW1lGAcgASgJEhUKDXZhcmlhYmxlX25hbWUYCCABKAkSEQoJbGFzdF9mb3VyGAkgASgJEhQKDGV4cGlyeV9tb250aBgKIAEoDRITCgtleHBpcnlfeWVhchgLIAEoDRIVCg1jYXJkX25pY2tuYW1lGAwgASgJEhcKD2NhcmRob2xkZXJfbmFtZRgNIAEoCRIXCg9iaWxsaW5nX2FkZHJlc3MYDiABKAkSGQoRY29udGFjdF9mdWxsX25hbWUYDyABKAkSFQoNY29udGFjdF9lbWFpbBgQIAEoCRIVCg1jb250YWN0X3Bob25lGBEgASgJEhcKD2NvbnRhY3RfYWRkcmVzcxgSIAEoCRIWCg5zZWNyZXRfdmVyc2lvbhgTIAEoDRIuCgpjcmVhdGVkX2F0GBQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GBUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKVAQoMSXRlbUxpc3RWaWV3EkUKBmNvdW50cxgBIAEoCzI1LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuSXRlbUNvdW50c1ZpZXcSPgoFaXRlbXMYAiADKAsyLy50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkl0ZW1WaWV3IuMBCglHcmFudFZpZXcSFwoIZ3JhbnRfaWQYASABKAlCBaoBAggDEhYKB2l0ZW1faWQYAiABKAlCBaoBAggDEhcKCGFnZW50X2lkGAMgASgJQgWqAQIIAxIXCgh1c2Vfa2luZBgEIAEoCUIFqgECCAMSEwoEbGl2ZRgFIAEoCEIFqgECCAMSLgoKZ3JhbnRlZF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKcmV2b2tlZF9hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiUQoNR3JhbnRMaXN0VmlldxJACgZncmFudHMYASADKAsyMC50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkdyYW50VmlldyLqAgoLQXR0ZW1wdFZpZXcSGQoKYXR0ZW1wdF9pZBgBIAEoCUIFqgECCAMSFwoIdXNlX2tpbmQYAiABKAlCBaoBAggDEhUKBnN0YXR1cxgDIAEoCUIFqgECCAMSFgoOZmFpbHVyZV9yZWFzb24YBCABKAkSDwoHd2Vic2l0ZRgFIAEoCRIVCg12YXJpYWJsZV9uYW1lGAYgASgJEhAKCGxlYXNlX2lkGAcgASgJEhIKCmNoYXJnZV9yZWYYCCABKAkSFAoMYW1vdW50X21pbm9yGAkgASgEEhAKCGN1cnJlbmN5GAogASgJEg8KB2l0ZW1faWQYCyABKAkSEAoIYWdlbnRfaWQYDCABKAkSLgoKc3RhcnRlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLwoLZmluaXNoZWRfYXQYDiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIlcKD0F0dGVtcHRMaXN0VmlldxJECghhdHRlbXB0cxgBIAMoCzIyLnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuQXR0ZW1wdFZpZXci9AEKEVZhdWx0SGlzdG9yeUVudHJ5EhcKCHBvc2l0aW9uGAEgASgEQgWqAQIIAxITCgRraW5kGAIgASgJQgWqAQIIAxIVCgZzdHJlYW0YAyABKAlCBaoBAggDEi8KC29jY3VycmVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIPCgdpdGVtX2lkGAUgASgJEhAKCGdyYW50X2lkGAYgASgJEhIKCmF0dGVtcHRfaWQYByABKAkSEAoIYWdlbnRfaWQYCCABKAkSEAoIdXNlX2tpbmQYCSABKAkSDgoGcmVhc29uGAogASgJInYKEFZhdWx0SGlzdG9yeVZpZXcSSQoHZW50cmllcxgBIAMoCzI4LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuVmF1bHRIaXN0b3J5RW50cnkSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIrEEChRBZ2VudFZhdWx0UXVlcnlSZXBseRJQCg12YXVsdF9zdW1tYXJ5GAEgASgLMjcudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5WYXVsdFN1bW1hcnlWaWV3SAASSAoJaXRlbV9saXN0GAIgASgLMjMudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5JdGVtTGlzdFZpZXdIABI/CgRpdGVtGAMgASgLMi8udHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5JdGVtVmlld0gAEkoKCmdyYW50X2xpc3QYBCABKAsyNC50cm9nb25haS5hZ2VudF92YXVsdC5zZXJ2aWNlLnYxYWxwaGExLkdyYW50TGlzdFZpZXdIABJFCgdhdHRlbXB0GAUgASgLMjIudHJvZ29uYWkuYWdlbnRfdmF1bHQuc2VydmljZS52MWFscGhhMS5BdHRlbXB0Vmlld0gAEk4KDGF0dGVtcHRfbGlzdBgGIAEoCzI2LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuQXR0ZW1wdExpc3RWaWV3SAASUAoNdmF1bHRfaGlzdG9yeRgHIAEoCzI3LnRyb2dvbmFpLmFnZW50X3ZhdWx0LnNlcnZpY2UudjFhbHBoYTEuVmF1bHRIaXN0b3J5Vmlld0gAQgcKBXJlcGx5YghlZGl0aW9uc3DpBw", [file_google_protobuf_timestamp]);
 
 /**
  * @generated from message trogonai.agent_vault.service.v1alpha1.GetVaultSummaryRequest
@@ -121,6 +123,91 @@ export const GetAttemptRequestSchema: GenMessage<GetAttemptRequest> = /*@__PURE_
   messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 4);
 
 /**
+ * Resolves the caller's own vault in a project, so a client never derives the
+ * vault id itself. The reply is a VaultSummaryView, or not-found when the
+ * caller has not opened a vault in the project.
+ *
+ * @generated from message trogonai.agent_vault.service.v1alpha1.GetMyVaultRequest
+ */
+export type GetMyVaultRequest = Message<"trogonai.agent_vault.service.v1alpha1.GetMyVaultRequest"> & {
+  /**
+   * @generated from field: string project_id = 1 [features.field_presence = LEGACY_REQUIRED];
+   */
+  projectId: string;
+};
+
+/**
+ * Describes the message trogonai.agent_vault.service.v1alpha1.GetMyVaultRequest.
+ * Use `create(GetMyVaultRequestSchema)` to create a new message.
+ */
+export const GetMyVaultRequestSchema: GenMessage<GetMyVaultRequest> = /*@__PURE__*/
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 5);
+
+/**
+ * Lists the attempts to use the vault's items, oldest first. The owner, a
+ * project administrator or the service sees every attempt on the vault's items;
+ * an agent sees only its own. An empty item_id lists every item; an empty
+ * status lists every status, otherwise pending, succeeded or failed.
+ *
+ * @generated from message trogonai.agent_vault.service.v1alpha1.ListAttemptsRequest
+ */
+export type ListAttemptsRequest = Message<"trogonai.agent_vault.service.v1alpha1.ListAttemptsRequest"> & {
+  /**
+   * @generated from field: string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+   */
+  vaultId: string;
+
+  /**
+   * @generated from field: string item_id = 2;
+   */
+  itemId: string;
+
+  /**
+   * @generated from field: string status = 3;
+   */
+  status: string;
+};
+
+/**
+ * Describes the message trogonai.agent_vault.service.v1alpha1.ListAttemptsRequest.
+ * Use `create(ListAttemptsRequestSchema)` to create a new message.
+ */
+export const ListAttemptsRequestSchema: GenMessage<ListAttemptsRequest> = /*@__PURE__*/
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 6);
+
+/**
+ * Lists the vault's facts across its vault, item, grant and attempt streams,
+ * newest first. page_size 0 means the default of 50 and is capped at 200.
+ * page_token is the next_page_token of the previous page; empty starts at the
+ * newest fact. Readable by the owner, a project administrator or the service.
+ *
+ * @generated from message trogonai.agent_vault.service.v1alpha1.ListVaultHistoryRequest
+ */
+export type ListVaultHistoryRequest = Message<"trogonai.agent_vault.service.v1alpha1.ListVaultHistoryRequest"> & {
+  /**
+   * @generated from field: string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+   */
+  vaultId: string;
+
+  /**
+   * @generated from field: uint32 page_size = 2;
+   */
+  pageSize: number;
+
+  /**
+   * @generated from field: string page_token = 3;
+   */
+  pageToken: string;
+};
+
+/**
+ * Describes the message trogonai.agent_vault.service.v1alpha1.ListVaultHistoryRequest.
+ * Use `create(ListVaultHistoryRequestSchema)` to create a new message.
+ */
+export const ListVaultHistoryRequestSchema: GenMessage<ListVaultHistoryRequest> = /*@__PURE__*/
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 7);
+
+/**
  * @generated from message trogonai.agent_vault.service.v1alpha1.AgentVaultQuery
  */
 export type AgentVaultQuery = Message<"trogonai.agent_vault.service.v1alpha1.AgentVaultQuery"> & {
@@ -157,6 +244,24 @@ export type AgentVaultQuery = Message<"trogonai.agent_vault.service.v1alpha1.Age
      */
     value: GetAttemptRequest;
     case: "getAttempt";
+  } | {
+    /**
+     * @generated from field: trogonai.agent_vault.service.v1alpha1.GetMyVaultRequest my_vault = 6;
+     */
+    value: GetMyVaultRequest;
+    case: "myVault";
+  } | {
+    /**
+     * @generated from field: trogonai.agent_vault.service.v1alpha1.ListAttemptsRequest list_attempts = 7;
+     */
+    value: ListAttemptsRequest;
+    case: "listAttempts";
+  } | {
+    /**
+     * @generated from field: trogonai.agent_vault.service.v1alpha1.ListVaultHistoryRequest list_vault_history = 8;
+     */
+    value: ListVaultHistoryRequest;
+    case: "listVaultHistory";
   } | { case: undefined; value?: undefined };
 };
 
@@ -165,7 +270,7 @@ export type AgentVaultQuery = Message<"trogonai.agent_vault.service.v1alpha1.Age
  * Use `create(AgentVaultQuerySchema)` to create a new message.
  */
 export const AgentVaultQuerySchema: GenMessage<AgentVaultQuery> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 5);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 8);
 
 /**
  * @generated from message trogonai.agent_vault.service.v1alpha1.ItemCountsView
@@ -202,7 +307,7 @@ export type ItemCountsView = Message<"trogonai.agent_vault.service.v1alpha1.Item
  * Use `create(ItemCountsViewSchema)` to create a new message.
  */
 export const ItemCountsViewSchema: GenMessage<ItemCountsView> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 6);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 9);
 
 /**
  * @generated from message trogonai.agent_vault.service.v1alpha1.VaultSummaryView
@@ -222,6 +327,18 @@ export type VaultSummaryView = Message<"trogonai.agent_vault.service.v1alpha1.Va
    * @generated from field: trogonai.agent_vault.service.v1alpha1.ItemCountsView counts = 3;
    */
   counts?: ItemCountsView | undefined;
+
+  /**
+   * When the vault was opened and when its last fact was recorded.
+   *
+   * @generated from field: google.protobuf.Timestamp created_at = 4;
+   */
+  createdAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp updated_at = 5;
+   */
+  updatedAt?: Timestamp | undefined;
 };
 
 /**
@@ -229,7 +346,7 @@ export type VaultSummaryView = Message<"trogonai.agent_vault.service.v1alpha1.Va
  * Use `create(VaultSummaryViewSchema)` to create a new message.
  */
 export const VaultSummaryViewSchema: GenMessage<VaultSummaryView> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 7);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 10);
 
 /**
  * One item as a screen shows it. It never holds a secret value, a secret
@@ -332,6 +449,18 @@ export type ItemView = Message<"trogonai.agent_vault.service.v1alpha1.ItemView">
    * @generated from field: uint32 secret_version = 19;
    */
   secretVersion: number;
+
+  /**
+   * When the item was reserved and when its last fact was recorded.
+   *
+   * @generated from field: google.protobuf.Timestamp created_at = 20;
+   */
+  createdAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp updated_at = 21;
+   */
+  updatedAt?: Timestamp | undefined;
 };
 
 /**
@@ -339,7 +468,7 @@ export type ItemView = Message<"trogonai.agent_vault.service.v1alpha1.ItemView">
  * Use `create(ItemViewSchema)` to create a new message.
  */
 export const ItemViewSchema: GenMessage<ItemView> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 8);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 11);
 
 /**
  * @generated from message trogonai.agent_vault.service.v1alpha1.ItemListView
@@ -361,7 +490,7 @@ export type ItemListView = Message<"trogonai.agent_vault.service.v1alpha1.ItemLi
  * Use `create(ItemListViewSchema)` to create a new message.
  */
 export const ItemListViewSchema: GenMessage<ItemListView> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 9);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 12);
 
 /**
  * @generated from message trogonai.agent_vault.service.v1alpha1.GrantView
@@ -391,6 +520,18 @@ export type GrantView = Message<"trogonai.agent_vault.service.v1alpha1.GrantView
    * @generated from field: bool live = 5 [features.field_presence = LEGACY_REQUIRED];
    */
   live: boolean;
+
+  /**
+   * When the grant was last granted, and when it was revoked (absent while live).
+   *
+   * @generated from field: google.protobuf.Timestamp granted_at = 6;
+   */
+  grantedAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp revoked_at = 7;
+   */
+  revokedAt?: Timestamp | undefined;
 };
 
 /**
@@ -398,7 +539,7 @@ export type GrantView = Message<"trogonai.agent_vault.service.v1alpha1.GrantView
  * Use `create(GrantViewSchema)` to create a new message.
  */
 export const GrantViewSchema: GenMessage<GrantView> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 10);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 13);
 
 /**
  * @generated from message trogonai.agent_vault.service.v1alpha1.GrantListView
@@ -415,7 +556,7 @@ export type GrantListView = Message<"trogonai.agent_vault.service.v1alpha1.Grant
  * Use `create(GrantListViewSchema)` to create a new message.
  */
 export const GrantListViewSchema: GenMessage<GrantListView> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 11);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 14);
 
 /**
  * The outcome of one use. status is pending, succeeded or failed; the detail
@@ -473,6 +614,29 @@ export type AttemptView = Message<"trogonai.agent_vault.service.v1alpha1.Attempt
    * @generated from field: string currency = 10;
    */
   currency: string;
+
+  /**
+   * @generated from field: string item_id = 11;
+   */
+  itemId: string;
+
+  /**
+   * @generated from field: string agent_id = 12;
+   */
+  agentId: string;
+
+  /**
+   * When the attempt started and when its last fact was recorded; finished_at
+   * is absent while the attempt is pending.
+   *
+   * @generated from field: google.protobuf.Timestamp started_at = 13;
+   */
+  startedAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp finished_at = 14;
+   */
+  finishedAt?: Timestamp | undefined;
 };
 
 /**
@@ -480,7 +644,114 @@ export type AttemptView = Message<"trogonai.agent_vault.service.v1alpha1.Attempt
  * Use `create(AttemptViewSchema)` to create a new message.
  */
 export const AttemptViewSchema: GenMessage<AttemptView> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 12);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 15);
+
+/**
+ * @generated from message trogonai.agent_vault.service.v1alpha1.AttemptListView
+ */
+export type AttemptListView = Message<"trogonai.agent_vault.service.v1alpha1.AttemptListView"> & {
+  /**
+   * @generated from field: repeated trogonai.agent_vault.service.v1alpha1.AttemptView attempts = 1;
+   */
+  attempts: AttemptView[];
+};
+
+/**
+ * Describes the message trogonai.agent_vault.service.v1alpha1.AttemptListView.
+ * Use `create(AttemptListViewSchema)` to create a new message.
+ */
+export const AttemptListViewSchema: GenMessage<AttemptListView> = /*@__PURE__*/
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 16);
+
+/**
+ * One fact of a vault. kind is the event name, for example LoginReserved or
+ * VaultUseGranted. It names ids and enums only, never a label, a secret, a
+ * token or a card number. stream is vault, item, grant or attempt.
+ *
+ * @generated from message trogonai.agent_vault.service.v1alpha1.VaultHistoryEntry
+ */
+export type VaultHistoryEntry = Message<"trogonai.agent_vault.service.v1alpha1.VaultHistoryEntry"> & {
+  /**
+   * @generated from field: uint64 position = 1 [features.field_presence = LEGACY_REQUIRED];
+   */
+  position: bigint;
+
+  /**
+   * @generated from field: string kind = 2 [features.field_presence = LEGACY_REQUIRED];
+   */
+  kind: string;
+
+  /**
+   * @generated from field: string stream = 3 [features.field_presence = LEGACY_REQUIRED];
+   */
+  stream: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp occurred_at = 4;
+   */
+  occurredAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: string item_id = 5;
+   */
+  itemId: string;
+
+  /**
+   * @generated from field: string grant_id = 6;
+   */
+  grantId: string;
+
+  /**
+   * @generated from field: string attempt_id = 7;
+   */
+  attemptId: string;
+
+  /**
+   * @generated from field: string agent_id = 8;
+   */
+  agentId: string;
+
+  /**
+   * @generated from field: string use_kind = 9;
+   */
+  useKind: string;
+
+  /**
+   * @generated from field: string reason = 10;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message trogonai.agent_vault.service.v1alpha1.VaultHistoryEntry.
+ * Use `create(VaultHistoryEntrySchema)` to create a new message.
+ */
+export const VaultHistoryEntrySchema: GenMessage<VaultHistoryEntry> = /*@__PURE__*/
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 17);
+
+/**
+ * @generated from message trogonai.agent_vault.service.v1alpha1.VaultHistoryView
+ */
+export type VaultHistoryView = Message<"trogonai.agent_vault.service.v1alpha1.VaultHistoryView"> & {
+  /**
+   * @generated from field: repeated trogonai.agent_vault.service.v1alpha1.VaultHistoryEntry entries = 1;
+   */
+  entries: VaultHistoryEntry[];
+
+  /**
+   * Empty when there is no older fact.
+   *
+   * @generated from field: string next_page_token = 2;
+   */
+  nextPageToken: string;
+};
+
+/**
+ * Describes the message trogonai.agent_vault.service.v1alpha1.VaultHistoryView.
+ * Use `create(VaultHistoryViewSchema)` to create a new message.
+ */
+export const VaultHistoryViewSchema: GenMessage<VaultHistoryView> = /*@__PURE__*/
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 18);
 
 /**
  * @generated from message trogonai.agent_vault.service.v1alpha1.AgentVaultQueryReply
@@ -519,6 +790,18 @@ export type AgentVaultQueryReply = Message<"trogonai.agent_vault.service.v1alpha
      */
     value: AttemptView;
     case: "attempt";
+  } | {
+    /**
+     * @generated from field: trogonai.agent_vault.service.v1alpha1.AttemptListView attempt_list = 6;
+     */
+    value: AttemptListView;
+    case: "attemptList";
+  } | {
+    /**
+     * @generated from field: trogonai.agent_vault.service.v1alpha1.VaultHistoryView vault_history = 7;
+     */
+    value: VaultHistoryView;
+    case: "vaultHistory";
   } | { case: undefined; value?: undefined };
 };
 
@@ -527,5 +810,5 @@ export type AgentVaultQueryReply = Message<"trogonai.agent_vault.service.v1alpha
  * Use `create(AgentVaultQueryReplySchema)` to create a new message.
  */
 export const AgentVaultQueryReplySchema: GenMessage<AgentVaultQueryReply> = /*@__PURE__*/
-  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 13);
+  messageDesc(file_trogonai_agent_vault_service_v1alpha1_agent_vault_query, 19);
 

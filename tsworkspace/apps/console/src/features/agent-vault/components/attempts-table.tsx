@@ -28,7 +28,9 @@ export function AttemptsTable({ attempts }: { attempts: readonly VaultUseAttempt
               <TableCell className="text-muted-foreground text-xs">
                 <RelativeTime date={attempt.startedAt} />
               </TableCell>
-              <TableCell className="font-mono text-xs">{attempt.sessionId}</TableCell>
+              <TableCell className="font-mono text-xs">
+                {attempt.agentName ?? attempt.agentId ?? attempt.sessionId ?? '-'}
+              </TableCell>
               <TableCell className="text-[13px]">{useKindLabels[attempt.useKind]}</TableCell>
               <TableCell className="text-[13px]">{statusLabels[attempt.status]}</TableCell>
               <TableCell className="text-muted-foreground text-[13px]">

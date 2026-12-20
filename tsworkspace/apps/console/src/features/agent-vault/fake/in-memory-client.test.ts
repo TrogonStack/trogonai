@@ -250,14 +250,14 @@ describe('grants and use', () => {
 
   it('records a site rejection', async () => {
     const { client, itemId } = await granted();
-    client.useProcessors.failNext('site_rejected');
+    client.useProcessors.failNext('credentials_rejected');
     const attempt = await client.requestUse({
       agentId: 'agent_research',
       sessionId: 's1',
       itemId,
       useKind: 'login_sign_in',
     });
-    expect(attempt).toMatchObject({ status: 'failed', reason: 'site_rejected' });
+    expect(attempt).toMatchObject({ status: 'failed', reason: 'credentials_rejected' });
   });
 
   it('binds an env secret, fills a contact and charges a card', async () => {

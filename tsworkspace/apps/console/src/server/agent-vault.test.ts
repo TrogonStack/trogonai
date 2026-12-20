@@ -17,7 +17,6 @@ import {
   agentVaultConfigFromEnv,
   natsServiceRequest,
   subjectPrincipalToken,
-  vaultIdFor,
   type AgentVaultBridgeConfig,
   type ServiceReply,
   type ServiceRequest,
@@ -70,10 +69,6 @@ describe('subject principal', () => {
     expect(subjectPrincipalToken('a.b')).toMatch(/^~[A-Za-z0-9_-]{43}$/);
     expect(subjectPrincipalToken('~x')).toMatch(/^~/);
     expect(subjectPrincipalToken('x'.repeat(65))).toMatch(/^~/);
-  });
-
-  it('derives the vault id as a UUIDv5 under the service namespace (vector computed independently)', () => {
-    expect(vaultIdFor('project-1', 'alice')).toBe('811204f1-c169-5a92-9c7b-e6706fb4d644');
   });
 });
 
@@ -198,13 +193,12 @@ describe('bridge', () => {
 
   it('serves the configured identity and refuses a request from another site', async () => {
     const base = await serve(async () => ({ data: new Uint8Array() }));
-    const identity = await fetch(`${base}/__console/agent-vault/identity?projectId=project-1`);
+    const identity = await fetch(`${base}/__console/agent-vault/identity`);
     expect(await identity.json()).toEqual({
       principalId: 'alice',
-      vaultId: '811204f1-c169-5a92-9c7b-e6706fb4d644',
       agents: [{ agentId: 'agent-1', name: 'Agent One' }],
     });
-    const foreign = await fetch(`${base}/__console/agent-vault/identity?projectId=p`, {
+    const foreign = await fetch(`${base}/__console/agent-vault/identity`, {
       headers: { Origin: 'https://evil.example' },
     });
     expect(foreign.status).toBe(403);
