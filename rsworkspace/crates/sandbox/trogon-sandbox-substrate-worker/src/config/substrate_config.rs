@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use trogon_sandbox_contract::SubstrateSizeClasses;
+use trogon_sandbox_contract::{GuestArchitecture, SubstrateSizeClasses};
 use trogon_sandbox_protocol::select_substrate_size_class;
 
 use super::{RouterEndpoint, SIZE_CLASS_LABEL, SandboxClass, SubstrateConfigError};
@@ -22,6 +22,8 @@ pub struct SubstrateConfig {
     pub template_build_timeout: Duration,
     pub resume_timeout: Duration,
     pub max_concurrent_leases: u32,
+    /// The architecture of the worker pools, which the worker advertises. `None` advertises none.
+    pub guest_architecture: Option<GuestArchitecture>,
     /// The oldest agent protocol the worker drives, parsed once at startup. Lowering it is an
     /// explicit rollout setting (`SANDBOX_MIN_AGENT_PROTOCOL_VERSION`); a bad value fails startup.
     pub min_agent_protocol_version: u32,

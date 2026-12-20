@@ -1,0 +1,233 @@
+{
+  "commit": "2fed02364fb565d9a789cc5e546ff454f5530729",
+  "engine_sha256": "98ab6dbeae07421d328d0421c6364a2c47b41c0ea5b8e4ed7f6c37c4b8a91154",
+  "benchmark_sha256": "698673b82618d616dbad1a69040601090b05a72b143e961e48feaf6c30fc651d",
+  "broker": "nats:2.14.6",
+  "profile": "debug",
+  "concurrency": 1,
+  "platform": "macOS arm64",
+  "interval_zero": "disabled",
+  "samples": [
+    {
+      "transport": "Nats",
+      "round": 0,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797775840,
+      "write_us": 5798512,
+      "resume_us": 4064601
+    },
+    {
+      "transport": "Nats",
+      "round": 0,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797775850,
+      "write_us": 5559486,
+      "resume_us": 1040565
+    },
+    {
+      "transport": "Nats",
+      "round": 0,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797775857,
+      "write_us": 5973140,
+      "resume_us": 1910531
+    },
+    {
+      "transport": "Connect",
+      "round": 0,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797775868,
+      "write_us": 7008500,
+      "resume_us": 3088436
+    },
+    {
+      "transport": "Connect",
+      "round": 0,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797775878,
+      "write_us": 7798831,
+      "resume_us": 683721
+    },
+    {
+      "transport": "Connect",
+      "round": 0,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797775886,
+      "write_us": 7439919,
+      "resume_us": 1322603
+    },
+    {
+      "transport": "Nats",
+      "round": 1,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797775898,
+      "write_us": 6866003,
+      "resume_us": 1337576
+    },
+    {
+      "transport": "Nats",
+      "round": 1,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797775906,
+      "write_us": 5888883,
+      "resume_us": 2796394
+    },
+    {
+      "transport": "Nats",
+      "round": 1,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797775915,
+      "write_us": 5672563,
+      "resume_us": 4015462
+    },
+    {
+      "transport": "Connect",
+      "round": 1,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797775927,
+      "write_us": 7134552,
+      "resume_us": 717625
+    },
+    {
+      "transport": "Connect",
+      "round": 1,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797775935,
+      "write_us": 23638011,
+      "resume_us": 2276465
+    },
+    {
+      "transport": "Connect",
+      "round": 1,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797775961,
+      "write_us": 7228969,
+      "resume_us": 2909575
+    },
+    {
+      "transport": "Nats",
+      "round": 2,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797775975,
+      "write_us": 5786373,
+      "resume_us": 1833446
+    },
+    {
+      "transport": "Nats",
+      "round": 2,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797775983,
+      "write_us": 5324344,
+      "resume_us": 4050090
+    },
+    {
+      "transport": "Nats",
+      "round": 2,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797775993,
+      "write_us": 5683147,
+      "resume_us": 1067902
+    },
+    {
+      "transport": "Connect",
+      "round": 2,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797776012,
+      "write_us": 7219588,
+      "resume_us": 1546512
+    },
+    {
+      "transport": "Connect",
+      "round": 2,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797776021,
+      "write_us": 7227932,
+      "resume_us": 2364523
+    },
+    {
+      "transport": "Connect",
+      "round": 2,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797776031,
+      "write_us": 9163535,
+      "resume_us": 1237707
+    }
+  ],
+  "excluded_smoke": {
+    "reason": "Earlier harness reused the origin during concurrent compilation. Excluded from all summaries.",
+    "samples": [
+      {
+        "transport": "Nats",
+        "round": 0,
+        "interval": 0,
+        "entries": 200,
+        "unix_s": 1797775353,
+        "write_us": 30883581,
+        "resume_us": 8065360
+      },
+      {
+        "transport": "Nats",
+        "round": 0,
+        "interval": 50,
+        "entries": 200,
+        "unix_s": 1797775392,
+        "write_us": 30939475,
+        "resume_us": 3411417
+      },
+      {
+        "transport": "Nats",
+        "round": 0,
+        "interval": 100,
+        "entries": 200,
+        "unix_s": 1797775427,
+        "write_us": 105333695,
+        "resume_us": 17134368
+      },
+      {
+        "transport": "Connect",
+        "round": 0,
+        "interval": 0,
+        "entries": 200,
+        "unix_s": 1797775564,
+        "write_us": 19670222,
+        "resume_us": 4664679
+      },
+      {
+        "transport": "Connect",
+        "round": 0,
+        "interval": 50,
+        "entries": 200,
+        "unix_s": 1797775588,
+        "write_us": 50102497,
+        "resume_us": 1672889
+      },
+      {
+        "transport": "Connect",
+        "round": 0,
+        "interval": 100,
+        "entries": 200,
+        "unix_s": 1797775640,
+        "write_us": 72786545,
+        "resume_us": 6919729
+      }
+    ]
+  }
+}

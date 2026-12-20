@@ -30,21 +30,15 @@ use trogonai_harness_config::{MaxAgentSteps, PromptPolicy};
 use trogonai_harness_gateway::{ChatUrl, GatewayProvider};
 use trogonai_harness_host::handoff::{RecoveryLimit, WorkerId};
 use trogonai_harness_host::memory::{FixedEntropy, OfflineTransport};
-use trogonai_harness_host::{
-    CancelToken, Clock, NoEnvironment, NoSecretStore, NoUrlOpener, Timer, Tracer,
-};
+use trogonai_harness_host::{CancelToken, Clock, NoEnvironment, NoSecretStore, NoUrlOpener, Timer, Tracer};
 use trogonai_harness_host_native::SystemClock;
-use trogonai_harness_session::durable_state::{
-    DecodeLimits, DurableSessionPreferences, DurableSessionState,
-};
+use trogonai_harness_session::durable_state::{DecodeLimits, DurableSessionPreferences, DurableSessionState};
 use trogonai_harness_session::durable_state_codec::{decode_state, encode_state};
-use trogonai_harness_session::native_embed::{
-    NativeEmbedSessionStore, NativeEmbedSessionStoreError,
-};
+use trogonai_harness_session::native_embed::{NativeEmbedSessionStore, NativeEmbedSessionStoreError};
 use trogonai_harness_session::store_types::MAX_SESSION_BYTES;
 use trogonai_harness_tooling::{
-    OutputLimit, Progress, ProviderRequest as SearchRequest, ProviderResponse, ReadOnlyTools,
-    SearchProvider, SearchProviderError, WebSearchPolicy,
+    OutputLimit, Progress, ProviderRequest as SearchRequest, ProviderResponse, ReadOnlyTools, SearchProvider,
+    SearchProviderError, WebSearchPolicy,
 };
 use trogonai_harness_types::{ProviderId, UnixMillis};
 
@@ -62,8 +56,9 @@ fn bridge_store_error(error: NativeEmbedSessionStoreError) -> StoreError {
         NativeEmbedSessionStoreError::TooLarge => StoreError::TooLarge,
         NativeEmbedSessionStoreError::RevisionConflict => StoreError::RevisionConflict,
         NativeEmbedSessionStoreError::InvalidSessionId => StoreError::InvalidSessionId,
-        NativeEmbedSessionStoreError::Malformed
-        | NativeEmbedSessionStoreError::MigrationRequired => StoreError::InvalidDurableState,
+        NativeEmbedSessionStoreError::Malformed | NativeEmbedSessionStoreError::MigrationRequired => {
+            StoreError::InvalidDurableState
+        }
     }
 }
 
@@ -82,12 +77,7 @@ impl BridgeStore {
 impl WasmSessionStore for BridgeStore {
     async fn load(&self, id: &SessionId) -> Result<Option<StoredSession>, StoreError> {
         self.reads.fetch_add(1, Ordering::SeqCst);
-        let Some(loaded) = self
-            .native
-            .load_encoded(id)
-            .await
-            .map_err(bridge_store_error)?
-        else {
+        let Some(loaded) = self.native.load_encoded(id).await.map_err(bridge_store_error)? else {
             return Ok(None);
         };
         if loaded.value.len() > MAX_SESSION_BYTES {
@@ -115,11 +105,7 @@ impl WasmSessionStore for BridgeStore {
             revision: loaded.revision.to_string(),
         }))
     }
-    async fn commit(
-        &self,
-        state: &DurableSessionState,
-        expected: Option<&str>,
-    ) -> Result<String, StoreError> {
+    async fn commit(&self, state: &DurableSessionState, expected: Option<&str>) -> Result<String, StoreError> {
         self.writes.fetch_add(1, Ordering::SeqCst);
         let expected = match expected {
             None => None,
@@ -197,11 +183,7 @@ impl SearchProvider for BridgeNoSearch {
     }
 }
 
-fn bridge_state(
-    fixture: &Fixture,
-    model: Arc<Provider>,
-    clock: Arc<SystemClock>,
-) -> ServerState<OfflineTransport> {
+fn bridge_state(fixture: &Fixture, model: Arc<Provider>, clock: Arc<SystemClock>) -> ServerState<OfflineTransport> {
     let timer: Arc<dyn Timer> = Arc::new(BridgeTimer);
     let files = Arc::new(canonical_files::ReadOnlyFiles::new(fixture.workspace()));
     let platform = trogonai::Host::builder(
@@ -287,12 +269,7 @@ impl CanonicalClaimFixture {
         let native = Self::native(&fixture, clock.clone());
         let journal = JournalId::new(id.as_str()).unwrap();
         let forbidden = Provider::new(ProviderMode::Forbid, &fixture.0);
-        let system = configured(
-            &fixture.workspace(),
-            &fixture.state(),
-            forbidden.clone(),
-            true,
-        );
+        let system = configured(&fixture.workspace(), &fixture.state(), forbidden.clone(), true);
         let queue = bounded(system.intake(
             &id,
             trogonai::JournalCapability::admitted(id.clone(), journal.clone(), native.clone()),
@@ -307,22 +284,15 @@ impl CanonicalClaimFixture {
         assert_eq!(acknowledgement.session, id);
         assert_eq!(acknowledgement.input, input);
         let mut seeded = bounded(Journal::open(native.clone(), journal.clone())).unwrap();
-        bounded(seeded.append(JournalEvent::HistoryReplaced(
-            canonical.history.turns().to_vec(),
-        )))
-        .unwrap();
+        bounded(seeded.append(JournalEvent::HistoryReplaced(canonical.history.turns().to_vec()))).unwrap();
         assert!(
-            seeded.state().authenticates_history(
-                canonical.history.turns(),
-                canonical.history.context_start()
-            )
+            seeded
+                .state()
+                .authenticates_history(canonical.history.turns(), canonical.history.context_start())
         );
         assert_eq!(seeded.state().history(), canonical.history.turns());
         assert_eq!(seeded.state().pending_inputs().count(), 1);
-        assert_eq!(
-            seeded.state().pending_inputs().next().unwrap().input.id,
-            input
-        );
+        assert_eq!(seeded.state().pending_inputs().next().unwrap().input.id, input);
         assert_eq!(forbidden.calls(), 0);
         let request = ClaimRequest {
             journal_id: journal,
@@ -347,10 +317,7 @@ impl CanonicalClaimFixture {
         Arc::new(
             trogonai_harness_host_native::durable_journal::DurableJournalStore::new(
                 trogonai_harness_host::PrivateStore::new(
-                    trogonai_harness_host_native::private_state::open_private_dir(
-                        &fixture.0.join("journal"),
-                    )
-                    .unwrap(),
+                    trogonai_harness_host_native::private_state::open_private_dir(&fixture.0.join("journal")).unwrap(),
                 ),
                 clock,
                 Arc::new(trogonai_harness_host_native::BlockingTimer),
@@ -403,10 +370,7 @@ fn current_claim_opens_matching_nonempty_canonical_base_without_execution() {
     assert_eq!(store.writes.load(Ordering::SeqCst), 0);
     assert_eq!(model.calls(), 0);
     assert_eq!(metadata_witness(&owned.fixture.state()), canonical_before);
-    assert_eq!(
-        metadata_witness(&owned.fixture.workspace()),
-        workspace_before
-    );
+    assert_eq!(metadata_witness(&owned.fixture.workspace()), workspace_before);
     assert_eq!(
         bounded(owned.native.load(&owned.request.journal_id, guard_bounds())).unwrap(),
         before
@@ -494,10 +458,7 @@ fn lost_actual_native_claim_reply_recovers_the_same_host_invocation() {
         bounded(reopened.load(&owned.request.journal_id, guard_bounds())).unwrap(),
         before
     );
-    WorkerAuthority::new(reopened, recovered)
-        .unwrap()
-        .check()
-        .unwrap();
+    WorkerAuthority::new(reopened, recovered).unwrap().check().unwrap();
 }
 
 #[test]
@@ -511,11 +472,11 @@ fn stale_native_claim_is_fenced_before_canonical_load_or_publication() {
     owned.native.check(&current).unwrap();
     let before = bounded(owned.native.load(&owned.request.journal_id, guard_bounds())).unwrap();
     assert!(matches!(
-        bounded(owned.native.append_claimed(
-            &old,
-            before.cursor,
-            b"stale-publication-must-be-fenced"
-        )),
+        bounded(
+            owned
+                .native
+                .append_claimed(&old, before.cursor, b"stale-publication-must-be-fenced")
+        ),
         Err(JournalStoreError::Fenced)
     ));
     let store = BridgeStore::new(&owned.fixture);
@@ -554,27 +515,15 @@ fn current_claim_refuses_foreign_history_without_replacing_canonical_base() {
     .unwrap();
     let other_id = other.create();
     std::fs::remove_file(other.workspace().join("proof.txt")).unwrap();
-    child(
-        &other,
-        "continue",
-        Some(&other_id),
-        &other.state(),
-        &other.workspace(),
-    );
+    child(&other, "continue", Some(&other_id), &other.state(), &other.workspace());
     let foreign = guard_canonical_state(&other, &other_id);
-    let mut changed = bounded(Journal::open(
-        owned.native.clone(),
-        owned.request.journal_id.clone(),
-    ))
-    .unwrap();
-    bounded(changed.append(JournalEvent::HistoryReplaced(
-        foreign.history.turns().to_vec(),
-    )))
-    .unwrap();
-    assert!(!changed.state().authenticates_history(
-        owned.canonical.history.turns(),
-        owned.canonical.history.context_start()
-    ));
+    let mut changed = bounded(Journal::open(owned.native.clone(), owned.request.journal_id.clone())).unwrap();
+    bounded(changed.append(JournalEvent::HistoryReplaced(foreign.history.turns().to_vec()))).unwrap();
+    assert!(
+        !changed
+            .state()
+            .authenticates_history(owned.canonical.history.turns(), owned.canonical.history.context_start())
+    );
     assert_eq!(changed.state().pending_inputs().count(), 1);
     let claim = bounded(owned.native.claim(owned.request.clone())).unwrap();
     let before = bounded(owned.native.load(&owned.request.journal_id, guard_bounds())).unwrap();
@@ -620,11 +569,7 @@ impl StreamProvider for QueuedOwnerProvider {
         assert_eq!(request.model.as_str(), "gpt-4");
         assert!(request.tools.is_empty(), "this owner cycle grants no tools");
         let messages = conversation(&request);
-        assert_eq!(
-            messages.len(),
-            8,
-            "two real completed turns plus one queued user"
-        );
+        assert_eq!(messages.len(), 8, "two real completed turns plus one queued user");
         assert_eq!(
             format!("{:?}", &messages[..3]),
             std::fs::read_to_string(&self.proof).unwrap(),
@@ -642,13 +587,13 @@ impl StreamProvider for QueuedOwnerProvider {
             if content == FIRST_FINAL && tool_calls.is_empty())
         );
         assert!(matches!(messages[5], Message::User { content, images }
-            if content == SECOND && images.is_empty()));
+            if typed_prompt(content) == SECOND && images.is_empty()));
         assert!(
             matches!(messages[6], Message::Assistant { content: Some(content), tool_calls, .. }
             if content == SECOND_FINAL && tool_calls.is_empty())
         );
         assert!(matches!(messages[7], Message::User { content, images }
-            if content == QUEUED_OWNER_TEXT && images.is_empty()));
+            if typed_prompt(content) == QUEUED_OWNER_TEXT && images.is_empty()));
         Ok(text(QUEUED_OWNER_FINAL))
     }
 
@@ -691,9 +636,7 @@ async fn queued_owner_runtime(
 }
 
 #[async_trait(?Send)]
-impl trogonai_harness_acp::worker_scheduler::WorkerActivationSource<OfflineTransport>
-    for QueuedOwnerSource
-{
+impl trogonai_harness_acp::worker_scheduler::WorkerActivationSource<OfflineTransport> for QueuedOwnerSource {
     async fn activate(
         &self,
         binding: &trogonai_harness_acp::worker_scheduler::WorkerBinding,
@@ -708,22 +651,12 @@ impl trogonai_harness_acp::worker_scheduler::WorkerActivationSource<OfflineTrans
         let claim = self.owned.native.claim(self.owned.request.clone()).await?;
         WorkerAuthority::new(self.owned.native.clone(), claim.clone())?.check()?;
         self.last_claim.replace(Some(claim.clone()));
-        let acknowledged = self
-            .owned
-            .native
-            .load(&binding.journal, guard_bounds())
-            .await
-            .unwrap();
+        let acknowledged = self.owned.native.load(&binding.journal, guard_bounds()).await.unwrap();
         let canonical_before = metadata_witness(&self.owned.fixture.state());
         let workspace_before = metadata_witness(&self.owned.fixture.workspace());
-        let runtime = queued_owner_runtime(
-            &self.owned,
-            self.model.clone(),
-            self.canonical.clone(),
-            claim.clone(),
-        )
-        .await
-        .map_err(WorkerError::Admission)?;
+        let runtime = queued_owner_runtime(&self.owned, self.model.clone(), self.canonical.clone(), claim.clone())
+            .await
+            .map_err(WorkerError::Admission)?;
         let retained = runtime.journal_state().await.unwrap();
         assert_eq!(retained.history(), self.owned.canonical.history.turns());
         assert!(retained.open_turn().is_none());
@@ -732,54 +665,25 @@ impl trogonai_harness_acp::worker_scheduler::WorkerActivationSource<OfflineTrans
         assert_eq!(self.canonical.writes.load(Ordering::SeqCst), 0);
         assert_eq!(self.model.calls.load(Ordering::SeqCst), 0);
         assert_eq!(self.model.models_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(metadata_witness(&self.owned.fixture.state()), canonical_before);
+        assert_eq!(metadata_witness(&self.owned.fixture.workspace()), workspace_before);
         assert_eq!(
-            metadata_witness(&self.owned.fixture.state()),
-            canonical_before
-        );
-        assert_eq!(
-            metadata_witness(&self.owned.fixture.workspace()),
-            workspace_before
-        );
-        assert_eq!(
-            self.owned
-                .native
-                .load(&binding.journal, guard_bounds())
-                .await
-                .unwrap(),
+            self.owned.native.load(&binding.journal, guard_bounds()).await.unwrap(),
             acknowledged
         );
         println!("SDK_QUEUED_OWNER_REAL_CANONICAL_CLAIM_READY");
-        let result = WorkerSession::claim(
-            runtime,
-            self.owned.native.clone(),
-            self.owned.request.clone(),
-        )
-        .await;
+        let result = WorkerSession::claim(runtime, self.owned.native.clone(), self.owned.request.clone()).await;
         assert_eq!(self.canonical.writes.load(Ordering::SeqCst), 0);
         assert_eq!(self.model.calls.load(Ordering::SeqCst), 0);
         assert_eq!(self.model.models_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(metadata_witness(&self.owned.fixture.state()), canonical_before);
+        assert_eq!(metadata_witness(&self.owned.fixture.workspace()), workspace_before);
         assert_eq!(
-            metadata_witness(&self.owned.fixture.state()),
-            canonical_before
-        );
-        assert_eq!(
-            metadata_witness(&self.owned.fixture.workspace()),
-            workspace_before
-        );
-        assert_eq!(
-            self.owned
-                .native
-                .load(&binding.journal, guard_bounds())
-                .await
-                .unwrap(),
+            self.owned.native.load(&binding.journal, guard_bounds()).await.unwrap(),
             acknowledged
         );
         if let Ok(worker) = &result {
-            assert_eq!(
-                worker.claim_receipt(),
-                &claim,
-                "idempotent actual host claim retry"
-            );
+            assert_eq!(worker.claim_receipt(), &claim, "idempotent actual host claim retry");
         }
         println!("SDK_QUEUED_OWNER_ADOPTION_NO_EXECUTION_WITNESSES_VERIFIED");
         result
@@ -795,8 +699,7 @@ fn an_sdk_acknowledged_input_runs_once_through_the_actual_session_host() {
     let mut owned = CanonicalClaimFixture::new();
     assert_eq!(owned.canonical.history.turns().len(), 1);
     let original = owned.canonical.history.turns().to_vec();
-    let before_continuation =
-        bounded(owned.native.load(&owned.request.journal_id, guard_bounds())).unwrap();
+    let before_continuation = bounded(owned.native.load(&owned.request.journal_id, guard_bounds())).unwrap();
     assert!(!owned.fixture.workspace().join("proof.txt").exists());
     let continued = child(
         &owned.fixture,
@@ -827,14 +730,13 @@ fn an_sdk_acknowledged_input_runs_once_through_the_actual_session_host() {
     assert_eq!(inputs[0].input.id.as_str(), "canonical-claim-pending-input");
     assert_eq!(
         inputs[0].input.text,
-        serde_json::to_string(&serde_json::json!([{"type":"text","text":QUEUED_OWNER_TEXT}]))
-            .unwrap()
+        serde_json::to_string(&serde_json::json!([{"type":"text","text":QUEUED_OWNER_TEXT}])).unwrap()
     );
-    bounded(journal.append(
-        trogonai_harness_agent::portable_journal::JournalEvent::HistoryReplaced(
+    bounded(
+        journal.append(trogonai_harness_agent::portable_journal::JournalEvent::HistoryReplaced(
             canonical.history.turns().to_vec(),
-        ),
-    ))
+        )),
+    )
     .unwrap();
     assert_eq!(journal.state().inputs(), inputs);
     assert_eq!(journal.state().history(), canonical.history.turns());
@@ -877,21 +779,13 @@ fn an_sdk_acknowledged_input_runs_once_through_the_actual_session_host() {
         .unwrap();
     assert_eq!(source.activations.get(), 0);
     assert_eq!(model.calls.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        bounded(client.reconnect())
-            .unwrap()
-            .pending_inputs()
-            .count(),
-        1
-    );
+    assert_eq!(bounded(client.reconnect()).unwrap().pending_inputs().count(), 1);
     assert_eq!(bounded(host.rescan()).unwrap().queued_scopes, 1);
     drop(client);
     println!("SDK_QUEUED_OWNER_ACKNOWLEDGED_INPUT_AND_DETACHED_CLIENT_VERIFIED");
     let completed = match bounded(host.drive_next()) {
         Ok(Some(completed)) => completed,
-        Err(SessionHostError::Scheduler(SchedulerError::Worker(WorkerError::Journal(
-            JournalError::Invalid,
-        )))) => {
+        Err(SessionHostError::Scheduler(SchedulerError::Worker(WorkerError::Journal(JournalError::Invalid)))) => {
             assert_eq!(source.activations.get(), 1);
             assert_eq!(source.canonical.reads.load(Ordering::SeqCst), 1);
             assert_eq!(source.canonical.writes.load(Ordering::SeqCst), 0);
@@ -917,20 +811,14 @@ fn an_sdk_acknowledged_input_runs_once_through_the_actual_session_host() {
         .find(|input| input.input.id.as_str() == "canonical-claim-pending-input")
         .unwrap();
     assert_eq!(input.disposition, InputDisposition::Placed);
-    assert_eq!(
-        after.history().len(),
-        owned.canonical.history.turns().len() + 1
-    );
+    assert_eq!(after.history().len(), owned.canonical.history.turns().len() + 1);
     assert!(after.history().starts_with(owned.canonical.history.turns()));
     let last = after.history().last().unwrap();
     assert_eq!(last.user().unwrap().text, QUEUED_OWNER_TEXT);
     assert_eq!(last.assistant_text(), Some(QUEUED_OWNER_FINAL));
     let canonical = guard_canonical_state(&owned.fixture, &owned.id);
     assert_eq!(canonical.history.turns(), after.history());
-    assert_eq!(
-        canonical.history.context_start(),
-        after.context_history_start()
-    );
+    assert_eq!(canonical.history.context_start(), after.context_history_start());
     let current = source.last_claim.borrow().clone().unwrap();
     assert_eq!(
         bounded(owned.native.settlement(&current)).unwrap(),
@@ -945,11 +833,7 @@ fn an_sdk_acknowledged_input_runs_once_through_the_actual_session_host() {
     );
     let intake = bounded(system.intake(
         &owned.id,
-        trogonai::JournalCapability::admitted(
-            owned.id.clone(),
-            binding.journal.clone(),
-            owned.native.clone(),
-        ),
+        trogonai::JournalCapability::admitted(owned.id.clone(), binding.journal.clone(), owned.native.clone()),
     ))
     .unwrap();
     let before_retry = bounded(owned.native.load(&binding.journal, guard_bounds())).unwrap();
@@ -1001,19 +885,11 @@ fn a_cached_runtime_cannot_adopt_a_different_current_claim() {
     assert_ne!(first, current);
     owned.native.check(&current).unwrap();
     assert_eq!(owned.native.check(&first), Err(HandoffError::Fenced));
-    assert_eq!(
-        bounded(owned.native.claim(successor_request.clone())).unwrap(),
-        current
-    );
-    let acknowledged =
-        bounded(owned.native.load(&owned.request.journal_id, guard_bounds())).unwrap();
+    assert_eq!(bounded(owned.native.claim(successor_request.clone())).unwrap(), current);
+    let acknowledged = bounded(owned.native.load(&owned.request.journal_id, guard_bounds())).unwrap();
     let canonical_before = metadata_witness(&owned.fixture.state());
     let workspace_before = metadata_witness(&owned.fixture.workspace());
-    let result = bounded(WorkerSession::claim(
-        runtime,
-        owned.native.clone(),
-        successor_request,
-    ));
+    let result = bounded(WorkerSession::claim(runtime, owned.native.clone(), successor_request));
     assert!(
         matches!(result, Err(WorkerError::Journal(JournalError::Invalid))),
         "a valid current grant cannot silently rebind a runtime authenticated under its predecessor"
@@ -1027,10 +903,7 @@ fn a_cached_runtime_cannot_adopt_a_different_current_claim() {
         acknowledged
     );
     assert_eq!(metadata_witness(&owned.fixture.state()), canonical_before);
-    assert_eq!(
-        metadata_witness(&owned.fixture.workspace()),
-        workspace_before
-    );
+    assert_eq!(metadata_witness(&owned.fixture.workspace()), workspace_before);
     owned.native.check(&current).unwrap();
     println!("SDK_QUEUED_OWNER_CURRENT_SUCCESSOR_CANNOT_ADOPT_PREDECESSOR_RUNTIME");
 }
@@ -1045,31 +918,17 @@ fn equal_claim_values_from_another_native_store_cannot_adopt_a_cached_runtime() 
     private_directory(&other_root.join("journal"));
     let other = Fixture(other_root);
     let other_native = CanonicalClaimFixture::native(&other, owned.clock.clone());
-    let baseline = bounded(Journal::open(
-        owned.native.clone(),
-        owned.request.journal_id.clone(),
-    ))
-    .unwrap();
-    let mut other_journal = bounded(Journal::open(
-        other_native.clone(),
-        owned.request.journal_id.clone(),
-    ))
-    .unwrap();
+    let baseline = bounded(Journal::open(owned.native.clone(), owned.request.journal_id.clone())).unwrap();
+    let mut other_journal = bounded(Journal::open(other_native.clone(), owned.request.journal_id.clone())).unwrap();
     for input in baseline.state().inputs() {
         bounded(other_journal.append(JournalEvent::InputAccepted(input.input.clone()))).unwrap();
     }
-    bounded(other_journal.append(JournalEvent::HistoryReplaced(
-        baseline.state().history().to_vec(),
-    )))
-    .unwrap();
+    bounded(other_journal.append(JournalEvent::HistoryReplaced(baseline.state().history().to_vec()))).unwrap();
     assert_eq!(baseline.state(), other_journal.state());
     drop((baseline, other_journal));
     let first = bounded(owned.native.claim(owned.request.clone())).unwrap();
     let equal = bounded(other_native.claim(owned.request.clone())).unwrap();
-    assert_eq!(
-        first, equal,
-        "both distinct actual hosts granted equal receipt values"
-    );
+    assert_eq!(first, equal, "both distinct actual hosts granted equal receipt values");
     assert!(!Arc::ptr_eq(&owned.native, &other_native));
     WorkerAuthority::new(owned.native.clone(), first.clone())
         .unwrap()
@@ -1095,10 +954,7 @@ fn equal_claim_values_from_another_native_store_cannot_adopt_a_cached_runtime() 
     assert_eq!(canonical.reads.load(Ordering::SeqCst), 1);
     let before_a = bounded(owned.native.load(&owned.request.journal_id, guard_bounds())).unwrap();
     let before_b = bounded(other_native.load(&owned.request.journal_id, guard_bounds())).unwrap();
-    assert_eq!(
-        before_a, before_b,
-        "same actual acknowledged journal and epoch values"
-    );
+    assert_eq!(before_a, before_b, "same actual acknowledged journal and epoch values");
     let canonical_before = metadata_witness(&owned.fixture.state());
     let workspace_before = metadata_witness(&owned.fixture.workspace());
     let result = bounded(WorkerSession::claim(
@@ -1123,17 +979,11 @@ fn equal_claim_values_from_another_native_store_cannot_adopt_a_cached_runtime() 
         before_b
     );
     assert_eq!(metadata_witness(&owned.fixture.state()), canonical_before);
-    assert_eq!(
-        metadata_witness(&owned.fixture.workspace()),
-        workspace_before
-    );
+    assert_eq!(metadata_witness(&owned.fixture.workspace()), workspace_before);
     WorkerAuthority::new(owned.native.clone(), first)
         .unwrap()
         .check()
         .unwrap();
-    WorkerAuthority::new(other_native, equal)
-        .unwrap()
-        .check()
-        .unwrap();
+    WorkerAuthority::new(other_native, equal).unwrap().check().unwrap();
     println!("SDK_QUEUED_OWNER_EQUAL_VALUES_CANNOT_ALIAS_DISTINCT_NATIVE_STORES");
 }

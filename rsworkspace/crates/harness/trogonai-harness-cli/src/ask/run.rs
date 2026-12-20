@@ -402,7 +402,7 @@ pub struct ProcessQueuedPromptError {
     pub(crate) message: String,
 }
 
-/// Decides what happens to a pristine, never-written session on the way out. `SessionStore::discard_pristine_started_session` is async and takes its session by value, so this seam returns a boxed future rather than a bare disposition, the same way `ProcessQueuedPromptFn` and `LoadSkillsFn` do; the default implementation clones the context's (cheaply `Clone`) store and tracer into that future so it does not need to borrow the context past this call.
+/// Decides what happens to a pristine, never-written session on the way out. `SessionStore::discard_pristine_native_session` is async and takes its session by value, so this seam returns a boxed future rather than a bare disposition, the same way `ProcessQueuedPromptFn` and `LoadSkillsFn` do; the default implementation clones the context's (cheaply `Clone`) store and tracer into that future so it does not need to borrow the context past this call.
 pub(crate) type DiscardPristineSessionFn<T> = Rc<
     dyn Fn(
         &AskContext<'_, T>,
@@ -1719,8 +1719,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
     }
 
     /// Writes the whole session down once, when a replacement that never
-    /// landed says it has to be, and otherwise brings the session listing up to
-    /// whatever bookkeeping commits left it behind.
+    /// landed says it has to be.
     ///
     /// `clear_recovery_checkpoint` is false there and stays false here: a run that is closing must not throw away the checkpoint a `--continue-recovery` would answer from.
     async fn flush_final_ask_state(&self) {
@@ -1737,9 +1736,6 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             self.tracer
                 .log("session", &format!("failed to flush ask session state err={error}"));
         }
-        // A landed replacement already carried the listing; after a refused one
-        // the bookkeeping commits it left behind are still in the log.
-        self.publish_ask_listing_if_behind().await;
     }
 
     /// Whether this run's cancellation flag has been set.

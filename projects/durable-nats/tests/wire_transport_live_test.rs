@@ -20,7 +20,7 @@ use testcontainers::{
     GenericImage, ImageExt,
 };
 use tokio::sync::{oneshot, watch};
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 fn fixture() -> Json {
     let path =
@@ -141,13 +141,14 @@ async fn live_transports_match_pinned_vectors() -> anyhow::Result<()> {
     let fixture = fixture();
     let fixture_future = fixture["nowBase"].as_i64().unwrap() + 86_400_000;
     let live_future = chrono::Utc::now().timestamp_millis() + 86_400_000;
-    let container = GenericImage::new("nats", "2.14.6")
-        .with_exposed_port(4222.tcp())
-        .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
-        .with_cmd(["-js"])
-        .start_tied()
-        .await?;
-    let host_port = container.get_host_port_ipv4(4222).await?;
+    let container = start_tied(|| {
+        GenericImage::new("nats", "2.14.6")
+            .with_exposed_port(4222.tcp())
+            .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+            .with_cmd(["-js"])
+    })
+    .await?;
+    let host_port = published_port(&container, 4222).await;
     let nats_url = format!("nats://127.0.0.1:{host_port}");
     let nc = async_nats::connect(&nats_url).await?;
     let js = async_nats::jetstream::new(nc.clone());

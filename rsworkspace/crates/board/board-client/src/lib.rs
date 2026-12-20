@@ -17,6 +17,7 @@ use connectrpc::client::{ClientConfig, HttpClient};
 use connectrpc::{Protocol, rustls};
 use http::{HeaderMap, HeaderValue, Uri, header};
 use std::sync::Arc;
+use trogon_std::post_quantum_preferred_provider;
 
 pub type BoardClient = trogonai::board::v1::BoardServiceClient<HttpClient>;
 
@@ -43,7 +44,8 @@ pub fn connect(endpoint: &str, protocol: Protocol, token: Option<&str>, profile:
                 roots.add(certificate)?;
             }
             ensure!(!roots.is_empty(), "host certificate store is empty");
-            let tls = rustls::ClientConfig::builder()
+            let tls = rustls::ClientConfig::builder_with_provider(Arc::new(post_quantum_preferred_provider()))
+                .with_safe_default_protocol_versions()?
                 .with_root_certificates(roots)
                 .with_no_client_auth();
             HttpClient::with_tls(Arc::new(tls))

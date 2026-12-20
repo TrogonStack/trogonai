@@ -18,9 +18,10 @@ use trogonai_harness_tooling::mcp_registry::{DynamicMcpTool, Resolution, resolve
 use trogonai_harness_tooling::mutation_commit::ApplyEnvironment;
 use trogonai_harness_tooling::registry::Registry;
 use trogonai_harness_tooling::{ToolCallOutcome, TracedToolCall};
-use trogonai_harness_types::{ToolCall, ToolLifecycleId, ToolStatus};
+use trogonai_harness_types::{Message, ToolCall, ToolLifecycleId, ToolStatus};
 
 use crate::file_mutation_execution;
+use crate::interrupted_repeat::operation_of;
 use crate::parallel_execution::ToolRunError;
 use crate::runtime_deps::{ToolCallValidation, ToolInquiryFailedError};
 use crate::tool_contracts::{SelectedDynamicTool, ToolExecutionRequest, ToolExecutionResult, ToolExecutionStatus};
@@ -142,11 +143,11 @@ pub struct ChildCalls<'a> {
     /// The same ordinal is on the child's [`trogonai_harness_contracts::Scope`], so a call in a
     /// `/trace` report and the child's hook firings in the trace log name the same `N`.
     pub ordinal: NonZeroU64,
-    /// The child turn the calls run in, when the turn names its child and its work.
+    /// The child's own session, when the turn names its child.
     ///
     /// It goes into a dynamic MCP call's idempotency key: see
-    /// [`trogonai_harness_tooling::mcp_registry::ChildTurn`].
-    pub turn: Option<&'a trogonai_harness_tooling::mcp_registry::ChildTurn>,
+    /// [`trogonai_harness_tooling::mcp_registry::DynamicMcpTool::in_child`].
+    pub session: Option<&'a trogonai_harness_types::SessionId>,
 }
 
 impl ToolMachine<'_> {
@@ -165,8 +166,8 @@ impl ToolMachine<'_> {
         }
     }
 
-    /// Scopes a dynamic MCP call's idempotency key to `turn`, the child turn the machine runs
-    /// for, if any, and this process when the turn number does not outlive it.
+    /// Scopes a dynamic MCP call's idempotency key to `turn`, the child the machine runs for,
+    /// if any, and this process when the turn number does not outlive it.
     ///
     /// Every place that dispatches a dynamic MCP call goes through here, so none can leave the
     /// child out and share keys with its parent or a sibling turn.
@@ -176,7 +177,7 @@ impl ToolMachine<'_> {
         turn: Option<trogonai_harness_types::TurnId>,
     ) -> trogonai_harness_tooling::mcp_registry::DynamicMcpTool {
         tool.in_turn(turn)
-            .in_child_turn(self.subagent.and_then(|child| child.turn).cloned())
+            .in_child(self.subagent.and_then(|child| child.session).cloned())
             .across_restarts(self.restart_nonce())
     }
 }
@@ -417,6 +418,7 @@ async fn execute_resolved_call(
     machine: &ToolMachine<'_>,
     advertised_dynamic_tool_names: &[String],
     call: &ToolCall,
+    current_turn_messages: &[Message],
     classification_complete: bool,
     command_authority: Option<&trogonai_harness_tooling::command_admission::CommandExecutionAuthority>,
     invocation: Option<AdmittedToolInvocation>,
@@ -425,6 +427,12 @@ async fn execute_resolved_call(
 ) -> ToolExecutionResult {
     // The turn goes into the MCP idempotency key: the call id alone repeats across turns.
     let turn = invocation.map(|invocation| invocation.turn_id);
+    // Turns numbered by this process cannot rebuild an earlier run's key, so there is
+    // nothing for a repeat to reuse.
+    let operation = || {
+        matches!(machine.turn_source, trogonai_harness_types::TurnSource::Durable)
+            .then(|| operation_of(current_turn_messages, call))
+    };
     match resolve_dispatch_prelude(machine, advertised_dynamic_tool_names, call, classification_complete) {
         DispatchPrelude::Completed(result) => *result,
         DispatchPrelude::RegisteredStatic => match command_authority {
@@ -447,8 +455,9 @@ async fn execute_resolved_call(
                 if call.name.as_str() == trogonai_harness_tools::mcp_run_script::MCP_RUN_SCRIPT
                     && let Some(registered) = machine.dispatcher.registry().get(&call.name)
                 {
-                    let script =
-                        crate::script_run::ScriptRunTool::new(registered.as_ref(), machine, access).in_turn(turn);
+                    let script = crate::script_run::ScriptRunTool::new(registered.as_ref(), machine, access)
+                        .in_turn(turn)
+                        .for_operation(operation());
                     let mut result = execution_result_from_dispatch(
                         machine
                             .dispatcher
@@ -470,7 +479,7 @@ async fn execute_resolved_call(
             }
         },
         DispatchPrelude::RegisteredDynamic(tool) => {
-            let tool = machine.scope_mcp_call(*tool, turn);
+            let tool = machine.scope_mcp_call(*tool, turn).for_operation(operation());
             match dispatch_dynamic(machine.dispatcher, call, machine.context, tool, access, invocation).await {
                 Some(outcome) => execution_result_from_dispatch(outcome),
                 None => ToolExecutionResult::failure(unsupported_tool_message(call.name.as_str())),
@@ -699,6 +708,7 @@ async fn run_request(
             machine,
             advertised,
             &request.call,
+            request.current_turn_messages,
             request.classification_complete,
             command_authority,
             invocation,

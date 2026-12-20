@@ -33,14 +33,14 @@ message RelatedRemoved {
 
 message ChildPlaced {
   string child = 1 [features.field_presence = LEGACY_REQUIRED];
-  string parent = 2 [features.field_presence = LEGACY_REQUIRED];
+  string parent_issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
   string before = 3;
-  string previous_parent = 4;
+  string previous_parent_issue_id = 4;
 }
 
 message ChildRemoved {
   string child = 1 [features.field_presence = LEGACY_REQUIRED];
-  string parent = 2 [features.field_presence = LEGACY_REQUIRED];
+  string parent_issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message DependencyAdded {

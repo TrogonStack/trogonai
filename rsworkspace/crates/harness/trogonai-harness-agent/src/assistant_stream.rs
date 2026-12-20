@@ -32,6 +32,7 @@ use crate::tool_presentation::{
     ProvisionalRow, ProvisionalToolStatuses, StartPreflight, ToolLifecycleSink,
     stream_start_may_have_executed_at_provider,
 };
+use crate::turn_call_ids::TurnCallIds;
 
 use crate::constants::{
     AGENT_TRACE_SCOPE, FOOTNOTE_PROJECTION_PREFIX, LENGTH_LIMIT_BLOCKER, LENGTH_LIMIT_NOTICE, NOTHING_TO_SAY,
@@ -1118,6 +1119,8 @@ pub struct AssistantStreamObserver<'stream, 'surface> {
     /// What the request asked of the Vision tool.
     vision: VisionMode,
     summary: &'stream mut TurnSummaryAccumulator,
+    /// The ids the turn has used, so a row opens under the id its call will have.
+    call_ids: &'stream TurnCallIds,
 }
 
 impl<'stream, 'surface> AssistantStreamObserver<'stream, 'surface> {
@@ -1127,11 +1130,13 @@ impl<'stream, 'surface> AssistantStreamObserver<'stream, 'surface> {
         stream: &'stream mut StreamChunkContext<'surface>,
         vision: VisionMode,
         summary: &'stream mut TurnSummaryAccumulator,
+        call_ids: &'stream TurnCallIds,
     ) -> Self {
         Self {
             stream,
             vision,
             summary,
+            call_ids,
         }
     }
 }
@@ -1155,6 +1160,7 @@ impl StreamObserver for AssistantStreamObserver<'_, '_> {
                 self.stream.on_tool_input_chunk(&chunk).await;
             }
             StreamEvent::ToolCallStarted { id, name } => {
+                let id = self.call_ids.announced(&id, &name);
                 if self.vision == VisionMode::Required {
                     self.stream
                         .on_required_vision_tool_start(id.as_str(), &name, None)

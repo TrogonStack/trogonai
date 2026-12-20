@@ -16,9 +16,10 @@ use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
     io::Read,
-    sync::{Mutex, PoisonError},
+    sync::{Mutex, OnceLock, PoisonError},
     thread::ThreadId,
 };
+use tracing::subscriber::{DefaultGuard, NoSubscriber};
 
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -248,6 +249,27 @@ impl tracing::Subscriber for Capture {
     fn exit(&self, _: &tracing::span::Id) {}
 }
 
+/// A dispatcher that lives for the whole test process, so `tracing` never has just one registered.
+///
+/// While at most one dispatcher is registered, tracing-core 0.1.36 computes the interest of a callsite registering
+/// for the first time from the registering thread's default alone (`Rebuilder::JustOne` in `callsite.rs` calls
+/// `dispatcher::get_default`). A thread without a subscriber that reaches a callsite first then caches it as never
+/// interested, and a [`Capture`] set on another thread sees none of its events. With two live dispatchers the interest
+/// combines what every live dispatcher answers (`Rebuilder::Read`), so a [`Capture`] that wants every event and this
+/// [`NoSubscriber`] that wants none make it `sometimes`, and each event asks its own thread's default.
+static SECOND_DISPATCHER: OnceLock<tracing::Dispatch> = OnceLock::new();
+
+/// Makes `Capture` the default dispatcher of the current thread until the guard drops, returning what it captures.
+///
+/// It keeps [`SECOND_DISPATCHER`] registered first, so the capture sees every event of a callsite however the threads
+/// of a shared test process registered it.
+fn capture() -> (Arc<Mutex<Vec<Captured>>>, DefaultGuard) {
+    SECOND_DISPATCHER.get_or_init(|| tracing::Dispatch::new(NoSubscriber::new()));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let guard = tracing::subscriber::set_default(Capture(Arc::clone(&events)));
+    (events, guard)
+}
+
 /// The Python warnings captured since the last call, leaving out any other event.
 fn take_warnings(events: &Mutex<Vec<Captured>>) -> Vec<Captured> {
     std::mem::take(&mut *events.lock().unwrap_or_else(PoisonError::into_inner))
@@ -335,8 +357,7 @@ async fn python_dialect_retrieves_remote_references_and_warns_like_the_python_pa
     let warning = field(&fixture, "warning")?;
     let bridge = field(&fixture, "bridge")?;
     let retriever = Arc::new(ScriptedRetriever::recorded(field(bridge, "documents")?)?);
-    let events = Arc::new(Mutex::new(Vec::new()));
-    let _capture = tracing::subscriber::set_default(Capture(Arc::clone(&events)));
+    let (events, _capture) = capture();
     let caller = std::thread::current().id();
     let cases = list(bridge, "cases")?;
     let (mut calls, mut warned) = (0, 0);
@@ -388,13 +409,60 @@ async fn python_dialect_retrieves_with_urlopen_by_default() -> TestResult {
     let uri = "data:application/json,%7B%22type%22%3A%22integer%22%7D";
     let schema = json!({"type": "object", "properties": {"a": {"$ref": uri}}});
     let session = initialized(&server(&schema)?).await?;
-    let events = Arc::new(Mutex::new(Vec::new()));
-    let _capture = tracing::subscriber::set_default(Capture(Arc::clone(&events)));
+    let (events, _capture) = capture();
     assert_eq!(call(&session, &json!({"a": 1})).await?, "OK");
     let expected = "ERR Input validation error: 'x' is not of type 'integer'";
     assert_eq!(call(&session, &json!({"a": "x"})).await?, expected);
     assert_eq!(call(&session, &json!({})).await?, "OK");
     assert_eq!(take_warnings(&events).len(), 2);
+    Ok(())
+}
+
+/// Logs one Python warning from a callsite no other test reaches, so this one registers it.
+fn warn_from_a_callsite_of_its_own() {
+    tracing::warn!(target: PYTHON_WARNINGS, message = "forced");
+}
+
+/// A [`capture`] sees the warnings of its own thread even when a thread without a subscriber reached the callsite
+/// first, as another test of the same process can.
+#[tokio::test]
+async fn a_capture_sees_warnings_whose_callsite_another_thread_reached_first() -> TestResult {
+    let (events, _capture) = capture();
+    std::thread::spawn(warn_from_a_callsite_of_its_own)
+        .join()
+        .map_err(|_| "the other thread panicked")?;
+    warn_from_a_callsite_of_its_own();
+    let warnings = take_warnings(&events);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings.first().map(|event| event.thread),
+        Some(std::thread::current().id())
+    );
+    Ok(())
+}
+
+/// A [`capture`] sees the `PYTHON_WARNINGS` of its own calls after a call on a thread without a subscriber, which
+/// registers that callsite first when no other test of the process has.
+#[tokio::test]
+async fn a_capture_sees_python_warnings_after_a_call_on_a_thread_without_a_subscriber() -> TestResult {
+    let (events, _capture) = capture();
+    let uri = "data:application/json,%7B%22type%22%3A%22integer%22%7D";
+    let schema = json!({"type": "object", "properties": {"a": {"$ref": uri}}});
+    let session = initialized(&server(&schema)?).await?;
+    let elsewhere = Arc::clone(&session);
+    let answer = std::thread::spawn(move || -> Result<String, String> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .map_err(|error| error.to_string())?;
+        runtime
+            .block_on(call(&elsewhere, &json!({"a": 1})))
+            .map_err(|error| error.to_string())
+    })
+    .join()
+    .map_err(|_| "the other thread panicked")??;
+    assert_eq!(answer, "OK");
+    assert_eq!(call(&session, &json!({"a": 1})).await?, "OK");
+    assert_eq!(take_warnings(&events).len(), 1);
     Ok(())
 }
 
@@ -444,8 +512,7 @@ async fn no_retrieval_leaves_every_remote_reference_unresolvable_without_a_warni
     let schema = json!({"type": "object", "properties": {"a": {"$ref": uri}}});
     let server = server(&schema)?.with_remote_schema_retriever(Arc::new(NoRetrieval));
     let session = initialized(&server).await?;
-    let events = Arc::new(Mutex::new(Vec::new()));
-    let _capture = tracing::subscriber::set_default(Capture(Arc::clone(&events)));
+    let (events, _capture) = capture();
     assert_eq!(
         call(&session, &json!({"a": 1})).await?,
         format!("ERR Unresolvable: {uri}")
