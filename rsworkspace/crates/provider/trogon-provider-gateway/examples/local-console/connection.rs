@@ -3,8 +3,6 @@ use local_gateway_tests::{Recovery, RequestError};
 use request::conflict;
 use tokio_util::task::TaskTracker;
 
-const CLEANUP_FAILED: &str = "Unable to finish provider credential cleanup.";
-
 pub(super) async fn limited(mut reply: reqwest::Response, limit: usize) -> Result<Vec<u8>, ()> {
     let mut bytes = Vec::new();
     while let Some(chunk) = reply.chunk().await.map_err(|_| ())? {
@@ -80,7 +78,7 @@ impl Enrollment {
         .await;
         let Ok(service) = service else {
             if release(broker, Some(servers), &removals).await.is_err() {
-                terminal::error(CLEANUP_FAILED);
+                terminal::error(constants::CLEANUP_FAILED);
             }
             return Err(());
         };
@@ -162,7 +160,7 @@ impl Connection {
             return;
         }
         if self.close().await.is_err() {
-            terminal::error(CLEANUP_FAILED);
+            terminal::error(constants::CLEANUP_FAILED);
         }
     }
 
@@ -294,7 +292,7 @@ impl Slot {
             Box::pin(self.active.take().ok_or(constants::DOWN)?.close())
                 .await
                 .map_err(|()| {
-                    terminal::error(CLEANUP_FAILED);
+                    terminal::error(constants::CLEANUP_FAILED);
                     constants::DOWN
                 })?;
             self.error = None;

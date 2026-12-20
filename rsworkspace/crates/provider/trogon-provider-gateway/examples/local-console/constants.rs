@@ -12,6 +12,7 @@ pub(super) const CONTROL: &str = "spiffe://provider.test/connector-control";
 pub(super) const AGENTS: [&str; 3] = ["worker-a", "worker-b", "worker-c"];
 pub(super) const PREFIX: &str = "policy.connection_permissions";
 pub(super) const DENIED: Code = Code::FORBIDDEN;
+pub(super) const CLEANUP_FAILED: &str = "Unable to finish provider credential cleanup.";
 pub(super) const MAX_EVENTS: u64 = 4096;
 pub(super) const NAMES: [&str; 2] = ["personal", "work"];
 pub(super) const ACCOUNTS: [Account; 2] = [
