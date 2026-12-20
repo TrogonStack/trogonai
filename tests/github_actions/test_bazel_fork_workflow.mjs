@@ -400,3 +400,22 @@ test('direct journal constructor remains required within the selected journal pr
   assert.equal(upload.with['include-hidden-files'], true);
   assert.equal(upload.with['if-no-files-found'], 'error');
 });
+
+
+test('native journal codec checks remain selected and use separate strict evidence', () => {
+  const steps = workflows.find((workflow) => workflow.name === 'CI journal source proof').jobs.proof.steps;
+  const check = steps.find((step) => step.run === 'mise run --skip-tools github:workflows:ci-journal-source-proof:native-check');
+  const upload = steps.find((step) => step.with?.name?.startsWith('journal-native-checks-'));
+  assert.ok(check && upload);
+  assert.ok(steps.indexOf(check) > steps.findIndex((step) => step.id === 'scope'));
+  assert.ok(steps.indexOf(upload) > steps.indexOf(check));
+  for (const run of ['false', 'true']) {
+    const context = { steps: { scope: { outputs: { run } } } };
+    assert.equal(evaluate(check.if, context), run);
+    assert.equal(evaluate(upload.if, context), run);
+  }
+  assert.equal(check['continue-on-error'], undefined);
+  assert.equal(upload.with.path, 'projects/scheduler-journal-native-checks/.evidence/native-tests.json');
+  assert.equal(upload.with['include-hidden-files'], true);
+  assert.equal(upload.with['if-no-files-found'], 'error');
+});
