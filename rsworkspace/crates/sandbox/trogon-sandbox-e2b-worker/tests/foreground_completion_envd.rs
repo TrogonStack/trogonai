@@ -478,3 +478,34 @@ async fn ignored_usr1_cannot_manufacture_detached_completion() -> TestResult {
 async fn fresh_detached_sigkill_stops_the_original_native_group() -> TestResult {
     detached_signal(UnixSignal::Kill).await
 }
+
+/// The shell's startup files may write to stderr, as a profile that expects `HOME` does when it is unset.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn startup_file_noise_on_stderr_does_not_hide_the_launched_identity() -> TestResult {
+    let guest = plain(Guest::create())?;
+    let root = guest.path("native-startup-noise").to_string_lossy().into_owned();
+    let envd = plain(NativeEnvd::start(Arc::clone(&guest)).await)?;
+    let observed: Result<(), Boxed> = async {
+        std::fs::create_dir_all(&root)?;
+        std::fs::write(format!("{root}/noise.sh"), "echo 'startup file noise' >&2\n")?;
+        let (exec, sandbox) = client(&envd.url).map_err(|error| error.to_string())?;
+        let body: RunCommandRequest = serde_json::from_value(json!({
+            "lease_id":"native-startup-noise", "command":["sleep","60"], "run_as_user":"root",
+            "detached":true, "deadline":"lease", "env":{"BASH_ENV":format!("{root}/noise.sh")},
+        }))?;
+        let response = exec.handle_run_command(&sandbox, &body).await;
+        require(
+            matches!(response, RunCommandResponse::Started(_)),
+            format!("the command did not start: {response:?}"),
+        )?;
+        let launched = guest.last_binding()?;
+        require(
+            !guest.group_members(launched)?.is_empty(),
+            "the launched native group is not live",
+        )
+    }
+    .await;
+    envd.shutdown().await;
+    plain(guest.cleanup())?;
+    plain(observed)
+}

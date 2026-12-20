@@ -222,8 +222,9 @@ impl Guest {
 fn start(guest: &Guest, request: &Request) -> Result<Reply, Boxed> {
     let output = guest.run(request)?;
     guest.record_binding(&output)?;
-    Ok(Reply::process(
-        &[output.stdout, output.stderr].concat(),
+    Ok(Reply::output(
+        &output.stdout,
+        &output.stderr,
         output.status.code().unwrap_or(-1),
     ))
 }
