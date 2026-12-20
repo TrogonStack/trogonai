@@ -432,6 +432,53 @@ def test_watchdog_starts_only_once(
     assert (tmp_path / "run.json.watchdog.pid").read_text() == "424242"
 
 
+def _recording_popen(calls: list[dict[str, Any]]):
+    class FakeProcess:
+        pid = 424242
+        returncode = None
+
+        def poll(self) -> None:
+            return None
+
+    def fake_popen(command, **kwargs):
+        calls.append({"command": command, **kwargs})
+        return FakeProcess()
+
+    return fake_popen
+
+
+def test_children_carry_the_configured_engine_binary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    configured = tmp_path / "configured-engine"
+    monkeypatch.setenv(lh.BINARY_ENV, str(configured))
+    harness = lh.LiveHarness(run_id=f"binary-{secrets.token_hex(4)}")
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(lh.subprocess, "Popen", _recording_popen(calls))
+    monkeypatch.setattr(lh, "_engine_logged_ready", lambda path, offset: True)
+
+    harness._start_engine_once(configured, "nats://127.0.0.1:4222")
+    harness._start_watchdog()
+
+    engine_call, watchdog_call = calls
+    assert engine_call["command"][0] == str(configured)
+    assert engine_call["env"][lh.BINARY_ENV] == str(configured)
+    assert watchdog_call["env"][lh.BINARY_ENV] == str(configured)
+    assert harness._record["binary"] == str(configured)
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_unset_or_empty_engine_binary_falls_back_to_the_default(
+    monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    if value is None:
+        monkeypatch.delenv(lh.BINARY_ENV, raising=False)
+    else:
+        monkeypatch.setenv(lh.BINARY_ENV, value)
+    assert lh._engine_binary() == lh.DEFAULT_BINARY
+    assert lh._child_environment()[lh.BINARY_ENV] == str(lh.DEFAULT_BINARY)
+
+
 def test_process_ownership_requires_binary_and_marker() -> None:
     binary = lh.DEFAULT_BINARY
     address = "127.0.0.1:45678"
