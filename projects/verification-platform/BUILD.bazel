@@ -1,0 +1,7 @@
+exports_files(
+    [
+        "examples/register.json",
+        "merged.py",
+    ],
+    visibility = ["//rsworkspace/crates/verification/trogon-verification:__pkg__"],
+)

@@ -28,10 +28,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     dylint_lib = "trogon_dylint_lints",
     allow(
         std_env_access,
-        reason = "Cargo provides the private output directory for this build script."
+        reason = "Cargo supplies the output directory and Bazel supplies a descriptor file."
     )
 )]
 fn descriptor(root: &Path) -> io::Result<PathBuf> {
+    writeln!(
+        io::stdout().lock(),
+        "cargo:rerun-if-env-changed=VERIFICATION_PROTO_DESCRIPTOR"
+    )?;
+    if let Some(path) = std::env::var_os("VERIFICATION_PROTO_DESCRIPTOR") {
+        let path = PathBuf::from(path);
+        let path = if path.is_file() {
+            path
+        } else {
+            Path::new("../../../..").join(path)
+        };
+        writeln!(io::stdout().lock(), "cargo:rerun-if-changed={}", path.display())?;
+        return Ok(path);
+    }
     let out = std::env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("Cargo did not set OUT_DIR"))?;
     let path = PathBuf::from(out).join("verification.binpb");
     for config in ["buf.yaml", "buf.lock"] {

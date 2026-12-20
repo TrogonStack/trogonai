@@ -64,6 +64,10 @@ schedules-descriptor)
   cd "$ws"
   exec "$buf" build proto -o "${check_args[0]}" --as-file-descriptor-set --path proto/trogonai/scheduler/schedules
   ;;
+verification-descriptor)
+  cd "$ws"
+  exec "$buf" build proto -o "${check_args[0]}" --as-file-descriptor-set --path proto/trogonai/verification/v1
+  ;;
 rust|rust-session)
   # CHECK_ARGS: OUT_DIR CARGO_TOML PROTOC_GEN_BUFFA PROTOC_GEN_BUFFA_PACKAGING RUSTFMT RUSTFMT_TOML
   out="${check_args[0]}"

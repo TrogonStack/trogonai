@@ -35,6 +35,7 @@ uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 reqwest.workspace = true
+ssh-key.workspace = true
 tempfile.workspace = true
 trogon-decider-runtime.workspace = true
 trogon-nats = { workspace = true, features = ["test-support"] }

@@ -37,6 +37,21 @@ genrule(
 )
 
 genrule(
+    name = "verification_descriptor_set",
+    srcs = _WORKSPACE + [":buf_cache"],
+    outs = ["verification.binpb"],
+    cmd = "work=$$(mktemp -d) && trap 'rm -rf \"$$work\"' EXIT && " +
+          "TEST_TMPDIR=$$work $(execpath buf_test.sh) $(execpath //.config/bazel:buf) " +
+          "$(execpath :buf_cache) verification-descriptor $$PWD/$@ -- " +
+          "$(execpath :buf.lock) $(execpath :buf.yaml) $(execpaths :sources)",
+    tools = [
+        "buf_test.sh",
+        "//.config/bazel:buf",
+    ],
+    visibility = ["//rsworkspace/crates/verification/trogon-verification:__pkg__"],
+)
+
+genrule(
     name = "board_descriptor_set",
     srcs = [
         "trogonai/board/v1/board.proto",
