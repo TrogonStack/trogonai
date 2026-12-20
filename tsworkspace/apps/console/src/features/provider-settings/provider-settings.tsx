@@ -13,6 +13,7 @@ import { Textarea } from '@/components/ui/textarea';
 import type { SecretRefId } from '@/features/secrets/domain/secret-ref';
 
 import { ActivationControls } from './activation-controls';
+import { usePublicAuthConfig } from './auth-config';
 import { BedrockCredentials } from './bedrock-credentials';
 import { ChatGPTConnection } from './chatgpt-connection';
 import { bedrock, openAI } from './directory';
@@ -297,6 +298,7 @@ function HostedSettings() {
           title="Provider settings"
           description="Connect your own account or use a provider configured for your project."
         />
+        <AuthenticationConfiguration />
         {state.kind === 'personal' ? (
           <PersonalConnection
             awaitingConsent={directory.awaitingConsent}
@@ -312,6 +314,57 @@ function HostedSettings() {
         )}
       </main>
     </ThemeProvider>
+  );
+}
+
+function AuthenticationConfiguration() {
+  const state = usePublicAuthConfig();
+  if (state.kind === 'loading') {
+    return (
+      <Card aria-label="Authentication configuration" aria-busy="true">
+        <CardContent className="text-muted-foreground py-4 text-sm">Loading authentication configuration…</CardContent>
+      </Card>
+    );
+  }
+  if (state.kind === 'error') {
+    return (
+      <Card aria-label="Authentication configuration">
+        <CardContent className="text-danger-ink py-4 text-sm">
+          Authentication configuration is unavailable. The gateway may still be starting.
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const method = state.config.spec.methods[0];
+  const methodLabel = method.label ?? (method.kind === 'oidc' ? 'OpenID Connect' : 'Trusted proxy');
+  const sessionLabel = state.config.spec.session.kind === 'gateway' ? 'Gateway session' : 'External session';
+  return (
+    <Card aria-label="Authentication configuration">
+      <CardHeader>
+        <CardTitle>Authentication</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-medium">{methodLabel}</span>
+          <span className="text-muted-foreground">{sessionLabel}</span>
+        </div>
+        {method.kind === 'oidc' ? (
+          <dl className="text-muted-foreground flex flex-col gap-1 text-xs">
+            <div className="flex flex-wrap gap-x-2">
+              <dt>Issuer</dt>
+              <dd className="font-mono break-all">{method.spec.issuer}</dd>
+            </div>
+            <div className="flex flex-wrap gap-x-2">
+              <dt>Client</dt>
+              <dd className="font-mono break-all">{method.spec.clientId}</dd>
+            </div>
+          </dl>
+        ) : (
+          <p className="text-muted-foreground text-xs">Authentication is provided by the configured trusted proxy.</p>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

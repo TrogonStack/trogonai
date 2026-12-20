@@ -1,21 +1,13 @@
 use std::collections::HashMap;
 
-use tokio_util::sync::CancellationToken;
-use trogon_sandbox_contract::{LeaseId, TerminalId, TerminalOp};
+use trogon_sandbox_contract::{TerminalId, TerminalOp};
 
+use crate::ToolContext;
 use crate::constants::TERMINAL_CLEANUP_TIMEOUT;
 use crate::terminal_close_state::TerminalCloseState;
-use crate::{TerminalSubscription, ToolContext};
+use crate::terminal_directory::{Access, OpenTerminal};
 
-/// A terminal this socket opened.
-pub(crate) struct OpenTerminal {
-    pub lease_id: LeaseId,
-    pub stop: CancellationToken,
-    pub output: TerminalSubscription,
-    pub close_state: TerminalCloseState,
-}
-
-/// The terminals one socket opened. Input, resize and close are accepted only for these.
+/// The terminals one socket may observe or control.
 #[derive(Default)]
 pub struct TerminalSessions {
     open: HashMap<TerminalId, OpenTerminal>,
@@ -24,6 +16,14 @@ pub struct TerminalSessions {
 impl TerminalSessions {
     pub(crate) fn len(&self) -> usize {
         self.open.len()
+    }
+
+    pub(crate) fn has_persistent(&self) -> bool {
+        self.open.values().any(|open| !matches!(open.access, Access::Socket))
+    }
+
+    pub(crate) fn contains(&self, id: &TerminalId) -> bool {
+        self.open.contains_key(id)
     }
 
     pub(crate) fn insert(&mut self, terminal_id: TerminalId, terminal: OpenTerminal) {
@@ -44,12 +44,14 @@ impl TerminalSessions {
         self.open.remove(terminal_id)
     }
 
-    /// Closes every terminal this socket still holds. Best effort and bounded: the socket is already gone, and the
+    /// Closes socket-bound terminals and retries interrupted closes. Best effort and bounded: the socket is already gone, and the
     /// worker also ends terminals when the lease is released.
     pub(crate) async fn close_all(&mut self, ctx: &ToolContext) {
         for (terminal_id, open) in self.open.drain() {
             open.stop.cancel();
-            if open.close_state == TerminalCloseState::BackendClosed {
+            if open.close_state == TerminalCloseState::BackendClosed
+                || (!matches!(open.access, Access::Socket) && open.close_state == TerminalCloseState::Open)
+            {
                 continue;
             }
             let close = ctx

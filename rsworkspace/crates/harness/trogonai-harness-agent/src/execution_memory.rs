@@ -14,7 +14,7 @@ use trogonai_harness_contracts::failure::ToolPermissionDenialReason;
 use trogonai_harness_host::Clock;
 use trogonai_harness_text::mask_secrets;
 use trogonai_harness_text::redact::DisplayUrl;
-use trogonai_harness_types::chat::{Message, Provenance, ProviderReplay, ToolCall};
+use trogonai_harness_types::chat::{IssuedCallId, Message, Provenance, ProviderReplay, ToolCall};
 use trogonai_harness_types::execution::{ExecutionMemory, FileEvidence, FileEvidenceAction, ToolExecutionStep};
 use trogonai_harness_types::id::ToolCallId;
 use trogonai_harness_types::lifecycle_id::ToolLifecycleId;
@@ -78,6 +78,10 @@ pub fn persisted_tool_call(call: &ToolCall) -> ToolCall {
             Provenance::ProviderExecuted { result } => Provenance::ProviderExecuted { result: result.clone() },
         },
         provisional_id: call.provisional_id.as_ref().map(durable_call_id),
+        issued_as: call.issued_as.as_ref().map(|issued| IssuedCallId {
+            id: durable_call_id(&issued.id),
+            source: issued.source.clone(),
+        }),
         resolved_display_target: None,
     }
 }
@@ -508,6 +512,7 @@ pub fn unchanged_provider_replay(
     }
     let unchanged = source_calls.iter().zip(stored_calls).all(|(source, stored)| {
         source.id == stored.id
+            && source.wire_id() == stored.wire_id()
             && source.name == stored.name
             && trogonai_harness_text::serialized_equal(&source.arguments_json, &stored.arguments_json)
     });

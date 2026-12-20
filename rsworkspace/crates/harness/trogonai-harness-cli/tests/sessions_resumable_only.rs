@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+
 const SPOKEN_SESSION: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const EMPTY_SESSION: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
 const SPOKEN_IN: &str = r#"{"kind":"assistant","user":{"text":"hello","images":[]},"assistant":"hi"}"#;
@@ -62,7 +65,7 @@ impl Workspace {
         )
     )]
     fn sessions(&self, extra: &[&str]) -> String {
-        let output = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+        let output = Command::new(agent_binary::path())
             .arg("sessions")
             .args(extra)
             .env_clear()

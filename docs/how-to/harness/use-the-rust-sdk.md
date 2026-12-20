@@ -69,16 +69,22 @@ receives tool results, so choose the workspace with that provider in mind.
 
 `finish()` returns a `TurnOutcome`. Inspect `receipt.disposition` to see
 whether the runtime accepted the command. Inspect `outcome` and `stop_reason`
-before displaying `text` as the answer. For example, a handled provider
-refusal can produce an accepted command, a failed turn, `StopReason::Refused`,
-and empty text.
+before displaying `text` as the answer. For example, a model refusal can
+produce an accepted command, `StopReason::Refused`, and empty text.
+
+A turn that the model provider failed returns `Error::Provider` instead. Match
+its `ProviderFailure` to see how the provider failed, for example
+`HttpError` or `StreamInterrupted`. The session still accepts a new prompt, so
+your application can try again under a new request ID. `Error::Runtime` means
+the session or its host failed.
 
 To exercise the same path with an offline provider, run the standalone consumer
-test from the repository root after building the file tools.
+test from `rsworkspace` after building the file tools.
 
 ```sh
+cd rsworkspace
 mise exec -- cargo test --locked \
-  --manifest-path rsworkspace/crates/harness/trogonai-harness-sdk/tests/fixtures/consumer/Cargo.toml \
+  --manifest-path crates/harness/trogonai-harness-sdk/tests/fixtures/consumer/Cargo.toml \
   --test native_session
 ```
 

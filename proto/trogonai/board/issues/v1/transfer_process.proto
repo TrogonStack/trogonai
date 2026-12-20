@@ -70,7 +70,7 @@ message TransferProcessEvent {
 
 message TransferRelationshipIntent {
   message Edges {
-    string parent = 1;
+    string parent_issue_id = 1;
     repeated string parent_after = 2;
     repeated string children = 3;
     repeated string blocked_by = 4;

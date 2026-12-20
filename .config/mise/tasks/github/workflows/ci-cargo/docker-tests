@@ -3,8 +3,8 @@
 set -euo pipefail
 
 : "${TROGONAI_AGENT_DOCKER_TEST_IMAGE:?build it first with github:workflows:ci-cargo:docker-build-image}"
-umask 0022
 root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+source "$root/.config/mise/lib/test-umask.sh"
 cd "$root/rsworkspace"
 
 # A filter that matches nothing still passes, so a renamed test would leave
