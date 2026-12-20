@@ -29,7 +29,7 @@ use testcontainers::{
     ContainerAsync, GenericImage, ImageExt,
 };
 use tokio::process::{Child, Command};
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 const DEFAULT_MAX_PAYLOAD: usize = 1024 * 1024;
 const SMALL_MAX_PAYLOAD: usize = 32 * 1024;
@@ -1207,26 +1207,27 @@ struct LiveHarness {
 
 impl LiveHarness {
     async fn start(name: &str, config: &str) -> anyhow::Result<Self> {
-        let container = GenericImage::new("nats", "2.14.6")
-            .with_exposed_port(4222.tcp())
-            .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
-            .with_mount(Mount::bind_mount(
-                format!(
-                    "{}/tests/fixtures/payload-limits/{config}",
-                    env!("CARGO_MANIFEST_DIR")
-                ),
-                "/nats.conf",
-            ))
-            .with_cmd(["-c", "/nats.conf"])
-            .with_container_name(format!(
-                "durable-payload-{}-{}-{}",
-                name,
-                std::process::id(),
-                NEXT_PROBE.fetch_add(1, Ordering::Relaxed)
-            ))
-            .start_tied()
-            .await?;
-        let port = container.get_host_port_ipv4(4222).await?;
+        let container = start_tied(|| {
+            GenericImage::new("nats", "2.14.6")
+                .with_exposed_port(4222.tcp())
+                .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+                .with_mount(Mount::bind_mount(
+                    format!(
+                        "{}/tests/fixtures/payload-limits/{config}",
+                        env!("CARGO_MANIFEST_DIR")
+                    ),
+                    "/nats.conf",
+                ))
+                .with_cmd(["-c", "/nats.conf"])
+                .with_container_name(format!(
+                    "durable-payload-{}-{}-{}",
+                    name,
+                    std::process::id(),
+                    NEXT_PROBE.fetch_add(1, Ordering::Relaxed)
+                ))
+        })
+        .await?;
+        let port = published_port(&container, 4222).await;
         let nats_url = format!("nats://127.0.0.1:{port}");
         let nc = async_nats::connect(&nats_url).await?;
         let js = async_nats::jetstream::new(nc.clone());

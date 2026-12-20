@@ -55,8 +55,12 @@ async fn cancelling_shared_startup_retains_evidence_and_removes_the_owned_contai
         "cancelling_shared_startup_retains_evidence_and_removes_the_owned_container",
         "cancel",
     );
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
     let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{stderr}",
+        String::from_utf8_lossy(&output.stdout)
+    );
     assert!(stderr.contains("startup_future_did_not_return_container"), "{stderr}");
     assert!(stderr.contains("Server is ready"), "{stderr}");
     assert!(stderr.contains("connection_not_attempted"));

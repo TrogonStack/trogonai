@@ -5,13 +5,16 @@
 //! skills the catalog had to leave out keeps `capability_search`.
 #![allow(clippy::expect_used)]
 
-use std::path::Path;
 use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
 use terminal_acceptance_tests::private_modes;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -21,7 +24,7 @@ const MCP_ONLY_TOOLS: [&str; 3] = ["mcp_select_tool", "capability_search", "mcp_
 
 /// `global` goes before `ask`, where global flags such as `--context-limit` belong.
 fn ask(profile: &Profile, global: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    Command::new(agent_binary::path())
         .args(global)
         .args(["ask", "--no-save", "--", "Answer the fixture request."])
         .env_clear()
@@ -74,7 +77,7 @@ fn mentions_the_mcp_catalog(request: &Value) -> bool {
 }
 
 fn configure_a_server(profile: &Profile) {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_large_text_server.py");
+    let fixture = fixture::path("mcp_large_text_server.py");
     private_modes::write_private(
         profile.home().join(".trogonai-agent/mcp.json"),
         json!({"mcp":{"bulk":{

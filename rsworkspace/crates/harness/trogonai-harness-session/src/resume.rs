@@ -29,7 +29,7 @@ use crate::conversation_storage::{
 use crate::durable_state::DurableSessionPreferences;
 use crate::event_log::WorkspaceRebound;
 use crate::latest_pointer::{LATEST_SESSIONS_LOCK_FILE, LatestError};
-use crate::latest_publish::{HeldCommitWait, InstallLifecycleError, repair_latest_pointer};
+use crate::latest_publish::{HeldCommitWait, repair_latest_pointer};
 use crate::layout::WorkspaceRoot;
 use crate::loaded_writable::{LoadedWritableError, LoadedWritableSession, SessionUpdate};
 use crate::log::{
@@ -250,9 +250,6 @@ pub enum WritableResumeError {
     /// What is written there is not what the runtime writes.
     #[error(transparent)]
     Format(#[from] SessionFormatError),
-    /// The store's latest pointer could not be put under the session.
-    #[error(transparent)]
-    Lifecycle(#[from] InstallLifecycleError),
     /// The move into this project could not be written down.
     #[error("the session could not be moved into this project")]
     RebindFailed,
@@ -299,7 +296,6 @@ impl WritableResumeError {
             Self::Migration(_) => "LegacySessionMigrationFailed",
             Self::Conversation(_) => "LegacySessionMigrationFailed",
             Self::Format(_) => "InvalidSessionFormat",
-            Self::Lifecycle(_) => "SessionStoreUnavailable",
             Self::RebindFailed => "SessionWorkspaceRebindFailed",
             Self::TargetChanged => "SessionTargetChanged",
             Self::AuthorityBoundaryUnavailable => "SessionAuthorityBoundaryUnavailable",
