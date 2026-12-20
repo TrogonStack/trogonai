@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use trogon_sandbox_contract::IsolationTier;
+use trogon_sandbox_contract::{GuestArchitecture, IsolationTier};
 use trogon_sandbox_observability::ObservabilityArgs;
 use trogon_sandbox_providers::{K8sMicroVmConfig, K8sResourceNaming, ORPHAN_RECLAIM_GRACE_SECONDS};
 
@@ -49,6 +49,12 @@ pub struct WorkerArgs {
     /// RuntimeClass for `IsolationTier::UserSpaceKernel` leases, typically `gvisor`. Optional.
     #[arg(long, env = "SANDBOX_POD_RUNTIME_CLASS_USER_SPACE_KERNEL")]
     pub runtime_class_user_space_kernel: Option<String>,
+
+    /// Pins every sandbox pod to Linux nodes of this architecture, `arm64` or `amd64`, and
+    /// advertises that guest platform, so leases that name it are placed here. Unset lets the
+    /// scheduler pick any node and advertises none. A cluster with both runs one worker for each.
+    #[arg(long, env = "SANDBOX_K8S_GUEST_ARCHITECTURE")]
+    pub guest_architecture: Option<GuestArchitecture>,
 
     #[arg(long, env = "SANDBOX_SERVICE_ACCOUNT", default_value = "sandbox-agent")]
     pub service_account: String,
@@ -165,6 +171,9 @@ impl WorkerArgs {
             .with_honor_image_user(self.honor_image_user)
             .with_orphan_reclaim_grace_seconds(self.orphan_reclaim_grace_secs)
             .with_worker_identity(identity.as_str());
+        if let Some(architecture) = self.guest_architecture {
+            config = config.with_guest_architecture(architecture);
+        }
         if let Some(class) = self.runtime_class_micro_vm.as_deref() {
             config = config.with_runtime_class_for_tier(IsolationTier::MicroVm, class);
         }

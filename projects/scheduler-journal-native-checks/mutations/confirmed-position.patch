@@ -1,0 +1,11 @@
+--- a/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
++++ b/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
+@@ -119,7 +119,7 @@
+             schedule_id: self.prepared.schedule_id.to_string(),
+             guard,
+             events,
+-            confirmed: self.confirmed,
++            confirmed: None,
+         })
+         .map_err(|_| WakeupJournalError::InvalidRecord)
+     }

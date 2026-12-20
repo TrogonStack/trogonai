@@ -13,6 +13,9 @@
 use std::path::Path;
 use std::time::Duration;
 
+#[path = "../../trogonai-harness-cli/tests/support/fixture.rs"]
+mod fixture;
+
 #[path = "../../trogonai-harness-cli/tests/support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 use terminal_acceptance_tests as terminal_acceptance;
@@ -46,9 +49,14 @@ use trogonai_harness_types::{ToolCall, ToolCallId, ToolName, UnixMillis};
 /// something stopped bounding at all -- rather than on ordinary scheduling
 /// noise.
 const EXIT_BUDGET: Duration = Duration::from_secs(8);
-/// Hang guard for a whole multi-turn scenario. Waits for a state run until
-/// it; only `EXIT_BUDGET` and the explicit `until_within` budgets are claims.
+/// Hang guard for a whole scenario, startup included. Waits for a state run
+/// until it; only `EXIT_BUDGET` and the explicit `until_within` budgets are
+/// claims.
 const SCENARIO_WATCHDOG: Duration = Duration::from_secs(45);
+
+fn start_scenario(test: &str, profile: &terminal_acceptance::Profile, environment: &[(&str, &str)]) -> AcceptancePty {
+    AcceptancePty::start_with_watchdog(test, profile, &["tui"], environment, SCENARIO_WATCHDOG)
+}
 
 fn declare_local_mcp_server(home: &Path, args: &[&str]) {
     let settings = serde_json::json!({"mcp":{"wire":{
@@ -58,10 +66,6 @@ fn declare_local_mcp_server(home: &Path, args: &[&str]) {
     }}});
     std::fs::write(home.join(".trogonai-agent/mcp.json"), settings.to_string())
         .expect("the isolated profile owns its MCP configuration");
-}
-
-fn fixture_path() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../trogonai-harness-cli/tests/fixtures/mcp_wire_server.py")
 }
 
 /// Every owned pid this test started must be gone once exit returns: no
@@ -299,12 +303,11 @@ fn fixture_cleanup_preserves_a_child_with_a_mismatched_birth_token() {
     );
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn unavailable_owner_fixture_reclaims_owned_processes_when_assertions_unwind() {
     const TEST: &str = "unavailable_owner_fixture_reclaims_owned_processes_when_assertions_unwind";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -326,10 +329,9 @@ fn unavailable_owner_fixture_reclaims_owned_processes_when_assertions_unwind() {
     let mut rescue = FixtureRescue::new(profile.home());
     let mut admitted = Vec::new();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let pty = AcceptancePty::start_with_environment(
+        let pty = start_scenario(
             TEST,
             &profile,
-            &["tui"],
             &[
                 ("TROGONAI_AGENT_TERMINAL_HOST_IDLE_MS", "30000"),
                 ("TROGONAI_AGENT_TERMINAL_TEST_OWNER_PRESENCE", "unavailable"),
@@ -407,12 +409,11 @@ fn unavailable_owner_fixture_reclaims_owned_processes_when_assertions_unwind() {
     );
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn a_tui_exit_is_bounded_against_a_provider_stream_held_open() {
     const TEST: &str = "a_tui_exit_is_bounded_against_a_provider_stream_held_open";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -421,7 +422,7 @@ fn a_tui_exit_is_bounded_against_a_provider_stream_held_open() {
     let provider = terminal_acceptance::Provider::new(vec![Reply::PendingStream("TROGONAI_EXIT_BOUNDED_PENDING")]);
     let profile = terminal_acceptance::Profile::new("exit-stream-held", Some(provider.url()), false);
     provider.retain_requests(&profile);
-    let pty = AcceptancePty::start(TEST, &profile, &["tui"]);
+    let pty = start_scenario(TEST, &profile, &[]);
     pty.submit("Start a turn that never finishes.");
     pty.until("TROGONAI_EXIT_BOUNDED_PENDING");
 
@@ -457,12 +458,11 @@ fn interrupted_turn_was_cancelled(profile: &terminal_acceptance::Profile) -> boo
     })
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn a_tui_exit_is_bounded_against_a_held_http_mcp_delete() {
     const TEST: &str = "a_tui_exit_is_bounded_against_a_held_http_mcp_delete";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -475,7 +475,7 @@ fn a_tui_exit_is_bounded_against_a_held_http_mcp_delete() {
         "http-mcp-wire",
         &[("TROGONAI_AGENT_MCP_FIXTURE_DELETE_HOLD_S", "2")],
     );
-    let pty = AcceptancePty::start(TEST, &profile, &["tui"]);
+    let pty = start_scenario(TEST, &profile, &[]);
     assert_eq!(fixture.initializations(), 1);
     assert_eq!(fixture.deletes(), 0);
 
@@ -494,7 +494,10 @@ fn a_tui_exit_is_bounded_against_a_held_http_mcp_delete() {
     );
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
+#[cfg_attr(
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
+)]
 #[test]
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
@@ -502,10 +505,6 @@ fn a_tui_exit_is_bounded_against_a_held_http_mcp_delete() {
         std_env_access,
         reason = "The person running the suite picks the Python interpreter for the fixture MCP server through `PYTHON_BIN`, and a test has no injected environment to read it from."
     )
-)]
-#[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
 )]
 fn a_tui_exit_is_bounded_against_a_deaf_stdio_mcp_server() {
     const TEST: &str = "a_tui_exit_is_bounded_against_a_deaf_stdio_mcp_server";
@@ -520,12 +519,14 @@ fn a_tui_exit_is_bounded_against_a_deaf_stdio_mcp_server() {
         profile.home(),
         &[
             &python,
-            fixture_path().to_str().expect("fixture path is utf-8"),
+            fixture::path("mcp_wire_server.py")
+                .to_str()
+                .expect("fixture path is utf-8"),
             "stdio-deaf",
             log.to_str().expect("log path is utf-8"),
         ],
     );
-    let pty = AcceptancePty::start(TEST, &profile, &["tui"]);
+    let pty = start_scenario(TEST, &profile, &[]);
 
     let fixture_pid: u32 = {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -560,12 +561,11 @@ fn a_tui_exit_is_bounded_against_a_deaf_stdio_mcp_server() {
     );
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn a_tui_exit_is_bounded_with_a_running_tty_shell_left_owned() {
     const TEST: &str = "a_tui_exit_is_bounded_with_a_running_tty_shell_left_owned";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -584,7 +584,7 @@ fn a_tui_exit_is_bounded_with_a_running_tty_shell_left_owned() {
     }]);
     let profile = terminal_acceptance::Profile::new("exit-tty-owned", Some(provider.url()), false);
     provider.retain_requests(&profile);
-    let pty = AcceptancePty::start_with_environment(TEST, &profile, &["tui"], pty_harness::HOST_IDLE_ENVIRONMENT);
+    let pty = start_scenario(TEST, &profile, pty_harness::HOST_IDLE_ENVIRONMENT);
     pty.submit("Start the heartbeat.");
     pty.until("Would you like to run the following command?");
     pty_harness::write_master(&pty.master, b"1");
@@ -606,12 +606,11 @@ fn a_tui_exit_is_bounded_with_a_running_tty_shell_left_owned() {
 /// within a budget" (nothing asked the crashed process to exit at all); the
 /// bound here is how long it takes for everything downstream of the crash
 /// to settle.
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn a_crash_leaves_no_owned_survivors_with_a_tty_shell_and_an_mcp_server() {
     const TEST: &str = "a_crash_leaves_no_owned_survivors_with_a_tty_shell_and_an_mcp_server";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -634,7 +633,7 @@ fn a_crash_leaves_no_owned_survivors_with_a_tty_shell_and_an_mcp_server() {
     let profile = terminal_acceptance::Profile::new("crash-tty-mcp", Some(provider.url()), false);
     provider.retain_requests(&profile);
     let fixture = mcp_acceptance::HttpFixture::start(profile.home());
-    let pty = AcceptancePty::start_with_environment(TEST, &profile, &["tui"], pty_harness::HOST_IDLE_ENVIRONMENT);
+    let pty = start_scenario(TEST, &profile, pty_harness::HOST_IDLE_ENVIRONMENT);
     assert_eq!(fixture.initializations(), 1);
     pty.submit("Start the heartbeat.");
     pty.until("Would you like to run the following command?");
@@ -679,12 +678,11 @@ fn a_crash_leaves_no_owned_survivors_with_a_tty_shell_and_an_mcp_server() {
 /// touched: the terminal host is simply told its owner is gone, and the
 /// terminal still has to end and be recorded lost, inside the same
 /// `OWNER_POLL`-driven budget a real departed owner would use.
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn a_forced_missing_owner_presence_ends_the_terminal_even_though_the_owner_is_alive() {
     const TEST: &str = "a_forced_missing_owner_presence_ends_the_terminal_even_though_the_owner_is_alive";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -708,7 +706,7 @@ fn a_forced_missing_owner_presence_ends_the_terminal_even_though_the_owner_is_al
     provider.retain_requests(&profile);
     let mut environment: Vec<(&str, &str)> = pty_harness::HOST_IDLE_ENVIRONMENT.to_vec();
     environment.push(("TROGONAI_AGENT_TERMINAL_TEST_OWNER_PRESENCE", "missing"));
-    let pty = AcceptancePty::start_with_environment(TEST, &profile, &["tui"], &environment);
+    let pty = start_scenario(TEST, &profile, &environment);
     pty.submit("Start the heartbeat.");
     pty.until("Would you like to run the following command?");
     pty_harness::write_master(&pty.master, b"1");
@@ -754,12 +752,11 @@ fn a_forced_missing_owner_presence_ends_the_terminal_even_though_the_owner_is_al
 /// "exit returns within a budget": it proves an *absence* of the cleanup the
 /// `missing` test above proves happens, so the owned shell is reaped by hand
 /// once the assertion is made rather than by the terminal host.
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn a_forced_unavailable_owner_presence_keeps_the_lease_even_after_a_real_crash() {
     const TEST: &str = "a_forced_unavailable_owner_presence_keeps_the_lease_even_after_a_real_crash";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -768,12 +765,11 @@ fn a_forced_unavailable_owner_presence_keeps_the_lease_even_after_a_real_crash()
     unavailable_owner_scenario(TEST, 1000, OwnerPermission::Ask);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn a_valid_native_terminal_yield_keeps_the_owner_presence_assertion_budget() {
     const TEST: &str = "a_valid_native_terminal_yield_keeps_the_owner_presence_assertion_budget";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -908,12 +904,11 @@ fn until_within(pty: &AcceptancePty, needle: &str, within: Duration) {
 /// it admits exactly `MAX_SESSIONS` (16) running tty shells, refuses the
 /// seventeenth, and once one of the sixteen is stopped, admits a new one in
 /// its place. Every shell it started is gone once the TUI exits.
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn the_terminal_host_admits_sixteen_tty_shells_refuses_a_seventeenth_and_reuses_a_released_slot() {
     const TEST: &str = "the_terminal_host_admits_sixteen_tty_shells_refuses_a_seventeenth_and_reuses_a_released_slot";
     const MAX_SESSIONS: usize = 16;
@@ -1434,12 +1429,11 @@ fn registered_exit_and_timeout_matrix(test: &str, tty: bool) {
     terminal_acceptance::persist_requests(&profile, &provider);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn registered_shell_default_capture_distinguishes_nonzero_from_timeout_and_releases_jobs() {
     const TEST: &str = "registered_shell_default_capture_distinguishes_nonzero_from_timeout_and_releases_jobs";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -1448,12 +1442,11 @@ fn registered_shell_default_capture_distinguishes_nonzero_from_timeout_and_relea
     registered_exit_and_timeout_matrix(TEST, false);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn registered_shell_tty_distinguishes_nonzero_from_timeout_and_releases_jobs() {
     const TEST: &str = "registered_shell_tty_distinguishes_nonzero_from_timeout_and_releases_jobs";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -1530,12 +1523,11 @@ fn registered_silent_and_stop_matrix(test: &str, tty: bool) {
     terminal_acceptance::persist_requests(&profile, &provider);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn registered_shell_default_capture_keeps_silent_observation_distinct_from_stop() {
     const TEST: &str = "registered_shell_default_capture_keeps_silent_observation_distinct_from_stop";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -1544,12 +1536,11 @@ fn registered_shell_default_capture_keeps_silent_observation_distinct_from_stop(
     registered_silent_and_stop_matrix(TEST, false);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn registered_shell_tty_keeps_silent_observation_distinct_from_stop() {
     const TEST: &str = "registered_shell_tty_keeps_silent_observation_distinct_from_stop";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -1669,12 +1660,11 @@ fn registered_active_cancellation_with_startup(test: &str, tty: bool, command: &
     terminal_acceptance::persist_requests(&profile, &provider);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn registered_shell_active_capture_cancellation_releases_jobs_before_the_next_turn() {
     const TEST: &str = "registered_shell_active_capture_cancellation_releases_jobs_before_the_next_turn";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -1683,12 +1673,11 @@ fn registered_shell_active_capture_cancellation_releases_jobs_before_the_next_tu
     registered_active_cancellation_matrix(TEST, false);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn registered_shell_active_tty_cancellation_releases_jobs_before_the_next_turn() {
     const TEST: &str = "registered_shell_active_tty_cancellation_releases_jobs_before_the_next_turn";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -1697,12 +1686,11 @@ fn registered_shell_active_tty_cancellation_releases_jobs_before_the_next_turn()
     registered_active_cancellation_matrix(TEST, true);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn registered_shell_active_capture_cancellation_handles_delayed_pid_publication() {
     const TEST: &str = "registered_shell_active_capture_cancellation_handles_delayed_pid_publication";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -1851,12 +1839,11 @@ fn registered_published_wait_cancellation_matrix(test: &str, tty: bool) {
     terminal_acceptance::persist_requests(&profile, &provider);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn registered_shell_captured_wait_cancellation_retains_the_published_job_until_stop() {
     const TEST: &str = "registered_shell_captured_wait_cancellation_retains_the_published_job_until_stop";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -1865,12 +1852,11 @@ fn registered_shell_captured_wait_cancellation_retains_the_published_job_until_s
     registered_published_wait_cancellation_matrix(TEST, false);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn registered_shell_tty_wait_cancellation_retains_the_published_job_until_stop() {
     const TEST: &str = "registered_shell_tty_wait_cancellation_retains_the_published_job_until_stop";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -2120,12 +2106,11 @@ fn registered_tty_write_lease_matrix_with_arguments(
     );
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn registered_shell_tty_completed_input_releases_the_agent_write_lease() {
     const TEST: &str = "registered_shell_tty_completed_input_releases_the_agent_write_lease";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -2134,12 +2119,11 @@ fn registered_shell_tty_completed_input_releases_the_agent_write_lease() {
     registered_tty_write_lease_matrix(TEST, false);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn registered_shell_tty_cancelled_input_releases_the_agent_write_lease() {
     const TEST: &str = "registered_shell_tty_cancelled_input_releases_the_agent_write_lease";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -2148,12 +2132,11 @@ fn registered_shell_tty_cancelled_input_releases_the_agent_write_lease() {
     registered_tty_write_lease_matrix(TEST, true);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn registered_shell_tty_write_lease_handles_delayed_provider_admission() {
     const TEST: &str = "registered_shell_tty_write_lease_handles_delayed_provider_admission";
     if pty_harness::acceptance_child_or_skip(TEST) {

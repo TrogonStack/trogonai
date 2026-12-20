@@ -146,6 +146,20 @@ def test_worker_announce_endpoint():
     assert _KIND_TO_ENDPOINT["worker.announce"] == ("WorkerService", "Announce")
 
 
+@pytest.mark.parametrize(
+    ("kind", "method"),
+    [
+        ("object.invoke", "InvokeObject"),
+        ("object.get", "GetObject"),
+        ("object.commit", "CommitObject"),
+        ("object.turn", "TurnObject"),
+        ("object.turn.commit", "CommitObjectTurn"),
+    ],
+)
+def test_object_endpoint(kind: str, method: str):
+    assert _KIND_TO_ENDPOINT[kind] == ("ObjectService", method)
+
+
 def test_build_body_worker_announce_omits_an_empty_declaration():
     body = _build_http_body(
         "worker.announce",

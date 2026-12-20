@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -80,7 +82,7 @@ fn profile_with(label: &str, provider: &Provider, permission: Option<Value>) -> 
 }
 
 fn base_command(profile: &Profile, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .args(args)
         .env_clear()

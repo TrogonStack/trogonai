@@ -261,6 +261,7 @@ fn schema_1_15_session_commands_are_captured_without_widening_stream_scope() {
         let expected = format!("acp.v1.session.*.agent.{method}");
         assert!(patterns.contains(&expected));
         assert!(!nats_pattern_matches(&expected, "acp.v1.global.agent.auth.status"));
+        assert!(!nats_pattern_matches(&expected, "acp.v1.global.agent.quota.status"));
         assert!(!nats_pattern_matches(
             &expected,
             "acp.v1.session.s1.client.session.update"

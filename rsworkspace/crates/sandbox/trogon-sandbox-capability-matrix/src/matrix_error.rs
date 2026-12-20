@@ -5,7 +5,7 @@ use trogon_sandbox_fly_worker::{FlyConfigError, FlyRegionError};
 use trogon_sandbox_instabox_worker::{InstaboxConfigError, InstaboxTemplateError};
 use trogon_sandbox_modal_worker::{ModalApiError, ModalAppNameError};
 use trogon_sandbox_proxmox_worker::{ProxmoxConfigError, VmIdError};
-use trogon_sandbox_space_worker::MaxLeasesError;
+use trogon_sandbox_space_worker::{MaxLeasesError, SpaceTemplateError};
 use trogon_sandbox_volumes::VolumeRegionError;
 
 use crate::constants::REGENERATE_COMMAND;
@@ -52,6 +52,8 @@ pub enum MatrixError {
     ProxmoxConfig(#[from] ProxmoxConfigError),
     #[error("the space lease capacity: {0}")]
     SpaceMaxLeases(#[from] MaxLeasesError),
+    #[error("the space template: {0}")]
+    SpaceTemplate(#[from] SpaceTemplateError),
     #[error("unknown argument {0}; pass --write to regenerate or nothing to check")]
     UnknownArgument(String),
 }

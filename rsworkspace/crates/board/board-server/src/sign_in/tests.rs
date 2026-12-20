@@ -26,6 +26,9 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header, encode, jwk::JwkSet};
 use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, rand_core::OsRng, traits::PublicKeyParts};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use trogon_dashboard_auth::{
+    AUTHENTICATION_CONFIG_PATH, PublicDashboardAuthentication, WELL_KNOWN_AUTHENTICATION_PATH,
+};
 use trogon_std::env::InMemoryEnv;
 
 use super::config::{
@@ -104,6 +107,24 @@ fn complete_configuration_parses_with_a_default_lifetime() {
             Err(SignInConfigError::SessionLifetime)
         );
     }
+}
+
+#[test]
+fn complete_configuration_projects_to_the_shared_dashboard_authentication_contract() {
+    let config = SignInConfig::from_env(&env(&[
+        (PUBLIC_URL, "https://board.example.com"),
+        (CLIENT_ID, CLIENT),
+        (CLIENT_SECRET_FILE, "/run/secrets/board-oidc"),
+    ]))
+    .unwrap()
+    .unwrap();
+    let authentication = config.dashboard_authentication(ISSUER).unwrap();
+    let json = serde_json::to_value(authentication).unwrap();
+    assert_eq!(json["kind"], "DashboardAuthentication");
+    assert_eq!(json["spec"]["publicOrigin"], "https://board.example.com");
+    assert_eq!(json["spec"]["methods"][0]["kind"], "oidc");
+    assert_eq!(json["spec"]["methods"][0]["spec"]["clientId"], CLIENT);
+    assert_eq!(json["spec"]["methods"][0]["spec"]["scopes"], json!(["openid"]));
 }
 
 const SIGN_IN_VARS: [(&str, &str); 3] = [
@@ -687,6 +708,19 @@ fn cookie_pair(set_cookie: &str) -> String {
     set_cookie.split(';').next().unwrap().to_owned()
 }
 
+fn public_authentication(origin: &str) -> PublicDashboardAuthentication {
+    SignInConfig::from_env(&env(&[
+        (PUBLIC_URL, origin),
+        (CLIENT_ID, CLIENT),
+        (CLIENT_SECRET_FILE, "/run/secrets/board-oidc"),
+    ]))
+    .unwrap()
+    .unwrap()
+    .dashboard_authentication(ISSUER)
+    .unwrap()
+    .public_view()
+}
+
 impl Harness {
     async fn start() -> Self {
         let harness = Self::pending().await;
@@ -725,10 +759,11 @@ impl Harness {
         let board = format!("http://{}", listener.local_addr().unwrap());
         let readiness = SignInReadiness::pending(PublicUrl::parse(&board).unwrap());
         let sessions = BrowserSessions::open(&js, ISSUER, TENANT).await.unwrap();
-        let app = readiness.clone().mount(
+        let app = BrowserRoutes::SignIn(readiness.clone()).mount_with_public_authentication(
             Router::new()
                 .route("/write", post(async || "written"))
                 .route("/read", get(async || "read")),
+            Some(public_authentication(&board)),
         );
         tokio::spawn(async move { axum::serve(listener, app).await });
         Self {
@@ -1471,6 +1506,78 @@ async fn a_failed_revocation_leaves_no_replacement_marker() {
     assert!(sessions.is_replaced(&previous).await.unwrap());
 }
 
+#[tokio::test]
+async fn well_known_authentication_returns_a_public_projection_and_keeps_the_compatibility_alias() {
+    let harness = Harness::pending().await;
+    for path in [WELL_KNOWN_AUTHENTICATION_PATH, AUTHENTICATION_CONFIG_PATH] {
+        let response = harness
+            .http
+            .get(format!("{}{path}", harness.board))
+            .header(header::COOKIE, "session=ignored")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store", "{path}");
+        let value: Value = response.json().await.unwrap();
+        assert_eq!(value["kind"], "DashboardAuthentication", "{path}");
+        assert_eq!(value["spec"]["methods"][0]["spec"]["clientId"], CLIENT, "{path}");
+        assert_eq!(
+            value["spec"]["methods"][0]["spec"]["scopes"],
+            json!(["openid"]),
+            "{path}"
+        );
+        assert_eq!(value["spec"]["methods"][0]["spec"]["scopeSource"], "required", "{path}");
+        assert!(
+            value["spec"]["methods"][0]["spec"].get("clientSecretRef").is_none(),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn well_known_authentication_reports_the_scopes_sent_at_login() {
+    for (advertisement, expected) in [
+        (
+            json!({"scopes_supported": ["profile", "openid", "email"]}),
+            "openid profile email",
+        ),
+        (
+            json!({"scopes_supported": ["email", "groups", "openid"]}),
+            "openid email",
+        ),
+        (json!({}), "openid"),
+    ] {
+        let mut harness = Harness::pending().await;
+        harness.provider = ProviderMetadata::from_document(&issuer(), &discovery(advertisement), None).unwrap();
+        harness.become_ready().await;
+        let login = harness
+            .http
+            .get(format!("{}/auth/login", harness.board))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(login.status(), StatusCode::SEE_OTHER);
+        let location = url::Url::parse(login.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+        let fields: HashMap<String, String> = location.query_pairs().into_owned().collect();
+        assert_eq!(fields["scope"], expected);
+        let requested: Vec<_> = fields["scope"].split_ascii_whitespace().collect();
+        for path in [WELL_KNOWN_AUTHENTICATION_PATH, AUTHENTICATION_CONFIG_PATH] {
+            let response = harness
+                .http
+                .get(format!("{}{path}", harness.board))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let value: Value = response.json().await.unwrap();
+            let oidc = &value["spec"]["methods"][0]["spec"];
+            assert_eq!(oidc["scopes"], json!(requested), "{path}");
+            assert_eq!(oidc["scopeSource"], "effective", "{path}");
+        }
+    }
+}
+
 // ---------------------------------------------------------------- startup while the IdP or session store is down
 
 fn fast_backoff() -> Backoff {
@@ -1818,7 +1925,7 @@ async fn an_unreachable_idp_neither_stops_startup_nor_makes_sign_in_ready() {
 async fn serve_without_sign_in(token_entry: TokenEntry) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
-    let app = BrowserRoutes::WithoutSignIn(token_entry).mount(Router::new());
+    let app = BrowserRoutes::WithoutSignIn(token_entry).mount_with_public_authentication(Router::new(), None);
     tokio::spawn(async move { axum::serve(listener, app).await });
     origin
 }
@@ -1833,8 +1940,14 @@ async fn without_sign_in_the_session_route_offers_token_entry_only_when_it_is_on
         assert_eq!(session.headers()[header::CACHE_CONTROL], "no-store");
         let body: Value = session.json().await.unwrap();
         assert_eq!(body, json!({"tokenEntry": offered}), "{token_entry:?}");
-        let login = http.get(format!("{origin}/auth/login")).send().await.unwrap();
-        assert_eq!(login.status(), StatusCode::NOT_FOUND, "{token_entry:?}");
+        for path in [
+            "/auth/login",
+            WELL_KNOWN_AUTHENTICATION_PATH,
+            AUTHENTICATION_CONFIG_PATH,
+        ] {
+            let response = http.get(format!("{origin}{path}")).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{token_entry:?} {path}");
+        }
     }
 }
 

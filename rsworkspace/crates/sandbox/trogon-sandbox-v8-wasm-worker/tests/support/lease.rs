@@ -67,6 +67,7 @@ pub struct Lease {
     pub env: Value,
     pub cpu_seconds: u32,
     pub privileged: bool,
+    pub platform: Value,
 }
 
 impl Lease {
@@ -77,6 +78,7 @@ impl Lease {
             env: json!({ "V8_WASM_GUEST": guest_kind }),
             cpu_seconds: 5,
             privileged: false,
+            platform: json!({}),
         }
     }
 
@@ -109,6 +111,12 @@ impl Lease {
         self
     }
 
+    /// Names a Linux guest of `architecture`.
+    pub fn guest(mut self, architecture: &str) -> Self {
+        self.platform = json!({ "guest": { "os": "linux", "architecture": architecture } });
+        self
+    }
+
     pub fn build(self) -> Result<LeaseRequest, serde_json::Error> {
         serde_json::from_value(self.json())
     }
@@ -124,6 +132,7 @@ impl Lease {
                 "memory_mib": 64,
                 "env": self.env,
                 "privileged": self.privileged,
+                "platform": self.platform,
                 "boot_mode": "entrypoint_default",
             },
             "ttl_seconds": 60,

@@ -48,3 +48,13 @@ fn origin_is_an_origin_and_cannot_inject_headers() -> Result<(), RelayError> {
     }
     Ok(())
 }
+
+#[test]
+fn a_wss_relay_negotiates_post_quantum_key_exchange() {
+    let server = trogon_std::tls::test_support::KeyExchangeRecorder::start();
+    let endpoint = format!("wss://localhost:{}/", server.address().port());
+
+    assert!(matches!(Transport::open(&endpoint, None), Err(RelayError::Handshake)));
+
+    assert_eq!(server.next_group(), Some(rustls::NamedGroup::X25519MLKEM768));
+}

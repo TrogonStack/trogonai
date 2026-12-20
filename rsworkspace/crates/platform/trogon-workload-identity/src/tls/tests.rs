@@ -115,3 +115,30 @@ async fn client_verification_cannot_promote_a_downstream_pkix_denial() {
     task.await.unwrap();
     fixture.stop().await;
 }
+
+#[tokio::test]
+async fn the_client_negotiates_post_quantum_key_exchange() {
+    let ca = TestCa::new();
+    let fixture = WorkloadApiFixture::start(vec![ca.issue(LOCAL_ID, Duration::from_secs(600))]).await;
+    let (store, driver) = IdentityStore::new(
+        IdentityConfig::new(fixture.endpoint(), local(), revision(1)),
+        Arc::new(Recorder::default()),
+    );
+    store.replace_registration(registration(&ca)).unwrap();
+    let shutdown = CancellationToken::new();
+    let task = tokio::spawn(driver.run(shutdown.clone()));
+    let expected = spiffe::SpiffeId::new(PEER_ID).unwrap();
+    let config = material(&store).await.client_config(&expected).unwrap();
+    let server = trogon_std::tls::test_support::KeyExchangeRecorder::start();
+    let socket = tokio::net::TcpStream::connect(server.address()).await.unwrap();
+
+    let refused = tokio_rustls::TlsConnector::from(config)
+        .connect(ServerName::try_from("localhost").unwrap(), socket)
+        .await;
+
+    assert!(refused.is_err());
+    assert_eq!(server.next_group(), Some(rustls::NamedGroup::X25519MLKEM768));
+    shutdown.cancel();
+    task.await.unwrap();
+    fixture.stop().await;
+}

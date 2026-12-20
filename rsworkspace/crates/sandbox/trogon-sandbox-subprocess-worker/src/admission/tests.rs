@@ -3,10 +3,11 @@ use std::error::Error;
 use serde_json::{Value, json};
 use trogon_sandbox_contract::{
     CapabilityNeed, CapabilityRequirements, CapabilitySupport, CredentialProvider, CredentialRequest, CredentialScope,
-    IsolationTier, LeaseRequest, ProviderCapabilityProfile, PullSecretId, ResourceRange, SandboxSpec,
+    GuestArchitecture, GuestRuntime, IsolationTier, LeaseRequest, ProviderCapabilityProfile, PullSecretId,
+    ResourceRange, SandboxSpec,
 };
 
-use trogon_sandbox_protocol::{ResourceUnsupportedError, SizedResource};
+use trogon_sandbox_protocol::{GuestUnsupportedError, ResourceUnsupportedError, SizedResource};
 
 use super::{Egress, admit, admit_with};
 use crate::PROFILE;
@@ -87,6 +88,20 @@ fn a_vcpu_share_is_refused_unless_the_range_is_advertised() -> Result<(), Box<dy
     admit(&req, &profile)?;
     let too_big = request(|wire| wire["spec"]["vcpu_millis"] = json!(4000))?;
     assert!(admit(&too_big, &profile).is_err());
+    Ok(())
+}
+
+#[test]
+fn only_the_advertised_guest_platform_is_admitted() -> Result<(), Box<dyn Error>> {
+    let amd64 = request(|wire| {
+        wire["spec"]["platform"] = json!({ "guest": { "os": "linux", "architecture": "amd64" } });
+    })?;
+    let mut profile = appcontainer_profile();
+    profile.placement.guest = Some(GuestRuntime::native_linux(GuestArchitecture::Amd64));
+    admit(&amd64, &profile)?;
+    profile.placement.guest = Some(GuestRuntime::native_linux(GuestArchitecture::Arm64));
+    let error = admit(&amd64, &profile).err().ok_or("the lease should be refused")?;
+    assert!(error.downcast_ref::<GuestUnsupportedError>().is_some(), "{error}");
     Ok(())
 }
 
