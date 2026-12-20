@@ -10,6 +10,8 @@ use super::*;
 struct Model {
     cache_read: Option<u64>,
     fail: bool,
+    /// A clock each re-send moves forward, and by how much.
+    advances: Option<(Arc<Manual>, Duration)>,
     requests: Mutex<Vec<ProviderRequest>>,
 }
 
@@ -18,6 +20,18 @@ impl Model {
         Arc::new(Self {
             cache_read,
             fail,
+            advances: None,
+            requests: Mutex::default(),
+        })
+    }
+
+    /// A model that hits the cache, and whose every re-send moves `clock` on
+    /// by `step`, as if the keep-alive had waited that long for the next one.
+    fn advancing(clock: Arc<Manual>, step: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            cache_read: Some(9_000),
+            fail: false,
+            advances: Some((clock, step)),
             requests: Mutex::default(),
         })
     }
@@ -31,6 +45,9 @@ impl Model {
 impl StreamProvider for Model {
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
         self.requests.lock().expect("requests").push(request);
+        if let Some((clock, step)) = &self.advances {
+            clock.advance(*step);
+        }
         if self.fail {
             return Err(ProviderError::Cancelled);
         }
@@ -93,6 +110,39 @@ impl Clock for Monotonic {
     }
 }
 
+/// A clock that only moves when told to, so no read depends on when a thread
+/// happens to run.
+struct Manual(Mutex<Duration>);
+
+impl Manual {
+    fn at(elapsed: Duration) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(elapsed)))
+    }
+
+    fn advance(&self, by: Duration) {
+        *self.0.lock().expect("manual clock") += by;
+    }
+}
+
+impl Clock for Manual {
+    fn now(&self) -> SystemTime {
+        SystemTime::UNIX_EPOCH + self.elapsed()
+    }
+
+    fn elapsed(&self) -> Duration {
+        *self.0.lock().expect("manual clock")
+    }
+}
+
+/// Waits for the keep-alive worker to end, which drops its handle on `model`.
+fn wait_for_the_worker_to_end(model: &Arc<Model>) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Arc::strong_count(model) > 1 {
+        assert!(Instant::now() < deadline, "the keep-alive worker never ended");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn clock() -> Arc<dyn Clock> {
     Arc::new(Monotonic(
         Instant::now()
@@ -108,21 +158,30 @@ fn start_sent(keepalive: &CacheKeepAlive, model: &Arc<Model>, ago: Duration, sch
     keepalive.start(model.clone(), turn_request(), sent_at, schedule, clock);
 }
 
-/// Waits long enough for every re-send the schedule allows to have happened.
-fn settle_for(duration_ms: u64) {
-    thread::sleep(Duration::from_millis(duration_ms));
-}
-
 #[test]
 fn the_last_request_is_resent_for_one_token_before_expiry_until_the_idle_limit() {
-    let model = Model::new(Some(9_000), false);
+    let start = Duration::from_secs(1);
+    let clock = Manual::at(start);
+    // Each re-send is due 20 ms after the last one started, and moves the
+    // clock to when the next one is due, so the worker never waits on the host.
+    let model = Model::advancing(Arc::clone(&clock), Duration::from_millis(20));
     let keepalive = CacheKeepAlive::default();
-    start_sent(&keepalive, &model, Duration::ZERO, schedule(40, 20, 100));
-    settle_for(400);
+    // The turn's last request started 20 ms ago, so its first re-send is due now.
+    let sent_at = start - Duration::from_millis(20);
+    keepalive.start(
+        model.clone(),
+        turn_request(),
+        sent_at,
+        schedule(40, 20, 100),
+        Arc::clone(&clock) as Arc<dyn Clock>,
+    );
+    wait_for_the_worker_to_end(&model);
 
     let requests = model.requests();
-    // Due at about 20, 40, 60 and 80 ms; the one due at 100 ms is past the limit.
-    assert!((1..=4).contains(&requests.len()), "{}", requests.len());
+    // Due at 0, 20, 40, 60 and 80 ms after the turn ended; the one due at
+    // 100 ms is at the idle limit and is not sent.
+    assert_eq!(requests.len(), 5);
+    assert_eq!(clock.elapsed(), start + Duration::from_millis(100));
     for request in &requests {
         assert_eq!(request.messages, turn_request().messages);
         assert_eq!(request.options.max_output_tokens, Some(1));
@@ -137,9 +196,9 @@ fn the_last_request_is_resent_for_one_token_before_expiry_until_the_idle_limit()
 fn a_stopped_keepalive_sends_nothing() {
     let model = Model::new(Some(9_000), false);
     let keepalive = CacheKeepAlive::default();
-    start_sent(&keepalive, &model, Duration::ZERO, schedule(150, 0, 10_000));
+    start_sent(&keepalive, &model, Duration::ZERO, schedule(60_000, 0, 120_000));
     keepalive.stop();
-    settle_for(400);
+    wait_for_the_worker_to_end(&model);
 
     assert!(model.requests().is_empty());
 }
@@ -148,9 +207,9 @@ fn a_stopped_keepalive_sends_nothing() {
 fn dropping_the_session_stops_the_keepalive() {
     let model = Model::new(Some(9_000), false);
     let keepalive = CacheKeepAlive::default();
-    start_sent(&keepalive, &model, Duration::ZERO, schedule(150, 0, 10_000));
+    start_sent(&keepalive, &model, Duration::ZERO, schedule(60_000, 0, 120_000));
     drop(keepalive);
-    settle_for(400);
+    wait_for_the_worker_to_end(&model);
 
     assert!(model.requests().is_empty());
 }
@@ -160,7 +219,7 @@ fn a_resend_that_misses_the_cache_is_the_last() {
     let model = Model::new(Some(0), false);
     let keepalive = CacheKeepAlive::default();
     start_sent(&keepalive, &model, Duration::ZERO, schedule(20, 10, 10_000));
-    settle_for(300);
+    wait_for_the_worker_to_end(&model);
 
     assert_eq!(model.requests().len(), 1);
     assert_eq!(keepalive.take_usage().len(), 1, "the miss still cost something");
@@ -171,7 +230,7 @@ fn a_failed_resend_is_the_last() {
     let model = Model::new(Some(9_000), true);
     let keepalive = CacheKeepAlive::default();
     start_sent(&keepalive, &model, Duration::ZERO, schedule(20, 10, 10_000));
-    settle_for(300);
+    wait_for_the_worker_to_end(&model);
 
     assert_eq!(model.requests().len(), 1);
     assert!(keepalive.take_usage().is_empty());
@@ -183,7 +242,7 @@ fn a_turn_sent_long_ago_is_resent_at_once() {
     let keepalive = CacheKeepAlive::default();
     // The turn's last request started 50 ms ago, so its entry is due now.
     start_sent(&keepalive, &model, Duration::from_millis(50), schedule(60, 10, 30));
-    settle_for(300);
+    wait_for_the_worker_to_end(&model);
 
     assert_eq!(model.requests().len(), 1);
 }

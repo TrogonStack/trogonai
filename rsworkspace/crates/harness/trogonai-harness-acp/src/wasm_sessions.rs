@@ -20,9 +20,9 @@ use crate::active_session::{ActiveSessionState, WasmSession};
 use crate::history_turn_committer::{HistoryTurnCommitError, HistoryTurnCommitter};
 use crate::jsonrpc::Message;
 use crate::native_sessions::{
-    connection_facts, flush_error_name, fresh_acp_state, internal, invalid_params, not_initialized, now,
-    send_active_history_updates, send_active_session_info_update, session_settings, session_store_failed,
-    write_load_session_response, write_new_session_response, write_response, write_session_list,
+    connection_facts, fresh_acp_state, internal, invalid_params, not_initialized, now, send_active_history_updates,
+    send_active_session_info_update, session_settings, session_store_failed, write_load_session_response,
+    write_new_session_response, write_response, write_session_list,
 };
 use crate::server::{ServerHost, ServerState};
 use crate::session_backend::{ModelCommitError, SessionBackend, SessionBackendError};
@@ -651,9 +651,7 @@ impl<S: WasmSessionStore + Clone + 'static> WasmSessionBackend<S> {
             Ok(mode) => mode,
             Err(error) => return invalid_params(state, msg, error.to_string()),
         };
-        if let Err(error) = state.release_active_session().await {
-            return internal(state, msg, flush_error_name(&error));
-        }
+        state.release_active_session().await;
         let Some(facts) = connection_facts(state) else {
             return not_initialized(state, msg);
         };
@@ -758,9 +756,7 @@ impl<S: WasmSessionStore + Clone + 'static> WasmSessionBackend<S> {
             return internal(state, msg, format!("{error:?}"));
         }
 
-        if let Err(error) = state.release_active_session().await {
-            return internal(state, msg, flush_error_name(&error));
-        }
+        state.release_active_session().await;
         let settings = {
             let connection = state.connection.borrow();
             session_settings(&connection, &facts, mode, model.clone(), fast_mode, effort)
@@ -838,8 +834,8 @@ impl<S: WasmSessionStore + Clone + 'static> WasmSessionBackend<S> {
             .active_session
             .as_ref()
             .is_some_and(|active| same_session_id(active.session_id.as_str(), &requested));
-        if names_active && let Err(error) = state.release_active_session().await {
-            return internal(state, msg, flush_error_name(&error));
+        if names_active {
+            state.release_active_session().await;
         }
         write_response(state, msg, &Value::Null)
     }

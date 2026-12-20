@@ -202,6 +202,13 @@ writes `rsworkspace/target/components/provenance.json`:
 }
 ```
 
+With `TROGONAI_COMPONENT_CACHE` set, the artifacts may be restored from an
+earlier build of the same inputs. The record is then written again for this
+checkout, so `commit`, `dirty` and the source digests describe it, while
+`built_at` keeps the time of that build and `built_from_commit` names its
+commit. The Cargo-only CI job restores them from the last main run that built
+the same inputs.
+
 Guest-driven integration tests load artifacts through `required_component` in
 `rsworkspace/crates/harness/trogonai-harness-wasmtime-host/tests/support/mod.rs`, which refuses to run
 when:

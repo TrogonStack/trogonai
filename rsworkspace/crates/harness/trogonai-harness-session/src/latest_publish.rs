@@ -1,9 +1,10 @@
 //! Keeping a project's latest pointer in step with what was committed.
 //!
-//! There are two ways in. A session being written installs a lifecycle, which
-//! the commit itself drives. Anything else that has to move the pointer once,
-//! such as repairing one that was never finished or taking a recovered session
-//! out of it, publishes directly.
+//! There are two ways in. Starting a session moves the pointer once, around
+//! the start, through [`StartLatestPointer`]. Anything else that has to move
+//! the pointer once, such as repairing one that was never finished or taking a
+//! recovered session out of it, publishes directly. No session moves it on its
+//! later commits.
 
 use crate::constants::RECOVERY_ATTEMPTS;
 use std::sync::{Arc, OnceLock};
@@ -15,11 +16,10 @@ use crate::latest_pointer::{
     CommitWait, ConditionalLatestReplacement, InitialIndexEffect, LatestCache, LatestCandidate, LatestError,
     read_latest_snapshot_token,
 };
-use crate::layout::WorkspaceRoot;
-use crate::listing::latest_workspace_summary;
-use crate::log::{CommitLifecycle, CommitLifecycleError, CommitPreparation, SessionOpenError};
+use crate::listing::latest_workspace_summary_except;
+use crate::log::{CommitLifecycleError, CommitPreparation, SessionOpenError};
 use crate::store::SessionStore;
-use crate::writable::{LifecycleAlreadyInstalledError, SessionHost};
+use crate::writable::SessionHost;
 
 /// What a wait for the commit boundary is spent on, held rather than borrowed.
 ///
@@ -64,14 +64,17 @@ impl std::fmt::Debug for HeldCommitWait {
     }
 }
 
-/// The latest pointer, moved along by whatever session is being committed.
-pub struct LatestPointerLifecycle {
+/// The latest pointer, moved once around the start of a session.
+///
+/// It is readied before the session's directory exists and then either
+/// published with the session that was started or aborted.
+pub(crate) struct StartLatestPointer {
     cache: LatestCache,
     wait: HeldCommitWait,
     prior_latest: Option<Arc<OnceLock<Option<crate::latest_pointer::LatestPointer>>>>,
 }
 
-impl LatestPointerLifecycle {
+impl StartLatestPointer {
     pub(crate) fn observing_prior_latest(
         mut self,
         observation: Arc<OnceLock<Option<crate::latest_pointer::LatestPointer>>>,
@@ -81,22 +84,22 @@ impl LatestPointerLifecycle {
     }
 }
 
-impl std::fmt::Debug for LatestPointerLifecycle {
+impl std::fmt::Debug for StartLatestPointer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LatestPointerLifecycle")
+        f.debug_struct("StartLatestPointer")
             .field("wait", &self.wait)
             .finish_non_exhaustive()
     }
 }
 
-#[async_trait::async_trait]
-impl CommitLifecycle for LatestPointerLifecycle {
-    async fn prepare(&mut self, commit: &CommitPreparation) -> Result<(), CommitLifecycleError> {
-        let cancel = self.wait.cancel.clone();
-        self.prepare_with_cancel(commit, &cancel).await
-    }
-
-    async fn prepare_with_cancel(
+impl StartLatestPointer {
+    /// Marks the pointer pending for the session about to be started.
+    ///
+    /// # Errors
+    ///
+    /// [`CommitLifecycleError`] naming why the pointer could not be readied;
+    /// the start does not happen then.
+    pub(crate) async fn prepare(
         &mut self,
         commit: &CommitPreparation,
         cancel: &CancelToken,
@@ -121,11 +124,17 @@ impl CommitLifecycle for LatestPointerLifecycle {
         Ok(())
     }
 
-    async fn publish(&mut self, state: &DurableSessionState) -> Result<(), CommitLifecycleError> {
+    /// Points at the session that was started.
+    ///
+    /// # Errors
+    ///
+    /// [`CommitLifecycleError`] naming why the pointer was left pending.
+    pub(crate) async fn publish(&mut self, state: &DurableSessionState) -> Result<(), CommitLifecycleError> {
         self.cache.publish(state).await.map_err(name_of)
     }
 
-    fn abort(&mut self) {
+    /// Puts the pointer back, for a start that did not happen.
+    pub(crate) fn abort(&mut self) {
         self.cache.abort();
     }
 }
@@ -142,34 +151,23 @@ fn name_of(error: LatestError) -> CommitLifecycleError {
     })
 }
 
-/// A lifecycle that moves this store's latest pointer with each commit.
+/// The latest pointer of this store, to be moved around one start.
 ///
 /// # Errors
 ///
 /// [`SessionOpenError::NotFound`] when the store has no sessions directory to
 /// write pointers into.
-pub fn latest_cache_lifecycle(
+pub(crate) fn start_latest_pointer(
     store: &SessionStore,
     initial_index_effect: InitialIndexEffect,
     wait: HeldCommitWait,
-) -> Result<LatestPointerLifecycle, SessionOpenError> {
+) -> Result<StartLatestPointer, SessionOpenError> {
     let sessions = store.root().sessions().ok_or(SessionOpenError::NotFound)?.clone();
-    Ok(LatestPointerLifecycle {
+    Ok(StartLatestPointer {
         cache: LatestCache::new(sessions, initial_index_effect),
         wait,
         prior_latest: None,
     })
-}
-
-/// Why a session could not be given the latest pointer to carry.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum InstallLifecycleError {
-    /// There is no sessions directory to write pointers into.
-    #[error(transparent)]
-    Unavailable(#[from] SessionOpenError),
-    /// Something already rides along with this session's commits.
-    #[error(transparent)]
-    Occupied(#[from] LifecycleAlreadyInstalledError),
 }
 
 /// Writes the latest pointer for a session, outside of any commit.
@@ -227,7 +225,7 @@ pub async fn publish_recovered_latest_pointer(
     let sessions = store.root().sessions().ok_or(LatestError::BoundaryUnavailable)?.clone();
     for _ in 0..RECOVERY_ATTEMPTS {
         let observed_snapshot = read_latest_snapshot_token(&sessions, &state.workspace_root).await?;
-        let discovered_latest = successor(store, &state.workspace_root, host).await;
+        let discovered_latest = successor(store, state, host).await;
         let effect = InitialIndexEffect::ReplaceLatestIfCurrent(ConditionalLatestReplacement {
             expected_current_id: recovered_id.clone(),
             discovered_latest,
@@ -241,15 +239,18 @@ pub async fn publish_recovered_latest_pointer(
     Err(LatestError::BaselineChanged)
 }
 
-/// Whichever session a project would be resumed into next, if any would.
+/// Whichever session a project would be resumed into next if not for the copy.
+///
+/// The copy is left out because a scan dates a session by when its log was last
+/// written. A copy made a moment ago would be found first every time and hide
+/// the session somebody really did leave off in.
 async fn successor(
     store: &SessionStore,
-    workspace_root: &WorkspaceRoot,
+    copy: &DurableSessionState,
     host: &SessionHost<'_>,
 ) -> Option<LatestCandidate> {
-    latest_workspace_summary(store, workspace_root, host)
+    latest_workspace_summary_except(store, &copy.workspace_root, &copy.id, host)
         .await
-        .ok()
         .map(|summary| LatestCandidate {
             session_id: summary.id,
             updated_at: summary.updated_at_ms,

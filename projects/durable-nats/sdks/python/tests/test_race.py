@@ -41,13 +41,14 @@ from durable_nats_sdk.wire import (
     ResponseEnvelope,
     ResponseHead,
 )
+from tests._timeouts import HANG_DEADLINE
 
 pytestmark = pytest.mark.asyncio
 
 FINITE_WAIT_TIMEOUT = EXTERNAL_WAIT_TIMEOUT_AT - 1
 
 
-async def _wait_until(predicate, timeout: float = 5.0) -> None:
+async def _wait_until(predicate, timeout: float = HANG_DEADLINE) -> None:
     async def poll() -> None:
         while not predicate():
             await asyncio.sleep(0.005)
@@ -70,7 +71,7 @@ async def _start_worker(client: Client, name: str, fn) -> tuple:
 
 async def _stop_worker(worker, task: asyncio.Task) -> None:
     await worker.stop()
-    await asyncio.wait_for(task, timeout=2.0)
+    await asyncio.wait_for(task, timeout=HANG_DEADLINE)
 
 
 async def _run_with_network(network: LocalNetwork, fn, task_id: str, args=()):
@@ -144,7 +145,7 @@ async def test_race_uses_settlement_order_not_branch_or_observation_order() -> N
         worker, task = await _start_worker(client, "workflow", workflow)
         try:
             handle = await client.workflows.start("race-order-root", "workflow")
-            result = await asyncio.wait_for(handle.result(), 5.0)
+            result = await asyncio.wait_for(handle.result(), HANG_DEADLINE)
             assert result["index"] == 1
             assert result["value"] == "B"
             assert result["promise_id"] == "race-order/b"
@@ -187,7 +188,7 @@ async def test_race_uses_settlement_order_when_the_first_branch_settles_first() 
         worker, task = await _start_worker(client, "workflow", workflow)
         try:
             handle = await client.workflows.start("race-forward-root", "workflow")
-            result = await asyncio.wait_for(handle.result(), 5.0)
+            result = await asyncio.wait_for(handle.result(), HANG_DEADLINE)
             assert result == {"index": 0, "value": "A"}
             choice = await client.promises.get("race-forward-root/0")
             assert JsonCodec().decode(choice.value) == {
@@ -224,7 +225,7 @@ async def test_error_branch_can_win_and_replay_returns_the_same_failure() -> Non
         worker, task = await _start_worker(client, "workflow", workflow)
         try:
             handle = await client.workflows.start("race-error-root", "workflow")
-            result = await asyncio.wait_for(handle.result(), 5.0)
+            result = await asyncio.wait_for(handle.result(), HANG_DEADLINE)
             assert result["index"] == 0
             assert "nope" in result["reason"]
             assert result["state"] == "rejected"
@@ -269,7 +270,7 @@ async def test_child_call_race_starts_branches_concurrently() -> None:
         worker, task = await _start_worker(client, "workflow", workflow)
         try:
             handle = await client.workflows.start("race-lfi-root", "workflow")
-            result = await asyncio.wait_for(handle.result(), 5.0)
+            result = await asyncio.wait_for(handle.result(), HANG_DEADLINE)
             assert result == {"index": 1, "value": "one"}
 
             root = await client.workflows.get("race-lfi-root")
@@ -311,7 +312,7 @@ async def test_timed_wait_approval_before_deadline_wins_and_timer_is_cleaned() -
 
             clock.advance_to_ms(deadline - 1)
             await client.waits.resolve("wait-approval/decision", {"approved": True})
-            result = await asyncio.wait_for(handle.result(), 5.0)
+            result = await asyncio.wait_for(handle.result(), HANG_DEADLINE)
             assert result == {"timed_out": False, "value": {"approved": True}}
 
             timer = await client.promises.get("wait-approval-root/0")
@@ -374,7 +375,7 @@ async def test_timed_wait_deadline_rule(
 
             clock.advance_to_ms(deadline + offset)
             await client.waits.resolve(wait_id, {"approved": True})
-            result = await asyncio.wait_for(handle.result(), 5.0)
+            result = await asyncio.wait_for(handle.result(), HANG_DEADLINE)
             assert result == {
                 "timed_out": expected_timed_out,
                 "index": 1 if expected_timed_out else 0,
@@ -416,7 +417,7 @@ async def test_timeout_wins_then_loser_external_settles_after_parent() -> None:
             )
             timer = await client.promises.get("wait-late-loser-root/0")
             clock.advance_to_ms(timer.timeout_at)
-            assert await asyncio.wait_for(handle.result(), 5.0) == {
+            assert await asyncio.wait_for(handle.result(), HANG_DEADLINE) == {
                 "timed_out": True
             }
             root = await client.workflows.get("wait-late-loser-root")
@@ -456,7 +457,7 @@ async def test_two_timers_due_in_one_dispatch_follow_timeout_then_id() -> None:
             assert second.timeout_at < first.timeout_at
 
             clock.advance_to_ms(first.timeout_at)
-            result = await asyncio.wait_for(handle.result(), 5.0)
+            result = await asyncio.wait_for(handle.result(), HANG_DEADLINE)
             assert result["index"] == 1
 
             choice = await client.promises.get("race-timers-root/2")

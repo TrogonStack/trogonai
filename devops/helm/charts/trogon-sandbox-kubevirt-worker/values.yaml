@@ -6,6 +6,10 @@ workerId: ""
 # Disk image a lease boots when it names none. The worker refuses to start without one
 # (SANDBOX_KUBEVIRT_IMAGE).
 image: ""
+# Creates every VM for one architecture, arm64 or amd64, and advertises that guest
+# platform to the broker. Leave it unset to use the cluster's default architecture
+# and advertise none. Sets SANDBOX_KUBEVIRT_GUEST_ARCHITECTURE.
+guestArchitecture: null
 stateDir: /var/lib/sandbox-kubevirt/state
 persistence:
   existingClaim: ""

@@ -1,5 +1,5 @@
 #![cfg_attr(
-    any(test, feature = "test-support"),
+    any(test, feature = "test-support", feature = "tls-test-support"),
     allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)
 )]
 
@@ -17,6 +17,7 @@
 //! | Time (monotonic) | [`GetNow`], [`GetElapsed`] | [`SystemClock`] | `MockClock`* |
 //! | Time (wall clock) | [`EpochClock`] | [`SystemClock`] | `FixedEpochClock`* |
 //! | `tracing` events | n/a | n/a | `CapturedEvents`* |
+//! | Containers run with `docker` | n/a | n/a | `DockerContainer`* |
 //!
 //! *Available with `#[cfg(test)]` or the `"test-support"` feature.
 //!
@@ -37,7 +38,11 @@
 //! your own `Mutex`, or contribute thread-safe variants.
 
 pub mod args;
+#[cfg(any(test, feature = "test-support"))]
+pub mod container_fixture;
 pub mod dirs;
+#[cfg(feature = "docker")]
+pub mod docker;
 pub mod duration;
 pub mod env;
 pub mod fs;
@@ -63,6 +68,8 @@ pub use args::FixedArgs;
 pub use args::ParseArgs;
 #[cfg(feature = "clap")]
 pub use args::SecretValueParser;
+#[cfg(any(test, feature = "test-support"))]
+pub use container_fixture::{ContainerFixtureError, DockerContainer, docker_ran, docker_stdout};
 pub use dirs::{CacheDir, ConfigDir, DataDir, DataLocalDir, HomeDir, StateDir, SystemDirs};
 pub use duration::{NonZeroDuration, ZeroDurationError};
 pub use env::{ReadEnv, SystemEnv};

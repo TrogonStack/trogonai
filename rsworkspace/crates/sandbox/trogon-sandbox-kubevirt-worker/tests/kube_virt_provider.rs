@@ -9,14 +9,15 @@ use std::sync::Arc;
 
 use fake_cluster::{Effect, Fault, Verb};
 use provider_support::{
-    Backend, Harness, Probe, lease, parts, refused, registry_request, request_with, snapshot_request,
+    Backend, Harness, Probe, guest_request, lease, parts, refused, registry_request, request_with, snapshot_request,
 };
 use support::{TestResult, digest, reference, seed_warm_vm};
 use trogon_sandbox_contract::{
-    ArtifactType, CloneAuth, EmptyObject, HostMountAccess, NativeSnapshotId, NativeSnapshotRef, PrivilegedAccess,
-    ProviderKind, SandboxImage, SnapshotTag, SnapshotTagName, TenantId, VolumeMode, WorkspaceSource,
+    ArtifactType, CloneAuth, EmptyObject, GuestArchitecture, GuestRuntime, HostMountAccess, NativeSnapshotId,
+    NativeSnapshotRef, PrivilegedAccess, ProviderKind, SandboxImage, SnapshotTag, SnapshotTagName, TenantId,
+    VolumeMode, WorkspaceSource,
 };
-use trogon_sandbox_kubevirt_worker::{KubeVirtOpsError, KubeVirtProviderError, profile};
+use trogon_sandbox_kubevirt_worker::{KubeVirtOpsError, KubeVirtProvider, KubeVirtProviderError, profile};
 use trogon_sandbox_protocol::{AuthorityHost, Provider, ProviderError};
 
 type Check = fn(&KubeVirtProviderError) -> bool;
@@ -30,6 +31,22 @@ async fn the_provider_describes_itself() -> TestResult {
     assert_eq!(provider.worker_id().as_str(), support::worker());
     assert_eq!(provider.config().namespace, harness.cluster.namespace());
     assert_eq!(Arc::strong_count(provider.warm_pool()), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_configured_architecture_is_advertised() -> TestResult {
+    let harness = Harness::new()?;
+    assert_eq!(harness.provider.profile().placement.guest, None);
+    let directory = tempfile::tempdir()?;
+    let mut config = provider_support::config(&harness.cluster)?;
+    config.guest_architecture = Some(GuestArchitecture::Arm64);
+    let backend = harness.backend.clone();
+    let provider = KubeVirtProvider::new(config, harness.cluster.client(), directory.path(), backend)?;
+    assert_eq!(
+        provider.profile().placement.guest,
+        Some(GuestRuntime::native_linux(GuestArchitecture::Arm64))
+    );
     Ok(())
 }
 
@@ -190,6 +207,21 @@ async fn unsupported_requests_are_refused_before_anything_is_created() -> TestRe
 
     assert_eq!(harness.cluster.count_requests(Verb::Create, "virtualmachines"), 0);
     assert!(harness.provider.held_leases().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lease_for_another_guest_platform_is_refused_before_a_vm_is_created() -> TestResult {
+    let arm64 = guest_request(GuestArchitecture::Arm64)?;
+    for guest in [None, Some(GuestArchitecture::Amd64)] {
+        let harness = Harness::running(guest)?;
+        let refused = harness.provider.lease(&arm64, &lease()).await;
+        let error = refused.err().ok_or("leased")?;
+        assert!(matches!(error, ProviderError::GuestUnsupported(_)), "{error}");
+        assert_eq!(harness.cluster.count_requests(Verb::Create, "virtualmachines"), 0);
+        assert_eq!(harness.cluster.count_requests(Verb::Create, "datavolumes"), 0);
+        assert!(harness.provider.held_leases().await?.is_empty());
+    }
     Ok(())
 }
 

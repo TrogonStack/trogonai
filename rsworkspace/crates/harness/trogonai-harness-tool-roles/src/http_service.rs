@@ -321,7 +321,7 @@ async fn tls(host: &str, stream: TcpStream) -> Result<Box<dyn Stream>, HttpError
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.into(),
     };
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(trogon_std::post_quantum_preferred_provider()))
         .with_safe_default_protocol_versions()
         .map_err(|_| HttpError::TlsProtocolError)?
         .with_root_certificates(roots)

@@ -536,6 +536,153 @@ fn a_listed_worktree_whose_directory_is_gone_is_read_as_prunable() {
     assert_eq!(listed.path, Path::new("/home/agent/worktrees/repo-x/c1"));
 }
 
+/// What git 2.34.1 printed for `worktree list --porcelain -z`.
+const GIT_2_34_NO_NUL_SWITCH: &[u8] = b"error: unknown switch `z'\n\
+    usage: git worktree add [<options>] <path> [<commit-ish>]\n";
+
+#[test]
+fn a_git_without_a_nul_worktree_list_is_asked_for_its_newline_listing_instead() {
+    let plan = plan();
+    let listed = format!(
+        "worktree /work/repo\nHEAD {BASE}\nbranch refs/heads/main\n\n\
+         worktree /private/home/agent/worktrees/{}/c1\nHEAD {BASE}\n\
+         branch refs/heads/trogonai/agent-c1\n\n",
+        plan.project_key
+    );
+    let process = Scripted::new(vec![
+        exited(129, b"", GIT_2_34_NO_NUL_SWITCH),
+        exited(0, listed.as_bytes(), b""),
+    ]);
+    let home = AgentHome::new("/home/agent").expect("an absolute home");
+
+    let found = block_on(provision(&process, &plan, &home, &child("c1"))).expect("a worktree");
+
+    // Git printed the path with a symbolic link resolved.
+    assert_eq!(
+        found.path,
+        Path::new("/private/home/agent/worktrees")
+            .join(plan.project_key.as_str())
+            .join("c1")
+    );
+    let subcommands = process.subcommands();
+    assert_eq!(subcommands[0], GitSubcommand::WorktreeList.hardened());
+    let commands = process.commands();
+    let nul_listing = commands
+        .iter()
+        .find(|command| command.args.ends_with(&["-z".to_owned()]))
+        .expect("the NUL listing");
+    assert_eq!(nul_listing.env.get("LC_ALL").map(String::as_str), Some("C"));
+    assert_eq!(subcommands[1], GitSubcommand::WorktreeListLines.hardened());
+    assert!(
+        subcommands
+            .iter()
+            .all(|args| args.get(1).map(String::as_str) != Some("add"))
+    );
+}
+
+#[test]
+fn an_old_git_is_not_asked_to_list_a_worktree_whose_path_holds_a_newline() {
+    let process = Scripted::new(vec![exited(129, b"", GIT_2_34_NO_NUL_SWITCH)]);
+    let home = AgentHome::new("/home/age\nnt").expect("an absolute home");
+
+    let refused = block_on(provision(&process, &plan(), &home, &child("c1"))).expect_err("refused");
+
+    assert!(
+        matches!(
+            &refused,
+            IsolationUnavailableError::GitFailed { step: GitStep::ListWorktrees, stderr }
+                if stderr.as_str().contains("older than 2.36")
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(process.subcommands().len(), 1);
+}
+
+#[test]
+fn an_unknown_switch_other_than_the_nul_one_is_a_failure_and_not_retried() {
+    let process = Scripted::new(vec![exited(129, b"", b"error: unknown switch `q'\n")]);
+    let home = AgentHome::new("/home/agent").expect("an absolute home");
+
+    let refused = block_on(provision(&process, &plan(), &home, &child("c1"))).expect_err("refused");
+
+    assert!(
+        matches!(
+            &refused,
+            IsolationUnavailableError::GitFailed {
+                step: GitStep::ListWorktrees,
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(process.subcommands().len(), 1);
+}
+
+#[test]
+fn an_old_git_listing_is_read_as_the_records_a_nul_listing_holds() {
+    let lines = b"worktree /work/repo\nHEAD 0123\nbranch refs/heads/main\n\n\
+        worktree /work/bare.git\nbare\n\n\
+        worktree /work/detached\nHEAD 0123\ndetached\nlocked \"two\\nlines\"\n\n\
+        worktree /home/agent/worktrees/repo-x/c1\nHEAD 0123\nbranch refs/heads/trogonai/agent-c1\n\
+        prunable gitdir file points to non-existent location\n\n";
+
+    let records = worktree_lines_as_records(lines).expect("readable");
+
+    assert_eq!(
+        records,
+        b"worktree /work/repo\0HEAD 0123\0branch refs/heads/main\0\0\
+        worktree /work/bare.git\0bare\0\0\
+        worktree /work/detached\0HEAD 0123\0detached\0locked \"two\\nlines\"\0\0\
+        worktree /home/agent/worktrees/repo-x/c1\0HEAD 0123\0branch refs/heads/trogonai/agent-c1\0\
+        prunable gitdir file points to non-existent location\0\0"
+    );
+    let branch = WorktreeBranch::for_child(&child("c1"));
+    let listed = find_worktree(&records, &branch, Path::new("repo-x/c1")).expect("listed");
+    assert!(listed.prunable);
+    assert_eq!(listed.path, Path::new("/home/agent/worktrees/repo-x/c1"));
+}
+
+#[test]
+fn an_old_git_listing_is_read_past_a_worktree_whose_head_git_cannot_read() {
+    // Git 2.34.1's answer once another worktree's `HEAD` file is corrupt.
+    let lines = b"worktree /work/broken\nHEAD 0000000000000000000000000000000000000000\n\n\
+        worktree /home/agent/worktrees/repo-x/c1\nHEAD 0123\nbranch refs/heads/trogonai/agent-c1\n\n";
+
+    let records = worktree_lines_as_records(lines).expect("readable");
+
+    let branch = WorktreeBranch::for_child(&child("c1"));
+    let listed = find_worktree(&records, &branch, Path::new("repo-x/c1")).expect("listed");
+    assert_eq!(listed.path, Path::new("/home/agent/worktrees/repo-x/c1"));
+}
+
+#[test]
+fn an_old_git_listing_split_by_a_newline_in_a_path_is_refused_not_misread() {
+    // Git 2.34.1's answer for a worktree made at "<dir>/wt\nbranch refs/heads/child".
+    let spoofed = b"worktree /work/repo\nHEAD 0123\nbranch refs/heads/main\n\n\
+        worktree /work/wt\nbranch refs/heads/trogonai/agent-c1\nHEAD 0123\nbranch refs/heads/child\n\n";
+    let tail_alone = b"worktree /work/a\n\nworktree b\nHEAD 0123\nbranch refs/heads/other\n\n";
+    let unknown_field = b"worktree /work/a\nHEAD 0123\nbranch refs/heads/other\nextra\n\n";
+    let no_checkout = b"worktree /work/a\nHEAD 0123\n\n";
+    let unterminated = b"worktree /work/a\nHEAD 0123\nbranch refs/heads/other\n";
+    let doubled_blank = b"worktree /work/a\nHEAD 0123\nbranch refs/heads/other\n\n\n";
+
+    for listing in [
+        &spoofed[..],
+        tail_alone,
+        unknown_field,
+        no_checkout,
+        unterminated,
+        doubled_blank,
+    ] {
+        assert_eq!(
+            worktree_lines_as_records(listing),
+            None,
+            "{}",
+            String::from_utf8_lossy(listing)
+        );
+    }
+}
+
 #[test]
 fn changes_join_committed_and_uncommitted_paths_once_each() {
     let process = Scripted::new(vec![

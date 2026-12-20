@@ -74,7 +74,7 @@ fn closing_a_session_shuts_its_language_servers_down() {
     session.language = state.open_session_language();
     state.active_session = Some(session);
 
-    block_on(state.close_active_session()).expect("the session closes");
+    block_on(state.close_active_session());
 
     assert!(services.shut_down());
 }

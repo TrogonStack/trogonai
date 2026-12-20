@@ -14,14 +14,14 @@
 
 use rustls::crypto::aws_lc_rs::kx_group::{SECP256R1, SECP384R1, X25519, X25519MLKEM768};
 
-/// Installs aws-lc-rs as the process-wide rustls
+/// Installs [`post_quantum_preferred_provider`] as the process-wide rustls
 /// [`rustls::crypto::CryptoProvider`].
 ///
 /// Calling it again once a provider is installed does nothing, so a binary and
 /// the libraries it links can each make sure a provider exists without
 /// coordinating which of them goes first.
 pub fn install_default_crypto_provider() {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let _ = post_quantum_preferred_provider().install_default();
 }
 
 /// Returns the aws-lc-rs provider with hybrid post-quantum key exchange first.
@@ -34,6 +34,9 @@ pub fn post_quantum_preferred_provider() -> rustls::crypto::CryptoProvider {
         ..rustls::crypto::aws_lc_rs::default_provider()
     }
 }
+
+#[cfg(any(test, feature = "tls-test-support"))]
+pub mod test_support;
 
 #[cfg(test)]
 mod tests;

@@ -44,7 +44,7 @@ pub fn collapse_repeated_reads(messages: &mut Vec<Message>, only_reads: impl Fn(
                 Some(first) => {
                     let named_by_provider = provider_replay
                         .as_ref()
-                        .is_some_and(|replay| replay.parts_json.contains(call.id.as_str()));
+                        .is_some_and(|replay| replay.parts_json.contains(call.wire_id().as_str()));
                     if !named_by_provider && only_reads(call) {
                         candidates.push((first, call));
                     }

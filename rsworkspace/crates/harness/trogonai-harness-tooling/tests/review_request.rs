@@ -347,6 +347,7 @@ fn shell_input_receiver_failures_are_incomplete_except_for_cancellation() {
 fn only_registered_nonempty_shell_interactions_use_shell_input_review() {
     for arguments in [
         serde_json::json!({"action": "interact", "session_id": "r-terminal", "chars": ""}),
+        serde_json::json!({"action": "interact", "session_id": "r-terminal", "keys": []}),
         serde_json::json!({"action": "interact", "session_id": "r-terminal"}),
         serde_json::json!({"action": "inspect", "session_id": "r-terminal", "chars": "x"}),
     ] {
@@ -357,6 +358,30 @@ fn only_registered_nonempty_shell_interactions_use_shell_input_review() {
     let arguments = serde_json::json!({"action": "interact", "session_id": "r-terminal", "chars": "x"});
     let asked = call("unregistered_shell", &arguments);
     assert!(matches!(subject(&asked, &arguments), ReviewSubject::Tool { .. }));
+}
+
+#[test]
+fn a_key_press_alone_is_reviewed_as_shell_input() {
+    let arguments = serde_json::json!({"action": "interact", "session_id": "r-terminal", "keys": ["enter"]});
+    let asked = call("shell", &arguments);
+    assert!(matches!(
+        subject(&asked, &arguments).action(&asked),
+        Action::ShellInput(_)
+    ));
+}
+
+#[test]
+fn input_without_an_action_is_reviewed_as_shell_input() {
+    for arguments in [
+        serde_json::json!({"session_id": "r-terminal", "chars": "y\n"}),
+        serde_json::json!({"session_id": "r-terminal", "keys": ["ctrl-c"]}),
+    ] {
+        let asked = call("shell", &arguments);
+        assert!(
+            matches!(subject(&asked, &arguments).action(&asked), Action::ShellInput(_)),
+            "{arguments}"
+        );
+    }
 }
 
 #[test]
