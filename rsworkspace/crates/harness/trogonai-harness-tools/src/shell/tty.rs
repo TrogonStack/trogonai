@@ -287,14 +287,13 @@ pub async fn call_tty_interact(
     if ctx.runtime.is_tombstone(session_id) {
         return Err(ShellCallError::Runtime(runtime_failure(&ExecutionTerminalError)));
     }
-    let chars = input.chars.as_deref().unwrap_or("");
     let lost = ctx.runtime.state_for(session_id) == Some(SnapshotState::Lost);
     let mut state = SnapshotState::Running;
     if lost {
         return finish_terminal_tty_interact(ctx, session_id).await;
     }
     let mut accepted_bytes = None;
-    if !chars.is_empty() {
+    if input.sends_input() {
         let session = tty_session(session_id)?;
         let ready = execute_authorized_terminal(wiring, &session, wait_started_request(&session))
             .await
@@ -324,16 +323,19 @@ pub async fn call_tty_interact(
                     return Err(ShellCallError::Runtime(runtime_failure(&InvalidTerminalResultError)));
                 }
             }
-            let used = execute_authorized_terminal(wiring, &session, write_text_request(&session, chars))
-                .await
-                .map_err(map_execute_error)?;
-            accepted_bytes = match used {
-                ActionOutcome::Failure(failure) => return Err(clone_terminal_failure(failure)),
-                ActionOutcome::Success(ActionResult::Write(value)) => Some(value.accepted_bytes()),
-                ActionOutcome::Success(_) => {
-                    return Err(ShellCallError::Runtime(runtime_failure(&InvalidTerminalResultError)));
-                }
-            };
+            for payload in input.writes() {
+                let used = execute_authorized_terminal(wiring, &session, write_use_request(&session, payload))
+                    .await
+                    .map_err(map_execute_error)?;
+                let accepted = match used {
+                    ActionOutcome::Failure(failure) => return Err(clone_terminal_failure(failure)),
+                    ActionOutcome::Success(ActionResult::Write(value)) => value.accepted_bytes(),
+                    ActionOutcome::Success(_) => {
+                        return Err(ShellCallError::Runtime(runtime_failure(&InvalidTerminalResultError)));
+                    }
+                };
+                accepted_bytes = Some(accepted_bytes.unwrap_or(0) + accepted);
+            }
             let released = execute_settled_authorized_terminal(wiring, &session, write_release_request(&session))
                 .await
                 .map_err(map_execute_error)?;
@@ -1054,10 +1056,10 @@ fn write_release_request(session: &SessionId) -> ActionRequest {
     })
 }
 
-fn write_text_request(session: &SessionId, text: &str) -> ActionRequest {
+fn write_use_request(session: &SessionId, payload: WritePayload) -> ActionRequest {
     ActionRequest::Write(WriteRequest {
         session_id: session.clone(),
-        intent: WriteIntent::Use(WritePayload::Text(text.to_owned())),
+        intent: WriteIntent::Use(payload),
         authority: None,
     })
 }

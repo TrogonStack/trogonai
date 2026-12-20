@@ -1,6 +1,8 @@
 use super::*;
 use crate::embedding::PromptImage;
 use trogonai_harness_contracts::HostToolReplayPolicy::{Idempotent, Never};
+use trogonai_harness_host::handoff::{ClaimRequest, HandoffStore, RecoveryLimit, WorkerId};
+use trogonai_harness_host::memory::{FixedClock, MemoryJournalStore};
 use trogonai_harness_mcp::server_runtime::catalog_snapshot::CatalogSnapshot;
 
 #[test]
@@ -109,4 +111,67 @@ fn a_rerun_of_a_call_no_registered_tool_answers_repeats_only_a_published_mcp_too
     assert!(call_repeats_safely(&tools, published, &call("mcp__docs__search")));
     assert!(!call_repeats_safely(&tools, published, &call("mcp__docs__save")));
     assert!(!call_repeats_safely(&tools, published, &call("gone")));
+}
+
+/// Never asked to wait: this test runs no guarded effect.
+struct NoTimer;
+
+#[async_trait::async_trait]
+impl trogonai_harness_host::Timer for NoTimer {
+    async fn sleep(&self, _: std::time::Duration) {
+        std::future::pending().await
+    }
+}
+
+#[test]
+fn a_prompt_after_another_writer_moved_the_journal_is_told_so_not_that_an_event_is_invalid() {
+    futures_executor::block_on(async {
+        let store = Arc::new(MemoryJournalStore::default());
+        let id = JournalId::new("moved-session").expect("journal identity");
+        let claim = store
+            .claim(ClaimRequest {
+                journal_id: id.clone(),
+                worker: WorkerId::new("worker").expect("worker identity"),
+                predecessor: None,
+                deadline: trogonai_harness_types::UnixMillis::new(1_000),
+                recovery_limit: RecoveryLimit::new(2).expect("bounded recovery"),
+            })
+            .await
+            .expect("worker claim");
+        let authority = crate::worker_handoff::WorkerAuthority::new(store, claim).expect("current claim");
+        let session = SessionJournal::default();
+        session
+            .open(Arc::new(authority.clone()), id.clone())
+            .await
+            .expect("open journal");
+        session.bind_worker(
+            authority.clone(),
+            trogonai_harness_host::claim_guard::ClaimWait {
+                clock: Arc::new(FixedClock::new()),
+                timer: Arc::new(NoTimer),
+                cancel: trogonai_harness_host::CancelToken::new(),
+            },
+        );
+        // A waiting follow-up may arrive behind the session; a withdrawn one may not.
+        let other = JournalInputId::new("other-prompt").expect("input identity");
+        let mut writer = Journal::open(Arc::new(authority), id)
+            .await
+            .expect("open the other writer");
+        for event in [
+            JournalEvent::InputAccepted(JournalInput {
+                id: other.clone(),
+                operation: None,
+                kind: InputKind::FollowUp,
+                text: "hello".to_owned(),
+            }),
+            JournalEvent::InputWithdrawn(other),
+        ] {
+            writer.append(event).await.expect("the other writer moves the journal");
+        }
+
+        assert_eq!(
+            session.begin("prompt", &serde_json::json!({"prompt": []})).await,
+            Err(JournalError::Order)
+        );
+    });
 }

@@ -17,6 +17,7 @@ use url::Url;
 
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+#[derive(Clone)]
 pub struct Request {
     pub method: String,
     pub path: String,
@@ -61,11 +62,26 @@ impl Reply {
         Self::Complete(status, serde_json::to_vec(&value).unwrap_or_default())
     }
 
-    /// A finished process stream: one stdout chunk, the exit event and the end-of-stream frame.
+    /// A finished process stream that wrote nothing to stderr.
     pub fn process(stdout: &[u8], code: i32) -> Self {
-        let data = json!({"event": {"data": {"stdout": base64::engine::general_purpose::STANDARD.encode(stdout)}}});
+        Self::output(stdout, b"", code)
+    }
+
+    /// A finished process stream: the output, the exit event and the end-of-stream frame. Like envd, it keeps
+    /// stdout and stderr apart.
+    pub fn output(stdout: &[u8], stderr: &[u8], code: i32) -> Self {
+        let encode = |bytes| base64::engine::general_purpose::STANDARD.encode(bytes);
+        let out = json!({"event": {"data": {"stdout": encode(stdout)}}});
+        let err = json!({"event": {"data": {"stderr": encode(stderr)}}});
         let end = json!({"event": {"end": {"exited": true, "exitCode": code}}});
-        Self::Complete(200, frames(&[(0, data), (0, end), (2, json!({}))]))
+        Self::Complete(200, frames(&[(0, out), (0, err), (0, end), (2, json!({}))]))
+    }
+
+    /// A process stream that started and was cut short: its output and exit status never arrive.
+    pub fn cut_short() -> Self {
+        let start = json!({"event": {"start": {"pid": 1}}});
+        let lost = json!({"error": {"code": "canceled", "message": "the reply was lost"}});
+        Self::Complete(200, frames(&[(0, start), (2, lost)]))
     }
 }
 

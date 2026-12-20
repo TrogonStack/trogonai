@@ -1,5 +1,5 @@
 /// Every public field on [`Input`], in declaration order.
-pub const PUBLIC_FIELD_NAMES: [&str; 12] = [
+pub const PUBLIC_FIELD_NAMES: [&str; 13] = [
     "action",
     "command",
     "cwd",
@@ -11,5 +11,6 @@ pub const PUBLIC_FIELD_NAMES: [&str; 12] = [
     "reload",
     "session_id",
     "chars",
+    "keys",
     "force",
 ];

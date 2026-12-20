@@ -28,7 +28,7 @@ The profile is the source of truth. Each worker builds one for its provider and 
 | `LifecycleCapability` | `supports_warm_pool`, `max_warm_pool_size`, `supports_prewarm_per_tenant`, `supports_named_tags`, `supports_pause_resume`, `supports_native_auto_stop`, `max_lease_lifetime_seconds`, `dormancy` |
 | `PerformanceProfile` | `max_concurrent_sandboxes` |
 | `ResourceCapability` | `vcpu_millis`, `memory_mib`, `disk_mib`, `reports_usage_gauges` |
-| `PlacementCapability` | `regions`, `supports_native_passthrough`, `env_digest`, `image_kinds` |
+| `PlacementCapability` | `guest`, `guest_boot`, `regions`, `supports_native_passthrough`, `env_digest`, `template`, `image_kinds` |
 
 Inspect a provider's profile with the admin tool:
 
@@ -112,9 +112,42 @@ Provider-wide profile fallback is limited to genuinely unassigned legacy records
 
 - `regions` lists where the worker can create a sandbox. A lease that names a region (`CapabilityRequirements.region`) is only eligible on workers listing it, and one that names none ignores the field.
 - `supports_native_passthrough` says the worker validates and applies a `native` payload. A lease carrying `native` sets `needs_native_passthrough`, so it never reaches a worker that would silently drop the options.
-- `image_kinds` lists the kinds of registry image the worker boots: `container` (an OCI image) or `wasm_component`. The V8, Hyperlight and wasmCloud workers advertise `[wasm_component]`. An empty list, which every other worker and any older worker sends, means not stated, and the worker counts as able to boot either kind. A lease that sets `CapabilityRequirements.image_kind` is only eligible on workers that state no kinds or list that one.
+- `template` is the one configured template the worker accepts, in the provider's own naming. The Agent37, Celesto, Instabox, Proxmox and Space workers advertise it. The broker sends a lease only to a worker of the chosen provider whose template is the requested image, and picks the worker itself for all five providers, so none of them takes leases from a shared queue.
+- `guest` is the guest operating system, architecture and execution mode, with the same names an OCI image index uses (`linux`, `arm64`, `amd64`). A lease that sets `spec.platform.guest` is only placed on a worker advertising a matching guest, whether or not the registry is enforced. The broker never works out a platform from an image reference: only the manifest states it, and one reference can cover several. A guest lease also needs a worker with targeted dispatch. The worker checks the guest again when the lease arrives, since it may have restarted with another one in between: it refuses a lease that names a guest it does not run, and a worker that advertises none refuses every lease that names one. These workers advertise one, native execution only:
+  - Darwin advertises the guest it boots.
+  - Docker advertises the platform its container engine reports at startup (`/info`), because containers share the engine host's kernel and the engine can be on another machine. An engine on anything but `linux/arm64` or `linux/amd64` leaves it out. An engine with QEMU binfmt handlers can also run other architectures, but it does not report them, so a lease asking for `emulated` finds no Docker worker.
+  - Kubernetes advertises `linux` with the architecture set in `SANDBOX_K8S_GUEST_ARCHITECTURE`, and pins its pods to nodes with that `kubernetes.io/arch` label. Unset, the scheduler may pick any node, so the worker leaves the guest out. See [Choose the CPU architecture](../../how-to/sandbox/deploy.md#choose-the-cpu-architecture).
+  - KubeVirt advertises `linux` with the architecture set in `SANDBOX_KUBEVIRT_GUEST_ARCHITECTURE`, and creates its VMs with that `architecture`. Unset, the cluster chooses, so the worker leaves the guest out.
+  - Firecracker advertises `linux` with the architecture of its host, because KVM runs guests natively.
+  - ACA, Fly, Modal and Vercel advertise `linux`/`amd64`. ACA and Fly run nothing else, Modal defaults to it, and the Vercel worker asks for it when it creates a sandbox from an image.
+  - E2B advertises `linux`/`amd64` when it uses E2B's hosted API. A self-hosted E2B API does not say what its nodes are, so the worker leaves the guest out.
+  - Docker Sandboxes advertises `linux` with the architecture set in `TROGON_SANDBOX_DOCKER_SANDBOXES_GUEST_ARCHITECTURE`, and creates its sandboxes with that `platform`. Unset, Docker chooses, so the worker leaves the guest out.
+  - Daytona advertises `linux` with the architecture set in `SANDBOX_DAYTONA_GUEST_ARCHITECTURE`. The API the worker calls neither takes nor reports an architecture, so this is the operator's statement about the snapshots and regions in use. Unset, the worker leaves the guest out.
+  - Substrate advertises `linux` with the architecture set in `SANDBOX_SUBSTRATE_GUEST_ARCHITECTURE`. An actor selects its worker pool by label only, so the operator pins each pool to nodes of that architecture. Unset, the worker leaves the guest out.
+- `image_kinds` lists the kinds of registry image the worker boots:
+  - `container`, an OCI image the worker pulls: the ACA, Daytona, Docker, Docker Sandboxes, E2B, Firecracker, Fly, Kubernetes, KubeVirt, Modal, Substrate and Vercel workers.
+  - `wasm_component`, a Wasm component the worker pulls: the V8, Hyperlight and wasmCloud workers.
+  - `provider_image`, something the worker already holds, named in the provider's own terms: a vendor or VM template (Agent37, Celesto, Instabox, Proxmox, Space), a digest-pinned boot image (Darwin) or an executable on the worker's host (Subprocess). Darwin's Wasm mode is how its guest runs, not a kind of image it boots.
 
-A registry image reference does not say which kind it is. When the broker does not enforce its worker registry, it reads an unstated kind on a registry image as `container` while it passes over listed providers whose live workers are known unfit, so an OCI image skips a Wasm-only provider listed first. If every listed provider would be passed over, the list stays as it was, so a Wasm reference that names no kind still reaches the first provider. An enforced registry does not guess: an unstated kind stays unstated there. The MCP server's `image` shorthand sets `image_kind` to `container` itself.
+  An empty list means not stated, and the worker counts as able to boot any kind. A lease that sets `CapabilityRequirements.image_kind` is only eligible on workers that state no kinds or list that one.
+
+A registry image reference does not say which kind it is. When a lease states no kind, the broker goes by the likely one:
+
+| Image | Likely kind |
+|---|---|
+| Registry image | `container` |
+| Registry image whose repository starts with `/`, which is a host path and not a valid OCI name | `provider_image` |
+| Hyperlight module | `wasm_component` |
+| Snapshot | none |
+
+A worker that advertises exactly the requested image as its `template` or its pinned boot image is a likely one whatever the table says. A live wasmCloud worker never is for anything but a registry image; its profile does not say so, so the broker goes by the provider. A snapshot needs no likely kind: worker selection places it by artifact type, and each snapshot artifact type is made and restored only by workers that boot one image kind.
+
+The likely kind is a guess, so it orders providers and never refuses a lease:
+
+- When the registry is not enforced, the broker passes over listed providers whose live workers are known unfit, the likely kind included. If every listed provider would be passed over, the list stays as it was.
+- When the registry is enforced, the broker tries providers with a likely worker first, in the listed order, and the others after them.
+
+So an OCI image skips a Wasm-only provider listed first, and a Wasm reference that names no kind still runs when only Wasm workers are live. A kind the lease states is never second-guessed.
 
 The tenant policy gate for passthrough (default deny) is a broker decision and is not part of the profile. See [Native passthrough and regions](../../how-to/sandbox/native-passthrough-and-regions.md).
 

@@ -90,6 +90,18 @@ fn oidc_urls_reject_credentials_queries_fragments_and_ambiguous_authorities() {
     }
 }
 
+#[test]
+fn console_oidc_configuration_projects_to_the_shared_dashboard_contract() {
+    let authentication = Oidc::authentication_contract("https://login.example", CLIENT, CONSOLE).unwrap();
+    let json = serde_json::to_value(authentication).unwrap();
+    assert_eq!(json["kind"], "DashboardAuthentication");
+    assert_eq!(json["spec"]["publicOrigin"], CONSOLE);
+    assert_eq!(json["spec"]["session"]["kind"], "gateway");
+    assert_eq!(json["spec"]["methods"][0]["kind"], "oidc");
+    assert!(json["spec"]["methods"][0]["spec"].get("clientSecretRef").is_none());
+    assert_eq!(json["spec"]["methods"][0]["spec"]["scopes"], json!(["openid"]));
+}
+
 struct Issuer {
     listener: TcpListener,
     acceptor: TlsAcceptor,

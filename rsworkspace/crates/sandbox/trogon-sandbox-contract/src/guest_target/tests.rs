@@ -29,3 +29,19 @@ fn software_emulation_requires_an_explicit_request() {
     target.accelerator = Some(GuestAccelerator::Metal);
     assert!(!target.matches(soft));
 }
+
+#[test]
+fn an_architecture_parses_from_the_oci_and_the_kernel_name() {
+    for (name, architecture) in [
+        ("arm64", GuestArchitecture::Arm64),
+        ("aarch64", GuestArchitecture::Arm64),
+        ("amd64", GuestArchitecture::Amd64),
+        ("x86_64", GuestArchitecture::Amd64),
+    ] {
+        assert_eq!(name.parse(), Ok(architecture));
+    }
+    assert_eq!(
+        "riscv64".parse::<GuestArchitecture>(),
+        Err(GuestArchitectureError("riscv64".to_owned()))
+    );
+}

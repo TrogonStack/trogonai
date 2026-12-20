@@ -78,7 +78,7 @@ impl RouterTlsConfig {
             .map_err(|_| RouterTlsError::InvalidKeyPem)?
             .ok_or(RouterTlsError::MissingPrivateKey)?;
 
-        ClientConfig::builder_with_provider(Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider()))
+        ClientConfig::builder_with_provider(Arc::new(trogon_std::post_quantum_preferred_provider()))
             .with_safe_default_protocol_versions()
             .map_err(RouterTlsError::ProtocolVersions)?
             .with_root_certificates(roots)

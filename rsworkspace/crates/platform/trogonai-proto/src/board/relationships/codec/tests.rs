@@ -75,9 +75,9 @@ fn every_relationship_event_case_round_trips_with_its_public_kind() {
     assert_case(
         v1::ChildPlaced {
             child: "board/child".into(),
-            parent: "board/parent".into(),
+            parent_issue_id: "board/parent".into(),
             before: Some("board/sibling".into()),
-            previous_parent: Some("board/old-parent".into()),
+            previous_parent_issue_id: Some("board/old-parent".into()),
         }
         .into(),
         "issue.child_placed",
@@ -85,7 +85,7 @@ fn every_relationship_event_case_round_trips_with_its_public_kind() {
     assert_case(
         v1::ChildRemoved {
             child: "board/child".into(),
-            parent: "board/parent".into(),
+            parent_issue_id: "board/parent".into(),
         }
         .into(),
         "issue.child_removed",
@@ -147,9 +147,9 @@ fn child_placement_exposes_all_affected_endpoints() {
         event: Some(
             v1::ChildPlaced {
                 child: "board/child".into(),
-                parent: "board/parent".into(),
+                parent_issue_id: "board/parent".into(),
                 before: Some("board/sibling".into()),
-                previous_parent: Some("board/old-parent".into()),
+                previous_parent_issue_id: Some("board/old-parent".into()),
             }
             .into(),
         ),
@@ -167,10 +167,10 @@ fn full_state() -> state_v1::IssueGraphSnapshot {
         transfers: Vec::new(),
         parents: vec![state_v1::ParentEntry {
             child: "board/child".into(),
-            parent: "board/parent".into(),
+            parent_issue_id: "board/parent".into(),
         }],
         children: vec![state_v1::ChildrenEntry {
-            parent: "board/parent".into(),
+            parent_issue_id: "board/parent".into(),
             children: vec!["board/child".into(), "board/sibling".into()],
         }],
         blockers: vec![state_v1::BlockerEntry {
