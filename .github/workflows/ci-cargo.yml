@@ -50,9 +50,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Rust
-        uses: ./.github/actions/setup-rust
-        with:
-          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:bytecodealliance/wac github:WebAssembly/wasi-sdk
+        uses: ./.github/actions/setup-cargo-only
 
       - name: Choose the cache writer
         id: cache-writer
@@ -104,9 +102,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Rust
-        uses: ./.github/actions/setup-rust
-        with:
-          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:bytecodealliance/wac github:WebAssembly/wasi-sdk
+        uses: ./.github/actions/setup-cargo-only
 
       - name: Choose the cache writer
         id: cache-writer
@@ -158,9 +154,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Rust
-        uses: ./.github/actions/setup-rust
-        with:
-          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:bytecodealliance/wac github:WebAssembly/wasi-sdk
+        uses: ./.github/actions/setup-cargo-only
 
       - name: Choose the cache writer
         id: cache-writer
@@ -220,9 +214,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Rust
-        uses: ./.github/actions/setup-rust
-        with:
-          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:bytecodealliance/wac github:WebAssembly/wasi-sdk
+        uses: ./.github/actions/setup-cargo-only
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

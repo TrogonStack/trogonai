@@ -1,0 +1,11 @@
+name: Setup Cargo-only Rust
+description: Install the Rust toolchain and the Wasm build tools every Cargo-only job in ci-cargo.yml needs
+
+runs:
+  using: composite
+  steps:
+    # One list for every job that builds or loads the Wasm components, so a
+    # toolchain change edits one place.
+    - uses: ./.github/actions/setup-rust
+      with:
+        install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:bytecodealliance/wac github:WebAssembly/wasi-sdk
