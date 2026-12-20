@@ -94,6 +94,8 @@ causes an error. It is not silently replaced by an older successful run.
 The report includes the commit, tree, configuration and manifest digests and
 the hashes of the referenced committed source files.
 
+Inspect the [declared verification target](../reference/check-targets.md) beside each result: the complete pinned Lean proposition, TLC configuration and control expectation, or finite Hydro scenario inventory. The declaration does not establish correspondence to the rule.
+
 Read the method scope with each result:
 
 - Lean observations concern the named propositions in the supplied model.

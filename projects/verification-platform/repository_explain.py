@@ -9,6 +9,58 @@ _LIMIT = {
 }
 
 
+def target(spec: dict) -> dict:
+    """Describe declared targets without asserting that a check ran or proves its objective."""
+    result = {"method": spec["method"], "authority": "declared-only"}
+    match spec["method"]:
+        case "lean":
+            return {
+                **result,
+                "theorems": list(spec["theorems"]),
+                "statements": dict(spec.get("statements", {})),
+                "statement_binding": "pinned" if "statements" in spec else "unpinned",
+            }
+        case "tlc":
+            return {
+                **result,
+                "configuration": spec["file"],
+                "control_configuration": spec["control"],
+                "expected_control_violation": spec["violation"],
+            }
+        case "hydro":
+            return {
+                **result,
+                "manifest": spec["manifest"],
+                "target": spec["target"],
+                "tests": list(spec["tests"]),
+                "controls": list(spec["controls"]),
+                "expected_executions": dict(spec.get("expected_executions", {})),
+            }
+    raise ValueError("Expected a declared Lean, TLC or Hydro target")
+
+
+def show_target(declared: dict):
+    print("  Target authority", declared["authority"])
+    match declared["method"]:
+        case "lean":
+            print("  Declared Lean theorems", ", ".join(declared["theorems"]))
+            print("  Expected statement binding", declared["statement_binding"])
+            for theorem, statement in declared["statements"].items():
+                print("  Expected statement", theorem, statement)
+        case "tlc":
+            print("  TLC configuration", declared["configuration"])
+            print("  TLC control configuration", declared["control_configuration"])
+            print("  Expected control violation", declared["expected_control_violation"])
+        case "hydro":
+            print("  Hydro manifest", declared["manifest"])
+            print("  Hydro target", declared["target"])
+            print("  Declared tests", ", ".join(declared["tests"]))
+            print("  Declared controls", ", ".join(declared["controls"]))
+            for name, count in declared["expected_executions"].items():
+                print("  Expected executions", name, count)
+    print("  Target declarations do not establish equivalence to a requirement or executable code.")
+
+
 def _summarize(spec, observed):
     match spec["method"]:
         case "lean":
@@ -53,6 +105,7 @@ def explain(repo: Project, only: str | None, submission: bool) -> dict:
                 "scope": _LIMIT[row["method"]],
                 "toolchain": packet["tools"]["toolchain"],
                 "statements": packet["check"].get("statements", {}),
+                "target": target(packet["check"]),
                 "inputs": packet["inputs"],
                 "observation": packet["observation"],
                 "artifact": str((folder / "evidence" / row["digest"]).relative_to(repo.state.parent)),
@@ -102,8 +155,7 @@ def show(report: dict):
         print(" ", fact["control_result"])
         print(" ", fact["scope"])
         print("  Toolchain", fact["toolchain"])
-        for theorem, statement in fact["statements"].items():
-            print("  Statement", theorem, statement)
+        show_target(fact["target"])
         for path, key in sorted(fact["inputs"].items()):
             print("  Input", path, key)
         print("  Evidence relative to the Git directory", fact["artifact"])
