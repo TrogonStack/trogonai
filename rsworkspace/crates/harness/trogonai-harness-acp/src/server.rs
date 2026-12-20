@@ -49,11 +49,9 @@ use trogonai_harness_mcp::elicitation::Capabilities;
 use trogonai_harness_mcp::legacy_url_registry::Waiters;
 use trogonai_harness_permissions::command_effect::TargetOs;
 use trogonai_harness_permissions::rule::PermissionRuleSet;
-use trogonai_harness_session::log::{FailedTailDisposition, Options};
+use trogonai_harness_session::log::Options;
 use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::writable::SessionHost;
-use trogonai_harness_session::writable::commit::CommitError;
-use trogonai_harness_session::{DurableHistory, ReplacementReason};
 use trogonai_harness_skills::{ROOT_POLICY, SkillHost, SkillRuntime, trace_diagnostics};
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::{
@@ -1231,17 +1229,6 @@ pub struct ActivePrompt {
     pub operation: Option<OperationId>,
 }
 
-/// Why the active session's final state did not reach its log.
-#[derive(Debug, Error)]
-pub enum FlushError {
-    /// The session's history no longer describes a context window.
-    #[error("the session's history could not be written as it stands")]
-    InvalidHistory,
-    /// The session directory refused or lost the write.
-    #[error(transparent)]
-    Commit(#[from] CommitError),
-}
-
 /// What `initialize` resolved and the runtimes the connection keeps, shared
 /// between the dispatch loop and the turn in flight.
 pub struct Connection {
@@ -1478,8 +1465,6 @@ pub struct ServerState<Transport> {
     /// each one waits here, unanswered, until the turn before it has ended,
     /// and is answered when its own message is accepted.
     pub held_prompts: VecDeque<Message>,
-    /// Whether the loop ends after the frame being handled.
-    pub terminate_connection: bool,
     /// Requests sent to the client and not yet answered.
     pub outbound: Arc<OutboundRequests>,
     /// Legacy URL interactions the client has not completed.
@@ -1529,7 +1514,6 @@ impl<Transport> ServerState<Transport> {
             active_session: None,
             active_prompt: None,
             held_prompts: VecDeque::new(),
-            terminate_connection: false,
             outbound: Arc::new(OutboundRequests::new()),
             legacy_urls,
             allow_libtrogonai_capabilities: false,
@@ -1744,45 +1728,26 @@ impl<Transport> ServerState<Transport> {
         lifecycle.answer(version, outcome).publish(&self.writer, id)
     }
 
-    /// `releaseActiveSession`: lets the session go for another to open,
-    /// writing what it still owes first.
-    ///
-    /// A session whose final state cannot be written stays open: the caller
-    /// decides whether to go on without it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FlushError`] when the session's final state did not reach
-    /// its log.
-    pub async fn release_active_session(&mut self) -> Result<(), FlushError> {
+    /// `releaseActiveSession`: lets the session go for another to open.
+    pub async fn release_active_session(&mut self) {
         self.legacy_urls.clear();
         if self.active_session.is_none() {
-            return Ok(());
+            return;
         }
         self.disable_subagent_host();
-        self.flush_active_session_state().await?;
         self.destroy_active_session().await;
-        Ok(())
     }
 
-    /// `closeActiveSession`: ends the session whether or not its final state
-    /// could be written.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FlushError`] when the session's final state did not reach
-    /// its log; the session is gone either way.
-    pub async fn close_active_session(&mut self) -> Result<(), FlushError> {
+    /// `closeActiveSession`: settles the cache keepalive and ends the session.
+    pub async fn close_active_session(&mut self) {
         if self.active_session.is_none() {
-            return Ok(());
+            return;
         }
         self.disable_subagent_host();
         if let Some(active) = self.active_session.clone() {
             crate::prompt::cache_keepalive::settle(&active, &self.host).await;
         }
-        let flushed = self.flush_active_session_state().await;
         self.destroy_active_session().await;
-        flushed
     }
 
     /// `disableSubagentHost`: stops filing children for the session.
@@ -1819,13 +1784,7 @@ impl<Transport> ServerState<Transport> {
         }
         let executions = Arc::clone(&self.host.managed_executions);
         let ((), _) = futures_util::future::join(executions.shutdown(), self.reap_active_prompt()).await;
-        if let Err(error) = self.close_active_session().await {
-            trace_log!(
-                self.host.tracer,
-                "acp",
-                "failed to flush ACP session state during shutdown err={error}"
-            );
-        }
+        self.close_active_session().await;
     }
 
     /// `destroyActiveSession`: what closing the session does beyond dropping
@@ -1876,55 +1835,6 @@ impl<Transport> ServerState<Transport> {
             .collect();
         drop(connection);
         open(&roots)
-    }
-
-    /// Replaces the session's durable state with what the session runtime
-    /// now holds, when a failed tail left the log owing a replacement.
-    ///
-    /// The web core's session has no writable log, so it returns at the same
-    /// check.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FlushError`] when the replacement did not reach the log.
-    pub async fn flush_active_session_state(&mut self) -> Result<(), FlushError> {
-        let Some(active) = self.active_session.clone() else {
-            return Ok(());
-        };
-        let mut log = active.log.lock().await;
-        let Some(writable) = log.as_mut() else {
-            return Ok(());
-        };
-        if writable.needs_final_state_replacement() {
-            let mut current = writable.state().clone();
-            let restored = {
-                let runtime = active.runtime.borrow();
-                current.permission_state = runtime.permissions().clone();
-                current.conversation_language = runtime.conversation_language().clone();
-                DurableHistory::restored(runtime.snapshot_history(), runtime.context_history_start())
-            };
-            match restored {
-                Some(history) => {
-                    current.history = history;
-                    current.updated_at =
-                        UnixMillis::from_system_time(self.host.clock.now()).unwrap_or(current.updated_at);
-                    writable
-                        .commit_state_replacement(
-                            current,
-                            ReplacementReason::Compaction,
-                            FailedTailDisposition::RetryExpectedTail,
-                            &self.host.log_options,
-                            &self.host.session_host(),
-                        )
-                        .await
-                        .map(|_| ())
-                        .map_err(FlushError::from)
-                }
-                None => Err(FlushError::InvalidHistory),
-            }
-        } else {
-            Ok(())
-        }
     }
 }
 /// This binary's operating system, as the permission planner names it.
@@ -2632,21 +2542,12 @@ async fn commit_provider_switch<Transport: HttpTransport>(
     model: &ModelId,
     speed: crate::sessions::SessionSpeedSelection,
 ) -> Result<bool, SessionBackendError> {
-    if let Err(error) = backend
+    if backend
         .commit_provider(session, &state.host, provider, model, speed)
         .await
+        .is_err()
     {
-        if error.terminates_connection() {
-            internal(state, msg, "Failed to persist session provider")?;
-            state.terminate_connection = true;
-        } else {
-            write_error(
-                state,
-                msg,
-                error_code::INTERNAL_ERROR,
-                "Failed to persist session provider",
-            )?;
-        }
+        internal(state, msg, "Failed to persist session provider")?;
         return Ok(false);
     }
     {
@@ -2701,11 +2602,6 @@ pub(crate) async fn handle_set_config_option<Transport: HttpTransport>(
             .supported(&capabilities, settings.provider)
             .admitted(premium);
         if let Err(error) = backend.commit_model(&session, &state.host, &model, speed).await {
-            if error.terminates_connection() {
-                internal(state, msg, "Failed to persist session model")?;
-                state.terminate_connection = true;
-                return Ok(());
-            }
             let (code, message) = if matches!(error, ModelCommitError::InvalidModel) {
                 (error_code::INVALID_PARAMS, "Invalid session model")
             } else {
@@ -2899,12 +2795,8 @@ pub(crate) async fn handle_set_config_option<Transport: HttpTransport>(
         let current = crate::sessions::SessionSpeedSelection::current(&settings);
         let selected = choice.select(current);
         let speed = selected.supported(&capabilities, settings.provider).admitted(premium);
-        if let Err(error) = backend.commit_speed(&session, &state.host, speed).await {
-            internal(state, msg, "Failed to persist session speed")?;
-            if error.terminates_connection() {
-                state.terminate_connection = true;
-            }
-            return Ok(());
+        if backend.commit_speed(&session, &state.host, speed).await.is_err() {
+            return internal(state, msg, "Failed to persist session speed");
         }
         state.connection.borrow_mut().service_tier.process_override = speed.service_tier().process_override;
         premium_support = Some(premium);
@@ -3658,7 +3550,7 @@ impl<Transport> ServerState<Transport> {
     ) where
         Transport: HttpTransport + Clone + 'static,
     {
-        while !self.terminate_connection {
+        loop {
             self.reap_before_read();
             if let Err(error) = start_held_prompts(self, &handler).await {
                 trace_log!(self.host.tracer, "acp", "held prompt not started: {error}");
@@ -3687,7 +3579,7 @@ impl<Transport> ServerState<Transport> {
     ) where
         Transport: HttpTransport + Clone + 'static,
     {
-        while !self.terminate_connection {
+        loop {
             let mut reading = Box::pin(reader.read_line_async());
             let line = loop {
                 let Some(prompt) = self.active_prompt.as_mut() else {
@@ -3779,7 +3671,7 @@ impl<Transport> ServerState<Transport> {
 
         if msg.id.is_none() {
             dispatch_notification(self, &msg);
-            return !self.terminate_connection;
+            return true;
         }
 
         if let Err(error) = dispatch(self, &msg, backend, handler).await {
@@ -3788,7 +3680,7 @@ impl<Transport> ServerState<Transport> {
                 return false;
             }
         }
-        !self.terminate_connection
+        true
     }
 
     fn finish_serving(&mut self) {

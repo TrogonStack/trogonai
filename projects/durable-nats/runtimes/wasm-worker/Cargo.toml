@@ -22,6 +22,7 @@ wasmtime-environ = { version = "47.0.3", default-features = false }
 wasmtime = { version = "47.0.3", default-features = false, features = ["runtime", "cranelift", "wat", "async", "component-model"] }
 
 [dev-dependencies]
+durable-nats-tracing = { path = "../../telemetry", features = ["otlp"] }
 async-nats = "0.42"
 tempfile = "3"
 testcontainers = "0.27"
@@ -31,6 +32,7 @@ trogon-nats = { path = "../../../../rsworkspace/crates/platform/trogon-nats", fe
 
 # Removes test containers when a test run is interrupted or times out; Unix-only (signal-hook).
 [target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1", features = ["process"] }
 testcontainers = { version = "0.27", features = ["watchdog"] }
 
 [workspace]

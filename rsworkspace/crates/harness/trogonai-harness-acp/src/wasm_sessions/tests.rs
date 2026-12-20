@@ -950,7 +950,7 @@ fn wasm_new_and_load_select_the_startup_policy_and_reset_local_changes() {
         let session_id = new_session(&backend, &mut state, &sink);
         for id in [1, 2, 3] {
             if id == 3 {
-                block_on(state.release_active_session()).unwrap();
+                block_on(state.release_active_session());
                 state = initialized_state(sink.clone());
                 Rc::get_mut(&mut state.cfg).unwrap().mode_registry = registry.clone();
                 state.connection.borrow_mut().permission_mode = permission;

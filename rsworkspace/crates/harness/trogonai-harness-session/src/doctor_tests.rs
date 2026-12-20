@@ -26,13 +26,13 @@ use crate::durable_state::{
     DurableHistory, DurableSessionPreferences, DurableSessionState, ProviderAttempts, RecoveryCheckpoint,
     RecoveryCheckpointDisposition, RecoveryToolState,
 };
+use crate::event_log_session::write_event_log_session;
 use crate::latest_publish::HeldCommitWait;
 use crate::layout::WorkspaceRoot;
 use crate::log::{AuthorityResolutionError, Boundary, CrashPoints, InterruptedError, Options};
 use crate::log_markers::AUTHORITY_INTENT_FILE;
 use crate::migration::MigrationSettings;
 use crate::root::SessionsRoot;
-use crate::start::start_legacy_event_log_session;
 use crate::store::SnapshotLeaf;
 
 use super::*;
@@ -152,15 +152,17 @@ fn report_of(store: &SessionStore, harness: &Harness, limit: Option<usize>) -> D
     block_on(inspect(store, &inspection, limit))
 }
 
+/// A session an older runtime stored as an event log.
 fn started(store: &SessionStore, harness: &Harness, id: &str) {
-    let session = block_on(start_legacy_event_log_session(
-        store,
-        state(id),
-        &Options::default(),
-        &harness.host(),
-    ))
-    .expect("a fresh session");
-    drop(session);
+    let directory = block_on(
+        store
+            .root()
+            .require_writable()
+            .expect("a writable root")
+            .child(&LeafName::new(id).expect("a directory name")),
+    )
+    .expect("a session directory");
+    block_on(write_event_log_session(&directory, &state(id), harness.host().entropy));
 }
 
 #[test]
@@ -338,9 +340,9 @@ fn a_session_whose_handover_is_still_in_flight_is_left_for_whoever_asked_for_it(
 
     assert!(matches!(
         refused,
-        Err(CleanupForDoctorError::Resume(SessionResumeError::Authority(
+        Err(SessionResumeError::Authority(
             AuthorityResolutionError::BoundaryUnavailable
-        )))
+        ))
     ));
 }
 
@@ -354,9 +356,7 @@ fn a_name_no_session_answers_to_has_nothing_to_sweep() {
 
     assert!(matches!(
         refused,
-        Err(CleanupForDoctorError::Resume(SessionResumeError::Open(
-            SessionOpenError::NotFound
-        )))
+        Err(SessionResumeError::Open(SessionOpenError::NotFound))
     ));
 }
 
@@ -584,7 +584,7 @@ fn start_that_dies_at(store: &SessionStore, harness: &Harness, point: Boundary) 
     let started = block_on(
         store
             .root()
-            .start_writable_session(state("s1"), &options, &harness.host()),
+            .start_conversation_session(state("s1"), &options, &harness.host()),
     );
     assert!(
         matches!(
@@ -755,7 +755,7 @@ fn a_start_makes_no_staging_directory_while_doctor_judges_them() {
         ..Options::default()
     };
 
-    let started = block_on(store.root().start_writable_session(state("s1"), &options, &host));
+    let started = block_on(store.root().start_conversation_session(state("s1"), &options, &host));
 
     assert!(
         matches!(
@@ -1045,6 +1045,47 @@ fn unreferenced(store: &SessionStore, harness: &Harness) -> Vec<SessionId> {
         .filter(|diagnostic| diagnostic.kind == DoctorIssueKind::RecoveredCopyUnreferenced)
         .map(|diagnostic| diagnostic.session_id)
         .collect()
+}
+
+#[test]
+fn a_recovered_copy_is_staged_in_the_conversation_format_and_opens() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started_conversation(&store, &harness, "c1");
+    let source = block_on(store.load_read_only(
+        &session_id("c1"),
+        &crate::store_types::ResumeOptions::default(),
+        &harness.host(),
+    ))
+    .expect("the source reads before its log is torn");
+    tear_log(&sessions.dir("c1").expect("the session directory"));
+
+    // Stopped before anything opens the copy for writing, so nothing has had a
+    // chance to convert it: this is the format staging wrote.
+    recover(&store, &harness, "c1", true);
+
+    let copy = crate::layout::recovered_session_id(&session_id("c1"), 0);
+    let directory = block_on(
+        store
+            .root()
+            .require_writable()
+            .expect("a writable root")
+            .child(&LeafName::new(copy.as_str()).expect("a directory name")),
+    )
+    .expect("the copy's directory");
+    assert!(
+        block_on(crate::conversation_storage::has_conversation_metadata(&directory)).expect("the copy's manifest"),
+        "a recovered copy is written in the conversation format"
+    );
+    let opened = block_on(
+        store
+            .root()
+            .resume_conversation_for_write(&copy, &Options::default(), &harness.host()),
+    )
+    .expect("the copy opens");
+    assert_eq!(opened.state().id, copy);
+    assert_eq!(opened.state().history.turns(), source.history.turns());
 }
 
 #[test]
