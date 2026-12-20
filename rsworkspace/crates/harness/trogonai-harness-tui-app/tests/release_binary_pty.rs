@@ -846,9 +846,12 @@ impl AcceptancePty {
         );
         assert!(
             needles.iter().all(|needle| contains(&bytes, needle.as_bytes())),
-            "the release TUI did not show {needles:?}: {} stderr={}",
-            String::from_utf8_lossy(&bytes),
-            self.shepherd.stderr_buffer.lock().expect("stderr")
+            "the release TUI did not show {needles:?}: {} stderr={}\n{}",
+            // Escaped, because the control bytes tell an idle TUI from a stuck
+            // one, and test runners strip them from a captured panic.
+            String::from_utf8_lossy(&bytes).escape_debug(),
+            self.shepherd.stderr_buffer.lock().expect("stderr"),
+            thread_states(self.pid)
         );
         bytes
     }
@@ -2101,6 +2104,8 @@ fn assert_fresh_native_resume_command(test_name: &str, startup: ResumeStartup) {
 )]
 fn native_mcp_menu_remove_requires_yes_and_retires_the_removed_server() {
     const TEST: &str = "native_mcp_menu_remove_requires_yes_and_retires_the_removed_server";
+    // Only the changed cells are painted. The open question starts with another mark.
+    const REMOVE_NOT_ASKED: &str = "  Remove\x1b[0m";
     if acceptance_child_or_skip(TEST) {
         return;
     }
@@ -2123,14 +2128,17 @@ fn native_mcp_menu_remove_requires_yes_and_retires_the_removed_server() {
     pty.until("wire");
     write_master(&pty.master, b"\rd");
     pty.until("Remove wire from");
+    // Each answer has to be on screen before the next key: an Esc still being
+    // told apart from an escape sequence makes the next `d` Alt-D, and a question
+    // closed and asked again between two paints prints nothing.
     write_master(&pty.master, b"\x1b[C\r");
-    read_master_for(&pty.master, Duration::from_millis(200));
+    pty.until(REMOVE_NOT_ASKED);
     assert_eq!(std::fs::read(&path).unwrap(), original, "No preserves configuration");
     assert_eq!(fixture.deletes(), 0, "No preserves live authority");
     write_master(&pty.master, b"d");
     pty.until("Remove wire from");
     write_master(&pty.master, b"\x1b");
-    read_master_for(&pty.master, Duration::from_millis(200));
+    pty.until(REMOVE_NOT_ASKED);
     assert_eq!(std::fs::read(&path).unwrap(), original, "Esc preserves configuration");
     assert_eq!(fixture.deletes(), 0, "Esc preserves live authority");
     write_master(&pty.master, b"d");
@@ -2144,7 +2152,8 @@ fn native_mcp_menu_remove_requires_yes_and_retires_the_removed_server() {
     write_master(&pty.master, b"d");
     pty.until("Remove wire from");
     write_master(&pty.master, b"\r");
-    let output = read_master_for(&pty.master, Duration::from_millis(700));
+    let output = read_master_until(&pty.master, CHILD_TIMEOUT, |_| fixture.deletes() > 0);
+    let output = read_master_until_with_prefix(&pty.master, Duration::from_millis(700), output, |_| false);
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert!(
         saved["mcp"].get("wire").is_none(),
@@ -6023,6 +6032,35 @@ fn read_read_result(
 fn find_process_by_pid(pid: u32) -> Option<u32> {
     let raw = rustix::process::Pid::from_raw(i32::try_from(pid).ok()?)?;
     rustix::process::test_kill_process(raw).ok().map(|()| pid)
+}
+
+/// What each thread of `pid` is doing, for a failure message. A platform
+/// without `/proc`, or a process that is gone, reports the read error.
+fn thread_states(pid: u32) -> String {
+    let tasks = match std::fs::read_dir(format!("/proc/{pid}/task")) {
+        Ok(tasks) => tasks,
+        Err(error) => return format!("threads of {pid}: {error}"),
+    };
+    tasks
+        .flatten()
+        .map(|task| {
+            let read = |name: &str| {
+                std::fs::read_to_string(task.path().join(name)).unwrap_or_else(|error| format!("{name}: {error}"))
+            };
+            let status = read("status");
+            let state = status
+                .lines()
+                .find(|line| line.starts_with("State:"))
+                .unwrap_or(&status);
+            format!(
+                "thread {} {state} wchan={} syscall={}",
+                read("comm").trim(),
+                read("wchan").trim(),
+                read("syscall").trim()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
