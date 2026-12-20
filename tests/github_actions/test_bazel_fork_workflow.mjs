@@ -34,8 +34,12 @@ test('Bazel result runs fast validation by default and gates the full suites on 
   assert.equal(gate.name, 'Bazel result');
   assert.equal(gate.if, '${{ always() }}');
   assert.ok(bazel.on.pull_request.types.includes('labeled'));
-  const fast = gate.steps.find((step) => step.run?.endsWith(':validate-pr'));
-  const build = gate.steps.find((step) => step.run?.includes(':build-affected'));
+  const validate = bazel.jobs.validate;
+  const fast = validate.steps.find((step) => step.run?.endsWith(':validate-pr'));
+  const build = validate.steps.find((step) => step.run?.includes(':build-affected'));
+  assert.ok(gate.needs.includes('validate'));
+  assert.equal(fast.if, undefined);
+  assert.equal(build.if, undefined);
   const full = gate.steps.find((step) => step.run?.endsWith('ci-bazel:result'));
   for (const [event, labels, mode] of [
     ['pull_request', [], false], ['pull_request', ['dependencies'], false],
@@ -66,14 +70,14 @@ test('Bazel result runs fast validation by default and gates the full suites on 
       };
       const expected = (event === 'pull_request' ? selfHosted : variable !== 'off') ? (event === 'push' || event === 'merge_group' ? main : self) : 'ubuntu-latest';
       assert.equal(evaluate(bazel.jobs.verify['runs-on'], placed), expected);
-      // A full run's result job only reads the other jobs' results, so it
-      // stays hosted and never holds a cancelled run open for a busy slot.
-      assert.equal(evaluate(gate['runs-on'], placed), mode ? 'ubuntu-latest' : expected);
+      // The fast path's Bazel work waits for a self-hosted slot in its own
+      // job. The result job only reads the other jobs' results, so it stays
+      // hosted and never holds a cancelled run open for a busy slot (#3596).
+      if (event === 'pull_request') assert.equal(evaluate(validate['runs-on'], placed), expected);
+      assert.equal(gate['runs-on'], 'ubuntu-latest');
     }
     assert.equal(evaluate(bazel.jobs.verify.if, context), String(mode));
-    assert.equal(evaluate(fast.if, context), String(!mode));
-    assert.equal(evaluate(build.if, context), String(!mode));
-    assert.equal(evaluate(build.if, { ...context, needs: { dylint: { result: 'cancelled' } } }), 'false');
+    assert.equal(evaluate(validate.if, context), String(!mode));
     assert.equal(evaluate(full.if, context), String(mode));
     assert.equal(evaluate(bazel['run-name'], context), mode ? 'Full Bazel verification' : 'Bazel PR validation');
     for (const id of supplemental) {
@@ -82,6 +86,28 @@ test('Bazel result runs fast validation by default and gates the full suites on 
       const called = yaml.load(fs.readFileSync(path.join(root, bazel.jobs[id].uses), 'utf8'));
       assert.ok('workflow_call' in called.on && !('pull_request' in called.on));
       assert.deepEqual(called.on.push.branches, ['main']);
+    }
+  }
+});
+
+test('a superseded run ends without waiting for a self-hosted runner', () => {
+  // Cancelling a run cancels every job whose if no longer holds, queued ones
+  // included, but keeps an always() job. Bazel result must keep running so a
+  // cancelled run fails the required check rather than skipping it, which
+  // branch rules count as passing. It runs hosted, so it never holds the
+  // concurrency group while it waits for a busy self-hosted slot (#3596).
+  const gate = bazel.jobs.result;
+  assert.equal(gate.if, '${{ always() }}');
+  assert.equal(gate['runs-on'], 'ubuntu-latest');
+  assert.ok(gate.steps.every((step) => !step.run || step.run === 'mise run --skip-tools github:workflows:ci-bazel:result'));
+  // Every other job, in this workflow or one it calls, is cancelled with the
+  // run, whichever runner it waits for.
+  const called = Object.values(bazel.jobs).filter((job) => job.uses?.startsWith('./'))
+    .map((job) => yaml.load(fs.readFileSync(path.join(root, job.uses), 'utf8')));
+  for (const workflow of [bazel, ...called]) {
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      if (id === 'result' && workflow === bazel) continue;
+      assert.doesNotMatch(String(job.if ?? ''), /always\(\)|cancelled\(\)|failure\(\)/, `${workflow.name}: ${id}`);
     }
   }
 });
@@ -108,14 +134,15 @@ test('every trusted runner expression falls back to hosted when the variable is 
 
 test('Dylint runs on every pull request and both required results gate the fast path', () => {
   const gate = bazel.jobs.result;
-  const check = gate.steps.find((step) => step.name === 'Check Dylint');
+  const check = gate.steps.find((step) => step.name === 'Check Dylint and PR validation');
   const full = gate.steps.find((step) => step.run?.endsWith('ci-bazel:result'));
   assert.notEqual(full, check);
+  assert.ok(gate.needs.includes('validate'));
   assert.ok(gate.needs.includes('dylint'));
   assert.ok(gate.needs.includes('journal-source-proof'));
   assert.equal(check.run, full.run);
   assert.equal(check.env.SELECTED, 'true');
-  assert.equal(check.env.JOB_RESULTS, "${{ format('{0} {1}', needs.dylint.result, needs['journal-source-proof'].result) }}");
+  assert.equal(check.env.JOB_RESULTS, "${{ format('{0} {1} {2}', needs.validate.result, needs.dylint.result, needs['journal-source-proof'].result) }}");
   for (const [event, labels, fullRun] of [
     ['pull_request', [], false], ['pull_request', ['ci:full'], true], ['push', [], true], ['merge_group', [], true],
   ]) {
@@ -126,13 +153,14 @@ test('Dylint runs on every pull request and both required results gate the fast 
   }
   const called = yaml.load(fs.readFileSync(path.join(root, bazel.jobs.dylint.uses), 'utf8'));
   assert.ok('workflow_call' in called.on && !('pull_request' in called.on));
-  for (const dylint of ['success', 'skipped', 'cancelled', 'failure']) {
-    for (const proof of ['success', 'skipped', 'cancelled', 'failure']) {
-      const results = `${dylint} ${proof}`;
+  const outcomes = ['success', 'skipped', 'cancelled', 'failure'];
+  for (const validate of outcomes) for (const dylint of outcomes) {
+    for (const proof of outcomes) {
+      const results = `${validate} ${dylint} ${proof}`;
       const run = spawnSync('bash', ['-c', 'source .config/mise/lib/ci-result.sh && ci_result "Bazel jobs"'], {
         cwd: root, encoding: 'utf8', env: { ...process.env, SELECTION_RESULT: 'success', SELECTED: 'true', JOB_RESULTS: results },
       });
-      assert.equal(run.status === 0, dylint === 'success' && proof === 'success', `${results}: ${run.stderr}`);
+      assert.equal(run.status === 0, validate === 'success' && dylint === 'success' && proof === 'success', `${results}: ${run.stderr}`);
     }
   }
 });
