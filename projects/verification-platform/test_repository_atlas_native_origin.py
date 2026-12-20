@@ -19,6 +19,10 @@ import repository_requirements
 from test_repository_project import RepositoryCase
 
 
+SNAPSHOT_RESPONSE_BYTES = b'{"synthetic":true}'
+SNAPSHOT_MANIFEST_BYTES = b"synthetic full manifests\n"
+
+
 def native_id(slug, version="1"):
     return {"namespace": "checkout", "slug": slug, "version": version}
 
@@ -143,6 +147,36 @@ def storage_response(*, analyze=False):
     return checked
 
 
+def full_snapshot_response(*, analyze=False):
+    checked = storage_response(analyze=analyze)
+    entries = [copy.deepcopy(row["entry"]) for row in checked["snapshot_entries"]]
+    entries.append({
+        "key": "outside/0", "entity": {"kind": "ENTITY_KIND_PERSONA", "id": native_id("outside-model")},
+        "contentHash": project.digest(b"synthetic extra body"),
+    })
+    checked["state"]["snapshotEntityCount"] = len(entries)
+    checked["snapshot_identity_correspondence"] = "checked"
+    checked["snapshot_verification"] = {
+        "execution": "executed", "input_scope": "supplied-current-full-view",
+        "response": {
+            "snapshotId": checked["state"]["snapshotId"], "entityCount": len(entries),
+            "scope": {}, "identityVersion": 2,
+            "entries": sorted(copy.deepcopy(entries), key=lambda entry: entry["key"]),
+        },
+        "response_sha256": project.digest(SNAPSHOT_RESPONSE_BYTES),
+        "manifests_sha256": project.digest(SNAPSHOT_MANIFEST_BYTES),
+        "body_subjects": [
+            {"entity_index": index, "entry": entry, "canonical_key": entry["key"],
+             "entity_content_hash": entry["contentHash"]}
+            for index, entry in enumerate(copy.deepcopy(entries))
+        ],
+        "full_body_correspondence": "checked", "closure_subset_correspondence": "checked",
+        "signed_root_correspondence": "matched", "input_provenance": "supplied-not-attested",
+        "live_database": "not-checked", "history": "not-checked", "system_metadata": "excluded-by-owner",
+    }
+    return checked
+
+
 class NativeOriginCase(RepositoryCase):
     def setUp(self):
         super().setUp()
@@ -158,6 +192,10 @@ class NativeOriginCase(RepositoryCase):
         self.commit()
         self.bundle = self.home / "bundle.json"
         self.bundle.write_text('{"synthetic":true}')
+        self.snapshot_response = self.home / "snapshot.json"
+        self.snapshot_response.write_bytes(SNAPSHOT_RESPONSE_BYTES)
+        self.snapshot_manifests = self.home / "snapshot-manifests.yaml"
+        self.snapshot_manifests.write_bytes(SNAPSHOT_MANIFEST_BYTES)
         self.issuer = self.home / "issuer.pem"
         shutil.copyfile(Path(__file__).parent / "fixtures/atlas-origin/issuer.pem", self.issuer)
         self.inspector = self.home / "native-inspector"
@@ -615,6 +653,180 @@ class NativeOriginTests(NativeOriginCase):
             with self.subTest(edit=index), self.assertRaises(ValueError):
                 origin._storage_keys(checked)
 
+    def snapshot_arguments(self, **changes):
+        arguments = {
+            "snapshot": str(self.snapshot_response), "snapshot-manifests": str(self.snapshot_manifests),
+            "check-storage-keys": True,
+        }
+        arguments.update(changes)
+        return arguments
+
+    def test_full_snapshot_requires_paired_inputs_and_explicit_key_opt_in_before_reading(self):
+        with patch.object(origin, "_file", side_effect=AssertionError("read native input")):
+            for flags in (
+                {"snapshot": str(self.snapshot_response)},
+                {"snapshot-manifests": str(self.snapshot_manifests)},
+                {"snapshot": str(self.snapshot_response), "snapshot-manifests": str(self.snapshot_manifests)},
+            ):
+                with self.subTest(flags=flags), self.assertRaises(ValueError):
+                    self.command(**flags)
+        self.command()
+        self.assertNotIn("--snapshot", self.native_arguments[-1])
+        self.assertNotIn("--snapshot-manifests", self.native_arguments[-1])
+        self.assertNotIn(str(self.snapshot_response), self.native_arguments[-1])
+
+    def test_full_snapshot_binds_complete_receipts_and_selected_closure_without_body_dump(self):
+        self.checked = full_snapshot_response()
+        report = self.command(**self.snapshot_arguments())
+        self.assertEqual(report["schema"], 4)
+        self.assertEqual(report["origin"]["snapshot_identity_correspondence"], "checked")
+        self.assertEqual(report["origin"]["snapshot_verification"], self.checked["snapshot_verification"])
+        record = report["origin"]["snapshot_verification"]
+        self.assertGreater(len(record["body_subjects"]), len(self.checked["snapshot_entries"]))
+        for field, kind, expected_id in (
+            ("decision_full_snapshot_body", "ENTITY_KIND_DECISION", native_id("cancelled-payment", "2")),
+            ("command_slice_full_snapshot_body", "ENTITY_KIND_COMMAND_SLICE", native_id("pay", "3")),
+        ):
+            subject = report["origin"][field]
+            self.assertEqual(subject["entry"]["entity"], {"kind": kind, "id": expected_id})
+            self.assertIn(subject, record["body_subjects"])
+        self.assertEqual(record["input_provenance"], "supplied-not-attested")
+        self.assertEqual(record["signed_root_correspondence"], "matched")
+        self.assertEqual(record["live_database"], "not-checked")
+        self.assertEqual(record["history"], "not-checked")
+        self.assertEqual(record["system_metadata"], "excluded-by-owner")
+        self.assertFalse(report["mathematical_verification"])
+        self.assertEqual(report["approval"], "not-established")
+        self.assertEqual(report["source_correspondence"], "unproved")
+        self.assertIn("reconstruct the issuer-attested CURRENT snapshot ID", report["scope"])
+        self.assertNotIn("snapshot ID was not recomputed", report["scope"])
+        self.assertNotIn(SNAPSHOT_MANIFEST_BYTES.decode().strip(), json.dumps(report))
+        snapshot_index = self.native_arguments[-1].index("--snapshot") + 1
+        manifest_index = self.native_arguments[-1].index("--snapshot-manifests") + 1
+        self.assertNotEqual(self.native_arguments[-1][snapshot_index], str(self.snapshot_response))
+        self.assertNotEqual(self.native_arguments[-1][manifest_index], str(self.snapshot_manifests))
+
+    def test_full_snapshot_can_combine_with_explicit_native_analysis(self):
+        self.checked = full_snapshot_response(analyze=True)
+        report = self.command(analyze=True, **self.snapshot_arguments())
+        self.assertEqual(report["schema"], 4)
+        self.assertEqual(report["origin"]["snapshot_identity_correspondence"], "checked")
+        self.assertEqual(report["origin"]["native_analysis"], self.checked["native_analysis"])
+        self.assertEqual(report["origin"]["native_model_analysis"], "executed")
+        self.assertEqual(report["requirement_binding"], "declared-only")
+        self.assertFalse(report["mathematical_verification"])
+
+    def test_full_snapshot_report_must_match_requested_inputs_and_hashes(self):
+        self.checked = full_snapshot_response()
+        with self.assertRaises(ValueError):
+            self.command(**{"check-storage-keys": True})
+        for key in ("snapshot_verification", "snapshot_identity_correspondence"):
+            self.checked = full_snapshot_response()
+            if key == "snapshot_verification":
+                del self.checked[key]
+            else:
+                self.checked[key] = "not-checked"
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                self.command(**self.snapshot_arguments())
+        for key in ("response_sha256", "manifests_sha256"):
+            self.checked = full_snapshot_response()
+            self.checked["snapshot_verification"][key] = "0" * 64
+            with self.subTest(hash=key), self.assertRaisesRegex(ValueError, "supplied input bytes"):
+                self.command(**self.snapshot_arguments())
+
+    def test_full_snapshot_rejects_wrong_scope_root_count_and_unchecked_claims(self):
+        edits = [
+            lambda report: report["snapshot_verification"].update(input_scope="exported-closure-only"),
+            lambda report: report["snapshot_verification"].update(full_body_correspondence="not-checked"),
+            lambda report: report["snapshot_verification"].update(signed_root_correspondence="unmatched"),
+            lambda report: report["snapshot_verification"].update(live_database="checked"),
+            lambda report: report["snapshot_verification"].update(history="checked"),
+            lambda report: report["snapshot_verification"]["response"].update(identityVersion=True),
+            lambda report: report["snapshot_verification"]["response"].update(identityVersion=1),
+            lambda report: report["snapshot_verification"]["response"].update(truncated=True),
+            lambda report: report["snapshot_verification"]["response"].update(snapshotId="0" * 64),
+            lambda report: report["snapshot_verification"]["response"].update(entityCount=True),
+            lambda report: report["snapshot_verification"]["response"].update(entityCount=0),
+            lambda report: report["snapshot_verification"]["response"].update(scope={"owner": "restricted"}),
+            lambda report: report["snapshot_verification"]["response"].update(scope={"namespaces": ["checkout"]}),
+            lambda report: report["snapshot_verification"]["response"].update(scope={"branch": "other"}),
+            lambda report: report["scope"].update(lens={"namespaces": ["checkout"]}),
+            lambda report: report["state"].update(mode="MODE_HISTORICAL"),
+            lambda report: report["state"].update(snapshotEntityCount=0),
+        ]
+        for index, edit in enumerate(edits):
+            checked = full_snapshot_response()
+            edit(checked)
+            with self.subTest(edit=index), self.assertRaises(ValueError):
+                origin._snapshot_verification(checked)
+
+    def test_full_snapshot_requires_bijective_body_receipts_and_exact_closure_subset(self):
+        edits = [
+            lambda record: record["body_subjects"].pop(),
+            lambda record: record["body_subjects"][0].update(entity_index=True),
+            lambda record: record["body_subjects"][0].update(entity_index=1),
+            lambda record: record["body_subjects"][0].update(canonical_key="another-key"),
+            lambda record: record["body_subjects"][0].update(entity_content_hash="0" * 64),
+            lambda record: record["body_subjects"][0].update(extra="body-payload"),
+            lambda record: record["body_subjects"].__setitem__(1, copy.deepcopy(record["body_subjects"][0])),
+            lambda record: record["response"]["entries"].reverse(),
+            lambda record: record["response"]["entries"][0].update(contentHash="bad-hash"),
+            lambda record: record["response"]["entries"][0].update(entity={}),
+            lambda record: record["response"]["entries"][0]["entity"]["id"].update(version="0"),
+        ]
+        for index, edit in enumerate(edits):
+            checked = full_snapshot_response()
+            edit(checked["snapshot_verification"])
+            with self.subTest(edit=index), self.assertRaises(ValueError):
+                origin._snapshot_verification(checked)
+        checked = full_snapshot_response()
+        checked["snapshot_entries"][0]["entry"]["contentHash"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "exact subset"):
+            origin._snapshot_verification(checked)
+
+    def test_full_snapshot_default_proto_fields_and_matching_branch_are_retained(self):
+        self.checked = full_snapshot_response()
+        self.checked["scope"]["branch"] = "review-branch"
+        self.checked["snapshot_verification"]["response"]["scope"] = {"branch": "review-branch"}
+        report = self.command(**self.snapshot_arguments())
+        self.assertNotIn("truncated", report["origin"]["snapshot_verification"]["response"])
+        self.assertEqual(report["origin"]["snapshot_verification"]["response"]["scope"], {"branch": "review-branch"})
+
+    def test_full_snapshot_original_and_retained_input_changes_are_rejected(self):
+        self.checked = full_snapshot_response()
+        for target in ("response", "manifests", "retained-response", "retained-manifests"):
+            self.snapshot_response.write_bytes(SNAPSHOT_RESPONSE_BYTES)
+            self.snapshot_manifests.write_bytes(SNAPSHOT_MANIFEST_BYTES)
+            def change(argv, target=target):
+                if target.startswith("retained"):
+                    flag = "--snapshot" if target.endswith("response") else "--snapshot-manifests"
+                    path = Path(argv[argv.index(flag) + 1])
+                else:
+                    path = self.snapshot_response if target == "response" else self.snapshot_manifests
+                path.write_bytes(path.read_bytes() + b"\n")
+            self.after_inspection = change
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "changed"):
+                self.command(**self.snapshot_arguments())
+        self.after_inspection = None
+
+    def test_full_snapshot_regular_input_and_combined_size_limits_fail_before_native_execution(self):
+        linked = self.home / "snapshot-link"
+        linked.symlink_to(self.snapshot_response)
+        fifo = self.home / "snapshot-fifo"
+        os.mkfifo(fifo)
+        with patch.object(origin, "_inspect", side_effect=AssertionError("native execution")):
+            for invalid in (linked, fifo, self.home):
+                with self.subTest(path=invalid.name), self.assertRaises(ValueError):
+                    self.command(**self.snapshot_arguments(snapshot=str(invalid)))
+            with self.snapshot_response.open("wb") as stream:
+                stream.truncate(origin.MAX_SNAPSHOT_INPUT + 1)
+            with self.assertRaisesRegex(ValueError, "oversized"):
+                self.command(**self.snapshot_arguments())
+            self.snapshot_response.write_bytes(SNAPSHOT_RESPONSE_BYTES)
+            with patch.object(origin, "MAX_SNAPSHOT_TOTAL", 1):
+                with self.assertRaisesRegex(ValueError, "combined size limit"):
+                    self.command(**self.snapshot_arguments())
+
     def test_wrong_pin_and_unselected_invalid_requirement_fail_before_native_execution(self):
         with patch.object(origin, "_inspect", side_effect=AssertionError("native execution")):
             with self.assertRaisesRegex(ValueError, "does not match"):
@@ -825,4 +1037,63 @@ class NativeStorageAnalysisPublicFixtureTests(NativeOriginCase):
         self.assertEqual(report["origin"]["scenario"]["id"], "refused")
         self.assertEqual(report["origin"]["snapshot_identity_correspondence"], "not-checked")
         self.assertEqual(report["requirement_binding"], "declared-only")
+        self.assertFalse(report["mathematical_verification"])
+
+
+@unittest.skipUnless(
+    os.environ.get("VERIFY_NATIVE_ATLAS_SNAPSHOT_INSPECTOR") and os.environ.get("VERIFY_NATIVE_ATLAS_SNAPSHOT_FIXTURE_DIR"),
+    "Real full snapshot exercise requires the native-storage inspector and paired owner fixture",
+)
+class NativeSnapshotPublicFixtureTests(NativeOriginCase):
+    def test_real_full_snapshot_contains_more_than_the_closure_and_keeps_live_claims_unchecked(self):
+        folder = Path(os.environ["VERIFY_NATIVE_ATLAS_SNAPSHOT_FIXTURE_DIR"])
+        self.inspector = Path(os.environ["VERIFY_NATIVE_ATLAS_SNAPSHOT_INSPECTOR"])
+        self.bundle, self.issuer = folder / "bundle.json", folder / "issuer.pem"
+        self.snapshot_response, self.snapshot_manifests = folder / "snapshot.json", folder / "snapshot-manifests.yaml"
+        der = origin._run(["openssl", "pkey", "-pubin", "-in", str(self.issuer), "-outform", "DER"], 10)
+        self.pin = project.digest(der)
+        flags = {
+            "snapshot": str(self.snapshot_response), "snapshot-manifests": str(self.snapshot_manifests),
+            "check-storage-keys": True, "slice": "checkout/pay@1", "decision": "checkout/cancelled-payment@1",
+        }
+        with patch("sys.argv", ["trogon", str(self.root), "verify", "atlas-native-origin", *self.arguments(**flags), "--json"]):
+            report = cli.dispatch(cli.parse())
+        expected = json.loads((folder / "snapshot-inspection.json").read_bytes())
+        self.assertEqual(report["origin"]["snapshot_verification"], expected["snapshot_verification"])
+        record = report["origin"]["snapshot_verification"]
+        self.assertGreater(len(record["body_subjects"]), len(expected["snapshot_entries"]))
+        self.assertEqual(report["origin"]["snapshot_identity_correspondence"], "checked")
+        self.assertEqual(record["signed_root_correspondence"], "matched")
+        self.assertEqual(record["live_database"], "not-checked")
+        self.assertEqual(record["history"], "not-checked")
+        self.assertEqual(report["origin"]["command_slice"], native_id("pay"))
+        self.assertEqual(report["origin"]["scenario"]["id"], "refused")
+        self.assertFalse(report["mathematical_verification"])
+        self.assertEqual(report["approval"], "not-established")
+
+
+@unittest.skipUnless(
+    os.environ.get("VERIFY_NATIVE_ATLAS_SNAPSHOT_ANALYSIS_INSPECTOR")
+    and os.environ.get("VERIFY_NATIVE_ATLAS_SNAPSHOT_ANALYSIS_FIXTURE_DIR"),
+    "Combined snapshot/analysis exercise requires both native features and the paired combined fixture",
+)
+class NativeSnapshotAnalysisPublicFixtureTests(NativeOriginCase):
+    def test_real_full_snapshot_does_not_widen_native_analysis_beyond_the_exported_closure(self):
+        folder = Path(os.environ["VERIFY_NATIVE_ATLAS_SNAPSHOT_ANALYSIS_FIXTURE_DIR"])
+        self.inspector = Path(os.environ["VERIFY_NATIVE_ATLAS_SNAPSHOT_ANALYSIS_INSPECTOR"])
+        self.bundle, self.issuer = folder / "bundle.json", folder / "issuer.pem"
+        self.snapshot_response, self.snapshot_manifests = folder / "snapshot.json", folder / "snapshot-manifests.yaml"
+        der = origin._run(["openssl", "pkey", "-pubin", "-in", str(self.issuer), "-outform", "DER"], 10)
+        self.pin = project.digest(der)
+        flags = {
+            "snapshot": str(self.snapshot_response), "snapshot-manifests": str(self.snapshot_manifests),
+            "check-storage-keys": True, "slice": "checkout/pay@1", "decision": "checkout/cancelled-payment@1", "analyze": True,
+        }
+        with patch("sys.argv", ["trogon", str(self.root), "verify", "atlas-native-origin", *self.arguments(**flags), "--json"]):
+            report = cli.dispatch(cli.parse())
+        expected = json.loads((folder / "snapshot-inspection.json").read_bytes())
+        self.assertEqual(report["origin"]["snapshot_verification"], expected["snapshot_verification"])
+        self.assertEqual(report["origin"]["native_analysis"], expected["native_analysis"])
+        self.assertEqual(report["origin"]["native_analysis"]["input_scope"], "exported-closure-only")
+        self.assertEqual(report["origin"]["snapshot_verification"]["input_scope"], "supplied-current-full-view")
         self.assertFalse(report["mathematical_verification"])

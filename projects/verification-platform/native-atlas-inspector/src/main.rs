@@ -14,6 +14,8 @@ use trogon_atlas_client::manifest;
 mod analysis;
 mod bundle;
 #[cfg(feature = "native-storage")]
+mod snapshot;
+#[cfg(feature = "native-storage")]
 mod storage;
 
 const MAX_PATHS: usize = 32;
@@ -60,6 +62,10 @@ enum Failure {
     AnalysisUnavailable,
     #[cfg(feature = "native-storage")]
     StorageKey,
+    #[cfg(feature = "native-storage")]
+    FullSnapshot,
+    #[cfg(feature = "native-storage")]
+    FullSnapshotScope,
     #[cfg(not(feature = "native-storage"))]
     StorageUnavailable,
     Arguments,
@@ -86,6 +92,10 @@ impl Failure {
             Self::AnalysisUnavailable => "native-analysis-feature-unavailable",
             #[cfg(feature = "native-storage")]
             Self::StorageKey => "native-storage-key-mismatch",
+            #[cfg(feature = "native-storage")]
+            Self::FullSnapshot => "native-full-snapshot-mismatch",
+            #[cfg(feature = "native-storage")]
+            Self::FullSnapshotScope => "native-full-snapshot-scope-unsupported",
             #[cfg(not(feature = "native-storage"))]
             Self::StorageUnavailable => "native-storage-feature-unavailable",
             Self::Arguments => "invalid-arguments",
@@ -169,13 +179,56 @@ fn encode(report: &impl Serialize) -> Result<Vec<u8>, Failure> {
     Ok(output)
 }
 
+#[derive(Default)]
+struct BundleOptions {
+    analyze: bool,
+    check_storage_keys: bool,
+    snapshot: Option<PathBuf>,
+    snapshot_manifests: Option<PathBuf>,
+}
+
+fn bundle_options(paths: &[PathBuf]) -> Result<BundleOptions, Failure> {
+    let mut options = BundleOptions::default();
+    let mut index = 0;
+    while index < paths.len() {
+        let flag = paths[index].as_os_str();
+        if flag == "--analyze" && !options.analyze {
+            options.analyze = true;
+        } else if flag == "--check-storage-keys" && !options.check_storage_keys {
+            options.check_storage_keys = true;
+        } else if (flag == "--snapshot" && options.snapshot.is_none())
+            || (flag == "--snapshot-manifests" && options.snapshot_manifests.is_none())
+        {
+            index += 1;
+            let path = paths.get(index).ok_or(Failure::Arguments)?;
+            if path.as_os_str().as_encoded_bytes().starts_with(b"--") {
+                return Err(Failure::Arguments);
+            }
+            if flag == "--snapshot" {
+                options.snapshot = Some(path.clone());
+            } else {
+                options.snapshot_manifests = Some(path.clone());
+            }
+        } else {
+            return Err(Failure::Arguments);
+        }
+        index += 1;
+    }
+    if options.snapshot.is_some() != options.snapshot_manifests.is_some()
+        || options.snapshot.is_some() && !options.check_storage_keys
+    {
+        return Err(Failure::Arguments);
+    }
+    Ok(options)
+}
+
 fn main() -> ExitCode {
     let paths = env::args_os()
         .skip(1)
         .map(PathBuf::from)
         .collect::<Vec<_>>();
     if paths.len() == 1 && paths[0].as_os_str() == "--help" {
-        return match io::stdout().write_all(b"Usage: trogon-atlas-inspect PATH [PATH ...]\n       trogon-atlas-inspect --bundle PATH --trusted-key PATH [--analyze] [--check-storage-keys]\nInspect native Atlas manifests offline. Raw inputs are unattested; bundle mode requires a trusted public key. Optional native-analysis enables --analyze for scoped model and scenario checks. Optional native-storage enables --check-storage-keys for canonical exported entry keys. Neither mode grants approval or implementation proof.\n") {
+        return match io::stdout().write_all(b"Usage: trogon-atlas-inspect PATH [PATH ...]\n       trogon-atlas-inspect --bundle PATH --trusted-key PATH [--analyze] [--check-storage-keys] [--snapshot PATH --snapshot-manifests PATH]\nInspect native Atlas manifests offline. Raw inputs are unattested; bundle mode requires a trusted public key. Optional native-analysis enables --analyze for scoped model and scenario checks. Optional native-storage enables --check-storage-keys for canonical exported entry keys. Paired snapshot inputs require --check-storage-keys and compare supplied semantic content with a signed current snapshot root without reading a database. Neither mode grants approval or implementation proof.\n") {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         };
@@ -184,26 +237,29 @@ fn main() -> ExitCode {
         .first()
         .is_some_and(|path| path.as_os_str() == "--bundle")
     {
-        let options = paths.get(4..).unwrap_or_default();
-        let analyze = options.iter().any(|path| path.as_os_str() == "--analyze");
-        let check_storage_keys = options
-            .iter()
-            .any(|path| path.as_os_str() == "--check-storage-keys");
-        if (4..=6).contains(&paths.len())
-            && paths[2].as_os_str() == "--trusted-key"
-            && options.len() == usize::from(analyze) + usize::from(check_storage_keys)
-            && options.iter().all(|path| {
-                path.as_os_str() == "--analyze" || path.as_os_str() == "--check-storage-keys"
+        if (4..=10).contains(&paths.len()) && paths[2].as_os_str() == "--trusted-key" {
+            bundle_options(&paths[4..]).and_then(|options| {
+                let snapshot = options
+                    .snapshot
+                    .as_deref()
+                    .zip(options.snapshot_manifests.as_deref());
+                bundle::inspect(
+                    &paths[1],
+                    &paths[3],
+                    options.analyze,
+                    options.check_storage_keys,
+                    snapshot,
+                )
             })
-        {
-            bundle::inspect(&paths[1], &paths[3], analyze, check_storage_keys)
         } else {
             Err(Failure::Arguments)
         }
-    } else if paths
-        .iter()
-        .any(|path| path.as_os_str() == "--analyze" || path.as_os_str() == "--check-storage-keys")
-    {
+    } else if paths.iter().any(|path| {
+        path.as_os_str() == "--analyze"
+            || path.as_os_str() == "--check-storage-keys"
+            || path.as_os_str() == "--snapshot"
+            || path.as_os_str() == "--snapshot-manifests"
+    }) {
         Err(Failure::Arguments)
     } else {
         inspect(paths)
