@@ -23,7 +23,7 @@ use crate::from_payload::from_payload;
 use crate::random_hex::random_hex;
 use crate::response_bodies::OutcomeBody;
 use crate::terminal_close_state::TerminalCloseState;
-use crate::terminal_sessions::{Access, OpenTerminal};
+use crate::terminal_directory::{Access, OpenTerminal};
 use crate::{DispatchError, TerminalSessions, ToolContext};
 
 #[derive(Deserialize)]
@@ -176,7 +176,13 @@ async fn open(ctx: &ToolContext, terminals: &mut TerminalSessions, open: OpenPay
     if let Ok(TerminalResponse::Opened { .. }) = result {
         let terminal = if let Some(directory) = persistent {
             match directory
-                .register(ctx, terminal_id.clone(), open.lease_id.clone(), incoming, stop.clone())
+                .register(
+                    &ctx.terminal_context(),
+                    terminal_id.clone(),
+                    open.lease_id.clone(),
+                    incoming,
+                    stop.clone(),
+                )
                 .await
             {
                 Ok(terminal) => terminal,
@@ -234,7 +240,7 @@ async fn attach(
     let directory = ctx.directory.as_ref().ok_or(DispatchError::TerminalUnsupported)?;
     let terminal = directory
         .attach(
-            ctx,
+            &ctx.terminal_context(),
             &request.terminal_id,
             &request.lease_id,
             request.resume_from,

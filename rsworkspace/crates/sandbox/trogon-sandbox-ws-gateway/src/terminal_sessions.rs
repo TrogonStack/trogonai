@@ -1,26 +1,11 @@
 use std::collections::HashMap;
 
-use tokio_util::sync::CancellationToken;
-use trogon_sandbox_contract::{LeaseId, TerminalId, TerminalOp};
+use trogon_sandbox_contract::{TerminalId, TerminalOp};
 
+use crate::ToolContext;
 use crate::constants::TERMINAL_CLEANUP_TIMEOUT;
 use crate::terminal_close_state::TerminalCloseState;
-use crate::{TerminalSubscription, ToolContext};
-
-pub(crate) enum Access {
-    Socket,
-    Writer { guard: crate::terminal_directory::Writer },
-    Viewer,
-}
-
-/// An attachment owned by this socket.
-pub(crate) struct OpenTerminal {
-    pub lease_id: LeaseId,
-    pub access: Access,
-    pub stop: CancellationToken,
-    pub output: TerminalSubscription,
-    pub close_state: TerminalCloseState,
-}
+use crate::terminal_directory::{Access, OpenTerminal};
 
 /// The terminals one socket may observe or control.
 #[derive(Default)]

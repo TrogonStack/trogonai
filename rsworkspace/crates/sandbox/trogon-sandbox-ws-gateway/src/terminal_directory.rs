@@ -1,20 +1,36 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::{LeaseId, ServiceAccountId, TenantId, TerminalError, TerminalId, TerminalOp};
 
-use crate::constants::TERMINAL_CLEANUP_TIMEOUT;
+use crate::constants::{DETACHED_TTL, MAX_PERSISTENT, TERMINAL_CLEANUP_TIMEOUT};
 use crate::terminal_close_state::TerminalCloseState;
 use crate::terminal_history::TerminalHistory;
-use crate::terminal_sessions::{Access, OpenTerminal};
-use crate::{EventSender, TerminalSubscription, ToolContext};
+use crate::{EventSender, SandboxBackend, SessionRecord, TerminalSubscription};
 
-const DETACHED_TTL: Duration = Duration::from_secs(300);
-const MAX_PERSISTENT: usize = 1024;
+pub(crate) struct TerminalContext<'a> {
+    pub session: &'a SessionRecord,
+    pub backend: &'a Arc<dyn SandboxBackend>,
+    pub events: &'a EventSender,
+}
+
+pub(crate) enum Access {
+    Socket,
+    Writer { guard: Writer },
+    Viewer,
+}
+
+/// An attachment owned by this socket.
+pub(crate) struct OpenTerminal {
+    pub lease_id: LeaseId,
+    pub access: Access,
+    pub stop: CancellationToken,
+    pub output: TerminalSubscription,
+    pub close_state: TerminalCloseState,
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct TerminalDirectory(Arc<Mutex<HashMap<TerminalId, Entry>>>);
@@ -56,7 +72,7 @@ impl Drop for Writer {
 impl TerminalDirectory {
     pub(crate) async fn register(
         &self,
-        ctx: &ToolContext,
+        ctx: &TerminalContext<'_>,
         id: TerminalId,
         lease: LeaseId,
         mut incoming: mpsc::Receiver<(String, serde_json::Value)>,
@@ -71,7 +87,7 @@ impl TerminalDirectory {
         let (history, reader) = watch::channel(TerminalHistory::default());
         let (ownership, mut deadline) = watch::channel(Ownership::Writing);
         let entry = Entry {
-            tenant: ctx.tenant(),
+            tenant: ctx.session.tenant.clone(),
             account: ctx.session.service_account.clone(),
             lease: lease.clone(),
             history: reader,
@@ -88,7 +104,7 @@ impl TerminalDirectory {
         entries.insert(id.clone(), entry);
         let directory = Arc::downgrade(&self.0);
         let backend = ctx.backend.clone();
-        let key = ctx.api_key().to_owned();
+        let key = ctx.session.api_key.clone();
         tokio::spawn(async move {
             loop {
                 let state = *deadline.borrow_and_update();
@@ -132,7 +148,7 @@ impl TerminalDirectory {
 
     pub(crate) async fn attach(
         &self,
-        ctx: &ToolContext,
+        ctx: &TerminalContext<'_>,
         id: &TerminalId,
         lease: &LeaseId,
         resume_from: Option<u64>,
@@ -154,7 +170,7 @@ impl TerminalDirectory {
 impl Entry {
     fn connect(
         &self,
-        ctx: &ToolContext,
+        ctx: &TerminalContext<'_>,
         id: &TerminalId,
         resume_from: Option<u64>,
         read_only: bool,
@@ -184,7 +200,13 @@ impl Entry {
         Ok(self.stream(ctx, id, resume_from, access))
     }
 
-    fn stream(&self, ctx: &ToolContext, id: &TerminalId, resume_from: Option<u64>, access: Access) -> OpenTerminal {
+    fn stream(
+        &self,
+        ctx: &TerminalContext<'_>,
+        id: &TerminalId,
+        resume_from: Option<u64>,
+        access: Access,
+    ) -> OpenTerminal {
         let stop = CancellationToken::new();
         let output = relay(
             self.history.clone(),
@@ -241,22 +263,4 @@ fn relay(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[tokio::test]
-    async fn fresh_attachment_replays_retained_output_without_a_spurious_reset() {
-        let mut history = TerminalHistory::default();
-        for seq in 0..66 {
-            history.push(json!({"type":"data", "seq":seq,"data":"eA=="}));
-        }
-        let (tx, mut rx) = mpsc::channel(128);
-        let (_updates, reader) = watch::channel(history);
-        let stop = CancellationToken::new();
-        let _relay = relay(reader, "term".into(), None, tx, stop.clone());
-        let first = rx.recv().await.map(|(_, frame)| frame);
-        stop.cancel();
-        assert_eq!(first, Some(json!({"type":"data","seq":2,"data":"eA=="})));
-    }
-}
+mod tests;

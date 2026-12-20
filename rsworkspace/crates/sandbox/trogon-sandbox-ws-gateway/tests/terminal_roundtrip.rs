@@ -9,6 +9,9 @@ use support::{MockSandboxBackend, Socket, TerminalFault, TestResult, api_key, ca
 use tokio_tungstenite::tungstenite::Message;
 use trogon_sandbox_contract::{TerminalDimension, TerminalOp};
 
+use support::{connect_with_token, serve_router, session_token, test_state};
+use trogon_sandbox_ws_gateway::TerminalGateway;
+
 async fn open_terminal(socket: &mut Socket, lease: &str) -> TestResult<String> {
     let opened = call_ok(
         socket,
@@ -477,9 +480,6 @@ async fn a_stopped_forwarder_advises_connection_cleanup_instead_of_close_retry()
 
 #[tokio::test]
 async fn cloned_gateway_replays_across_listeners_but_isolates_distinct_gateways() -> TestResult {
-    use support::{connect_with_token, serve_router, session_token, test_state};
-    use trogon_sandbox_ws_gateway::TerminalGateway;
-
     let mock = Arc::new(MockSandboxBackend::new());
     let key = api_key("handoff");
     let state = test_state(&key, "tenant-test", mock.clone()).await?;
