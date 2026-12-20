@@ -127,8 +127,7 @@ use trogonai_harness_interaction::input_limit_feedback::{
     InputLimitFeedbackSink, InputLimitSurface, report as report_input_limit,
 };
 use trogonai_harness_interaction::input_submit_runtime::{
-    CompactionOperationId, PendingPromptDraft, PendingSkillDisplaySpan, PendingSkillRefresh, PendingSubmission,
-    State as SubmissionState,
+    PendingPromptDraft, PendingSkillDisplaySpan, PendingSkillRefresh, PendingSubmission, State as SubmissionState,
 };
 use trogonai_harness_mcp::command_provider::{
     AuthenticationStart as McpAuthenticationStart, Provider as McpCommandProvider,
@@ -4470,22 +4469,6 @@ struct NativeSubmissionEffects<'runtime, 'host> {
     runtime: &'runtime NativeAppRuntimeComposition<'host>,
 }
 
-impl NativeSubmissionEffects<'_, '_> {
-    fn write_compaction_notice(&mut self, outcome: CompactionOutcome) {
-        let body = match outcome {
-            CompactionOutcome::NoOp => "Nothing to compact.",
-            CompactionOutcome::Busy => "Compaction is unavailable while a turn is in progress.",
-            CompactionOutcome::Cancelled => "Compaction was cancelled.",
-            CompactionOutcome::Failed => "Compaction failed.",
-            CompactionOutcome::Succeeded => "Context compacted.",
-        };
-        let _ = trogonai_harness_core::app_pending_submission_runtime::PendingSubmissionEffects::write_domain_notice(
-            self,
-            SemanticNotice::new("compact", trogonai_harness_types::NoticeTone::Neutral, body),
-        );
-    }
-}
-
 impl trogonai_harness_core::app_pending_submission_runtime::PendingSubmissionEffects
     for NativeSubmissionEffects<'_, '_>
 {
@@ -4743,73 +4726,7 @@ impl trogonai_harness_core::app_pending_submission_runtime::PendingSubmissionEff
         self.clear_queued_prompts(retained_images);
     }
 
-    fn cancel_prompt_credential_refresh(&mut self) {}
-
     fn cancel_provider_preparation(&mut self) {}
-
-    fn has_context_to_compact(&self) -> bool {
-        self.runtime
-            .session
-            .lock()
-            .map(|session| {
-                session.history_len() > 1 && session.context_history_start() < session.history_len().saturating_sub(1)
-            })
-            .unwrap_or(false)
-    }
-
-    fn begin_compaction_activity(&mut self) -> Option<CompactionOperationId> {
-        let id = self.runtime.worker.lock().ok()?.begin_compaction_activity(
-            trogonai_harness_output::compaction_activity::Origin::Manual,
-            None,
-            UnixMillis::new(self.runtime.now_ms()),
-        );
-        let _ = self.runtime.report_working_status();
-        Some(CompactionOperationId::from_raw(id.raw()))
-    }
-
-    fn reject_compaction_activity(&mut self, outcome: CompactionOutcome) {
-        if let Ok(mut worker) = self.runtime.worker.lock() {
-            worker.reject_compaction_activity(outcome, UnixMillis::new(self.runtime.now_ms()));
-        }
-        self.write_compaction_notice(outcome);
-    }
-
-    fn settle_compaction_activity(&mut self, operation: CompactionOperationId, feedback: CompactionFeedback) {
-        if let Ok(mut worker) = self.runtime.worker.lock()
-            && let Some(active) = worker.compaction_activity_snapshot().operation
-            && active.id.raw() == operation.raw()
-            && active.origin == trogonai_harness_output::compaction_activity::Origin::Manual
-            && active.active()
-        {
-            worker.settle_compaction_activity(active.id, feedback, UnixMillis::new(self.runtime.now_ms()));
-        }
-        self.write_compaction_notice(feedback.outcome);
-    }
-
-    fn enqueue_context_compaction(&mut self, operation: CompactionOperationId) -> Result<bool, Self::Error> {
-        let compacted = {
-            let mut session = self
-                .runtime
-                .session
-                .lock()
-                .map_err(|_| "session runtime lock poisoned".to_owned())?;
-            let before = session.context_history_start();
-            session.force_compaction();
-            session.context_history_start() != before
-        };
-        self.settle_compaction_activity(
-            operation,
-            CompactionFeedback {
-                outcome: if compacted {
-                    CompactionOutcome::Succeeded
-                } else {
-                    CompactionOutcome::NoOp
-                },
-                ..CompactionFeedback::default()
-            },
-        );
-        Ok(compacted)
-    }
 }
 
 impl trogonai_harness_core::app_submission_composition::SubmissionCompositionApplication
@@ -6033,8 +5950,9 @@ impl NativeAppRuntimeComposition<'_> {
             .is_some()
     }
 
-    /// Whether a prompt has to wait for the stored-credential read: it is still
-    /// running and no sign-in has supplied a credential meanwhile.
+    /// Whether a prompt, or a resumed session's interrupted response, has to wait
+    /// for the stored-credential read: it is still running and no sign-in has
+    /// supplied a credential meanwhile.
     fn awaiting_prompt_credential(&self) -> bool {
         self.credential_resolution_pending() && self.startup().is_none_or(|startup| startup.credential.is_none())
     }
@@ -6055,6 +5973,7 @@ impl NativeAppRuntimeComposition<'_> {
         let Some(pending) = pending else {
             return;
         };
+        let recovery_waits = pending.recovery_waits;
         let mut poller =
             native_bootstrap::NativeBootstrapApplication::for_pending_skills_poll(self, env!("CARGO_PKG_VERSION"));
         match pending.poll(&mut poller) {
@@ -6068,6 +5987,24 @@ impl NativeAppRuntimeComposition<'_> {
                 self.record_lifecycle("pending_credential_poll_failed");
                 let _ = error;
             }
+        }
+        if recovery_waits && !self.awaiting_prompt_credential() {
+            self.set_recovery_waits(false);
+            // Read again rather than kept: the user may have switched sessions meanwhile.
+            if let Some(state) = self.with_live_session(|writable| writable.state().clone()) {
+                self.continue_paused_recovery(&state);
+            }
+        }
+    }
+
+    fn set_recovery_waits(&self, waits: bool) {
+        if let Some(pending) = self
+            .pending_credential
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+        {
+            pending.recovery_waits = waits;
         }
     }
 
@@ -6773,6 +6710,10 @@ impl NativeAppRuntimeComposition<'_> {
             return;
         };
         if checkpoint.cause == trogonai_harness_types::ModelRecoveryCause::CompactionPrepared {
+            return;
+        }
+        if self.awaiting_prompt_credential() {
+            self.set_recovery_waits(true);
             return;
         }
         match self.has_interrupted_durable_input() {
@@ -7837,20 +7778,25 @@ impl NativeAppRuntimeComposition<'_> {
         snapshots.delete_unreferenced(&orphans, &[]).await;
     }
 
-    fn live_session_id(&self) -> Option<SessionId> {
+    /// Reads the live session from the turn slot, or from persistence while it is parked there.
+    fn with_live_session<T>(&self, read: impl Fn(&trogonai_harness_session::NativeWritableSession) -> T) -> Option<T> {
         let turn_slot = self
             .writable
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .map(|writable| writable.active_id().clone());
+            .map(&read);
         turn_slot.or_else(|| {
             self.session_persistence
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .writable()
-                .map(|writable| writable.active_id().clone())
+                .map(&read)
         })
+    }
+
+    fn live_session_id(&self) -> Option<SessionId> {
+        self.with_live_session(|writable| writable.active_id().clone())
     }
 
     /// The name the terminal's status record shows for this run: the session
@@ -7874,19 +7820,7 @@ impl NativeAppRuntimeComposition<'_> {
     /// A session nothing has happened in is discarded when the shell exits, so
     /// `trogonai-agent --resume` cannot find it until the first prompt is written.
     fn live_session_record(&self) -> Option<(SessionId, bool)> {
-        let turn_slot = self
-            .writable
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(|writable| (writable.active_id().clone(), !writable.is_pristine_started()));
-        turn_slot.or_else(|| {
-            self.session_persistence
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .writable()
-                .map(|writable| (writable.active_id().clone(), !writable.is_pristine_started()))
-        })
+        self.with_live_session(|writable| (writable.active_id().clone(), !writable.is_pristine_started()))
     }
 
     async fn fork_live_session(

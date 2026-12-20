@@ -8558,6 +8558,145 @@ fn a_second_prompt_sent_while_the_key_is_loading_stays_in_the_composer() {
     });
 }
 
+const SIGN_IN_TO_CONTINUE: &str = "sign in to let the interrupted response continue automatically";
+
+/// How often the transcript asks for a sign-in. Counts entries, not drawn
+/// text: until a frame is committed, a resumed transcript draws its replay alone.
+fn sign_in_requests(runtime: &NativeAppRuntimeComposition<'_>) -> usize {
+    runtime
+        .transcript
+        .lock()
+        .unwrap()
+        .entries()
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry,
+                trogonai_harness_render::transcript_blocks::TranscriptEntry::SemanticNotice { body, .. }
+                    if body == SIGN_IN_TO_CONTINUE
+            )
+        })
+        .count()
+}
+
+/// Resumes, as launch does, a session saved with an interrupted response,
+/// while the stored key is still being read.
+fn resume_a_paused_session_while_the_key_is_loading(runtime: &NativeAppRuntimeComposition<'_>) {
+    block_on(runtime.start_fresh_writable()).expect("a writable session starts");
+    let paused = state_pausing_at(
+        runtime,
+        paused_checkpoint(trogonai_harness_types::ModelRecoveryCause::NetworkInterrupted),
+    );
+    block_on(
+        runtime
+            .writable
+            .lock()
+            .unwrap()
+            .as_mut()
+            .expect("the runtime holds a writable session")
+            .commit_state_replacement(
+                paused,
+                trogonai_harness_session::ReplacementReason::Recovery,
+                trogonai_harness_session::log::FailedTailDisposition::RetryExpectedTail,
+                &SessionLogOptions::default(),
+                &runtime.session_host(),
+            ),
+    )
+    .expect("the paused session saves");
+    block_on(AppRuntimeComposition::finish_live_session_resume(runtime)).expect("the session resumes");
+    runtime.collect_loop_facts().expect("the loop facts collect");
+
+    assert_eq!(runtime.worker.lock().unwrap().queued_prompt_count(), 0);
+    assert_eq!(
+        sign_in_requests(runtime),
+        0,
+        "nothing to sign in to while the key is still being read"
+    );
+}
+
+fn late_key() -> StartupCredentialOutcome {
+    StartupCredentialOutcome {
+        credential: Some(SelectedCredential::new(
+            trogonai_harness_types::Credential::new("late-key").expect("a non-empty credential"),
+            CredentialSource::AiGatewayApiKey,
+        )),
+        stored_key_status: StoredKeyReadStatus::NotAttempted,
+    }
+}
+
+#[test]
+fn a_response_resumed_while_the_key_is_loading_continues_with_the_loaded_key() {
+    let outcome = late_key();
+    let token = outcome.credential.as_ref().expect("the read finds a key").token.clone();
+    with_freshly_bootstrapped_native_runtime_resolving_to(CredentialRead::Held, outcome, |runtime, holds| {
+        resume_a_paused_session_while_the_key_is_loading(runtime);
+
+        holds.credential.release();
+        collect_loop_facts_until(runtime, "the interrupted response continues", |runtime| {
+            runtime.worker.lock().unwrap().queued_prompt_count() == 1
+        });
+        runtime.collect_loop_facts().expect("the loop facts collect");
+
+        let mut worker = runtime.worker.lock().unwrap();
+        assert_eq!(worker.queued_prompt_count(), 1, "the response continues once");
+        let queued = worker
+            .try_take_next_prompt(&runtime.tracer)
+            .expect("the interrupted response reaches the worker");
+        drop(worker);
+        assert_eq!(queued.prompt, "finish the migration");
+        assert!(queued.recovery.is_some());
+        assert_eq!(queued.route.authorization, token.into());
+        assert_eq!(sign_in_requests(runtime), 0);
+    });
+}
+
+#[test]
+fn a_response_resumed_while_the_key_is_loading_asks_for_sign_in_once_none_is_found() {
+    with_freshly_bootstrapped_native_runtime(CredentialRead::Held, |runtime, holds| {
+        resume_a_paused_session_while_the_key_is_loading(runtime);
+
+        holds.credential.release();
+        collect_loop_facts_until(runtime, "the key read finishes", |runtime| {
+            !runtime.credential_resolution_pending()
+        });
+
+        assert_eq!(runtime.worker.lock().unwrap().queued_prompt_count(), 0);
+        assert_eq!(sign_in_requests(runtime), 1);
+    });
+}
+
+#[test]
+fn a_prompt_sent_while_a_resumed_response_waits_for_the_key_runs_after_it() {
+    with_freshly_bootstrapped_native_runtime_resolving_to(CredentialRead::Held, late_key(), |runtime, holds| {
+        resume_a_paused_session_while_the_key_is_loading(runtime);
+        submit_while_the_key_is_loading(runtime, holds, "then push it");
+
+        holds.credential.release();
+        collect_loop_facts_until(runtime, "both are queued", |runtime| {
+            runtime.worker.lock().unwrap().queued_prompt_count() == 2
+        });
+
+        let drafts = runtime.worker.lock().unwrap().queued_prompt_drafts();
+        let prompts: Vec<_> = drafts.iter().map(|draft| draft.prompt.as_str()).collect();
+        assert_eq!(prompts, ["finish the migration", "then push it"]);
+    });
+}
+
+#[test]
+fn a_response_waiting_for_the_key_does_not_continue_in_the_session_that_replaces_its_own() {
+    with_freshly_bootstrapped_native_runtime_resolving_to(CredentialRead::Held, late_key(), |runtime, holds| {
+        resume_a_paused_session_while_the_key_is_loading(runtime);
+        block_on(runtime.start_fresh_writable()).expect("a fresh session starts");
+
+        holds.credential.release();
+        collect_loop_facts_until(runtime, "the key read finishes", |runtime| {
+            !runtime.credential_resolution_pending()
+        });
+
+        assert_eq!(runtime.worker.lock().unwrap().queued_prompt_count(), 0);
+    });
+}
+
 /// Builds a committed-file edit turn whose after-content is small enough
 /// to stay inline on its own, with no externalization pass needed, the
 /// shape a small edit keeps from the moment it is committed.
