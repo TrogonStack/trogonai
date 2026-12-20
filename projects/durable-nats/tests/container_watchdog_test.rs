@@ -80,40 +80,110 @@ fn dev_container_goes_when_its_terminal_closes() {
 }
 
 fn dev_container_goes_when_the_command_gets(signal: &str) {
-    let (mut dev, _stdout, name) = start_dev();
-    let id = docker(&["ps", "--quiet", "--filter", &format!("name={name}")]);
-    assert!(!id.is_empty(), "the container {name} is not running");
+    let mut dev = start_dev();
+    let id = dev.container_id();
 
     Command::new("kill")
-        .args([&format!("-{signal}"), &dev.id().to_string()])
+        .args([&format!("-{signal}"), &dev.process.id().to_string()])
         .status()
         .unwrap();
-    assert!(!dev.wait().unwrap().success());
+    assert!(!dev.process.wait().unwrap().success());
     assert_goes(&id, signal);
 }
 
-/// Starts `dev` and returns it with the rest of its output, which it still writes to, and its container's name.
-/// Started again when the engine picked a host port that was taken, as `start_tied` does: a rootless engine does
-/// not see the ports in use outside its own network namespace.
-fn start_dev() -> (Child, Lines<BufReader<ChildStdout>>, String) {
-    const ATTEMPTS: usize = 10;
-    let mut stderr = String::new();
-    for _ in 0..ATTEMPTS {
-        let mut dev = Command::new(env!("CARGO_BIN_EXE_durable-nats"))
+#[test]
+#[ignore]
+fn dev_and_its_container_go_when_the_test_panics() {
+    let mut started = None;
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let dev = start_dev();
+        started = Some((dev.process.id().to_string(), dev.container_id()));
+        panic!("forced");
+    }));
+    assert!(panicked.is_err());
+    let (pid, id) = started.expect("dev did not start");
+
+    let signal = |signal: &str| {
+        Command::new("kill")
+            .args([signal, &pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    let running = signal("-0");
+    if running {
+        signal("-KILL");
+    }
+    assert_goes(&id, "panic");
+    assert!(
+        !running,
+        "dev (pid {pid}) outlived the test that started it"
+    );
+}
+
+/// A running `dev`. Dropping it, also when a test panics, ends the process and removes its container.
+struct Dev {
+    process: Child,
+    /// The rest of its output, which it still writes to.
+    stdout: Lines<BufReader<ChildStdout>>,
+    /// Unknown until `dev` prints it. Its own helper removes the container of one that ended before that.
+    container_name: Option<String>,
+}
+
+impl Dev {
+    fn spawn() -> Self {
+        let mut process = Command::new(env!("CARGO_BIN_EXE_durable-nats"))
             .arg("dev")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let mut stdout = BufReader::new(dev.stdout.take().unwrap()).lines();
-        let name = stdout
+        let stdout = BufReader::new(process.stdout.take().unwrap()).lines();
+        Self {
+            process,
+            stdout,
+            container_name: None,
+        }
+    }
+
+    fn container_id(&self) -> String {
+        let name = self.container_name.as_deref().unwrap();
+        let id = docker(&["ps", "--quiet", "--filter", &format!("name={name}")]);
+        assert!(!id.is_empty(), "the container {name} is not running");
+        id
+    }
+}
+
+impl Drop for Dev {
+    fn drop(&mut self) {
+        // A second panic here would abort the test process, so failures are ignored.
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+        if let Some(name) = &self.container_name {
+            let _ = Command::new("docker")
+                .args(["rm", "--force", "--volumes", name])
+                .output();
+        }
+    }
+}
+
+/// Starts `dev` and waits for its container. Started again when the engine picked a host port that was taken, as
+/// `start_tied` does: a rootless engine does not see the ports in use outside its own network namespace.
+fn start_dev() -> Dev {
+    const ATTEMPTS: usize = 10;
+    let mut stderr = String::new();
+    for _ in 0..ATTEMPTS {
+        let mut dev = Dev::spawn();
+        dev.container_name = dev
+            .stdout
             .by_ref()
             .map_while(Result::ok)
             .find_map(|line| line.strip_prefix("NATS container: ").map(str::to_owned));
-        if let Some(name) = name {
-            return (dev, stdout, name);
+        if dev.container_name.is_some() {
+            return dev;
         }
-        stderr = String::from_utf8(dev.wait_with_output().unwrap().stderr).unwrap();
+        stderr = std::io::read_to_string(dev.process.stderr.take().unwrap()).unwrap();
         let port_taken = ["address already in use", "port is already allocated"]
             .iter()
             .any(|collision| stderr.contains(collision));

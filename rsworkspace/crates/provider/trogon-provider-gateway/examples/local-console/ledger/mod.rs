@@ -162,8 +162,22 @@ impl Ledger {
         self.page(id, before, &constants::SOURCES).await
     }
 
+    /// A durable connection's history, read the way its first release wrote it.
+    pub(super) async fn view(&self, legacy: bool, id: &str, before: Option<&str>) -> Reply {
+        let page = async {
+            if legacy {
+                self.legacy(id, before).await
+            } else {
+                self.read(id, before).await
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), Box::pin(page))
+            .await
+            .map_err(|_| DOWN)?
+    }
+
     // Only for a connection verified against the old immutable release.
-    pub(super) async fn legacy(&self, id: &str, before: Option<&str>) -> Reply {
+    async fn legacy(&self, id: &str, before: Option<&str>) -> Reply {
         if self.start[8..].iter().any(|n| *n != 0) {
             return Err(DOWN);
         }
@@ -190,10 +204,10 @@ impl Ledger {
                 return Err(DOWN);
             }
             if source.name() == "ACCOUNTS" {
-                if !matches!(state.last_sequence - start[i], 2 | 3) {
+                if !matches!(state.last_sequence - start[i], 2..=4) {
                     return Err(DOWN);
                 }
-                let mut events = Vec::with_capacity(3);
+                let mut events = Vec::with_capacity(4);
                 for seq in start[i] + 1..=state.last_sequence {
                     events.push(stream.get_raw_message(seq).await.map_err(|_| DOWN)?);
                 }

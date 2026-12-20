@@ -16,6 +16,8 @@ use tokio::{
 use tower::ServiceExt;
 use url::Url;
 
+#[path = "disconnect_tests.rs"]
+mod disconnect_tests;
 #[path = "../../src/console/oidc/tests/browser_tests/oauth_tests/local_stack_tests/issuer.rs"]
 mod issuer;
 #[path = "recovery_tests.rs"]
