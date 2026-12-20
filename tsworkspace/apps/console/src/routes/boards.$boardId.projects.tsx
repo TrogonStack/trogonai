@@ -1,9 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router';
 
-import { PageHeader } from '@/components/page-header';
+import { ProjectsScreen } from '@/features/board/projects/projects-screen';
 
-export const Route = createFileRoute('/boards/$boardId/projects')({
-  component: () => (
-    <PageHeader eyebrow="Board" title="Projects" description="This part of the Board is moving into the Console." />
-  ),
-});
+export const Route = createFileRoute('/boards/$boardId/projects')({ component: ProjectsRoute });
+
+function ProjectsRoute() {
+  const { boardId } = Route.useParams();
+  return <ProjectsScreen boardId={boardId} />;
+}
