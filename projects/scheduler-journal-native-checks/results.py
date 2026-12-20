@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import re
 
-PREFIX = "processor::execution::wakeup::journal::tests::codec_properties::"
+PREFIX = "processor::execution::wakeup::journal::tests::codec_properties_tests::"
 TESTS = tuple(PREFIX + name for name in (
     "generated_semantic_round_trip", "generated_v1_wire_mapping", "generated_external_revision",
     "generated_rejects_version", "generated_rejects_identity", "generated_rejects_headers",

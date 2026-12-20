@@ -17,7 +17,7 @@ from results import CONTROLS, PREFIX, Outcome, validate
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 SOURCE = Path("rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs")
-TEST_SOURCE = SOURCE.parent / "tests/codec_properties.rs"
+TEST_SOURCE = SOURCE.parent / "tests/codec_properties_tests.rs"
 PRIVATE = REPO / ".trogonai/analysis/journal-native-checks"
 OUTPUT = HERE / ".evidence/native-tests.json"
 TASK = Path(".config/mise/tasks/check/journal-native")
