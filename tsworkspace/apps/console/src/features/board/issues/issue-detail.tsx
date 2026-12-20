@@ -14,11 +14,11 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 
 import { useBoardClient } from '../context';
+import { Markdown } from '../markdown/markdown';
 import { DuplicateDialog } from './duplicate-dialog';
 import { boardFieldDefinitions, FieldControl, tenantDefinitions, TenantFields, type FieldValues } from './fields';
 import { CloneSection, DeleteSection, TransferSection } from './issue-actions';
 import { HierarchySection, SuggestionsSection } from './issue-panels';
-import { Markdown } from './markdown';
 import { MetadataPicker } from './metadata-picker';
 import {
   activeSteps,

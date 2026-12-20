@@ -30,7 +30,7 @@ describe('thread view', () => {
     const article = await screen.findByRole('article', { name: 'Message from alice' });
     expect(within(article).getByText('bold').tagName).toBe('STRONG');
     const link = within(article).getByRole('link', { name: 'site' });
-    expect(link).toHaveAttribute('href', 'https://example.com');
+    expect(link).toHaveAttribute('href', 'https://example.com/');
     expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'));
     expect(article.querySelector('script')).toBeNull();
     expect(within(article).getByText(/kind/)).toBeInTheDocument();

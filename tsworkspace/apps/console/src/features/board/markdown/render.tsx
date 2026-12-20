@@ -2,11 +2,16 @@ import { Fragment, type ReactNode } from 'react';
 
 import { webLink } from './web-link';
 
-// A small, safe Markdown subset rendered straight to React elements. Raw HTML in the source stays
-// literal text, links are limited to plain web links, and images only resolve to the artifact's own
-// attachments, so a document never makes the browser request anything else.
+// The one Markdown renderer for every Board slice. It builds React elements only, so no source ever
+// reaches the DOM as markup. Raw HTML in the source stays literal text, links are limited to
+// credential-free http(s) URLs, and an image never becomes an img element: the caller's media renderer
+// decides what a reference resolves to (the artifacts slice resolves only its own attachments), so a
+// document never makes the browser request anything else.
 
 export type MediaRenderer = (reference: string, label: string) => ReactNode;
+
+// Without a media renderer an image shows as its text, never as a request.
+export const textMedia: MediaRenderer = (_reference, label) => (label ? `[image: ${label}]` : '[image]');
 
 const fence = /^\s{0,3}(`{3,}|~{3,})\s*(\S*)/;
 const heading = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
@@ -265,6 +270,6 @@ const isParagraph = (node: ReactNode): node is React.ReactElement<{ children: Re
   typeof node === 'object' && node !== null && 'type' in node && node.type === 'p';
 const paragraphChildren = (node: React.ReactElement<{ children: ReactNode }>) => node.props.children;
 
-export function renderMarkdown(source: string, media: MediaRenderer): ReactNode[] {
+export function renderMarkdown(source: string, media: MediaRenderer = textMedia): ReactNode[] {
   return blocks(source.replace(/\r\n?/g, '\n').split('\n'), media, 'md');
 }
