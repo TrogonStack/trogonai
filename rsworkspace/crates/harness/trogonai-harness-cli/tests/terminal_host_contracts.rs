@@ -2157,6 +2157,10 @@ real_host_test! {
 
 real_host_test! {
     fn a_concurrent_close_ends_a_pending_wait_on_the_same_session() {
+        // Far longer than a close takes on a busy machine. Left alone, the
+        // wait runs this long and answers with something other than the
+        // session's termination signal.
+        const WAIT_LIMIT: Duration = Duration::from_secs(60);
         let home = Home::create("wait-pending-close");
         let workspace = home.workspace();
         let launcher = HostProcesses::new(&home, &[("TROGONAI_AGENT_TERMINAL_HOST_IDLE_MS", "200")]);
@@ -2168,13 +2172,19 @@ real_host_test! {
         let started = start(
             &mut unrelated,
             &workspace,
-            Some("printf ready; exec sleep 30"),
+            Some("printf ready; exec sleep 300"),
             until(matching("ready"), 5_000),
             None,
         );
         let mut control =
             RawPeer::handshake(&home.endpoint(), 4, 5, ProtocolCapabilities::KNOWN.bits()).peer;
+        control
+            .stream
+            .set_read_timeout(Some(WAIT_LIMIT * 2))
+            .expect("a read timeout can be set");
+        let wait_limit_ms = u64::try_from(WAIT_LIMIT.as_millis()).expect("the limit fits in milliseconds");
         let pending = CorrelationId::new(NonZeroU64::new(1).expect("a positive correlation"));
+        let asked = Instant::now();
         control.send(
             &encode_frame(
                 5,
@@ -2182,8 +2192,8 @@ real_host_test! {
                 Some(pending),
                 &MessagePayload::Request(Box::new(wait_request(
                     &started,
-                    ReturnCondition::Quiet(NonZeroU64::new(20_000).expect("a positive quiet")),
-                    30_000,
+                    ReturnCondition::Quiet(NonZeroU64::new(wait_limit_ms).expect("a positive quiet")),
+                    wait_limit_ms,
                 ))),
             )
             .expect("a wait encodes"),
@@ -2196,6 +2206,7 @@ real_host_test! {
             panic!("a close answers with a close: {closed:?}");
         };
         assert_eq!(closed.session.lifecycle, Lifecycle::Closed);
+        let close_took = closed_at.elapsed();
 
         let answered = control
             .receive()
@@ -2212,9 +2223,9 @@ real_host_test! {
             "a force close ends a pending wait with the session's own termination signal"
         );
         assert!(
-            closed_at.elapsed() < Duration::from_secs(5),
-            "a pending wait outlived the close that ended its session by {:?}",
-            closed_at.elapsed()
+            asked.elapsed() < WAIT_LIMIT,
+            "the close took {close_took:?}, but the wait was answered only after {:?}, once its own limit had passed",
+            asked.elapsed()
         );
 
         assert!(wait_until(HOST_WAIT, || child_pids(host_pid).is_empty()));
