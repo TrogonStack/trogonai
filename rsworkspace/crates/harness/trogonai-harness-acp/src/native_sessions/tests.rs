@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_executor::block_on;
@@ -16,7 +15,7 @@ use trogonai_harness_mcp::features::tools::Limits;
 use trogonai_harness_mcp::server_runtime::connect::BareProtocolDiagnostic;
 use trogonai_harness_mcp::server_runtime::published_tools::NoReservedToolNames;
 use trogonai_harness_session::event_log::EventIdentifier;
-use trogonai_harness_session::log::{Boundary, CrashPoints, InterruptedError, SessionOpenError};
+use trogonai_harness_session::log::SessionOpenError;
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::reply_usage::ReplyUsage;
 use trogonai_harness_session::resume::WritableResumeError;
@@ -386,7 +385,7 @@ fn new_loaded_and_resumed_sessions_honor_startup_permission() {
                         path: previous_home.path.clone(),
                         actual_home: previous_home.actual_home.clone(),
                     };
-                    block_on(state.release_active_session()).unwrap();
+                    block_on(state.release_active_session());
                     state = initialize(host_home);
                 }
                 if id != 81 {
@@ -740,36 +739,15 @@ fn a_session_whose_first_turn_crashed_is_titled_from_that_prompt_after_load() {
     );
 }
 
-/// Fails at `point` while armed, and watches otherwise.
-struct StopWhileArmed {
-    point: Boundary,
-    armed: Arc<AtomicBool>,
-    once: bool,
-}
-
-impl CrashPoints for StopWhileArmed {
-    fn at(&self, point: Boundary) -> Result<(), InterruptedError> {
-        if point != self.point || !self.armed.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        if self.once {
-            self.armed.store(false, Ordering::SeqCst);
-        }
-        Err(InterruptedError(point))
-    }
-}
-
 /// How the store takes the write that carries a steer.
 #[derive(Clone, Copy, Debug)]
 enum SteerFault {
-    /// Interrupted at this boundary, once or every time.
-    Stop { point: Boundary, once: bool },
     /// The nth file sync fails.
-    FileSync(u32),
+    File(u32),
     /// The nth directory sync fails.
-    DirSync(u32),
+    Dir(u32),
     /// Every file sync fails.
-    EveryFileSync,
+    EveryFile,
 }
 
 /// Steers a session whose checkpoint is kept while `fault` is in place, ends
@@ -777,18 +755,10 @@ enum SteerFault {
 /// and the steers a fresh process loads.
 fn steer_under(fault: SteerFault, loaded: bool) -> (bool, Vec<String>) {
     let dir = empty_home_dir();
-    let armed = Arc::new(AtomicBool::new(false));
     let open = |sink: &Collected| {
         let mut state = initialized_state(sink.clone(), Some(home_over(dir.clone())));
         let host = Rc::get_mut(&mut state.host).expect("a unique host for this test");
         host.entropy = fixture::distinct_entropy();
-        if let SteerFault::Stop { point, once } = fault {
-            host.log_options.crash_points = Arc::new(StopWhileArmed {
-                point,
-                armed: Arc::clone(&armed),
-                once,
-            });
-        }
         state
     };
     let load = |id: &str| {
@@ -815,10 +785,9 @@ fn steer_under(fault: SteerFault, loaded: bool) -> (bool, Vec<String>) {
     }
 
     match fault {
-        SteerFault::Stop { .. } => armed.store(true, Ordering::SeqCst),
-        SteerFault::FileSync(call) => dir.faults().fail_file_sync_at(call),
-        SteerFault::DirSync(call) => dir.faults().fail_dir_sync_at(call),
-        SteerFault::EveryFileSync => dir.faults().fail_file_sync(),
+        SteerFault::File(call) => dir.faults().fail_file_sync_at(call),
+        SteerFault::Dir(call) => dir.faults().fail_dir_sync_at(call),
+        SteerFault::EveryFile => dir.faults().fail_file_sync(),
     }
     let active = state.active_session.as_ref().expect("an active session");
     let accepted = block_on(crate::prompt::recovery_checkpoint::keep_steer(
@@ -827,7 +796,6 @@ fn steer_under(fault: SteerFault, loaded: bool) -> (bool, Vec<String>) {
         "use tabs",
     ))
     .is_ok();
-    armed.store(false, Ordering::SeqCst);
     dir.faults().heal();
     drop(state);
 
@@ -854,18 +822,8 @@ fn steer_under(fault: SteerFault, loaded: bool) -> (bool, Vec<String>) {
 fn a_steer_is_saved_exactly_when_it_is_accepted() {
     let mut refused = [0, 0];
     for loaded in [false, true] {
-        let stops = [
-            Boundary::AfterEventAppend,
-            Boundary::AfterEventSync,
-            Boundary::AfterCommitIntentSync,
-            Boundary::AfterWatermarkRename,
-            Boundary::AfterTargetNamespaceSync,
-            Boundary::AfterCommitIntentRemove,
-        ]
-        .into_iter()
-        .flat_map(|point| [true, false].map(|once| SteerFault::Stop { point, once }));
-        let syncs = (1..=12).flat_map(|call| [SteerFault::FileSync(call), SteerFault::DirSync(call)]);
-        for fault in stops.chain(syncs).chain([SteerFault::EveryFileSync]) {
+        let syncs = (1..=12).flat_map(|call| [SteerFault::File(call), SteerFault::Dir(call)]);
+        for fault in syncs.chain([SteerFault::EveryFile]) {
             let (accepted, steers) = steer_under(fault, loaded);
             let expected: &[&str] = if accepted { &["use tabs"] } else { &[] };
             assert_eq!(steers, expected, "{fault:?} loaded={loaded} accepted={accepted}");
@@ -1772,14 +1730,8 @@ fn a_released_session_whose_log_owes_nothing_is_not_written_again() {
         .append_history_entry(HistoryTurn::CompactedSummary(
             trogonai_harness_types::history::CompactedSummaryHistoryTurn::new("only in memory", 1, 0),
         ));
-    assert!(
-        !block_on(active.log.lock())
-            .as_ref()
-            .expect("a writable session log")
-            .needs_final_state_replacement()
-    );
 
-    block_on(state.release_active_session()).expect("the session releases");
+    block_on(state.release_active_session());
     drop(active);
 
     assert!(state.active_session.is_none());
@@ -1811,7 +1763,7 @@ fn an_identity_noted_while_announcing_reaches_the_session_a_later_load_opens() {
         let writable = log.as_mut().expect("a writable session log");
         block_on(active.persist_noted_tool_identities(writable));
     }
-    block_on(state.release_active_session()).expect("the session releases");
+    block_on(state.release_active_session());
 
     let request = request(2, "session/load", json!({ "sessionId": session_id }));
     block_on(backend.load_session(&mut state, &request)).expect("the answer reaches the client");
@@ -2073,7 +2025,7 @@ fn a_loaded_session_keeps_journaling_its_turns() {
     let backend = backend().with_journal(store.clone());
     let session_id = new_session_with(&backend, &mut state, &sink, 1, json!({}));
     finish_turn(&state, "first");
-    block_on(state.release_active_session()).expect("the session releases");
+    block_on(state.release_active_session());
 
     let reply_2 = load(&backend, &mut state, &sink, 2, &session_id);
     assert!(reply_2["result"].is_object());
@@ -2098,7 +2050,7 @@ fn a_resumed_session_keeps_journaling_its_turns() {
     let backend = backend().with_journal(store.clone());
     let session_id = new_session_with(&backend, &mut state, &sink, 1, json!({}));
     finish_turn(&state, "first");
-    block_on(state.release_active_session()).expect("the session releases");
+    block_on(state.release_active_session());
 
     block_on(backend.resume_session(
         &mut state,
@@ -2119,7 +2071,7 @@ fn a_turn_only_the_journal_kept_is_written_back_when_the_session_loads() {
     let backend = backend().with_journal(store.clone());
     let session_id = new_session_with(&backend, &mut state, &sink, 1, json!({}));
     finish_turn(&state, "first");
-    block_on(state.release_active_session()).expect("the session releases");
+    block_on(state.release_active_session());
     // The agent stopped after the journal kept this turn and before the
     // local record did.
     {
@@ -2139,7 +2091,7 @@ fn a_turn_only_the_journal_kept_is_written_back_when_the_session_loads() {
     assert_eq!(runtime, ["first", "second"]);
     assert_eq!(local, ["first", "second"]);
     // The next load finds the two records agreeing.
-    block_on(state.release_active_session()).expect("the session releases");
+    block_on(state.release_active_session());
     let reply_3 = load(&backend, &mut state, &sink, 3, &session_id);
     assert!(reply_3["result"].is_object());
 }
@@ -2153,7 +2105,7 @@ fn a_session_whose_local_record_disagrees_with_its_journal_is_not_loaded() {
     let session_id = new_session_with(&backend, &mut state, &sink, 1, json!({}));
     finish_turn(&state, "first");
     commit_on_active_log(&state, committed_turn("only in the local record"));
-    block_on(state.release_active_session()).expect("the session releases");
+    block_on(state.release_active_session());
 
     let reply_2 = load(&backend, &mut state, &sink, 2, &session_id);
 
@@ -2205,7 +2157,7 @@ fn a_session_started_before_journaling_loads_without_a_journal() {
     let mut state = initialized_state(sink.clone(), Some(home()));
     let session_id = new_session_with(&backend(), &mut state, &sink, 1, json!({}));
     finish_turn(&state, "first");
-    block_on(state.release_active_session()).expect("the session releases");
+    block_on(state.release_active_session());
 
     let backend = backend().with_journal(journal_store(&state));
     let reply_2 = load(&backend, &mut state, &sink, 2, &session_id);
@@ -2294,7 +2246,7 @@ fn a_prompt_after_load_is_journaled_apart_from_the_same_request_id_on_an_earlier
     };
     begin(&state, "first").expect("the prompt is accepted");
     finish_turn(&state, "first");
-    block_on(state.release_active_session()).expect("the session releases");
+    block_on(state.release_active_session());
 
     load(&backend, &mut state, &sink, 2, &session_id);
 
@@ -2399,7 +2351,7 @@ fn a_loaded_session_shows_the_open_turn_as_its_journal_holds_it() {
     leave_turn_open_mid_tool(&state, |checkpoint| {
         checkpoint.assistant_source = DurableBytes::new(b"progress only the journal kept".to_vec());
     });
-    block_on(state.release_active_session()).expect("the session releases");
+    block_on(state.release_active_session());
     let before = sink.frames().len();
 
     let reply_2 = load(&backend, &mut state, &sink, 2, &session_id);

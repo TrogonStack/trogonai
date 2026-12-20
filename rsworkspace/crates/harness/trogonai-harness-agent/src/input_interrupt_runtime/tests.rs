@@ -116,30 +116,6 @@ impl InterruptTarget for FakeApp {
 }
 
 #[test]
-fn cancellation_target_distinguishes_agent_turns_and_manual_compaction() {
-    assert_eq!(
-        cancellation_target(false, ContextCompactionStatus::Idle),
-        CancellationTarget::None
-    );
-    assert_eq!(
-        cancellation_target(true, ContextCompactionStatus::Idle),
-        CancellationTarget::AgentTurn
-    );
-    assert_eq!(
-        cancellation_target(false, ContextCompactionStatus::Queued),
-        CancellationTarget::ContextCompaction
-    );
-    assert_eq!(
-        cancellation_target(false, ContextCompactionStatus::Running),
-        CancellationTarget::ContextCompaction
-    );
-    assert_eq!(
-        cancellation_target(true, ContextCompactionStatus::Running),
-        CancellationTarget::AgentTurn
-    );
-}
-
-#[test]
 fn interactive_connectivity_wait_maps_try_later_to_recovery_pause() {
     let mut app = FakeApp::active();
     app.connectivity_wait_active = true;

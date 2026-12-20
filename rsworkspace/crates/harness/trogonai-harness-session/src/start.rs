@@ -11,7 +11,7 @@ use crate::loaded_writable::LoadedWritableSession;
 use crate::log::{CommitPreparation, Options, SessionOpenError};
 use crate::store::SessionStore;
 use crate::summary_scan::initial_index_effect;
-use crate::writable::{SessionHost, SessionStartError, WritableSession};
+use crate::writable::{SessionHost, SessionStartError};
 
 /// Why a session could not be started in this store.
 #[derive(Debug, thiserror::Error)]
@@ -46,12 +46,8 @@ pub async fn start_writable_session(
     )
 }
 
-/// Starts a child session, written in the conversation format from the start.
-///
-/// A child is opened again right after it is made, and a session written in the
-/// older event-log format would be imported into the conversation format on
-/// that first open. A child never names the project's latest session, so it
-/// needs none of the latest-pointer upkeep that format carries along.
+/// Starts a child session, which never names the project's latest session and so
+/// needs none of the latest-pointer upkeep.
 ///
 /// # Errors
 ///
@@ -139,44 +135,11 @@ pub async fn start_writable_session_observing_latest(
     })
 }
 
-/// Starts a session in the older event-log format, the way an older runtime
-/// left one behind, for tests that read, repair or resume such a session.
-///
-/// Nothing in this runtime starts a session this way; it starts them in the
-/// conversation format. Unlike the older runtime, this moves no latest pointer.
-#[cfg(test)]
-pub(crate) async fn start_legacy_event_log_session(
-    store: &SessionStore,
-    initial_state: crate::durable_state::DurableSessionState,
-    options: &Options,
-    host: &SessionHost<'_>,
-) -> Result<WritableSession, StartError> {
-    let mut session = store
-        .root()
-        .start_writable_session(initial_state, options, host)
-        .await?;
-    attach_writable_child_capability(store.root().display_root(), &mut session).await?;
-    Ok(session)
-}
-
-/// Gives a started session the hold it writes its managed children through.
+/// Gives a loaded conversation session the hold it writes its managed children through.
 ///
 /// The path is spelled from the sessions directory rather than asked of the handle, because
 /// what it is for is telling a person where a file is, and a directory that has been replaced
 /// under an open handle still answers with the name it had.
-pub(crate) async fn attach_writable_child_capability(
-    sessions_display_root: &std::path::Path,
-    session: &mut WritableSession,
-) -> Result<(), ChildStoreError> {
-    let display_path = layout::session_dir(sessions_display_root, session.log().session_id());
-    let handle: &std::sync::Arc<dyn PrivateDirHandle> = session.log().store().handle();
-    let capability =
-        SessionChildCapability::init(handle.clone(), display_path.to_string_lossy(), Mode::Writable).await?;
-    session.install_child_capability(capability);
-    Ok(())
-}
-
-/// Gives a loaded conversation session the hold it writes its managed children through.
 pub async fn attach_loaded_writable_child_capability(
     sessions_display_root: &std::path::Path,
     session: &mut LoadedWritableSession,
