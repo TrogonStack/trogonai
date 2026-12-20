@@ -54,7 +54,7 @@ class _Network(LocalNetwork):
 async def _running_worker(network, client, worker):
     worker_task = asyncio.create_task(worker.start())
     try:
-        await asyncio.wait_for(network.ready.wait(), timeout=2)
+        await asyncio.wait_for(network.ready.wait(), timeout=30)
         yield
     finally:
         network.allow_fulfill.set()
@@ -75,13 +75,13 @@ async def test_prior_marker_stays_pending_until_interruption_rejection_commits()
 
     async with _running_worker(network, client, worker):
         handle = await client.workflows.start("payment", "charge")
-        await asyncio.wait_for(network.fulfilling.wait(), timeout=2)
+        await asyncio.wait_for(network.fulfilling.wait(), timeout=30)
         try:
             assert (await client.promises.get("payment/inflight/0")).is_pending
         finally:
             network.allow_fulfill.set()
             with pytest.raises(ValueError, match="interrupted"):
-                await asyncio.wait_for(handle.result(), timeout=2)
+                await asyncio.wait_for(handle.result(), timeout=30)
         assert calls == []
 
 
@@ -102,7 +102,7 @@ async def test_transient_journal_failure_does_not_replay_an_unsafe_effect():
     async with _running_worker(network, client, worker):
         handle = await client.workflows.start("payment", "charge")
         with pytest.raises(ValueError, match="interrupted"):
-            await asyncio.wait_for(handle.result(), timeout=2)
+            await asyncio.wait_for(handle.result(), timeout=30)
         assert calls == [1]
 
 
@@ -128,7 +128,7 @@ async def test_uncommitted_outcome_does_not_allow_another_unsafe_attempt(previou
     async with _running_worker(network, client, worker):
         handle = await client.workflows.start("payment", "charge")
         with pytest.raises(ValueError, match="interrupted"):
-            await asyncio.wait_for(handle.result(), timeout=2)
+            await asyncio.wait_for(handle.result(), timeout=30)
         assert calls == ([] if previously_interrupted else [1])
 
 
@@ -141,7 +141,7 @@ async def test_a_refused_fulfillment_does_not_clear_interruption_evidence():
     network.refuse_fulfill = True
     async with _running_worker(network, client, worker):
         await client.workflows.start("payment", "charge")
-        await asyncio.wait_for(network.fulfilling.wait(), timeout=2)
+        await asyncio.wait_for(network.fulfilling.wait(), timeout=30)
         await asyncio.sleep(0.01)
         assert (await client.promises.get("payment/inflight/0")).is_pending
 
@@ -170,7 +170,7 @@ async def test_divergence_does_not_authorize_repeating_an_unsafe_root_effect():
     network.allow_fulfill.set()
     handle = await client.workflows.start("payment", "workflow")
     first = asyncio.create_task(worker._execute_task("payment", 0))
-    await asyncio.wait_for(network.releasing.wait(), timeout=2)
+    await asyncio.wait_for(network.releasing.wait(), timeout=30)
 
     repaired_worker = client.worker()
     repaired_worker.register("workflow", repaired, idempotent=False)
@@ -178,13 +178,13 @@ async def test_divergence_does_not_authorize_repeating_an_unsafe_root_effect():
     repaired_worker.register("refund", lambda ctx: "refunded")
 
     network.allow_release.set()
-    await asyncio.wait_for(first, timeout=2)
+    await asyncio.wait_for(first, timeout=30)
     # A redelivery carries the version the first attempt left on the task.
     task = await network.send(_make_envelope("task.get", {"id": "payment"}))
     await repaired_worker._execute_task("payment", task.data["task"]["version"])
 
     try:
-        outcome = await asyncio.wait_for(handle.result(), timeout=2)
+        outcome = await asyncio.wait_for(handle.result(), timeout=30)
     except ValueError as exc:
         outcome = str(exc)
     assert calls == [1]

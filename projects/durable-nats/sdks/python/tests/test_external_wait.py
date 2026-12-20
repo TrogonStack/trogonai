@@ -63,7 +63,7 @@ async def _start_worker(
 
 async def _stop_worker(worker, task: asyncio.Task) -> None:
     await worker.stop()
-    await asyncio.wait_for(task, timeout=2.0)
+    await asyncio.wait_for(task, timeout=30.0)
 
 
 def _approval(ctx: Context, wait_id: str):

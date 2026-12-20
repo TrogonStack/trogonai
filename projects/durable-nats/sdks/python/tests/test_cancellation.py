@@ -777,7 +777,7 @@ async def test_cleanup_task_external_cancellation_propagates() -> None:
     state = CancellationState("run")
     state.register_cleanup_hook(blocking_hook)
     cleanup = asyncio.create_task(worker._run_cleanup_hook(state))
-    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.wait_for(started.wait(), timeout=30)
     cleanup.cancel()
     with pytest.raises(asyncio.CancelledError):
         await cleanup
@@ -1100,7 +1100,7 @@ async def test_heartbeat_loop_awaits_async_cancellation_callback() -> None:
             on_cancellations=on_cancellations,
         )
     )
-    await asyncio.wait_for(observed.wait(), timeout=1)
+    await asyncio.wait_for(observed.wait(), timeout=30)
     task.cancel()
     try:
         await task

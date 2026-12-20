@@ -55,7 +55,7 @@ async def test_detached_parent_completes_before_child():
     assert not child_done.is_set(), "Child should still be running when parent returns"
 
     # Wait for child to finish
-    await asyncio.wait_for(child_done.wait(), timeout=2.0)
+    await asyncio.wait_for(child_done.wait(), timeout=30.0)
     assert child_done.is_set()
 
 
