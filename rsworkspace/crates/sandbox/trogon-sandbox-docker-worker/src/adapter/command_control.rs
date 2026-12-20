@@ -205,7 +205,16 @@ impl DockerWorkerProvider {
             },
         };
 
-        match Self::signal_exec(&self.docker, &container_id, &exec_id, execution_id, signal).await {
+        match Self::signal_exec(
+            &self.docker,
+            &container_id,
+            &exec_id,
+            execution_id,
+            signal,
+            KILL_APPEAR_LIMIT,
+        )
+        .await
+        {
             SignalOutcome::Signaled => {
                 if signal == UnixSignal::Kill {
                     match Self::wait_exec_exit_code(&self.docker, &exec_id).await {
@@ -378,7 +387,16 @@ impl DockerWorkerProvider {
         let exec_id = Self::wait_for_exec_id(executions, execution_id)
             .await
             .ok_or_else(|| anyhow::anyhow!("Docker exec identity is unconfirmed"))?;
-        match Self::signal_exec(docker, container_id, &exec_id, execution_id, UnixSignal::Kill).await {
+        match Self::signal_exec(
+            docker,
+            container_id,
+            &exec_id,
+            execution_id,
+            UnixSignal::Kill,
+            DEADLINE_APPEAR_LIMIT,
+        )
+        .await
+        {
             SignalOutcome::Gone(exit_code) => Ok(TimeoutCleanup::Exited(exit_code)),
             SignalOutcome::Signaled => Self::wait_exec_exit_code(docker, &exec_id)
                 .await
@@ -442,15 +460,20 @@ impl DockerWorkerProvider {
 
     /// Signals every process in the container whose environment carries the
     /// execution's marker, which covers the whole process tree because
-    /// children inherit it. Falls back to the exec's host-reported pid when
-    /// the scan is unavailable or matches nothing, so a missed scan never
-    /// hides a live command.
+    /// children inherit it.
+    ///
+    /// The engine answers an exec start, and reports the exec running, before
+    /// its process exists, so a scan that matches nothing proves nothing on its
+    /// own. The scan repeats until it matches, the engine reports the exec
+    /// ended, or `appear_limit` passes. The pid the engine reports is no
+    /// substitute: it belongs to the engine host's PID namespace.
     pub(super) async fn signal_exec(
         docker: &Docker,
         container_id: &str,
         exec_id: &str,
         execution_id: &ExecutionId,
         signal: UnixSignal,
+        appear_limit: Duration,
     ) -> SignalOutcome {
         let script = vec![
             "sh".to_string(),
@@ -460,77 +483,51 @@ impl DockerWorkerProvider {
             format!("{EXECUTION_ID_ENV}={execution_id}"),
             signal.as_str().to_string(),
         ];
-        let output = Self::exec_collect(
-            docker,
-            container_id,
-            script,
-            None,
-            &std::collections::BTreeMap::new(),
-            ExecStdin::None,
-            Some(SIGNAL_EXEC_USER),
-            None,
-            None,
-            OutputRetention::Buffer,
-        )
-        .await;
-        match output {
-            Ok(output) if output.exit_code == 0 => SignalOutcome::Signaled,
-            other => {
-                warn!(exec_id, outcome = ?other.as_ref().map(|o| o.exit_code), "marker signal found nothing, falling back to exec pid");
-                Self::signal_exec_by_pid(docker, container_id, exec_id, signal).await
-            }
-        }
-    }
-
-    /// Legacy path: resolves the exec's PID via `docker.inspect_exec` and runs `kill
-    /// -<SIGNAL> <pid>` as root in the same container. Returns `false` when
-    /// the process is already gone, `true` once the kill exec itself has run.
-    pub(super) async fn signal_exec_by_pid(
-        docker: &Docker,
-        container_id: &str,
-        exec_id: &str,
-        signal: UnixSignal,
-    ) -> SignalOutcome {
-        let inspect = match docker.bounded_inspect_exec(exec_id).await {
-            Ok(inspect) => inspect,
-            Err(e) => {
-                warn!(exec_id, error = %e, "inspect_exec failed while signaling exec");
-                return SignalOutcome::Uncertain(format!("cannot inspect command for signaling: {e}"));
-            }
-        };
-        if inspect.running == Some(false) {
-            return SignalOutcome::Gone(inspect.exit_code.unwrap_or(-1) as i32);
-        }
-        let Some(pid) = inspect.pid.filter(|pid| *pid > 0) else {
-            return SignalOutcome::Uncertain("the running command has no confirmed process id".into());
-        };
-
-        let kill_cmd = vec!["kill".to_string(), format!("-{}", signal.as_str()), pid.to_string()];
-        match Self::exec_collect(
-            docker,
-            container_id,
-            kill_cmd,
-            None,
-            &std::collections::BTreeMap::new(),
-            ExecStdin::None,
-            Some(SIGNAL_EXEC_USER),
-            None,
-            None,
-            OutputRetention::Buffer,
-        )
-        .await
-        {
-            Ok(output) if output.exit_code == 0 => SignalOutcome::Signaled,
-            Ok(output) => match docker.bounded_inspect_exec(exec_id).await {
-                Ok(inspect) if inspect.running == Some(false) => {
-                    SignalOutcome::Gone(inspect.exit_code.unwrap_or(-1) as i32)
+        let deadline = tokio::time::Instant::now() + appear_limit;
+        let mut pause = SIGNAL_RESCAN_INTERVAL;
+        loop {
+            let scan = Self::exec_collect(
+                docker,
+                container_id,
+                script.clone(),
+                None,
+                &std::collections::BTreeMap::new(),
+                ExecStdin::None,
+                Some(SIGNAL_EXEC_USER),
+                None,
+                None,
+                OutputRetention::Buffer,
+            )
+            .await;
+            let failure = match scan {
+                Ok(output) if output.exit_code == 0 => return SignalOutcome::Signaled,
+                Ok(output) if output.exit_code == 1 => None,
+                Ok(output) => Some(format!("signal command exited {}", output.exit_code)),
+                Err(error) => Some(format!("signal command failed: {error}")),
+            };
+            match docker.bounded_inspect_exec(exec_id).await {
+                Ok(inspect) => {
+                    if let Some(exit_code) = ended_exit_code(&inspect) {
+                        return SignalOutcome::Gone(exit_code);
+                    }
                 }
-                _ => SignalOutcome::Uncertain(format!("signal command exited {}", output.exit_code)),
-            },
-            Err(error) => {
-                warn!(exec_id, %error, "kill exec failed while signaling exec");
-                SignalOutcome::Uncertain(format!("signal command failed: {error}"))
+                Err(error) => {
+                    warn!(exec_id, %error, "inspect_exec failed while signaling exec");
+                    return SignalOutcome::Uncertain(format!("cannot inspect command for signaling: {error}"));
+                }
             }
+            if let Some(message) = failure {
+                warn!(exec_id, message, "could not signal exec");
+                return SignalOutcome::Uncertain(message);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return SignalOutcome::Uncertain(format!(
+                    "no process of the command appeared within {}s, and the engine does not report it ended",
+                    appear_limit.as_secs()
+                ));
+            }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(SIGNAL_RESCAN_MAX);
         }
     }
 

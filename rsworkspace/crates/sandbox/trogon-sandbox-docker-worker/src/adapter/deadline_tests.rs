@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::error::Error;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex as StdMutex, MutexGuard, PoisonError};
@@ -39,8 +40,9 @@ struct RemoteExecution {
     stdout: StdMutex<Vec<u8>>,
     inspection_observed: Notify,
     marker_attempts: AtomicUsize,
-    pid_attempts: AtomicUsize,
-    exit_during_pid_signal: AtomicBool,
+    /// Exec states still to be reported before the command's process exists. Each inspection takes one, and a scan
+    /// matches nothing while any is left.
+    starting: StdMutex<VecDeque<serde_json::Value>>,
     /// A command that ignores SIGTERM and dies on SIGKILL without its output stream closing: the engine reports the
     /// exec exited while the collector still waits for the stream.
     slow_collector: AtomicBool,
@@ -66,6 +68,10 @@ fn locked<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
 impl RemoteExecution {
     fn signal_reply(&self) -> SignalReply {
         *locked(&self.signal_reply)
+    }
+
+    fn scan_matches(&self) -> bool {
+        matches!(self.signal_reply(), SignalReply::Success) && locked(&self.starting).is_empty()
     }
 }
 
@@ -303,16 +309,13 @@ async fn foreground(provider: &DockerWorkerProvider, lease: &LeaseId) -> anyhow:
 }
 
 #[tokio::test]
-async fn foreground_timeout_does_not_claim_completion_when_both_kill_paths_fail() -> TestResult {
+async fn foreground_timeout_does_not_claim_completion_when_the_signal_fails() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let api = DockerApi::start(SignalReply::ApiError).await?;
     let (provider, lease) = provider(&api, server.client().await).await?;
     let result = foreground(&provider, &lease).await;
     let still_running = api.remote.running.load(Ordering::SeqCst);
-    let attempts = (
-        api.remote.marker_attempts.load(Ordering::SeqCst),
-        api.remote.pid_attempts.load(Ordering::SeqCst),
-    );
+    let scans = api.remote.marker_attempts.load(Ordering::SeqCst);
     let execution = provider
         .executions
         .lock()
@@ -324,13 +327,13 @@ async fn foreground_timeout_does_not_claim_completion_when_both_kill_paths_fail(
     settle_remote(&provider, &lease, &execution, &api).await?;
     api.shutdown().await?;
     assert!(still_running);
-    assert_eq!(attempts, (1, 1));
+    assert_eq!(scans, 1);
     assert!(result.is_err(), "the command may still be running: {result:?}");
     Ok(())
 }
 
 #[tokio::test]
-async fn detached_timeout_does_not_claim_completion_when_both_kill_paths_fail() -> TestResult {
+async fn detached_timeout_does_not_claim_completion_when_the_signal_fails() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let api = DockerApi::start(SignalReply::ApiError).await?;
     let (provider, lease) = provider(&api, server.client().await).await?;
@@ -342,14 +345,11 @@ async fn detached_timeout_does_not_claim_completion_when_both_kill_paths_fail() 
     })
     .await?;
     let still_running = api.remote.running.load(Ordering::SeqCst);
-    let attempts = (
-        api.remote.marker_attempts.load(Ordering::SeqCst),
-        api.remote.pid_attempts.load(Ordering::SeqCst),
-    );
+    let scans = api.remote.marker_attempts.load(Ordering::SeqCst);
     settle_remote(&provider, &lease, &execution, &api).await?;
     api.shutdown().await?;
     assert!(still_running);
-    assert_eq!(attempts, (1, 1));
+    assert_eq!(scans, 1);
     assert!(
         matches!(polled, Some(PollCommandResponse::Denied(LeaseError::Backend { .. }))),
         "the command may still be running: {polled:?}"
@@ -367,17 +367,14 @@ async fn failed_signal_does_not_report_signaled(reply: SignalReply) -> TestResul
         .kill_command_for_lease(&lease, &execution, UnixSignal::Kill)
         .await;
     let still_running = api.remote.running.load(Ordering::SeqCst);
-    let attempts = (
-        api.remote.marker_attempts.load(Ordering::SeqCst),
-        api.remote.pid_attempts.load(Ordering::SeqCst),
-    );
-    let signal_exit_reads = api.remote.signal_exit_reads.load(Ordering::SeqCst);
+    let scans = api.remote.marker_attempts.load(Ordering::SeqCst);
     settle_remote(&provider, &lease, &execution, &api).await?;
     api.shutdown().await?;
     assert!(still_running);
-    assert_eq!(attempts, (1, 1));
     if matches!(reply, SignalReply::Nonzero) {
-        assert_eq!(signal_exit_reads, 2, "both signal exit codes were inspected");
+        assert!(scans > 1, "a scan that matches nothing is repeated");
+    } else {
+        assert_eq!(scans, 1);
     }
     assert!(
         matches!(response, KillCommandResponse::Denied(LeaseError::Backend { .. })),
@@ -392,32 +389,67 @@ async fn kill_command_does_not_report_signaled_after_api_failures() -> TestResul
 }
 
 #[tokio::test]
-async fn kill_command_does_not_report_signaled_after_nonzero_kill_exit() -> TestResult {
+async fn kill_command_does_not_report_signaled_when_no_process_appears() -> TestResult {
     failed_signal_does_not_report_signaled(SignalReply::Nonzero).await
 }
 
+/// What Docker and Podman report, in order, after they answer an exec start but before its process exists.
+fn starting_states() -> [(&'static str, VecDeque<serde_json::Value>); 2] {
+    let states = |exit_code: Option<i32>| {
+        [(false, 0), (true, 4242)]
+            .map(|(running, pid)| {
+                serde_json::json!({
+                    "ID":"held", "Running":running, "ExitCode":exit_code, "Pid":pid, "CanRemove":false,
+                })
+            })
+            .into()
+    };
+    [("docker", states(None)), ("podman", states(Some(0)))]
+}
+
+/// A signal sent right after start can scan before the command's process exists (#3625).
 #[tokio::test]
-async fn a_command_that_exits_during_failed_pid_signaling_is_already_completed() -> TestResult {
+async fn kill_waits_for_the_process_of_a_started_exec_to_appear() -> TestResult {
     let server = JetStreamTestServer::start().await;
-    let api = DockerApi::start(SignalReply::Nonzero).await?;
-    let (provider, lease) = provider(&api, server.client().await).await?;
-    let execution = detached(&provider, &lease, 60).await?;
-    api.remote.started.notified().await;
-    api.remote.exit_during_pid_signal.store(true, Ordering::SeqCst);
-    let response = provider
-        .kill_command_for_lease(&lease, &execution, UnixSignal::Term)
-        .await;
-    let attempts = (
-        api.remote.marker_attempts.load(Ordering::SeqCst),
-        api.remote.pid_attempts.load(Ordering::SeqCst),
-    );
-    settle_remote(&provider, &lease, &execution, &api).await?;
-    api.shutdown().await?;
-    assert_eq!(attempts, (1, 1));
-    assert!(
-        matches!(response, KillCommandResponse::AlreadyCompleted),
-        "the exact Docker execution exited while its signal command failed: {response:?}"
-    );
+    for (engine, states) in starting_states() {
+        let api = DockerApi::start(SignalReply::Success).await?;
+        *locked(&api.remote.starting) = states;
+        let (provider, lease) = provider(&api, server.client().await).await?;
+        let execution = detached(&provider, &lease, 60).await?;
+        api.remote.started.notified().await;
+        let response = provider
+            .kill_command_for_lease(&lease, &execution, UnixSignal::Term)
+            .await;
+        let signaled = api.remote.release.is_cancelled();
+        let scans = api.remote.marker_attempts.load(Ordering::SeqCst);
+        settle_remote(&provider, &lease, &execution, &api).await?;
+        let shutdown = api.shutdown().await;
+        assert_eq!(response, KillCommandResponse::Signaled, "{engine}");
+        assert!(signaled, "{engine}: the command must not be left running");
+        assert_eq!(
+            scans, 3,
+            "{engine}: two scans before the process exists, one that finds it"
+        );
+        shutdown?;
+    }
+    Ok(())
+}
+
+/// A deadline can pass in the same window; the command must still be killed and reported as timed out (#3625).
+#[tokio::test]
+async fn a_deadline_waits_for_the_process_of_a_started_exec_to_appear() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    for (engine, states) in starting_states() {
+        let api = DockerApi::start(SignalReply::Success).await?;
+        *locked(&api.remote.starting) = states;
+        let (provider, lease) = provider(&api, server.client().await).await?;
+        let result = foreground(&provider, &lease).await;
+        let signaled = api.remote.release.is_cancelled();
+        let shutdown = api.shutdown().await;
+        assert!(signaled, "{engine}: the command must not be left running: {result:?}");
+        assert_eq!(result?.timed_out, CommandTimeoutStatus::TimedOut, "{engine}");
+        shutdown?;
+    }
     Ok(())
 }
 
@@ -729,7 +761,6 @@ async fn delayed_collection_preserves_an_already_exited_native_status() -> TestR
         api.remote.release.cancel();
         was_held
     });
-    let pid_attempts = api.remote.pid_attempts.load(Ordering::SeqCst);
     api.shutdown().await?;
     assert!(
         stream_was_delayed,
@@ -739,7 +770,6 @@ async fn delayed_collection_preserves_an_already_exited_native_status() -> TestR
     assert_eq!(output.exit_code, 124);
     assert_eq!(output.timed_out, CommandTimeoutStatus::WithinDeadline);
     assert_eq!(output.stdout, b"late-output-sentinel\n");
-    assert_eq!(pid_attempts, 0);
     Ok(())
 }
 
