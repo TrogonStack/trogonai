@@ -28,6 +28,7 @@ fn base_schedule(id: &str) -> Schedule {
         catchup_window: None,
         schedule: ScheduleEventSchedule::Every {
             every: std::time::Duration::from_secs(30),
+            starts_at: None,
         },
         delivery: ScheduleEventDelivery::NatsMessage {
             subject: "agent.run".to_string(),
@@ -360,6 +361,7 @@ async fn append_projects_full_lifecycle_and_reads_stream() {
             id,
             ScheduleEventSchedule::Every {
                 every: std::time::Duration::from_secs(30),
+                starts_at: None,
             },
             rich_delivery(),
             rich_message(),
@@ -472,6 +474,7 @@ async fn append_enforces_write_preconditions() {
         id,
         ScheduleEventSchedule::Every {
             every: std::time::Duration::from_secs(30),
+            starts_at: None,
         },
         rich_delivery(),
         rich_message(),

@@ -57,6 +57,11 @@ impl ApiError {
         }
     }
 
+    /// Whether the call may have taken effect although it failed.
+    pub(crate) fn leaves_outcome_unknown(&self) -> bool {
+        matches!(self, Self::Unavailable { .. } | Self::Transport(_))
+    }
+
     /// A transport failure that carries no request URL, since the URL can name a sandbox.
     pub(crate) fn transport(error: reqwest::Error) -> Self {
         Self::Transport(error.without_url().to_string())

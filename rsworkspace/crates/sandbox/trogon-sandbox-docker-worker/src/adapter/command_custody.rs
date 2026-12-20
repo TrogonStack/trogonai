@@ -9,6 +9,9 @@ use trogon_sandbox_protocol::tenant_scoped_kv_key;
 
 use super::constants::{COMMAND_CUSTODY_BUCKET, MAX_CUSTODY_RECORD_BYTES};
 
+#[cfg(test)]
+pub(super) mod faults;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Owner {
@@ -86,6 +89,8 @@ pub(super) enum Phase {
     Bound,
     Running,
     Canceled,
+    /// The launch failed and nothing of it can run. A cancellation still turns it into `Canceled`.
+    Failed,
     Preserved,
 }
 
@@ -198,6 +203,12 @@ impl Record {
             Phase::Bound | Phase::Running => {
                 bound && self.origin == Some(CommandLaunchOrigin::Created) && self.native.is_some()
             }
+            Phase::Failed => {
+                bound
+                    && self.origin == Some(CommandLaunchOrigin::Created)
+                    && self.native.is_none()
+                    && !self.cancel_requested
+            }
             Phase::Preserved => bound && self.origin == Some(CommandLaunchOrigin::Reused) && self.native.is_none(),
             Phase::Canceled => {
                 self.cancel_requested
@@ -234,6 +245,8 @@ pub(super) struct Stored {
 pub(super) struct Custody {
     context: jetstream::Context,
     store: OnceCell<kv::Store>,
+    #[cfg(test)]
+    pub faults: faults::Faults,
 }
 
 impl Custody {
@@ -241,6 +254,8 @@ impl Custody {
         Self {
             context,
             store: OnceCell::new(),
+            #[cfg(test)]
+            faults: faults::Faults::default(),
         }
     }
 
@@ -330,17 +345,48 @@ impl Custody {
                     .as_ref()
                     .is_none_or(|absence| next.absence.as_ref() == Some(absence))
                 && (next.phase != Phase::Canceled
-                    || expected.record.phase == Phase::Reserved
+                    || matches!(expected.record.phase, Phase::Reserved | Phase::Failed)
                     || expected.record.native.is_some())
                 && (!expected.record.cancel_requested || next.cancel_requested),
             "immutable command authority changed"
         );
-        match self
+        self.write(expected, next).await
+    }
+
+    /// Ends the record of a launch that left nothing behind, as canceled when a cancellation came first. It also drops
+    /// the native identity a bound launch recorded, because that supervisor is gone and never started the command.
+    pub async fn end_failed(&self, expected: &Stored) -> anyhow::Result<Option<Stored>> {
+        let mut ended = expected.record.clone();
+        ensure!(
+            !matches!(ended.phase, Phase::Canceled | Phase::Preserved),
+            "command custody is already settled"
+        );
+        ended.native = None;
+        ended.phase = if ended.cancel_requested {
+            Phase::Canceled
+        } else {
+            Phase::Failed
+        };
+        self.write(expected, ended).await
+    }
+
+    async fn write(&self, expected: &Stored, next: Record) -> anyhow::Result<Option<Stored>> {
+        #[cfg(test)]
+        let fault = self.faults.next().await;
+        #[cfg(test)]
+        match fault {
+            faults::Fault::Conflict => return Ok(None),
+            faults::Fault::Fail => anyhow::bail!("scripted replace failure"),
+            _ => {}
+        }
+        let replaced = self
             .storage()
             .await?
             .update(next.owner.key(&next.launch_key)?, next.bytes()?, expected.revision)
-            .await
-        {
+            .await;
+        #[cfg(test)]
+        ensure!(!matches!(fault, faults::Fault::LoseReply), "scripted lost reply");
+        match replaced {
             Ok(revision) => Ok(Some(Stored { record: next, revision })),
             Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => Ok(None),
             Err(error) => Err(error.into()),

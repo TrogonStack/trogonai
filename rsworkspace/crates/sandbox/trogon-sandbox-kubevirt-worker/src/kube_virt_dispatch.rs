@@ -6,7 +6,8 @@ use trogon_sandbox_contract::{
     ProviderLease, TenantId,
 };
 use trogon_sandbox_protocol::{
-    AttemptLedger, AttemptLedgerError, LifecycleEmitter, ProviderError, reject_unsupported_privileged,
+    AttemptLedger, AttemptLedgerError, LifecycleEmitter, ProviderError, reject_unsupported_guest,
+    reject_unsupported_privileged,
 };
 
 use crate::launch_lease::launch_lease;
@@ -51,6 +52,7 @@ impl KubeVirtDispatch<'_> {
             .ledger
             .dispatch(&identity, &dispatch.request.tenant, || async {
                 reject_unsupported_privileged(&dispatch.request.spec, self.provider.profile())?;
+                reject_unsupported_guest(&dispatch.request.spec, self.provider.profile().placement.guest)?;
                 let allocate = async {
                     let mut lease = self
                         .provider

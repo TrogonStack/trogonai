@@ -51,6 +51,9 @@ pub struct OpenTurn {
     pub(super) images: Vec<JournalToolResult>,
     /// Code-mode runs under calls that have no result yet.
     pub(super) scripts: Vec<super::ScriptRecord>,
+    /// When the code-mode runs started whose calls the checkpoint answers as
+    /// interrupted, for a new call that repeats one of them.
+    pub(super) interrupted_scripts: Vec<super::ScriptStart>,
     pub(super) yielded: bool,
 }
 
@@ -60,6 +63,24 @@ impl OpenTurn {
     #[must_use]
     pub fn script(&self, call: &ToolCallId) -> Option<&super::ScriptRecord> {
         self.scripts.iter().find(|record| record.start.call == *call)
+    }
+
+    /// When a code-mode program under `call` started, while the checkpoint
+    /// answers the call as interrupted.
+    #[must_use]
+    pub fn interrupted_script(&self, call: &ToolCallId) -> Option<&super::ScriptStart> {
+        self.interrupted_scripts.iter().find(|start| start.call == *call)
+    }
+
+    /// The starts of every known run whose call `checkpoint` answers as
+    /// interrupted.
+    fn scripts_interrupted_in(&self, checkpoint: &RecoveryCheckpoint) -> Vec<super::ScriptStart> {
+        self.interrupted_scripts
+            .iter()
+            .chain(self.scripts.iter().map(|record| &record.start))
+            .filter(|start| interrupted(checkpoint, &start.call))
+            .cloned()
+            .collect()
     }
 
     /// The original captured checkpoint.
@@ -411,6 +432,7 @@ impl JournalState {
                 let mut intents = Vec::new();
                 let mut results = Vec::new();
                 let mut scripts = Vec::new();
+                let mut interrupted_scripts = Vec::new();
                 if let Some(open) = &self.open {
                     if progress.checkpoint.authority != open.progress.checkpoint.authority
                         || progress.checkpoint.user != open.progress.checkpoint.user
@@ -439,6 +461,15 @@ impl JournalState {
                             scripts.extend(open.script(&call.id).cloned());
                         }
                     }
+                    interrupted_scripts = open.scripts_interrupted_in(&progress.checkpoint);
+                }
+                for operation in &mut self.external {
+                    if operation.turn == self.turn
+                        && operation.never_sent()
+                        && answered(&progress.checkpoint, &operation.registration.call.id)
+                    {
+                        operation.closed = true;
+                    }
                 }
                 let mut placed = HashSet::new();
                 for id in &progress.placed {
@@ -461,6 +492,7 @@ impl JournalState {
                     results,
                     images: Vec::new(),
                     scripts,
+                    interrupted_scripts,
                     yielded: false,
                 });
             }
@@ -802,13 +834,22 @@ impl JournalState {
     }
 }
 
-fn answered(checkpoint: &RecoveryCheckpoint, id: &ToolCallId) -> bool {
+fn answer<'a>(checkpoint: &'a RecoveryCheckpoint, id: &ToolCallId) -> Option<&'a PersistedToolResult> {
     checkpoint
         .execution
         .tool_steps
         .iter()
         .flat_map(|step| &step.tool_results)
-        .any(|result| result.call == *id)
+        .find(|result| result.call == *id)
+}
+
+fn answered(checkpoint: &RecoveryCheckpoint, id: &ToolCallId) -> bool {
+    answer(checkpoint, id).is_some()
+}
+
+/// Whether `checkpoint` says the call was running when its process died.
+pub(super) fn interrupted(checkpoint: &RecoveryCheckpoint, id: &ToolCallId) -> bool {
+    answer(checkpoint, id).is_some_and(|result| result.output == trogonai_harness_session::INTERRUPTED_TOOL_OUTPUT)
 }
 
 pub(super) fn validate_checkpoint(checkpoint: &RecoveryCheckpoint) -> Result<(), JournalError> {

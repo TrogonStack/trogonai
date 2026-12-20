@@ -786,7 +786,12 @@ struct ReplayDocument {
 impl ReplayDocument {
     /// Whether the document was saved for exactly these calls, in this order.
     fn describes(&self, calls: &[ToolCall]) -> bool {
-        self.ids.len() == calls.len() && self.ids.iter().zip(calls).all(|(id, call)| id == call.id.as_str())
+        self.ids.len() == calls.len()
+            && self
+                .ids
+                .iter()
+                .zip(calls)
+                .all(|(id, call)| id == call.wire_id().as_str())
     }
 }
 
@@ -894,7 +899,7 @@ pub fn project_replay(
     }
     // The calls must be the saved ones, in order, with some removed.
     let mut saved = document.ids.iter();
-    let subset = calls.iter().all(|call| saved.any(|id| id == call.id.as_str()));
+    let subset = calls.iter().all(|call| saved.any(|id| id == call.wire_id().as_str()));
     if !subset {
         return Ok(None);
     }
@@ -904,7 +909,7 @@ pub fn project_replay(
         .filter_map(|block| match block {
             ReplayBlock::Thinking(value) | ReplayBlock::Fallback(value) | ReplayBlock::ToolSearch(value) => Some(value),
             ReplayBlock::Text(value) => include_text.then_some(value),
-            ReplayBlock::ToolUse(id) => calls.iter().any(|call| call.id.as_str() == id).then(|| {
+            ReplayBlock::ToolUse(id) => calls.iter().any(|call| call.wire_id().as_str() == id).then(|| {
                 to_value(&ToolUseReference {
                     kind: "tool_use",
                     id: &id,
@@ -912,7 +917,7 @@ pub fn project_replay(
             }),
         })
         .collect();
-    let ids: Vec<String> = calls.iter().map(|call| call.id.as_str().to_owned()).collect();
+    let ids: Vec<String> = calls.iter().map(|call| call.wire_id().as_str().to_owned()).collect();
     Ok(Some(ProviderReplay {
         source: source.source.clone(),
         parts_json: write_replay(kept, &ids),

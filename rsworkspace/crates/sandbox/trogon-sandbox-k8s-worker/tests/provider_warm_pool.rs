@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use support::*;
 use tokio_util::sync::CancellationToken;
-use trogon_sandbox_contract::{Digest, NetworkPolicy};
+use trogon_sandbox_contract::{Digest, GuestArchitecture, NetworkPolicy};
 use trogon_sandbox_k8s_worker::{DigestCache, WarmPool, WarmPoolConfig};
 use trogon_sandbox_protocol::Provider;
 use trogon_sandbox_providers::{K8sMicroVmConfig, LABEL_LEASE_DEADLINE, LABEL_LEASE_ID, LABEL_WARM_POOL};
@@ -402,5 +402,49 @@ async fn a_restarted_pool_relearns_its_sources_from_the_pods() -> TestResult {
     };
     let source = world.cluster.object("pods", only).ok_or("the pod is gone")?;
     assert!(source["metadata"]["annotations"].is_object());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pool_does_not_count_the_warm_pods_of_another_architecture() -> TestResult {
+    let (world, pool, digests) = pooled(settings()).await?;
+    let artifact = seed_snapshot(&world.registry, REPOSITORY, b"rootfs").await?;
+    digests.insert(artifact.digest.clone());
+    pool.reconcile().await?;
+    run_pods(&world);
+    edit_pods(&world, |_, pod| {
+        pod["spec"]["nodeSelector"] = json!({"kubernetes.io/os": "linux", "kubernetes.io/arch": "amd64"});
+    });
+
+    let fresh = Arc::new(DigestCache::new(8));
+    let arm64 = WarmPool::new(
+        world
+            .cluster
+            .provider_with(K8sMicroVmConfig::new(NAMESPACE).with_guest_architecture(GuestArchitecture::Arm64))?,
+        Arc::new(world.registry.client()?),
+        fresh.clone(),
+        settings(),
+        IMAGE.into(),
+        world.registry.address.clone(),
+        REPOSITORY.into(),
+        "gvisor".into(),
+    );
+    arm64.reconcile().await?;
+    assert!(arm64.population().await.is_empty());
+    assert!(
+        !fresh.contains(&artifact.digest),
+        "the amd64 pool's digest is not this pool's"
+    );
+
+    fresh.insert(artifact.digest.clone());
+    arm64.reconcile().await?;
+    let created = world
+        .cluster
+        .names("pods")
+        .iter()
+        .filter_map(|name| world.cluster.object("pods", name))
+        .filter(|pod| pod["spec"]["nodeSelector"]["kubernetes.io/arch"] == "arm64")
+        .count();
+    assert_eq!(created, 2, "the amd64 pods do not fill the arm64 pool");
     Ok(())
 }

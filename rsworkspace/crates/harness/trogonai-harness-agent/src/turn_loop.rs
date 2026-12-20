@@ -190,16 +190,8 @@ pub enum AnswerVerdict {
 
 impl AnswerVerdict {
     /// Reads an answer against everything that would stop a step using it.
-    ///
-    /// `turn_messages` is the turn so far, which the answer's calls must not
-    /// reuse an identity from.
     #[must_use]
-    pub fn of(
-        answer: &ProviderCompletion,
-        turn_messages: &[Message],
-        vision: VisionMode,
-        last_word: Option<LastWord>,
-    ) -> Self {
+    pub fn of(answer: &ProviderCompletion, vision: VisionMode, last_word: Option<LastWord>) -> Self {
         if let Some(unusable) = UnusableAnswer::of(answer, vision) {
             return Self::Unusable(unusable);
         }
@@ -208,7 +200,7 @@ impl AnswerVerdict {
         {
             return Self::LastWordCalledTools(last_word);
         }
-        if let Some(refused) = RefusedCalls::of(answer, turn_messages) {
+        if let Some(refused) = RefusedCalls::of(answer) {
             return Self::Refused(refused);
         }
         Self::Usable

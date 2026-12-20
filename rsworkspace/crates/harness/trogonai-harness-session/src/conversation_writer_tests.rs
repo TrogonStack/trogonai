@@ -58,6 +58,7 @@ fn conversation_writer_appends_one_durable_line_per_event() {
                         arguments_json: r#"{"command":"printf done"}"#.to_owned(),
                         argument_integrity: trogonai_harness_types::chat::ArgumentIntegrity::Valid,
                         provisional_id: None,
+                        issued_as: None,
                         provider_result: None,
                         final_identity: FinalToolIdentity::Valid,
                         provenance: ToolExecutionProvenance::TrogonaiLocal,

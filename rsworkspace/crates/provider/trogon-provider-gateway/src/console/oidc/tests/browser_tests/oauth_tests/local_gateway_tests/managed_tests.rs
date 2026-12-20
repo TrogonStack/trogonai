@@ -256,8 +256,10 @@ impl Managed {
             .push_back(status);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn start(
         js: jetstream::Context,
+        restore: async_nats::Client,
         tenant: &TenantAccount,
         person: SubjectPrincipal,
         connection_id: &str,
@@ -269,7 +271,7 @@ impl Managed {
         if !simulated {
             return Err(());
         }
-        let journal = Box::pin(super::relay::Journal::open(&js)).await?;
+        let journal = Box::pin(super::relay::Journal::durable(&js, jetstream::new(restore), false)).await?;
         Box::pin(Self::launch(
             Startup {
                 js,

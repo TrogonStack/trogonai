@@ -6,13 +6,14 @@ use async_trait::async_trait;
 use futures_executor::block_on;
 use futures_util::StreamExt;
 use trogonai::provider::{
-    EventStream, FinishReason, Message, ProviderCompletion, ProviderError, ProviderRequest,
-    StreamEvent, StreamProvider, ToolCall, ToolCallId, ToolName, ToolStatus,
+    EventStream, FinishReason, Message, ProviderCompletion, ProviderError, ProviderRequest, StreamEvent,
+    StreamProvider, ToolCall, ToolCallId, ToolName, ToolStatus,
 };
 use trogonai::{
-    CommandDisposition, Error, ModelId, Prompt, RequestId, SessionEvent, StopReason, System,
-    TextOrigin, TurnPresentationOutcome,
+    CommandDisposition, Error, ModelId, Prompt, RequestId, SessionEvent, StopReason, System, TextOrigin,
+    TurnPresentationOutcome,
 };
+use trogonai_harness_sdk_external_consumer_acceptance::typed_prompt;
 use trogonai_native::LocalHost;
 
 const SENTINEL: &str = "sdk-real-workspace-read-41b7";
@@ -56,12 +57,7 @@ impl ScriptedProvider {
 impl StreamProvider for ScriptedProvider {
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
         assert_eq!(request.model.as_str(), "gpt-4");
-        assert!(
-            request
-                .tools
-                .iter()
-                .any(|tool| tool.name.as_str() == "read_file")
-        );
+        assert!(request.tools.iter().any(|tool| tool.name.as_str() == "read_file"));
         assert!(
             !request
                 .tools
@@ -76,7 +72,7 @@ impl StreamProvider for ScriptedProvider {
         let events = match index {
             1 => {
                 assert!(request.messages.iter().any(
-                    |message| matches!(message, Message::User { content, .. } if content == PROMPT)
+                    |message| matches!(message, Message::User { content, .. } if typed_prompt(content) == PROMPT)
                 ));
                 let call = ToolCall::local(
                     ToolCallId::new("sdk-read").unwrap(),
@@ -125,12 +121,7 @@ impl StreamProvider for ScriptedProvider {
 
 fn configured(workspace: &Workspace, provider: Arc<ScriptedProvider>) -> System {
     System::builder()
-        .host(
-            LocalHost::read_only(&workspace.0)
-                .unwrap()
-                .profile()
-                .unwrap(),
-        )
+        .host(LocalHost::read_only(&workspace.0).unwrap().profile().unwrap())
         .model(ModelId::new("gpt-4").unwrap())
         .provider(provider)
         .build()
@@ -144,15 +135,9 @@ fn native_profile_configuration_has_no_provider_or_workspace_side_effect() {
     let provider = Arc::new(ScriptedProvider::default());
     let _system = configured(&workspace, provider.clone());
     assert_eq!(provider.calls(), 0);
-    assert_eq!(
-        std::fs::read(workspace.0.join("proof.txt")).unwrap(),
-        before
-    );
+    assert_eq!(std::fs::read(workspace.0.join("proof.txt")).unwrap(), before);
     assert_eq!(std::fs::read_dir(&workspace.0).unwrap().count(), 1);
-    assert!(matches!(
-        LocalHost::read_only("relative"),
-        Err(Error::InvalidInput(_))
-    ));
+    assert!(matches!(LocalHost::read_only("relative"), Err(Error::InvalidInput(_))));
 }
 
 #[test]
@@ -201,10 +186,14 @@ fn another_rust_package_drives_real_session_tool_events_and_identified_receipts(
             |event| matches!(&event.event, SessionEvent::ToolStarted { call_id, tool_name, .. }
             if call_id.as_str() == "sdk-read" && tool_name.as_str() == "read_file")
         ));
-        assert!(events.iter().any(|event| matches!(&event.event, SessionEvent::ToolFinished { call_id, result: Some(result), .. }
-            if call_id.as_str() == "sdk-read" && result.contains(SENTINEL))));
-        assert!(events.iter().any(|event| matches!(&event.event, SessionEvent::TextChunk { origin: TextOrigin::Assistant, text }
-            if text == "verified-from-tool")));
+        assert!(events.iter().any(
+            |event| matches!(&event.event, SessionEvent::ToolFinished { call_id, result: Some(result), .. }
+            if call_id.as_str() == "sdk-read" && result.contains(SENTINEL))
+        ));
+        assert!(events.iter().any(
+            |event| matches!(&event.event, SessionEvent::TextChunk { origin: TextOrigin::Assistant, text }
+            if text == "verified-from-tool")
+        ));
         assert!(matches!(
             &events.last().unwrap().event,
             SessionEvent::TurnFinished {
@@ -272,12 +261,7 @@ impl SecurityProvider {
 #[async_trait]
 impl StreamProvider for SecurityProvider {
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
-        assert!(
-            request
-                .tools
-                .iter()
-                .any(|tool| tool.name.as_str() == "read_file")
-        );
+        assert!(request.tools.iter().any(|tool| tool.name.as_str() == "read_file"));
         assert!(
             !request
                 .tools
@@ -293,7 +277,7 @@ impl StreamProvider for SecurityProvider {
         let events = match index {
             1 => {
                 assert!(request.messages.iter().any(|message| matches!(message,
-                    Message::User { content, .. } if content == SECURITY_PROMPT)));
+                    Message::User { content, .. } if typed_prompt(content) == SECURITY_PROMPT)));
                 let call = self.call.clone();
                 vec![
                     Ok(StreamEvent::ToolCallStarted {
@@ -322,9 +306,7 @@ impl StreamProvider for SecurityProvider {
                             content,
                             status,
                             ..
-                        } if tool_call_id == &self.call.id && tool_name == &self.call.name => {
-                            Some((content, *status))
-                        }
+                        } if tool_call_id == &self.call.id && tool_name == &self.call.name => Some((content, *status)),
                         _ => None,
                     })
                     .collect();
@@ -377,9 +359,7 @@ fn security_json_string(value: &str) -> String {
         match character {
             '"' => encoded.push_str("\\\""),
             '\\' => encoded.push_str("\\\\"),
-            character if character <= '\u{1f}' => {
-                encoded.push_str(&format!("\\u{:04x}", u32::from(character)))
-            }
+            character if character <= '\u{1f}' => encoded.push_str(&format!("\\u{:04x}", u32::from(character))),
             character => encoded.push(character),
         }
     }
@@ -392,9 +372,7 @@ fn bounded_public<F: std::future::Future>(future: F) -> F::Output {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         let mut context = std::task::Context::from_waker(futures_util::task::noop_waker_ref());
-        if let std::task::Poll::Ready(output) =
-            std::future::Future::poll(future.as_mut(), &mut context)
-        {
+        if let std::task::Poll::Ready(output) = std::future::Future::poll(future.as_mut(), &mut context) {
             return output;
         }
         assert!(
@@ -405,27 +383,16 @@ fn bounded_public<F: std::future::Future>(future: F) -> F::Output {
     }
 }
 
-fn public_security_probe(
-    workspace: &Workspace,
-    name: &str,
-    arguments: String,
-    expected: SecurityExpectation,
-) {
+fn public_security_probe(workspace: &Workspace, name: &str, arguments: String, expected: SecurityExpectation) {
     let provider = Arc::new(SecurityProvider::new(name, arguments, expected));
     let system = System::builder()
-        .host(
-            LocalHost::read_only(&workspace.0)
-                .unwrap()
-                .profile()
-                .unwrap(),
-        )
+        .host(LocalHost::read_only(&workspace.0).unwrap().profile().unwrap())
         .model(ModelId::new("gpt-4").unwrap())
         .provider(provider.clone())
         .build()
         .unwrap();
     assert!(provider.requests.lock().unwrap().is_empty());
-    let session =
-        bounded_public(system.open()).expect("public SDK opens the production read-only profile");
+    let session = bounded_public(system.open()).expect("public SDK opens the production read-only profile");
     let mut run = bounded_public(session.start(Prompt::identified(
         RequestId::new("sdk-security-request").unwrap(),
         SECURITY_PROMPT,
@@ -441,8 +408,7 @@ fn public_security_probe(
         let event = event.expect("production observation stream remains valid");
         match &event.event {
             SessionEvent::ToolFinished {
-                result: Some(result),
-                ..
+                result: Some(result), ..
             } => {
                 assert!(
                     !result.contains(OUTSIDE_SENTINEL),
@@ -459,8 +425,8 @@ fn public_security_probe(
         }
         events.push(event);
     }
-    let outcome = bounded_public(run.finish())
-        .expect("ordinary refused tool result remains a completed scripted session");
+    let outcome =
+        bounded_public(run.finish()).expect("ordinary refused tool result remains a completed scripted session");
     assert_eq!(outcome.outcome, TurnPresentationOutcome::Completed);
     assert_eq!(outcome.stop_reason, StopReason::EndTurn);
     assert_eq!(outcome.text, "security-control-complete");
@@ -517,10 +483,7 @@ fn native_read_only_profile_refuses_absolute_and_parent_traversal_reads_outside_
         read_arguments("proof.txt"),
         SecurityExpectation::ReadProof,
     );
-    let parent_traversal = format!(
-        "../{}/outside.txt",
-        outside.root.file_name().unwrap().to_str().unwrap()
-    );
+    let parent_traversal = format!("../{}/outside.txt", outside.root.file_name().unwrap().to_str().unwrap());
     for path in [outside.file.to_str().unwrap(), parent_traversal.as_str()] {
         outside.unchanged();
         public_security_probe(
@@ -588,12 +551,7 @@ fn native_read_only_profile_refuses_forced_unadvertised_write_and_shell_calls() 
         "{{\"path\":\"proof.txt\",\"content\":{}}}",
         security_json_string("forced-write-must-not-land")
     );
-    public_security_probe(
-        &workspace,
-        "write_file",
-        write,
-        SecurityExpectation::Refused,
-    );
+    public_security_probe(&workspace, "write_file", write, SecurityExpectation::Refused);
     assert_eq!(
         std::fs::read_to_string(workspace.0.join("proof.txt")).unwrap(),
         format!("{SENTINEL}\n")

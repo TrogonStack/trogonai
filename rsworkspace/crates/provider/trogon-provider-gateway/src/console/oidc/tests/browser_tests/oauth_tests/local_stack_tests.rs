@@ -190,9 +190,18 @@ async fn managed_openrouter_checks_only_its_own_key() {
     let stack = Box::pin(Stack::new()).await;
     let id = uuid::Uuid::new_v4().to_string();
     let key = trogon_std::SecretString::new(rotated_access()).unwrap();
-    let broker = Box::pin(NativeBrokerFixture::start_openrouter(stack.tenant.as_str(), &id, key)).await;
+    let mut servers = Vec::new();
+    let broker = Box::pin(NativeBrokerFixture::start_openrouter(
+        &mut servers,
+        stack.tenant.as_str(),
+        &id,
+        key,
+    ))
+    .await;
+    let (_restore_server, _, restore) = bus().await;
     let managed = Box::pin(local_gateway_tests::Managed::start(
         stack.js.clone(),
+        restore,
         &stack.tenant,
         stack.person,
         &id,
@@ -335,8 +344,10 @@ async fn assert_journal(js: &jetstream::Context, routes: u64, invocations: u64) 
 async fn check_managed_relay(tenant: &TenantAccount, person: SubjectPrincipal, id: &str, broker: &NativeBrokerFixture) {
     let (_discovery, _, discovery_client) = bus().await;
     let js = jetstream::new(discovery_client);
+    let (_restore_server, _, restore) = bus().await;
     let managed = Box::pin(local_gateway_tests::Managed::start(
         js.clone(),
+        restore,
         tenant,
         person,
         id,
@@ -413,7 +424,15 @@ async fn exercise(live: bool) {
     ))
     .await;
     let id = pin_verified_link(&js, &tenant, &person, slot).await;
-    let mut broker = Box::pin(NativeBrokerFixture::start(tenant.as_str(), &id, grant, provider)).await;
+    let mut servers = Vec::new();
+    let mut broker = Box::pin(NativeBrokerFixture::start(
+        &mut servers,
+        tenant.as_str(),
+        &id,
+        grant,
+        provider,
+    ))
+    .await;
     assert_eq!(broker.generation().await, 1);
     let Some((fixture, _, provider_task)) = simulated else {
         let status = Box::pin(local_gateway_tests::probe_models(

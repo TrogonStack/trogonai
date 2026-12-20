@@ -20,7 +20,8 @@ use tracing::{info, warn};
 
 use crate::agent_client::{TaskClient, TurnText};
 use crate::constants::{
-    ACTIVE_TURN_RETRY, HOST_WAIT_BACKOFF_MAX, HOST_WAIT_BACKOFF_START, OPERATION_ACTIVE, OPERATION_META, RETRY_AFTER,
+    ACTIVE_TURN_RETRY, HOST_WAIT_BACKOFF_MAX, HOST_WAIT_BACKOFF_START, LIVE_RUN_RPC_TIMEOUT, OPERATION_ACTIVE,
+    OPERATION_META, RETRY_AFTER,
 };
 use crate::prompt::task_prompt;
 
@@ -146,6 +147,34 @@ pub(crate) struct Claimed {
     pub(crate) thread: api::Thread,
 }
 
+/// Clear live-run metadata without allowing cleanup to strand the worker.
+/// Terminal task transitions also clear this projection, but doing it here
+/// keeps the lifecycle explicit for stopped turns and future transitions.
+async fn clear_live_run_best_effort(board: &BoardClient, settings: &WorkerSettings, task: &HeldTask, session: &str) {
+    match tokio::time::timeout(
+        LIVE_RUN_RPC_TIMEOUT,
+        tasks::clear_live_run(board, &settings.board, task, session),
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => warn!(task = %task.id, %error, "Could not clear live-run metadata"),
+        Err(_) => warn!(task = %task.id, "Timed out clearing live-run metadata"),
+    }
+}
+
+struct PermissionBinding<'a> {
+    client: &'a TaskClient,
+}
+
+impl Drop for PermissionBinding<'_> {
+    fn drop(&mut self) {
+        self.client.end_run();
+        self.client.cancel_permissions();
+        self.client.clear_permission_epoch();
+    }
+}
+
 /// Wait up to `settings.wait` for a ready task and claim it.
 pub(crate) async fn claim(board: &BoardClient, settings: &WorkerSettings) -> Result<Option<(HeldTask, api::Thread)>> {
     let key = format!("acp-worker-{}", ulid::Ulid::generate().to_string().to_lowercase());
@@ -173,6 +202,9 @@ pub(crate) async fn work(
     stop: &CancellationToken,
 ) -> Result<Turn> {
     let Claimed { task, thread } = claimed;
+    client.bind_permission_epoch(task.epoch());
+    client.bind_permission_task(&task.id);
+    let _permission_binding = PermissionBinding { client };
     if stop.is_cancelled() {
         tasks::release(board, &settings.board, &task).await?;
         return Ok(Turn::Stopped);
@@ -197,7 +229,16 @@ pub(crate) async fn work(
     client.open(&session.0);
     let expires_at_ms = task.live_until(&thread)?;
     let prompt = prompt_when_free(agent, request);
-    let held = tasks::hold(board, &settings.board, &task, expires_at_ms, prompt, stop.cancelled()).await;
+    let updates = client.start_run(&session.0, cwd);
+    let publish = crate::live_run::publish(board, &settings.board, &task, &session.0, updates);
+    let held = {
+        let hold = tasks::hold(board, &settings.board, &task, expires_at_ms, prompt, stop.cancelled());
+        tokio::pin!(hold);
+        tokio::select! {
+            result = &mut hold => result,
+            () = publish => hold.await,
+        }
+    };
     // A turn a lost claim started already wrote `resumed`; the retried
     // prompt only adds what came after, and nothing when the turn had ended.
     let text = resumed + &client.take_text(&session.0);
@@ -205,6 +246,7 @@ pub(crate) async fn work(
         Ok(Some(ended)) => ended,
         Ok(None) => {
             cancel(agent, &session).await;
+            clear_live_run_best_effort(board, settings, &task, &session.0).await;
             tasks::release(board, &settings.board, &task).await?;
             return Ok(Turn::Stopped);
         }
@@ -212,12 +254,15 @@ pub(crate) async fn work(
             if !resumable(board, settings, &task.id).await {
                 cancel(agent, &session).await;
             }
+            clear_live_run_best_effort(board, settings, &task, &session.0).await;
             return Err(error.context(format!("task {}", task.id)));
         }
     };
     let stop_reason = match ended {
         Ok(response) => response.stop_reason,
-        Err(error) => return fail(board, settings, &task, format!("the agent session failed: {error}")).await,
+        Err(error) => {
+            return fail(board, settings, &task, format!("the agent session failed: {error}")).await;
+        }
     };
     let answered = !text.trim().is_empty();
     let reason = match stop_reason {
