@@ -940,13 +940,32 @@ fn a_stopping_host_does_not_wait_for_the_failure_release() {
     let environment = MapEnvironment::new().with(FAILURE_RELEASE_PATH, "/tmp/never");
     let stopping = CancelToken::new();
     stopping.cancel();
+    let timer = RecordingTimer::new();
 
     futures_executor::block_on(await_test_failure_release(
         &stopping,
         &environment,
         &MemoryFileSystem::new(),
-        &NoopTimer,
+        &timer,
     ));
+
+    assert!(timer.durations.into_inner().unwrap().is_empty());
+}
+
+#[test]
+fn an_injected_failure_is_not_held_forever_without_its_release_file() {
+    let environment = MapEnvironment::new().with(FAILURE_RELEASE_PATH, "/tmp/never");
+    let timer = RecordingTimer::new();
+
+    futures_executor::block_on(await_test_failure_release(
+        &CancelToken::new(),
+        &environment,
+        &MemoryFileSystem::new(),
+        &timer,
+    ));
+
+    let held: Duration = timer.durations.into_inner().unwrap().iter().sum();
+    assert_eq!(held, TEST_FAILURE_HOLD_LIMIT);
 }
 
 struct RecordingTimer {

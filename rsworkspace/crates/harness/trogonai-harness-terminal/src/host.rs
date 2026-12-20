@@ -993,10 +993,16 @@ pub(crate) fn test_request_failure_requested(
         == Some(correlation_id.value())
 }
 
+/// The longest [`await_test_failure_release`] holds an injected failure. Longer
+/// than any test waits before it creates the release file.
+pub(crate) const TEST_FAILURE_HOLD_LIMIT: Duration = Duration::from_secs(30);
+
 /// Holds an injected `response_write` failure until the file
 /// `TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_RELEASE_PATH` names exists or
 /// `stopping` is cancelled, so a test can observe what a request started before
-/// its reply is lost. Does nothing when that variable is unset.
+/// its reply is lost. Gives up after [`TEST_FAILURE_HOLD_LIMIT`], so a test that
+/// fails before it creates the file does not leave this host running. Does
+/// nothing when that variable is unset.
 pub(crate) async fn await_test_failure_release(
     stopping: &CancelToken,
     environment: &dyn Environment,
@@ -1006,8 +1012,10 @@ pub(crate) async fn await_test_failure_release(
     let Some(path) = environment.var("TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_RELEASE_PATH") else {
         return;
     };
-    while !stopping.is_cancelled() && !files.exists(Path::new(&path)).await {
+    let mut held = Duration::ZERO;
+    while held < TEST_FAILURE_HOLD_LIMIT && !stopping.is_cancelled() && !files.exists(Path::new(&path)).await {
         timer.sleep(CANCELLATION_POLL).await;
+        held += CANCELLATION_POLL;
     }
 }
 
