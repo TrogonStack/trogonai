@@ -53,6 +53,7 @@ enum CustodyClientError {
 #[derive(Clone)]
 pub struct NatsSecretExchangeClient {
     client: async_nats::Client,
+    tenant: NatsToken,
     prefix: SubjectPrefix,
     service: ServiceName,
     timeout: Duration,
@@ -76,10 +77,15 @@ impl NatsSecretExchangeClient {
             .map_err(|error| CustodyRouteError::Route(error.to_string()))?;
         Ok(Self {
             client,
+            tenant,
             prefix,
             service,
             timeout: DEFAULT_CUSTODY_TIMEOUT,
         })
+    }
+
+    pub fn tenant(&self) -> &str {
+        self.tenant.as_str()
     }
 
     fn endpoint(&self, method: &str) -> Result<EndpointBinding, CustodyRouteError> {
