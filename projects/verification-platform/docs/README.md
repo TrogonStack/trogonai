@@ -4,6 +4,8 @@
 
 [Verify a GitHub repository](how-to/repository-cli.md) from its checkout. Set up checks, submit a commit, follow reviews and export a receipt.
 
+[Trace Given/When/Then requirements](how-to/trace-requirements.md) to committed source and retained evidence, or [review what the tooling must deliver](explanation/verification-delivery.md).
+
 ## Follow a change from Atlas to production
 
 [Run a signed Scheduler release](how-to/workflow.md) and [follow it on the dashboard](how-to/dashboard.md#start-a-signed-release). [Run the command service](how-to/run-platform.md) to inspect the underlying decisions.

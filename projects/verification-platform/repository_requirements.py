@@ -1,0 +1,230 @@
+"""Trace declared requirements to committed source and retained check observations."""
+
+import json
+import re
+from pathlib import Path
+
+from repository_explain import _LIMIT as CHECK_SCOPE, _summarize
+from repository_project import Project, digest, git, read, require, unique
+
+MANIFEST = Path(".config/trogon/requirements.json")
+FIELDS = {"id", "given", "when", "then", "checks", "implementation", "assumptions", "unknowns"}
+SCOPE = (
+    "Advisory requirement traceability only. Check observations and declared source links do not "
+    "prove implementation correspondence or authorize approval, publication or release."
+)
+CORRESPONDENCE = "unproved"
+
+
+def _text(value, limit=4096):
+    return (
+        isinstance(value, str)
+        and value.isprintable()
+        and value.strip() == value
+        and 1 <= len(value.encode()) <= limit
+    )
+
+
+def _list(value, label, empty=False):
+    require(
+        isinstance(value, list)
+        and (0 if empty else 1) <= len(value) <= 64
+        and all(_text(item) for item in value)
+        and len(set(value)) == len(value),
+        f"{label}: use distinct nonempty one-line strings",
+    )
+
+
+def _path(value):
+    return (
+        isinstance(value, str)
+        and 1 <= len(value) <= 256
+        and all(
+            re.fullmatch(r"[A-Za-z0-9_.-]+", part)
+            and part not in (".", "..")
+            and part.lower() != ".git"
+            and not part.startswith("-")
+            for part in value.split("/")
+        )
+    )
+
+
+def _blob(repo, name, limit):
+    entries = git(repo.root, "ls-tree", "-z", repo.commit, "--", name).split(b"\0")
+    require(len(entries) == 2 and entries[-1] == b"", f"{name}: expected a committed regular file")
+    header, actual = entries[0].split(b"\t", 1)
+    mode, kind, oid = header.split()
+    require(
+        actual == name.encode() and mode in (b"100644", b"100755") and kind == b"blob",
+        f"{name}: expected a committed regular file without links",
+    )
+    size = int(git(repo.root, "cat-file", "-s", oid.decode()))
+    require(size <= limit, f"{name}: input exceeds the supported size")
+    return git(repo.root, "cat-file", "blob", oid.decode())
+
+
+def _requirements(repo, raw):
+    manifest = json.loads(raw, object_pairs_hook=unique)
+    require(
+        isinstance(manifest, dict)
+        and manifest.keys() == {"version", "requirements"}
+        and type(manifest["version"]) is int
+        and manifest["version"] == 1,
+        "Expected requirements manifest version 1 with exact fields",
+    )
+    rows = manifest["requirements"]
+    require(isinstance(rows, list) and 1 <= len(rows) <= 64, "Define 1 to 64 requirements")
+    ids = set()
+    sources = {}
+    facts = []
+    for row in rows:
+        require(isinstance(row, dict) and row.keys() == FIELDS, "Invalid requirement fields")
+        name = row["id"]
+        require(
+            isinstance(name, str)
+            and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name)
+            and name not in ids,
+            "Invalid or repeated requirement id",
+        )
+        ids.add(name)
+        for key in ("given", "when", "then"):
+            require(_text(row[key]), f"{name}: supply a one-line {key} of up to 4096 bytes")
+        for key in ("checks", "assumptions", "unknowns"):
+            _list(row[key], f"{name}.{key}", empty=True)
+        require(
+            all(check in repo.graph.checks for check in row["checks"]),
+            f"{name}: reference configured check IDs",
+        )
+        links = row["implementation"]
+        require(isinstance(links, list) and len(links) <= 64, f"{name}: link implementation sources")
+        seen = set()
+        implementation = []
+        for link in links:
+            require(
+                isinstance(link, dict)
+                and link.keys() == {"path", "symbol"}
+                and _path(link["path"])
+                and _text(link["symbol"], 256),
+                f"{name}: invalid implementation reference",
+            )
+            key = (link["path"], link["symbol"])
+            require(key not in seen, f"{name}: repeated implementation reference")
+            seen.add(key)
+            if link["path"] not in sources:
+                sources[link["path"]] = digest(_blob(repo, link["path"], 16 << 20))
+            implementation.append(
+                {**link, "sha256": sources[link["path"]], "correspondence": CORRESPONDENCE}
+            )
+        facts.append({**row, "implementation": implementation})
+    return facts
+
+
+def describe(repo: Project, only: str | None) -> dict:
+    require(repo.profile == "checks", "Requirement traceability requires the checks profile")
+    repo.clean()
+    path = repo.root / MANIFEST
+    require(
+        path.resolve() == path,
+        "Use the original, unlinked requirements manifest",
+    )
+    raw = read(path, 128 << 10)
+    require(
+        raw == _blob(repo, str(MANIFEST), 128 << 10),
+        "Commit the requirements manifest first",
+    )
+    facts = _requirements(repo, raw)
+    require(only is None or any(row["id"] == only for row in facts), "Select an existing requirement ID")
+    folder = repo.state / "checks" / repo.commit
+    report = folder / "report.json"
+    evidence = {}
+    packets = {}
+    if report.exists() or report.is_symlink():
+        require(folder.resolve() == folder, "Use the original worktree's private evidence directory")
+        retained, packets = repo.evidence(folder)
+        evidence = {row["id"]: row for row in retained["checks"]}
+    requirements = []
+    for fact in facts:
+        if only is not None and fact["id"] != only:
+            continue
+        checks = []
+        for name in fact["checks"]:
+            spec = repo.graph.checks[name]
+            item = {
+                "id": name,
+                "method": spec["method"],
+                "objective": spec["objective"],
+                "scope": CHECK_SCOPE[spec["method"]],
+                "status": "retained" if name in evidence else "not-run",
+            }
+            if name in evidence:
+                packet = packets[name]
+                result, control = _summarize(spec, packet["observation"])
+                item.update(
+                    {
+                        **{key: evidence[name][key] for key in ("digest", "inventory", "controls")},
+                        "observation": packet["observation"],
+                        "toolchain": packet["tools"]["toolchain"],
+                        "result": result,
+                        "control_result": control,
+                    }
+                )
+            checks.append(item)
+        requirements.append(
+            {
+                **fact,
+                "checks": checks,
+                "gaps": [
+                    gap
+                    for key, gap in (("checks", "missing-checks"), ("implementation", "missing-implementation"))
+                    if not fact[key]
+                ],
+                "status": "unproved",
+                "mathematical_verification": False,
+                "source_correspondence": CORRESPONDENCE,
+            }
+        )
+    repo.clean()
+    return {
+        "schema": 1,
+        "stage": "requirements",
+        "project": repo.name,
+        "commit": repo.commit,
+        "tree": repo.tree,
+        "config": repo.config,
+        "manifest": {"path": str(MANIFEST), "sha256": digest(raw)},
+        "requirements": requirements,
+        "guarantee": "unproved",
+        "mathematical_verification": False,
+        "source_correspondence": CORRESPONDENCE,
+        "scope": SCOPE,
+    }
+
+
+def show(report: dict):
+    print("Tree", report["tree"])
+    print("Configuration", report["config"])
+    print("Manifest", report["manifest"]["path"], report["manifest"]["sha256"])
+    for row in report["requirements"]:
+        print("Requirement", row["id"], row["status"])
+        for key in ("given", "when", "then"):
+            print(" ", key.capitalize(), row[key])
+        for check in row["checks"]:
+            print("  Check", check["id"], check["method"], check["status"], check["objective"])
+            print("   ", check["scope"])
+            if check["status"] == "retained":
+                print("    Result", check["result"])
+                print("    Control result", check["control_result"])
+                print("    Toolchain", check["toolchain"])
+                print("    Evidence", check["digest"])
+                print("    Inventory", ", ".join(check["inventory"]))
+                print("    Controls", ", ".join(check["controls"]))
+        for source in row["implementation"]:
+            print("  Implementation", source["path"], source["symbol"], source["sha256"])
+            print("    Source correspondence", source["correspondence"])
+        for gap in row["gaps"]:
+            print("  Gap", gap)
+        for assumption in row["assumptions"]:
+            print("  Assumption", assumption)
+        for unknown in row["unknowns"]:
+            print("  We don’t know:", unknown)
+        print("  Mathematical verification:", row["mathematical_verification"])

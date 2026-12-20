@@ -1,0 +1,73 @@
+# What the verification tooling must deliver
+
+Atlas is intended to turn a conversation about behavior into an Event Model,
+recorded decisions and implementation obligations. Lean, TLA+ and execution
+checks contribute evidence to those obligations. The Scheduler is the worked
+example used to develop that capability.
+
+A useful product result must preserve the chain:
+
+```mermaid
+flowchart LR
+    R["Requirement and decision"] --> O["Verification obligation"]
+    O --> M["Model theorem or exploration"]
+    O --> C["Original implementation"]
+    M --> B["Correspondence and assumptions"]
+    C --> B
+    B --> E["Scoped evidence and unresolved work"]
+```
+
+## Preserve the requirement
+
+The [requirements report](../how-to/trace-requirements.md) keeps a committed
+Given/When/Then rule beside its check IDs, implementation references,
+assumptions and explicit unknowns. It is a read-only authoring aid in the
+existing repository CLI. It can show missing check or implementation links,
+or a check that has no evidence yet, without halting inspection of the other
+requirements.
+
+The manifest is not an attested Atlas export or a recorded domain decision.
+It provides a portable traceability surface while those integrations retain
+their separate acceptance criteria. Existing projects can continue to use
+the CLI without a requirements manifest.
+
+## Keep each assurance boundary visible
+
+| Capability | Current boundary | Remaining obligation |
+| --- | --- | --- |
+| Requirement traceability | Declared rules, committed source references and validated local check observations | Review the rule, its formal statement and its applicability to the implementation |
+| Lean and TLA+ checks | Named theorems or a declared explored model | Connect the representation to the behavior of the original code |
+| Source-connected Scheduler proofs | Supported compiler-derived definitions with explicit trusted contracts | Discharge the remaining translation, library and storage premises |
+| Native journal codec checks | Finite generated executions and compiled mutation controls | Discharge the codec properties required by the agreed claims |
+| Direct Rust verification | A bounded constructor lane and a blocked factory prototype | Qualify the affected backend and accept the original-code proof within its declared domain |
+| Composed system behavior | Existing protocol models, source projections and integration observations | Bind storage, cancellation, external effects and progress assumptions for the claimed system |
+
+A source hash identifies the referenced bytes. It does not prove what
+those bytes mean. A green model check does not establish that the application
+implements the model. Linking several successful checks does not prove the
+implication from them to a requirement.
+
+## Keep backend work scoped
+
+The factory-verifier discrepancy blocks claims that rely on that backend.
+Its qualification belongs to that proof path. It does not replace the
+product roadmap or prevent independent work on domain discovery,
+traceability, model checks and honest evidence reporting.
+
+For every delivery, identify the user capability added, the original source
+and checks it uses, the correspondence still trusted and the remaining
+unknowns. A failed or unsupported path must remain visible. An opt-out
+requires its own reviewed decision; an unanswered question is not an opt-out.
+
+## Next product boundaries
+
+The read-only report does not decide whether an obligation has been
+mathematically discharged. The next integration must bind a reviewed Atlas
+requirement and formal statement to admissible implementation evidence.
+That binding must distinguish proof, model exploration, finite tests,
+assumptions, counterexamples and missing evidence.
+
+The [existing work items](../../_TODO.md) retain the requirements for typed
+evidence import, source applicability, composition, product exports and
+deployment. Completing a Scheduler regression check advances its own
+boundary; it does not complete the reusable Atlas workflow.
