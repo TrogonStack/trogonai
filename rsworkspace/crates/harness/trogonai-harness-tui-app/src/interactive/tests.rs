@@ -8427,7 +8427,12 @@ fn a_prompt_for_a_configured_provider_without_its_key_is_refused_before_it_start
 #[test]
 fn a_prompt_for_a_configured_provider_with_its_key_is_admitted() {
     with_native_writable_tool_result_runtime(|runtime| {
-        give_runtime_a_credential(runtime);
+        let mut startup =
+            trogonai_harness_cli::ask::test_fixtures::test_present_key_startup(DEFAULT_MODEL, MaxAgentSteps::default());
+        assert!(startup.credential.is_some(), "the fixture resolves a key");
+        startup.active_provider = ProviderId::parse("openrouter").expect("a configured provider id");
+        startup.configured_providers = trogonai_harness_config::Registry::default();
+        *runtime.startup.lock().unwrap() = Some(Arc::new(startup));
 
         assert!(block_on(AppRuntimeComposition::ensure_prompt_credential(runtime)).expect("the credential check runs"));
     });
