@@ -74,6 +74,31 @@ class EvidenceTest(unittest.TestCase):
             self.assertIn(f"projects/hydro-verification/{path}", tracked)
         self.assertIn("rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/resume_schedule.rs", tracked)
 
+    def test_hydro_cannot_swap_the_exploration_counts_or_test_names(self):
+        text = hydro()
+        for first, second in (
+            ("exhaustive inputs: 70", "exhaustive inputs: 10"),
+            (ev.SCENARIOS["duplicate creation"], ev.SCENARIOS["removal"]),
+        ):
+            swapped = text.replace(first, "SWAP").replace(second, first).replace("SWAP", second)
+            with self.subTest(first=first), self.assertRaises(ValueError):
+                ev.observe("hydro", swapped)
+
+    def test_serial_hydro_keeps_cold_build_output_inside_its_test(self):
+        self.assertEqual(ev.programs()["hydro"].argv[-1], "--test-threads=1")
+        text = hydro()
+        for label, test in ev.SCENARIOS.items():
+            name = f"test {test} ... "
+            log = "Compiling test inputs\n" if label == "removal" else ""
+            start = text.index(f"{label}: ")
+            index = text.rindex("test <unknown>", 0, start)
+            text = text[:index] + name + log + text[index:].replace(name + "ok", "ok", 1)
+        self.assertEqual(ev.observe("hydro", text)["counts"], ev.ORDERS)
+        with self.assertRaises(ValueError):
+            ev.observe("hydro", text.replace("exhaustive inputs: 20", "exhaustive inputs: 10"))
+        with self.assertRaises(ValueError):
+            ev.observe("hydro", text.replace("Compiling test inputs", "test another_case ... ok"))
+
     def test_zero_hydro_executions_cannot_pass(self):
         with self.assertRaises(ValueError):
             ev.observe("hydro", "test result: ok. 0 passed; 0 failed;")
@@ -110,7 +135,8 @@ class EvidenceTest(unittest.TestCase):
 def hydro():
     cases = {"removal": 70, "duplicate creation": 20, "missing schedule": 10}
     rows = [
-        f"exhaustive inputs: {cases[label]}\ntest {test} ... ok\n{label}: {cases[label]} Hydro executions of production deciders"
+        f"test <unknown> ...\trun time: 1ms | exhaustive inputs: {cases[label]}\n"
+        f"{label}: {cases[label]} Hydro executions of production deciders\ntest {test} ... ok"
         for label, test in ev.SCENARIOS.items()
     ]
     rows.append("test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished")
