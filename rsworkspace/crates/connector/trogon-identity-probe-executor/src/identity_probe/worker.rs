@@ -22,6 +22,7 @@ pub struct IdentityProbeWorkerKey {
 }
 
 /// The registered worker identity and the two custody reply/seal keys.
+#[derive(Clone)]
 pub struct IdentityProbeWorker {
     pub worker_id: String,
     pub key: IdentityProbeWorkerKey,
