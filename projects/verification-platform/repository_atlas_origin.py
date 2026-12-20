@@ -58,6 +58,7 @@ def _inspector_inputs():
 
 def _inspect(snapshot, project, expected_issuer):
     env = {name: os.environ[name] for name in ("PATH", "TMPDIR") if name in os.environ}
+    env.update(MISE_AUTO_INSTALL="0", MISE_EXEC_AUTO_INSTALL="0", MISE_OFFLINE="1")
     try:
         result = subprocess.run(
             [sys.executable, "-IB", str(WORKER), str(snapshot), project, expected_issuer],

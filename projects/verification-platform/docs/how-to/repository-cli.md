@@ -14,7 +14,7 @@ Neither profile creates a GitHub release, publishes an image or deploys to a clu
 Use macOS or Linux with Git, mise and OpenSSH. Review the TrogonAI checkout before trusting it. Use the branch containing the CLI until it lands on the default branch.
 
 ```sh
-git clone --branch yordis/feat-verification-atlas-origin https://github.com/TrogonStack/trogonai.git
+git clone --branch yordis/fix-verification-inspection-bootstrap https://github.com/TrogonStack/trogonai.git
 cd trogonai
 mise trust
 mise install python rust buf github:bytecodealliance/wasm-tools github:nats-io/nats-server github:leanprover/lean4@4.35.0-rc4
@@ -24,6 +24,8 @@ export TROGON="$PWD/projects/verification-platform/bin/trogon"
 ```
 
 Use this executable from the project you want to verify. The absolute path also works if your shell already has a command named `trogon`. Inside TrogonAI, `mise run --skip-tools trogon -- verify --help` uses the same CLI. To select another checkout without changing directories, put `--repo "$CHECKOUT"` immediately after `verify`.
+
+The read-only `preflight`, `requirements`, `plan` and `atlas-origin` commands use already installed tooling. Their bootstrap disables automatic mise installation and puts mise in offline mode. Install the pinned Python tool explicitly before using these inspections; build the native service when you need submission and review. A missing inspection tool remains unavailable and requires an explicit installation.
 
 Only run reviewed repositories. Proof files and Cargo builds can execute code. The CLI limits the environment passed to checks, but a local process can still access the workstation. Keep signing agents and protected material away from untrusted changes.
 
