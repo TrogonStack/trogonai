@@ -1,13 +1,16 @@
 # Build and test with Bazel
 
-On a pull request, the required `Bazel result` check loads all Bazel packages
-with `bazel query //...` and runs the workflow linter. Source compilation,
-workspace tests, Rust lint and coverage run on pushes to `main`.
+On a pull request, the `Bazel PR validation` job loads all Bazel packages with
+`bazel query //...`, runs the workflow linter and builds the crates whose
+manifests changed. The required `Bazel result` check passes only when that job,
+Dylint, the journal source proof and the sandbox file size and ignored-test
+ratchets succeed. Other source compilation, workspace tests, Rust lint and
+coverage run on pushes to `main`.
 
 For full verification before merge, add the `ci:full` label to the PR. Adding it
 starts full verification of the current PR merge commit. Later pushes also get
 full verification while the label is present. The full run covers Bazel coverage and lint, Cargo,
-Dylint, sandbox conformance, Windows and sandbox ratchets in parallel where
+Dylint, sandbox conformance, Windows and the substrate bindings check in parallel where
 their dependencies allow. `Bazel result` requires all selected jobs to pass.
 CodeQL, title validation, DCO and the FOSSA license scan keep their own checks.
 
@@ -15,7 +18,7 @@ CodeQL, title validation, DCO and the FOSSA license scan keep their own checks.
 
 | Workflow | Check | Why it is not a Bazel target |
 | --- | --- | --- |
-| `CI Dylint` | Repository Rust policy lints and their tests | The lint library links `rustc_private` crates from a pinned nightly with `rustc-dev`, which the Bazel Rust toolchain lacks. |
+| `CI Dylint` | Repository Rust policy lints, and that their crate builds from its lockfile | The lint library links `rustc_private` crates from a pinned nightly with `rustc-dev`, which the Bazel Rust toolchain lacks. |
 | `CI Cargo` | Rust tests tagged `manual` or skipped in a `BUILD.bazel` | They shell out to Cargo, load components built by `cargo component`, or read files outside their Bazel package. |
 | `CI Buf Breaking` | `buf breaking` against the base branch | It compares against another revision of the repository. |
 | `CI pnpm Lockfiles` | `pnpm install --frozen-lockfile` for `docs` and `tsworkspace` | Bazel reads the lockfiles; it does not check them against each `package.json`. |
@@ -158,8 +161,8 @@ WIT feature build) are tagged `manual` and run in the `CI Cargo` workflow.
 The dylint library in `rsworkspace/dylints/trogonai_dylint` has no Bazel
 target. It is a separate Cargo workspace with its own lockfile that links
 `rustc_private` crates from a pinned nightly toolchain with `rustc-dev`, which
-the Bazel Rust toolchain does not provide; the `CI Dylint` workflow builds and
-tests it.
+the Bazel Rust toolchain does not provide; the `CI Dylint` workflow checks that
+it builds from that lockfile.
 
 ## Inspect dependencies
 

@@ -21,6 +21,10 @@ use trogonai_harness_types::Credential;
 
 use terminal_acceptance_tests::private_modes;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -46,7 +50,7 @@ impl Fixture {
         let mut command = Command::new("/usr/bin/python3");
         command
             .args(["-I", "-S"])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_refresh_server.py"))
+            .arg(fixture::path("mcp_refresh_server.py"))
             .arg(&wire)
             .arg(if isolate_session_writes {
                 "isolate-session-writes"
@@ -102,7 +106,7 @@ impl Product {
         let workspace = home.join(label);
         std::fs::create_dir(&workspace).unwrap();
         Self(
-            Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+            Command::new(agent_binary::path())
                 .args(["ask", "Use the wire echo tool."])
                 .env_clear()
                 .env("HOME", home)
@@ -267,7 +271,7 @@ fn contender_files(pid: u32) -> String {
     {
         let output = Command::new("/usr/bin/python3")
             .args(["-I", "-S"])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_refresh_open_files.py"))
+            .arg(fixture::path("mcp_refresh_open_files.py"))
             .arg(pid.to_string())
             .env_clear()
             .output()

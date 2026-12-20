@@ -110,7 +110,7 @@ fn enabled_tool_variables_point_at_the_relay() -> TestResult {
     assert!(
         get(&vars, "GIT_SSH_COMMAND")
             .ok_or("GIT_SSH_COMMAND is set")?
-            .contains("PROXY:localhost:%h:%p,proxyport=3128")
+            .contains("PROXY:127.0.0.1:%h:%p,proxyport=3128")
     );
     assert_eq!(get(&vars, "RSYNC_PROXY"), Some("localhost:1080"));
     assert_eq!(get(&vars, "CLOUDSDK_PROXY_TYPE"), Some("http"));

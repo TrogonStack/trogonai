@@ -11,6 +11,9 @@ pub(crate) const INBOX_SCOPE: &str = "trogonai.board.v1.events.tenant.inbox";
 pub(crate) const INBOX_SCAN_PAGE: usize = 256;
 pub(crate) const INBOX_SCAN_CONFLICT_RETRIES: usize = 32;
 pub(crate) const TRIAGE_REVIEW_SOURCE_PREFIX: &str = "triage:";
+/// Permission attention uses the same durable review-retraction primitive as
+/// triage, while keeping its source namespace separate from triage decisions.
+pub(crate) const PERMISSION_REVIEW_SOURCE_PREFIX: &str = "permission:";
 /// Each idempotent request binding is one subject under this scope, keyed by its slot digest.
 pub(crate) const REQUESTS_SCOPE: &str = "trogonai.board.v1.events.tenant.requests";
 /// Each saved view catalog is one subject under this scope, keyed by its catalog path.

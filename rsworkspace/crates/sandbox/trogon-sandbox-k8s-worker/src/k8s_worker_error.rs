@@ -1,6 +1,6 @@
 use trogon_sandbox_contract::{LeaseError, LeaseId, SandboxIdError, SandboxSpecError, TokenError};
 use trogon_sandbox_cosign::SnapshotPullError;
-use trogon_sandbox_protocol::{AuthorityResourceIdError, PrivilegedUnsupportedError};
+use trogon_sandbox_protocol::{AuthorityResourceIdError, GuestUnsupportedError, PrivilegedUnsupportedError};
 use trogon_sandbox_providers::{K8sOpsError, K8sProviderError, LeaseSpecError};
 
 use crate::{SnapshotTransferError, VolumeSyncError, WarmPoolError};
@@ -29,6 +29,8 @@ pub enum K8sWorkerError {
     LeaseSpec(#[from] LeaseSpecError),
     #[error(transparent)]
     PrivilegedUnsupported(#[from] PrivilegedUnsupportedError),
+    #[error(transparent)]
+    GuestUnsupported(#[from] GuestUnsupportedError),
     #[error(transparent)]
     Spec(#[from] SandboxSpecError),
     #[error(transparent)]

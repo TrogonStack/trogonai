@@ -61,8 +61,15 @@ Supply an absolute workspace path and an application-owned provider. Building
 configuration and opening the session do not call that provider. `finish`
 drives the admitted turn and drains its observations; it returns the command
 receipt, presentation outcome, stop reason, answer text, usage and event cursor.
-Inspect the outcome and stop reason as well as the text. A handled provider
-refusal can have an accepted command receipt and a failed model outcome.
+Inspect the outcome and stop reason as well as the text.
+
+When the model provider fails the turn, `finish` returns
+`Error::Provider(ProviderFailure)`, which says how: an HTTP error, an error the
+provider reported, an answer that stopped partway, or retries that kept failing.
+The session still works, so the application can prompt it again under a new
+request identity. Repeating the failed identity returns the same error without
+calling the provider. The provider's own message is not included.
+`Error::Runtime` means the session or its host failed instead.
 
 For live observations, retain the run and poll it with
 `futures_util::StreamExt::next` before calling `finish`. Polling drives the
@@ -287,10 +294,16 @@ execution adapters remain outside this profile.
 
 ## Exercise the external consumer
 
-From the Rust checkout root:
+CI builds the file tool components its sessions load, then runs it:
 
 ```sh
-mise exec -- cargo test --locked --manifest-path crates/sdk/trogonai_harness_sdk/tests/fixtures/consumer/Cargo.toml --all-features
+mise run github:workflows:ci-harness:sdk-consumer
+```
+
+Once those components are built, run the tests alone from `rsworkspace`:
+
+```sh
+CARGO_TARGET_DIR=$PWD/target mise exec -- cargo test --locked --manifest-path crates/harness/trogonai-harness-sdk/tests/fixtures/consumer/Cargo.toml --all-features
 ```
 
 The [standalone package](tests/fixtures/consumer/Cargo.toml) has its own workspace

@@ -31,6 +31,7 @@ use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 use trogon_sandbox_contract::{FileRecursion, FileWatchEventKind, FileWatchTarget};
 use trogon_sandbox_file_ops::ChangeHint;
+use trogon_sandbox_providers::BoundedDocker;
 
 use super::constants::{FEED_SCRIPT, INOTIFY_MISSING_EXIT, MAX_PENDING_HINTS};
 use super::{InotifyMissing, absolute};
@@ -254,7 +255,7 @@ async fn run(docker: &Docker, container_id: &str, path: &str, recursion: FileRec
         if recursion.is_recursive() { "1" } else { "0" }.to_string(),
     ];
     let exec = docker
-        .create_exec(
+        .bounded_create_exec(
             container_id,
             CreateExecOptions {
                 cmd: Some(cmd),
@@ -265,8 +266,10 @@ async fn run(docker: &Docker, container_id: &str, path: &str, recursion: FileRec
         )
         .await
         .ok()?;
-    let StartExecResults::Attached { mut output, .. } =
-        docker.start_exec(&exec.id, None::<StartExecOptions>).await.ok()?
+    let StartExecResults::Attached { mut output, .. } = docker
+        .bounded_start_exec(&exec.id, None::<StartExecOptions>)
+        .await
+        .ok()?
     else {
         return None;
     };
@@ -284,7 +287,7 @@ async fn run(docker: &Docker, container_id: &str, path: &str, recursion: FileRec
     }
     // Docker can report the exec as still running for a moment after its stream closes.
     for _ in 0..20 {
-        match docker.inspect_exec(&exec.id).await {
+        match docker.bounded_inspect_exec(&exec.id).await {
             Ok(inspect) if inspect.running == Some(false) => return inspect.exit_code,
             Ok(_) => tokio::time::sleep(Duration::from_millis(50)).await,
             Err(_) => return None,

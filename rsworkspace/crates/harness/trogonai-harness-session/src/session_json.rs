@@ -182,6 +182,9 @@ pub(crate) fn tool_call_json(call: &ToolCall) -> Value {
     json.insert("name".to_owned(), call.name.as_str().into());
     json.insert("arguments_json".to_owned(), call.arguments_json.as_str().into());
     json.insert("provider_result".to_owned(), optional_text(provider_result));
+    if let Some(issued) = &call.issued_as {
+        json.insert("issued_as".to_owned(), crate::plain_json::plain_value(issued));
+    }
     Value::Object(json)
 }
 

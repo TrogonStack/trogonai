@@ -1,6 +1,8 @@
 use anyhow::Result;
 use serde_json::{Value, json};
-use trogon_sandbox_contract::{BootMode, CapabilityRequirements, IsolationTier, LeaseRequest};
+use trogon_sandbox_contract::{
+    BootMode, CapabilityRequirements, GuestArchitecture, GuestRuntime, IsolationTier, LeaseRequest,
+};
 use trogon_sandbox_protocol::SizedResource;
 
 use crate::{ProviderError, capability_profile};
@@ -115,5 +117,39 @@ fn a_request_below_one_core_is_rounded_up_to_the_smallest_compute() -> Result<()
     wire["spec"]["memory_mib"] = json!(512);
     let request: LeaseRequest = serde_json::from_value(wire)?;
     assert_eq!(prepare_create(&request, &capability_profile(1))?.cpus, 1);
+    Ok(())
+}
+
+#[test]
+fn a_lease_gets_only_the_configured_guest_platform() -> Result<()> {
+    let lease = |platform: Value| -> Result<LeaseRequest> {
+        let mut wire = serde_json::to_value(lease_request(BootMode::EntrypointDefault, json!({}))?)?;
+        wire["spec"]["platform"] = platform;
+        Ok(serde_json::from_value(wire)?)
+    };
+    let amd64 = json!({"os": "linux", "architecture": "amd64"});
+    let unset = capability_profile(1);
+    let mut configured = capability_profile(1);
+    configured.placement.guest = Some(GuestRuntime::native_linux(GuestArchitecture::Amd64));
+
+    let unnamed = lease_request(BootMode::EntrypointDefault, json!({}))?;
+    assert_eq!(prepare_create(&unnamed, &unset)?.guest_architecture, None);
+    for request in [unnamed, lease(json!({"guest": amd64}))?] {
+        let create = prepare_create(&request, &configured)?;
+        assert_eq!(create.guest_architecture, Some(GuestArchitecture::Amd64));
+    }
+
+    for (platform, profile) in [
+        (json!({"guest": amd64}), &unset),
+        (json!({"guest": {"os": "linux", "architecture": "arm64"}}), &configured),
+    ] {
+        let refused = prepare_create(&lease(platform.clone())?, profile);
+        assert!(matches!(refused, Err(ProviderError::GuestUnsupported(_))), "{platform}");
+    }
+    let options = lease(json!({"guest": amd64, "git_safe_directories": ["/workspace"]}))?;
+    assert!(matches!(
+        prepare_create(&options, &configured),
+        Err(ProviderError::Unsupported(_))
+    ));
     Ok(())
 }

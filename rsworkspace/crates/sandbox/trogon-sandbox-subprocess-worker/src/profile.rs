@@ -124,7 +124,7 @@ pub(crate) fn base_profile() -> ProviderCapabilityProfile {
             max_concurrent_sandboxes: Some(4),
         },
         resources: machine_resources(),
-        placement: PlacementCapability::default(),
+        placement: PlacementCapability::provider_image_only(),
         ingress: IngressCapability::default(),
     }
 }

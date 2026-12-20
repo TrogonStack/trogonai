@@ -99,14 +99,14 @@ fn qualify_event(board: &str, event: &mut RelationshipEvent) {
         }
         RelationshipEventCase::ChildPlaced(event) => {
             qualify(board, &mut event.child);
-            qualify(board, &mut event.parent);
-            for id in event.before.iter_mut().chain(event.previous_parent.iter_mut()) {
+            qualify(board, &mut event.parent_issue_id);
+            for id in event.before.iter_mut().chain(event.previous_parent_issue_id.iter_mut()) {
                 qualify(board, id);
             }
         }
         RelationshipEventCase::ChildRemoved(event) => {
             qualify(board, &mut event.child);
-            qualify(board, &mut event.parent);
+            qualify(board, &mut event.parent_issue_id);
         }
         RelationshipEventCase::DependencyAdded(event) => {
             qualify(board, &mut event.blocked);
@@ -752,7 +752,7 @@ async fn a_parent_edit_racing_the_transfer_lock_is_rejected_or_survives_the_move
             .iter()
             .any(|event| {
                 matches!(&event.event, Some(RelationshipEventCase::ChildPlaced(edge))
-                if edge.child == child_key && edge.parent == new_key)
+                if edge.child == child_key && edge.parent_issue_id == new_key)
             });
         assert!(edit.is_err() || committed, "a successful edit must have a placement");
         let expected = if committed { new_key } else { format!("{A}/{}", old.id) };

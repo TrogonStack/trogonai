@@ -350,12 +350,29 @@ impl Store {
 use crate::feed::Cursor;
 use board_domain::board::ChannelPath;
 use board_domain::task::{
-    TaskCommand, TaskExt, TaskStatusCase, VercelTaskCommand, VercelTaskStart, valid_vercel_assignee,
+    Task, TaskCommand, TaskExt, TaskStatusCase, VercelTaskCommand, VercelTaskStart, v1::TaskPermission,
+    valid_vercel_assignee,
 };
 use board_domain::thread::{
     ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState, VERCEL_POST_KEY_PREFIX, VercelTaskRoot,
 };
 use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
+
+pub(crate) fn pending_permission(task: &Task, now_ms: u64) -> Option<&TaskPermission> {
+    let permission = task.permission()?;
+    let TaskStatusCase::Claimed(claimed) = task.status().case()? else {
+        return None;
+    };
+    let lease = claimed.lease.as_option()?;
+    (permission.request_id.as_ref().is_some_and(|id| !id.is_empty())
+        && permission.expires_at_ms.is_some_and(|deadline| now_ms < deadline)
+        && lease.epoch == permission.epoch
+        && lease.expires_at_ms > now_ms
+        && task.session() == Some(permission.session.as_str())
+        && permission.response_option_id.as_deref().unwrap_or_default().is_empty()
+        && !permission.response_cancelled.unwrap_or(false))
+    .then_some(permission)
+}
 
 #[derive(Debug, Default)]
 pub struct TaskActionAccess {
@@ -368,6 +385,7 @@ pub struct TaskActionAccess {
     pub can_unblock: bool,
     pub can_reopen: bool,
     pub can_cancel: bool,
+    pub can_answer_permission: bool,
 }
 
 fn native_task_write_access(rights: &Permissions, locked: bool) -> bool {
@@ -455,10 +473,15 @@ impl Store {
                 .linked_task_claims(board, std::slice::from_ref(&root.id), &actor, workload)
                 .await?
                 .is_empty();
+        let now_ms = crate::tasks::clock_ms()?;
         let can_manage_lease = can_use_lease
             && task.lease_is_workload.is_none_or(|kind| kind == workload)
-            && task.can_manage_native_lease(&actor, crate::tasks::clock_ms()?);
+            && task.can_manage_native_lease(&actor, now_ms);
         let can_configure = native_task_configuration_access(permissions, locked, Some(&root.author), &actor);
+        let can_answer_permission = can_write
+            && !workload
+            && permissions.contains(&Permission::Manage)
+            && pending_permission(task, now_ms).is_some();
         let can_complete = if let Some(TaskStatusCase::Claimed(claimed)) = task.status().case()
             && can_manage_lease
             && let Some(lease) = claimed.lease.as_option()
@@ -495,6 +518,7 @@ impl Store {
             can_unblock: can_write && matches!(task.status().case(), Some(TaskStatusCase::Blocked(_))),
             can_reopen: can_configure && terminal,
             can_cancel: can_configure && !terminal,
+            can_answer_permission,
         }))
     }
 
@@ -855,6 +879,20 @@ impl Store {
                 current.root().map(|root| root.author.as_str()),
                 &actor,
             ),
+            ThreadAction::Task {
+                command: TaskCommand::AnswerPermission { cancelled, .. },
+                ..
+            } => {
+                let workload = matches!(caller.access.principal, Principal::Workload(_));
+                let reviewer = !workload && rights.contains(&Permission::Manage);
+                let now_ms = crate::tasks::clock_ms()?;
+                let holder = *cancelled
+                    && current.task().is_some_and(|task| {
+                        task.lease_is_workload.is_none_or(|kind| kind == workload)
+                            && task.can_manage_native_lease(&actor, now_ms)
+                    });
+                native_task_write_access(&rights, current.conversation().locked) && (reviewer || holder)
+            }
             ThreadAction::Task { .. } => native_task_write_access(&rights, current.conversation().locked),
         };
         if !matches!(&mode, MessageWrite::Vercel(_)) && !allowed {

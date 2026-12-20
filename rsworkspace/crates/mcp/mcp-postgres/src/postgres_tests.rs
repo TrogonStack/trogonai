@@ -1,3 +1,7 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test support drives the daemon directly, outside the sandbox's deadlines"
+)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::{QueryResult, decode, verify_bindings};
@@ -13,15 +17,20 @@ use testcontainers_modules::{
         core::client::docker_client_instance,
     },
 };
-use trogon_nats::test_support::StartTied;
+use tokio::time::timeout;
+use trogon_nats::test_support::{published_port, start_tied};
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 const ABORTING_CHILD: &str = "MCP_POSTGRES_ABORTING_CHILD";
 const ABORTING_CHILD_ID: &str = "aborting-child-container=";
+/// How long one engine call gets before the test stops waiting for its reply.
+const ENGINE_CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A PostgreSQL server that goes with the test process however it ends, an abort or SIGKILL included.
 async fn start_postgres() -> ContainerAsync<Postgres> {
-    Postgres::default().with_tag("18.3-alpine").start_tied().await.unwrap()
+    start_tied(|| Postgres::default().with_tag("18.3-alpine"))
+        .await
+        .unwrap()
 }
 
 #[test]
@@ -47,7 +56,7 @@ fn final_result_budget_includes_column_labels_and_json_escaping() {
 async fn cursor_metadata_and_decoder_reject_incompatible_server_shapes() {
     let container = start_postgres().await;
     let host = container.get_host().await.unwrap();
-    let port = container.get_host_port_ipv4(5432).await.unwrap();
+    let port = published_port(&container, 5432).await;
     let mut db = PgConnection::connect(&format!("postgres://postgres:postgres@{host}:{port}/postgres"))
         .await
         .unwrap();
@@ -88,20 +97,17 @@ fn container_goes_when_its_test_process_aborts() {
         let docker = docker_client_instance().await.unwrap();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         loop {
-            match docker.inspect_container(&id, None).await {
-                // Only Docker's 404 says the container is gone; any other error says nothing about it.
-                Err(DockerError::DockerResponseServerError { status_code: 404, .. }) => break,
-                Err(error) => panic!("inspecting the container {id} failed: {error}"),
-                Ok(_) if tokio::time::Instant::now() >= deadline => {
-                    let _ = docker
-                        .remove_container(
-                            &id,
-                            Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-                        )
-                        .await;
-                    panic!("the container {id} outlived its aborted test process");
+            // bollard waits two minutes for a reply, and for its body without end.
+            match timeout(ENGINE_CALL_TIMEOUT, docker.inspect_container(&id, None)).await {
+                // Only a 404 says the container is gone. While Podman removes it, an inspect can also answer with
+                // `stopped`, which bollard cannot decode, or with a 500.
+                Ok(Err(DockerError::DockerResponseServerError { status_code: 404, .. })) => break,
+                answer if tokio::time::Instant::now() >= deadline => {
+                    let options = RemoveContainerOptionsBuilder::new().force(true).v(true).build();
+                    let _ = timeout(ENGINE_CALL_TIMEOUT, docker.remove_container(&id, Some(options))).await;
+                    panic!("the container {id} outlived its aborted test process; last inspect: {answer:?}");
                 }
-                Ok(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+                _ => tokio::time::sleep(Duration::from_millis(200)).await,
             }
         }
     });

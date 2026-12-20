@@ -53,7 +53,8 @@ pub use access::{
 };
 pub use bounded::{BoundedResolveError, BoundedResolver, BoundedTarget, MAX_SYMBOLIC_LINK_EXPANSIONS};
 pub use changes::{
-    ChangeTracker, FileChange, MAX_CAPTURED_BYTES, MAX_TRACKED_CHANGES, Preimage, RecordedChange, UndoError, Undone,
+    ChangeTracker, FileChange, MAX_CAPTURED_BYTES, MAX_TRACKED_CHANGES, MovedEntry, Preimage, RecordedChange,
+    UndoError, Undone,
 };
 pub use commands::{
     Action, CommandOutcome, CommittedDirectories, CommittedError, FailurePhase, Mutation, Reconciliation,
