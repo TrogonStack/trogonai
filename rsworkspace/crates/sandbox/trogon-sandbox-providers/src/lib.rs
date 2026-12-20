@@ -204,6 +204,7 @@ pub use tool_selector::ToolSelector;
 pub use tool_spec::ToolSpec;
 pub use trogon_std::docker::{
     TEST_LIFELINE_CONTAINER_ENV, TEST_LIFELINE_LABEL_ONLY_ENV, in_unknown_state, is_missing_container,
+    is_removal_in_progress,
 };
 pub use violation_sink_endpoint::ViolationSinkEndpoint;
 pub use violation_sink_endpoint_error::ViolationSinkEndpointError;
