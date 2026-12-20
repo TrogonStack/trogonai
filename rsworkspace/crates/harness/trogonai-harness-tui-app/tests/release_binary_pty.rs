@@ -846,9 +846,12 @@ impl AcceptancePty {
         );
         assert!(
             needles.iter().all(|needle| contains(&bytes, needle.as_bytes())),
-            "the release TUI did not show {needles:?}: {} stderr={}",
-            String::from_utf8_lossy(&bytes),
-            self.shepherd.stderr_buffer.lock().expect("stderr")
+            "the release TUI did not show {needles:?}: {} stderr={}\n{}",
+            // Escaped, because the control bytes tell an idle TUI from a stuck
+            // one, and test runners strip them from a captured panic.
+            String::from_utf8_lossy(&bytes).escape_debug(),
+            self.shepherd.stderr_buffer.lock().expect("stderr"),
+            thread_states(self.pid)
         );
         bytes
     }
@@ -6023,6 +6026,35 @@ fn read_read_result(
 fn find_process_by_pid(pid: u32) -> Option<u32> {
     let raw = rustix::process::Pid::from_raw(i32::try_from(pid).ok()?)?;
     rustix::process::test_kill_process(raw).ok().map(|()| pid)
+}
+
+/// What each thread of `pid` is doing, for a failure message. A platform
+/// without `/proc`, or a process that is gone, reports the read error.
+fn thread_states(pid: u32) -> String {
+    let tasks = match std::fs::read_dir(format!("/proc/{pid}/task")) {
+        Ok(tasks) => tasks,
+        Err(error) => return format!("threads of {pid}: {error}"),
+    };
+    tasks
+        .flatten()
+        .map(|task| {
+            let read = |name: &str| {
+                std::fs::read_to_string(task.path().join(name)).unwrap_or_else(|error| format!("{name}: {error}"))
+            };
+            let status = read("status");
+            let state = status
+                .lines()
+                .find(|line| line.starts_with("State:"))
+                .unwrap_or(&status);
+            format!(
+                "thread {} {state} wchan={} syscall={}",
+                read("comm").trim(),
+                read("wchan").trim(),
+                read("syscall").trim()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
