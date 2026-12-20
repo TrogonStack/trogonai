@@ -40,9 +40,23 @@ impl Session {
 
 impl Host {
     pub async fn start(home: PathBuf, port: u16, provider: ChatGpt, simulated: bool) -> Result<Arc<Self>, ()> {
+        let storage = if compose() {
+            Some(storage::Storage::open().await?)
+        } else {
+            None
+        };
+        Self::start_with(home, port, provider, simulated, storage).await
+    }
+
+    pub async fn start_with(
+        home: PathBuf,
+        port: u16,
+        provider: ChatGpt,
+        simulated: bool,
+        storage: Option<storage::Storage>,
+    ) -> Result<Arc<Self>, ()> {
         let installation = installation::metadata(&home, 0, None).await?;
-        let (server, store, tenant, storage) = if compose() {
-            let data = storage::Storage::open().await?;
+        let (server, store, tenant, storage) = if let Some(data) = storage {
             (None, data.registrations.clone(), data.tenant.clone(), Some(data))
         } else {
             let (server, _, client) = bus().await;
@@ -279,7 +293,7 @@ async fn handle(State(host): State<Arc<Host>>, uri: Uri, headers: HeaderMap, bod
     if !plan
         && session.slots[index].active.is_none()
         && let Some(storage) = &host.storage
-        && let Some(response) = Box::pin(durable::legacy_router(
+        && let Some(response) = Box::pin(durable::removal_router(
             &host,
             storage,
             index,
