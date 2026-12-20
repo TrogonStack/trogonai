@@ -2,7 +2,7 @@
 //!
 //! The gateway, not the client, picks the terminal id, and only after it has subscribed to that id's output. A client
 //! therefore cannot name another tenant's terminal to listen in on it, and never misses the first prompt. Input,
-//! resize and close are accepted only for terminals this socket opened; the broker authenticates every frame again
+//! resize and close require the writer attachment; the broker authenticates every frame again
 //! against the lease's tenant. Disconnect closes terminals unless the opener opts into persistence.
 
 use std::collections::BTreeMap;
@@ -23,7 +23,7 @@ use crate::from_payload::from_payload;
 use crate::random_hex::random_hex;
 use crate::response_bodies::OutcomeBody;
 use crate::terminal_close_state::TerminalCloseState;
-use crate::terminal_directory::OpenTerminal;
+use crate::terminal_directory::{Access, OpenTerminal};
 use crate::{DispatchError, TerminalSessions, ToolContext};
 
 #[derive(Deserialize)]
@@ -47,6 +47,8 @@ struct AttachPayload {
     terminal_id: TerminalId,
     lease_id: LeaseId,
     resume_from: Option<u64>,
+    #[serde(default)]
+    read_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -71,6 +73,8 @@ struct ClosePayload {
 struct OpenedBody {
     outcome: &'static str,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    read_only: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     persistent: bool,
     terminal_id: TerminalId,
 }
@@ -88,7 +92,7 @@ pub(crate) async fn call(
         "sandbox_terminal_detach" => {
             let handle: ClosePayload = from_payload(payload)?;
             let terminal = terminals.get(&handle.terminal_id).ok_or(TerminalError::NotFound)?;
-            if terminal.writer.is_none() {
+            if matches!(terminal.access, Access::Socket) {
                 return Err(TerminalError::NotFound.into());
             }
             terminal.stop.cancel();
@@ -147,6 +151,9 @@ async fn open(ctx: &ToolContext, terminals: &mut TerminalSessions, open: OpenPay
         resume_from: None,
     };
     let persistent = if open.persistent {
+        if ctx.session.is_expired().unwrap_or(true) {
+            return Err(TerminalError::NotFound.into());
+        }
         Some(ctx.directory.as_ref().ok_or(DispatchError::TerminalUnsupported)?)
     } else {
         None
@@ -191,7 +198,7 @@ async fn open(ctx: &ToolContext, terminals: &mut TerminalSessions, open: OpenPay
         } else {
             OpenTerminal {
                 lease_id: open.lease_id,
-                writer: None,
+                access: Access::Socket,
                 stop,
                 output,
                 close_state: TerminalCloseState::Open,
@@ -201,6 +208,7 @@ async fn open(ctx: &ToolContext, terminals: &mut TerminalSessions, open: OpenPay
         return encode(OpenedBody {
             outcome: "opened",
             persistent: open.persistent,
+            read_only: false,
             terminal_id,
         });
     }
@@ -236,6 +244,7 @@ async fn attach(
             &request.terminal_id,
             &request.lease_id,
             request.resume_from,
+            request.read_only,
         )
         .await?;
     terminals.insert(request.terminal_id.clone(), terminal);
@@ -243,6 +252,7 @@ async fn attach(
         outcome: "opened",
         terminal_id: request.terminal_id,
         persistent: true,
+        read_only: request.read_only,
     })
 }
 
@@ -255,11 +265,20 @@ async fn forward(
     let Some(open) = terminals.get(terminal_id) else {
         return Err(TerminalError::NotFound.into());
     };
+    require_control(ctx, open)?;
     reply(
         ctx.backend
             .terminal(ctx.api_key(), &open.lease_id, terminal_id.clone(), op)
             .await,
     )
+}
+
+fn require_control(ctx: &ToolContext, open: &OpenTerminal) -> Result<(), TerminalError> {
+    match open.access {
+        Access::Socket => Ok(()),
+        Access::Writer { .. } if !ctx.session.is_expired().unwrap_or(true) => Ok(()),
+        _ => Err(TerminalError::NotFound),
+    }
 }
 
 async fn close(
@@ -270,6 +289,7 @@ async fn close(
     let Some(open) = terminals.get_mut(&close.terminal_id) else {
         return encode(OutcomeBody { outcome: "done" });
     };
+    require_control(ctx, open)?;
     if open.close_state != TerminalCloseState::BackendClosed {
         open.close_state = TerminalCloseState::Closing;
         let result = reply(
@@ -283,6 +303,9 @@ async fn close(
                 .await,
         );
         result?;
+        if let Access::Writer { guard } = &open.access {
+            guard.closing();
+        }
         open.close_state = TerminalCloseState::BackendClosed;
     }
     match tokio::time::timeout(TERMINAL_CLEANUP_TIMEOUT, open.output.wait_for_exit()).await {

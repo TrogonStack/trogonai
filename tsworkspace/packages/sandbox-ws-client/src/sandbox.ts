@@ -1418,12 +1418,14 @@ export class Sandbox {
     if (!this.client.attachTerminal) {
       throw new SandboxWsError('unsupported', 'this client cannot attach to terminals');
     }
+    const readOnly = opts.readOnly === true;
     const opened = await this.client.attachTerminal({
       lease_id: this.sandboxId,
       terminal_id: terminalId,
       ...(opts.resumeFrom !== undefined ? { resume_from: opts.resumeFrom } : {}),
+      ...(readOnly ? { read_only: true } : {}),
     });
-    return new Terminal(this.client, opened.terminalId, opened.events, opened.persistent);
+    return new Terminal(this.client, opened.terminalId, opened.events, opened.persistent, readOnly || opened.readOnly);
   }
 
   get fs(): FileSystem {
@@ -3314,6 +3316,8 @@ export class Drive {
 }
 
 export interface TerminalAttachOptions {
+  /** Observe only. The exclusive writer may type, resize and close the shell. */
+  readOnly?: boolean;
   /** Last sequence already displayed. Omit when starting with an empty screen. */
   resumeFrom?: number;
 }
@@ -3362,6 +3366,7 @@ export class Terminal implements AsyncIterable<TerminalChunk> {
     readonly terminalId: string,
     private readonly events: AsyncIterable<TerminalOutputEvent>,
     readonly persistent = false,
+    readonly readOnly = false,
   ) {}
 
   /**
@@ -3382,22 +3387,31 @@ export class Terminal implements AsyncIterable<TerminalChunk> {
     return this.detaching;
   }
 
+  private controlError(): SandboxWsError | undefined {
+    if (this.readOnly) return new SandboxWsError('invalid_request', 'terminal attachment is read-only');
+    if (this.detaching) return new SandboxWsError('invalid_request', 'terminal is detached');
+    return undefined;
+  }
+
   async write(data: string | Uint8Array): Promise<void> {
     const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
     for (let offset = 0; offset < bytes.length; offset += MAX_TERMINAL_INPUT_BYTES) {
-      if (this.detaching) throw new SandboxWsError('invalid_request', 'terminal is detached');
+      const error = this.controlError();
+      if (error) throw error;
       await this.client.terminalInput(this.terminalId, bytes.subarray(offset, offset + MAX_TERMINAL_INPUT_BYTES));
     }
   }
 
   async resize(cols: number, rows: number): Promise<void> {
-    if (this.detaching) throw new SandboxWsError('invalid_request', 'terminal is detached');
+    const error = this.controlError();
+    if (error) throw error;
     await this.client.terminalResize(this.terminalId, cols, rows);
   }
 
   /** Ends the terminal. Safe to call more than once. */
   close(): Promise<void> {
-    if (this.detaching) return Promise.reject(new SandboxWsError('invalid_request', 'terminal is detached'));
+    const error = this.controlError();
+    if (error) return Promise.reject(error);
     this.closing ??= this.client.terminalClose(this.terminalId).catch((error: unknown) => {
       this.closing = undefined;
       throw error;
