@@ -61,6 +61,14 @@ async fn refuses_what_a_sealed_guest_cannot_take() -> TestResult {
         &rig,
         image(),
         empty_workspace(),
+        json!({"platform": {"guest": {"os": "linux", "architecture": "amd64"}}}),
+        "does not run the requested guest",
+    )
+    .await?;
+    assert_spec_refused(
+        &rig,
+        image(),
+        empty_workspace(),
         json!({"env": {"A": "b"}}),
         "spec.env is not supported",
     )

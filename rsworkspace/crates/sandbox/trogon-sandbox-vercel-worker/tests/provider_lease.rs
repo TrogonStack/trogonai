@@ -191,6 +191,12 @@ async fn refusals_happen_before_any_create_call() -> TestResult {
         .ok_or("accepted")?;
     assert!(matches!(refused, ProviderError::PrivilegedUnsupported(_)));
 
+    let guest = request_with(|wire| {
+        wire["spec"]["platform"] = json!({"guest": {"os": "linux", "architecture": "arm64"}});
+    })?;
+    let refused = provider.lease(&guest, &lease_id("g")).await.err().ok_or("accepted")?;
+    assert!(matches!(refused, ProviderError::GuestUnsupported(_)));
+
     let mounts = request_with(|wire| {
         wire["spec"]["mounts"] = json!([{"source": {"backend": "s3", "bucket": "bucket-a", "prefix": "p"}, "mount_path": "/mnt", "readonly": false}]);
     })?;

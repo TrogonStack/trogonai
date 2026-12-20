@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use k8s_openapi::api::core::v1::Pod;
-use trogon_sandbox_contract::{GuestArchitecture, IsolationTier};
+use trogon_sandbox_contract::{GuestArchitecture, GuestRuntime, IsolationTier};
 
 use crate::{K8sResourceNaming, LABEL_WORKER_IDENTITY, ORPHAN_RECLAIM_GRACE_SECONDS};
 
@@ -62,6 +62,11 @@ impl K8sMicroVmConfig {
     pub fn with_guest_architecture(mut self, architecture: GuestArchitecture) -> Self {
         self.guest_architecture = Some(architecture);
         self
+    }
+
+    /// The guest platform every sandbox pod runs, when it is pinned to one architecture.
+    pub fn guest(&self) -> Option<GuestRuntime> {
+        self.guest_architecture.map(GuestRuntime::native_linux)
     }
 
     /// The well-known node labels a sandbox pod is scheduled by, when it is pinned to one architecture.

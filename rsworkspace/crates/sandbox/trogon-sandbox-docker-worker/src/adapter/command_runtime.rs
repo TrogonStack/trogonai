@@ -18,6 +18,7 @@ use bollard::query_parameters::{
 use bytes::Bytes;
 use sha2::{Digest as _, Sha256};
 use tokio::sync::OnceCell;
+use trogon_sandbox_contract::GuestArchitecture;
 use trogon_sandbox_providers::BoundedDocker;
 use trogon_sandbox_providers::{is_missing_container, next_within_idle};
 
@@ -26,16 +27,10 @@ mod tests;
 
 use super::constants::{DIGEST_LABEL, MAX_ARTIFACT_BYTES, NONCE_LABEL, OWNER_LABEL, RUNTIME_FILE_NAME};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Architecture {
-    X86_64,
-    Aarch64,
-}
-
 pub struct CommandRuntime {
     artifact: Arc<[u8]>,
     digest: String,
-    architecture: Architecture,
+    architecture: GuestArchitecture,
     owner: String,
     nonce: String,
     volume_name: String,
@@ -77,7 +72,7 @@ fn u32_at(bytes: &[u8], offset: usize) -> anyhow::Result<u32> {
     ))
 }
 
-fn elf_architecture(bytes: &[u8]) -> anyhow::Result<Architecture> {
+fn elf_architecture(bytes: &[u8]) -> anyhow::Result<GuestArchitecture> {
     ensure!(
         bytes.len() >= 64 && &bytes[..4] == b"\x7fELF" && bytes[4] == 2 && bytes[5] == 1 && bytes[6] == 1,
         "command supervisor requires a little-endian 64-bit Linux ELF"
@@ -87,8 +82,8 @@ fn elf_architecture(bytes: &[u8]) -> anyhow::Result<Architecture> {
         "unsupported command supervisor ELF ABI"
     );
     let architecture = match u16_at(bytes, 18)? {
-        62 => Architecture::X86_64,
-        183 => Architecture::Aarch64,
+        62 => GuestArchitecture::Amd64,
+        183 => GuestArchitecture::Arm64,
         _ => anyhow::bail!("unsupported command supervisor architecture"),
     };
     let offset = usize::try_from(u64::from_le_bytes(bytes[32..40].try_into()?))?;
@@ -273,11 +268,11 @@ impl CommandRuntime {
 
     async fn seed(&self, docker: &Docker, image: &str) -> anyhow::Result<String> {
         let information = docker.bounded_info().await?;
-        let actual = match information.architecture.as_deref() {
-            Some("x86_64" | "amd64") => Architecture::X86_64,
-            Some("aarch64" | "arm64") => Architecture::Aarch64,
-            _ => anyhow::bail!("unsupported native Docker architecture"),
-        };
+        let actual: GuestArchitecture = information
+            .architecture
+            .as_deref()
+            .and_then(|name| name.parse().ok())
+            .context("unsupported native Docker architecture")?;
         ensure!(
             actual == self.architecture,
             "command supervisor artifact does not match the Docker architecture"

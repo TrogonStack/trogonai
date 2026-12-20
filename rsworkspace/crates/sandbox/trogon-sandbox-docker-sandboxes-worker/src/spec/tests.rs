@@ -142,18 +142,14 @@ fn a_lease_gets_only_the_configured_guest_platform() -> Result<()> {
     for (platform, profile) in [
         (json!({"guest": amd64}), &unset),
         (json!({"guest": {"os": "linux", "architecture": "arm64"}}), &configured),
-        (
-            json!({"guest": amd64, "git_safe_directories": ["/workspace"]}),
-            &configured,
-        ),
     ] {
-        assert!(
-            matches!(
-                prepare_create(&lease(platform.clone())?, profile),
-                Err(ProviderError::Unsupported(_))
-            ),
-            "{platform}"
-        );
+        let refused = prepare_create(&lease(platform.clone())?, profile);
+        assert!(matches!(refused, Err(ProviderError::GuestUnsupported(_))), "{platform}");
     }
+    let options = lease(json!({"guest": amd64, "git_safe_directories": ["/workspace"]}))?;
+    assert!(matches!(
+        prepare_create(&options, &configured),
+        Err(ProviderError::Unsupported(_))
+    ));
     Ok(())
 }

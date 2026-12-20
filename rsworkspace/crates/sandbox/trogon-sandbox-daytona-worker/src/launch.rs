@@ -5,7 +5,7 @@ use std::time::Duration;
 use async_nats::jetstream;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
-use trogon_sandbox_contract::{ProviderKind, WorkerId};
+use trogon_sandbox_contract::{GuestRuntime, ProviderKind, WorkerId};
 use trogon_sandbox_protocol::{
     AttemptLedger, DEFAULT_HEARTBEAT_INTERVAL, announced_dispatch_protocol, nats_connect, register_fence_file,
     spawn_heartbeat_loop,
@@ -37,6 +37,7 @@ pub async fn launch(
     let daytona = Arc::new(
         DaytonaWorkerProvider::new(api, args.snapshot.clone(), exec)
             .with_lifecycle(js.clone())
+            .with_guest(args.guest_architecture.map(GuestRuntime::native_linux))
             .with_wait(Wait {
                 timeout: Duration::from_secs(args.start_timeout_secs),
                 interval: STATE_POLL_INTERVAL,

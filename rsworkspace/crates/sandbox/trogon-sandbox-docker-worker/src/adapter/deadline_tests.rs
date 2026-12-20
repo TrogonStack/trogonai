@@ -876,5 +876,6 @@ async fn the_fake_api_accepts_a_client_that_hangs_up_before_its_request() -> Tes
 mod checkpoint_probe_tests;
 mod cpu_limit_tests;
 mod docker_api;
+mod guest_platform_tests;
 mod targeted_cleanup_tests;
 mod teardown_tests;
