@@ -100,7 +100,20 @@ async fn main() -> Result<()> {
     let metrics = board_server::telemetry::init_metrics_with_env(&env)?;
     let nats = BoardNatsConnection::from_env(&env)?;
     let nc = trogon_nats::connect_or_fail(&nats.nats_config(), trogon_nats::constants::DEFAULT_TIMEOUT).await?;
-    let store = Store::open(async_nats::jetstream::new(nc.clone())).await?;
+    let supervision_writes = non_blank_var(&env, constants::SUPERVISION_WRITES)
+        .map(|value| value.parse::<bool>())
+        .transpose()
+        .context("BOARD_SUPERVISION_WRITES must be true or false")?
+        .unwrap_or(false);
+    let live_run_details = non_blank_var(&env, constants::LIVE_RUN_DETAILS)
+        .map(|value| value.parse::<bool>())
+        .transpose()
+        .context("BOARD_LIVE_RUN_DETAILS must be true or false")?
+        .unwrap_or(false);
+    let store = Store::open(async_nats::jetstream::new(nc.clone()))
+        .await?
+        .with_supervision_writes(supervision_writes)
+        .with_live_run_details(live_run_details);
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let local_worker = tokio::spawn(transfer_worker::run(store.clone(), stopped));
     let result = Box::pin(serve(store, nc, env)).await;

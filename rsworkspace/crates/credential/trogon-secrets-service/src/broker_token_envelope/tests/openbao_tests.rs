@@ -9,7 +9,7 @@ use trogon_key_management::{
     KeyAdmission, KeyAdmissionView, KeyBackendLifecycle, KeyBinding, KeyCapability, KeyOperationError, KeyState,
 };
 use trogon_key_management_openbao::{ExecuteHttp, OpenBaoTransit, no_redirect_client};
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 use super::*;
 
@@ -59,17 +59,18 @@ impl ExecuteHttp for PauseAfterDecrypt {
 
 #[tokio::test]
 async fn live_openbao_envelope_refuses_a_pause_during_unwrap() -> Result<(), Box<dyn std::error::Error>> {
-    let container = GenericImage::new("openbao/openbao", "2.6.2")
-        .with_exposed_port(8200.tcp())
-        .with_wait_for(WaitFor::message_on_stdout("Root Token:"))
-        .with_env_var("BAO_DEV_ROOT_TOKEN_ID", "fixture-token")
-        .with_cmd(["server", "-dev", "-dev-listen-address=0.0.0.0:8200"])
-        .start_tied()
-        .await?;
+    let container = start_tied(|| {
+        GenericImage::new("openbao/openbao", "2.6.2")
+            .with_exposed_port(8200.tcp())
+            .with_wait_for(WaitFor::message_on_stdout("Root Token:"))
+            .with_env_var("BAO_DEV_ROOT_TOKEN_ID", "fixture-token")
+            .with_cmd(["server", "-dev", "-dev-listen-address=0.0.0.0:8200"])
+    })
+    .await?;
     let address = format!(
         "http://{}:{}",
         container.get_host().await?,
-        container.get_host_port_ipv4(8200).await?
+        published_port(&container, 8200).await
     );
     let client = no_redirect_client()?;
     let token = Zeroizing::new("fixture-token".to_owned());

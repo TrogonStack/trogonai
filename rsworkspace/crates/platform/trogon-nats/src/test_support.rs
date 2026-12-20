@@ -1,18 +1,30 @@
 //! Shared NATS infrastructure for integration tests.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test support drives the daemon directly, outside the sandbox's deadlines"
+)]
+
 mod configured_fixture;
 mod configured_fixture_startup_error;
 mod configured_fixture_startup_stage_error;
+mod container_removal;
+mod container_start_error;
 mod failed_start;
 mod lifeline;
+mod published_port;
+mod start_retries;
 mod subscription_barrier;
 mod tls_cluster;
 
 pub use configured_fixture::{ConfiguredFixtureError, ConfiguredFixtureOwnership};
 pub use configured_fixture_startup_error::ConfiguredFixtureStartupError;
 pub use configured_fixture_startup_stage_error::ConfiguredFixtureStartupStageError;
+pub use container_removal::kill_then_remove;
+pub use container_start_error::ContainerStartError;
 
-pub use lifeline::{LABEL as LIFELINE_LABEL, StartTied, process_lifeline, process_lifeline_label};
+pub use lifeline::{process_lifeline, process_lifeline_label, start_tied};
+pub use published_port::published_port;
 pub use subscription_barrier::{ConfirmSubscribedError, confirm_subscribed};
 pub use tls_cluster::TlsJetStreamCluster;
 
@@ -36,8 +48,9 @@ use trogon_std::env::SystemEnv;
 
 use crate::auth::{NatsAuth, NatsConfig};
 use crate::connect::build_options;
-use crate::telemetry::fixture_diagnostics::{FixtureDiagnostics, is_transient_docker_failure};
+use crate::telemetry::fixture_diagnostics::FixtureDiagnostics;
 use crate::tls::NatsTls;
+use start_retries::StartRetries;
 
 const NATS_IMAGE_TAG: &str = "2.14.2-alpine";
 const ATOMIC_BATCH_NATS_IMAGE_TAG: &str = "2.14.2";
@@ -51,8 +64,6 @@ pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(240);
 /// How long a started container gets to publish its port and greet a client; it follows the container being ready,
 /// so it stays short.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
-const START_ATTEMPTS: u32 = 3;
-const START_RETRY_PAUSE: Duration = Duration::from_secs(2);
 const READY_POLL: Duration = Duration::from_millis(50);
 const GREETING: &[u8; 5] = b"INFO ";
 const SERVER_NAMES: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
@@ -82,7 +93,7 @@ impl TestServer {
     #[cfg(test)]
     async fn start(request: ContainerRequest<Nats>) -> Self {
         let request = std::sync::Mutex::new(Some(request));
-        Self::start_attempting(1, true, || {
+        Self::start_attempting(StartRetries::none(), true, || {
             request
                 .lock()
                 .expect("the single attempt's request lock is not poisoned")
@@ -96,29 +107,23 @@ impl TestServer {
     /// times, when Docker answers the create or start with a server error. The daemon of a loaded CI host does
     /// that now and then.
     async fn start_retrying(build: impl Fn() -> ContainerRequest<Nats>) -> Self {
-        Self::start_attempting(START_ATTEMPTS, true, build).await
+        Self::start_attempting(StartRetries::any_server_error(), true, build).await
     }
 
     /// [`Self::start_retrying`] for a container that is stopped and started again, which Docker must not remove
     /// when it stops.
     async fn start_retrying_restartable(build: impl Fn() -> ContainerRequest<Nats>) -> Self {
-        Self::start_attempting(START_ATTEMPTS, false, build).await
-    }
-
-    async fn start_attempting(attempts: u32, remove_on_exit: bool, build: impl Fn() -> ContainerRequest<Nats>) -> Self {
-        Self::start_recovering(attempts, remove_on_exit, build, is_transient_docker_failure).await
+        Self::start_attempting(StartRetries::any_server_error(), false, build).await
     }
 
     /// The attempt loop behind every start. What a failed attempt left in Docker is removed before the next
-    /// attempt or the panic (see [`failed_start`]), and `retries` picks the failures worth another attempt.
+    /// attempt or the panic (see [`failed_start`]), and `retries` bounds the attempts.
     /// Every container goes with the test process, however it ends: see [`lifeline`].
-    async fn start_recovering(
-        attempts: u32,
+    async fn start_attempting(
+        mut retries: StartRetries,
         remove_on_exit: bool,
         build: impl Fn() -> ContainerRequest<Nats>,
-        retries: fn(&TestcontainersError) -> bool,
     ) -> Self {
-        let mut attempt = 1;
         loop {
             let request = build();
             let diagnostics = FixtureDiagnostics::for_request(&request);
@@ -137,15 +142,13 @@ impl TestServer {
                 Ok(container) => return Self::reachable(container, diagnostics).await,
                 Err(error) => error,
             };
-            if attempt < attempts && retries(&error) {
-                eprintln!(
-                    "start NATS testcontainer attempt {attempt} of {attempts} met a Docker server error; retrying"
-                );
-                tokio::time::sleep(START_RETRY_PAUSE * attempt).await;
-                attempt += 1;
+            let attempts = retries.attempts();
+            if let Some(pause) = retries.retry_after(&error) {
+                eprintln!("start NATS testcontainer attempt {attempts} met a Docker server error; retrying");
+                tokio::time::sleep(pause).await;
                 continue;
             }
-            let message = start_failure("start NATS testcontainer", &error);
+            let message = start_failure("start NATS testcontainer", attempts, &error);
             match diagnostics {
                 Some(_) => panic!("{message}; retained diagnostics follow"),
                 None => panic!("{message}"),
@@ -180,7 +183,8 @@ impl TestServer {
 
 /// What a failed container start says. testcontainers reports a start that outlasts its budget as the bare
 /// "container startup timeout", which reads like a product failure; say it is the fixture's own budget instead.
-pub(crate) fn start_failure(what: &str, error: &TestcontainersError) -> String {
+fn start_failure(what: &str, attempts: u32, error: &TestcontainersError) -> String {
+    let what = format!("{what} (attempts made: {attempts})");
     match error {
         TestcontainersError::WaitContainer(WaitContainerError::StartupTimeout) => format!(
             "{what}: container startup timed out after {}s; the host or its container engine is overloaded, not a \
@@ -211,31 +215,11 @@ pub(crate) async fn first_start_gate<T, E>(start: impl std::future::Future<Outpu
     started
 }
 
-/// Docker reports the published port from its inspect data, which a loaded daemon can still be filling in
-/// when `start` returns, so a lookup right after start can fail with `PortNotExposed`. Retry within the
-/// readiness budget and report the last error.
 /// The `host:port` the host reaches `container_port` of the container on.
 async fn published_address<I: Image>(container: &ContainerAsync<I>, container_port: u16) -> String {
     let host = container.get_host().await.expect("get NATS testcontainer host");
     let port = published_port(container, container_port).await;
     format!("{host}:{port}")
-}
-
-async fn published_port<I: Image>(container: &ContainerAsync<I>, container_port: u16) -> u16 {
-    let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
-    loop {
-        match container.get_host_port_ipv4(container_port).await {
-            Ok(port) => return port,
-            Err(error) if tokio::time::Instant::now() >= deadline => {
-                panic!(
-                    "NATS testcontainer startup timed out: no published port for container port {container_port} \
-                     within {}s ({error}); the container engine is overloaded, not a product failure",
-                    READY_TIMEOUT.as_secs()
-                )
-            }
-            Err(_) => tokio::time::sleep(READY_POLL).await,
-        }
-    }
 }
 
 /// Docker can publish the port before its forwarder reaches the server, so a

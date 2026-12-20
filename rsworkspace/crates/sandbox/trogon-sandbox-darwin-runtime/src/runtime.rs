@@ -405,7 +405,7 @@ impl DarwinRuntime {
                     let _ = tokio::io::copy(&mut events, &mut tokio::io::sink()).await;
                 });
             }
-            let guest = GuestControl::new(control_port, &keys)?;
+            let guest = GuestControl::new(control_port, &keys, backend)?;
             let binding = BindLeaseRequest {
                 lease_id: payload.lease_id.clone(),
                 entropy_seed: None,

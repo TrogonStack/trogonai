@@ -87,6 +87,26 @@ impl TaskQueue<'_> {
         let (_, stored) = load::<Stamped<Option<TaskRow>>>(&self.needs, &row_key(board, id)).await?;
         Ok(stored.and_then(|r| r.value))
     }
+    /// Only a claimed task can have a live permission. These are candidates,
+    /// not authorization to show a request or to retire a previous one.
+    pub(crate) async fn permission_candidates(&self, board: &str) -> Result<Vec<String>> {
+        #[cfg(feature = "test-support")]
+        if self.store.fail_permission_reads {
+            anyhow::bail!("simulated permission projection failure");
+        }
+        self.project_rows(board).await?;
+        let mut candidates = Vec::new();
+        for id in self.expiry_index(board).first(usize::MAX, None).await? {
+            if self
+                .row(board, &id)
+                .await?
+                .is_some_and(|row| row.task.permission.as_option().is_some())
+            {
+                candidates.push(id);
+            }
+        }
+        Ok(candidates)
+    }
     async fn forget_deleted_issue(&self, board: &str, channel: &str, id: &str, sequence: u64) -> Result<()> {
         let Some(row) = self.row(board, id).await? else {
             return Ok(());

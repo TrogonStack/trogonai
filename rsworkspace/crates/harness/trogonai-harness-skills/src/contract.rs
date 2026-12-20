@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
+use trogonai_harness_host::OpenedRegularFile;
 use trogonai_harness_host::fs::{FileSystem, FsError};
 
 mod constants;
@@ -853,10 +854,27 @@ pub async fn read_metadata_prefix(
     path: &Path,
     file_size: u64,
 ) -> Result<Vec<u8>, MetadataPrefixError> {
+    let content = files.read_prefix(path, metadata_prefix_len(file_size)).await?;
+    bounded_metadata(content, file_size)
+}
+
+/// [`read_metadata_prefix`] for a file already held open, sized by the handle.
+pub(crate) async fn read_opened_metadata_prefix(file: &dyn OpenedRegularFile) -> Result<Vec<u8>, MetadataPrefixError> {
+    let file_size = file.metadata().await?.len;
+    let content = file.read_prefix(metadata_prefix_len(file_size)).await?;
+    bounded_metadata(content, file_size)
+}
+
+/// How much of a file its metadata may need: one byte past the bound shows that
+/// the file goes on.
+fn metadata_prefix_len(file_size: u64) -> usize {
     let bound = MAX_FRONTMATTER_BYTES + 1;
-    let readable = usize::try_from(file_size).unwrap_or(bound).min(bound);
-    let content = files.read_prefix(path, readable).await?;
-    if content.len() < readable {
+    usize::try_from(file_size).unwrap_or(bound).min(bound)
+}
+
+/// `content` once it is known to be whole and to close its frontmatter.
+fn bounded_metadata(content: Vec<u8>, file_size: u64) -> Result<Vec<u8>, MetadataPrefixError> {
+    if content.len() < metadata_prefix_len(file_size) {
         return Err(MetadataPrefixError::UnexpectedEndOfFile);
     }
 

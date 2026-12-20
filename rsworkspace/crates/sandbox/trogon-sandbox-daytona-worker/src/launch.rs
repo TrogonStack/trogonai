@@ -76,6 +76,7 @@ pub async fn launch(
     let (heartbeat_provider, heartbeat_id) = (Arc::clone(&daytona), worker_id.clone());
     let max_concurrent_leases = args.max_concurrent_leases;
     let regions = args.regions.clone();
+    let guest_architecture = args.guest_architecture;
     // Heartbeat only once every subject is served, so the broker never targets a worker that cannot yet listen.
     let (heartbeat_nats, beat_cancel) = (nats.clone(), cancel.clone());
     tokio::spawn(async move {
@@ -91,7 +92,14 @@ pub async fn launch(
                     (Arc::clone(&heartbeat_provider), heartbeat_id.clone(), regions.clone());
                 async move {
                     let current = u32::try_from(provider.active_lease_count().await).unwrap_or(u32::MAX);
-                    build_heartbeat(&worker_id, max_concurrent_leases, current, &regions, dispatch_protocol)
+                    build_heartbeat(
+                        &worker_id,
+                        max_concurrent_leases,
+                        current,
+                        &regions,
+                        guest_architecture,
+                        dispatch_protocol,
+                    )
                 }
             },
         );

@@ -27,6 +27,7 @@ use trogonai_harness_render::transcript_blocks::RawEntryClass;
 use trogonai_harness_session::DurableSessionPreferences;
 use trogonai_harness_session::ResumeTarget;
 use trogonai_harness_session::writable::SessionHost;
+use trogonai_harness_skills::SkillHost;
 use trogonai_harness_skills::roots::ROOT_POLICY;
 use trogonai_harness_types::SessionId;
 use trogonai_harness_types::{ModelId, SemanticNotice};
@@ -186,12 +187,13 @@ impl CapabilityProviders for NativeBootstrapProviders {
     fn load_skills(&mut self, workspace_root: &std::path::Path) -> BackgroundTask<LoadedSkills> {
         let environment = Arc::clone(&self.environment);
         let files = Arc::clone(&self.files);
+        let host = self.host.clone();
         let workspace_root = workspace_root.to_path_buf();
         let authorities = self.startup.skill_symlink_authorities.clone();
         BackgroundTask::spawn(move || {
             futures_executor::block_on(load_skills(
                 environment.as_ref(),
-                files.as_ref(),
+                SkillHost::new(files.as_ref(), host.directories()),
                 &workspace_root,
                 &ROOT_POLICY,
                 &authorities,

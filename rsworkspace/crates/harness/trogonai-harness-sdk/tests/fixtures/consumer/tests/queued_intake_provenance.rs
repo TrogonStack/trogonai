@@ -20,23 +20,14 @@ fn admitted_enqueue_reports_corrupt_retained_state_without_appending_valid_input
     assert!(initial.snapshot.is_none() && initial.events.is_empty());
     assert_eq!(initial.cursor.sequence.get(), 0);
     let provider = Provider::new(ProviderMode::Forbid, &fixture.0);
-    let system = configured(
-        &fixture.workspace(),
-        &fixture.state(),
-        provider.clone(),
-        true,
-    );
-    let capability =
-        trogonai::JournalCapability::admitted(id.clone(), journal.clone(), observed.clone());
-    let queue = bounded(system.intake(&id, capability))
-        .expect("provenance setup requires actual valid nonexecuting intake");
+    let system = configured(&fixture.workspace(), &fixture.state(), provider.clone(), true);
+    let capability = trogonai::JournalCapability::admitted(id.clone(), journal.clone(), observed.clone());
+    let queue =
+        bounded(system.intake(&id, capability)).expect("provenance setup requires actual valid nonexecuting intake");
     assert_eq!(queue.session_id(), &id);
     let first = trogonai::QueuedInputId::new("valid-input-before-retained-corruption").unwrap();
-    let accepted = bounded(queue.enqueue(
-        first.clone(),
-        "valid bounded text before retained corruption",
-    ))
-    .expect("provenance setup requires an actual native durable queue acknowledgement");
+    let accepted = bounded(queue.enqueue(first.clone(), "valid bounded text before retained corruption"))
+        .expect("provenance setup requires an actual native durable queue acknowledgement");
     assert_eq!(accepted.session, id);
     assert_eq!(accepted.input, first);
     let replayed = bounded(queue.reconnect()).unwrap();
@@ -46,30 +37,20 @@ fn admitted_enqueue_reports_corrupt_retained_state_without_appending_valid_input
     assert_eq!(observed.counts(), (2, 0));
     let valid = bounded(observed.native.load(&journal, guard_bounds())).unwrap();
     assert_eq!(valid.cursor.epoch, initial.cursor.epoch);
-    assert_eq!(
-        valid.cursor.sequence.get(),
-        initial.cursor.sequence.get() + 1
-    );
+    assert_eq!(valid.cursor.sequence.get(), initial.cursor.sequence.get() + 1);
     assert_eq!(valid.events.len(), 1);
     assert!(valid.snapshot.is_none());
 
     let invalid_payload = b"{";
-    let appended = bounded(
-        observed
-            .native
-            .append(&journal, valid.cursor, invalid_payload),
-    )
-    .expect("actual native opaque append must durably acknowledge the malformed portable bytes");
+    let appended = bounded(observed.native.append(&journal, valid.cursor, invalid_payload))
+        .expect("actual native opaque append must durably acknowledge the malformed portable bytes");
     assert_eq!(appended.epoch, valid.cursor.epoch);
     assert_eq!(appended.sequence.get(), valid.cursor.sequence.get() + 1);
     let damaged = bounded(observed.native.load(&journal, guard_bounds())).unwrap();
     assert_eq!(damaged.cursor, appended);
     assert_eq!(damaged.snapshot, valid.snapshot);
     assert_eq!(damaged.events.len(), valid.events.len() + 1);
-    assert_eq!(
-        &damaged.events[..valid.events.len()],
-        valid.events.as_slice()
-    );
+    assert_eq!(&damaged.events[..valid.events.len()], valid.events.as_slice());
     assert_eq!(damaged.events.last().unwrap().as_slice(), invalid_payload);
     assert!(
         matches!(
@@ -129,8 +110,6 @@ fn admitted_enqueue_reports_corrupt_retained_state_without_appending_valid_input
             "SDK_INTAKE_PROVENANCE_EXPECTED_INVALID_STATE"
         ),
         Err(other) => panic!("SDK_INTAKE_PROVENANCE_EXPECTED_INVALID_STATE: got {other:?}"),
-        Ok(_) => panic!(
-            "SDK_INTAKE_PROVENANCE_EXPECTED_INVALID_STATE: corrupt retained state accepted valid input"
-        ),
+        Ok(_) => panic!("SDK_INTAKE_PROVENANCE_EXPECTED_INVALID_STATE: corrupt retained state accepted valid input"),
     }
 }

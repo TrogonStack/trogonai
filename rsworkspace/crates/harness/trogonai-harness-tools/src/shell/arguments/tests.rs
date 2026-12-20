@@ -15,6 +15,7 @@ fn a_run_command_must_be_nonempty_and_bounded() {
         reload: false,
         session_id: None,
         chars: None,
+        keys: Vec::new(),
         force: false,
     };
     assert_eq!(
@@ -39,6 +40,7 @@ fn a_zero_timeout_is_refused_before_execution() {
         reload: false,
         session_id: None,
         chars: None,
+        keys: Vec::new(),
         force: false,
     };
     assert_eq!(
@@ -86,6 +88,7 @@ fn profile_and_shell_cannot_both_be_named_on_a_run() {
         reload: false,
         session_id: None,
         chars: None,
+        keys: Vec::new(),
         force: false,
     };
     assert_eq!(

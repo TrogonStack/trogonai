@@ -1,3 +1,5 @@
+use trogon_sandbox_providers::BoundedDocker;
+
 use super::*;
 
 impl DockerWorkerProvider {
@@ -23,7 +25,7 @@ impl DockerWorkerProvider {
             // so a stuck pause cannot keep the lease registered.
             let mut recyclable = active.warm_pool_eligible;
             if self.container_is_paused(&active.container_id).await.unwrap_or(false)
-                && let Err(error) = self.docker.unpause_container(&active.container_id).await
+                && let Err(error) = self.docker.bounded_unpause_container(&active.container_id).await
             {
                 warn!(lease_id = %lease_id, %error, "could not unpause container before teardown");
                 recyclable = false;

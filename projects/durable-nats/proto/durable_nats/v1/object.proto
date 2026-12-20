@@ -1,0 +1,156 @@
+syntax = "proto3";
+
+package durable_nats.v1;
+
+import "durable_nats/v1/common.proto";
+
+// Each origin, name and key identifies one object independently of workflow runs.
+service ObjectService {
+  rpc InvokeObject(InvokeObjectRequest) returns (InvokeObjectResponse);
+  rpc GetObject(GetObjectRequest) returns (GetObjectResponse);
+  rpc CommitObject(CommitObjectRequest) returns (CommitObjectResponse);
+  rpc TurnObject(TurnObjectRequest) returns (TurnObjectResponse);
+  rpc CommitObjectTurn(CommitObjectTurnRequest) returns (CommitObjectTurnResponse);
+}
+
+message ObjectReceipt {
+  uint64 version = 1;
+  string fingerprint = 2;
+  Value result = 3;
+}
+
+message GetObjectRequest {
+  string origin = 1;
+  string name = 2;
+  string key = 3;
+  // Include the receipt for an earlier command alongside the latest state.
+  optional string command_id = 4;
+}
+
+message GetObjectResponse {
+  // Zero with no state means the key has never been written.
+  optional uint64 version = 1;
+  Value state = 2;
+  ObjectReceipt receipt = 3;
+}
+
+message CommitObjectRequest {
+  string origin = 1;
+  string name = 2;
+  string key = 3;
+  // Required. Pass zero explicitly to create an object.
+  optional uint64 expected_version = 4;
+  Value state = 5;
+  // Supply both command_id and fingerprint to retain a receipt.
+  optional string command_id = 6;
+  optional string fingerprint = 7;
+  Value result = 8;
+}
+
+message CommitObjectResponse {
+  // Current version on conflict, original committed version on duplicate.
+  optional uint64 version = 1;
+  optional bool committed = 2;
+  optional bool duplicate = 3;
+  ObjectReceipt receipt = 4;
+}
+
+message TurnObjectRequest {
+  string origin = 1;
+  string name = 2;
+  string key = 3;
+  // enqueue, poll, withdraw, acquire, renew or release
+  string action = 4;
+  optional uint32 lease_ms = 5;
+  optional string turn_token = 6;
+  // Fresh per invocation. Reuse across enqueue, poll and withdraw.
+  optional string waiter_id = 7;
+}
+
+message TurnObjectResponse {
+  optional bool granted = 1;
+  optional string turn_token = 2;
+  // One-based position among pending callers. Absent if no longer queued.
+  optional uint32 position = 3;
+}
+
+// A separate method prevents an older server from ignoring the fence.
+message CommitObjectTurnRequest {
+  string origin = 1;
+  string name = 2;
+  string key = 3;
+  // Required. Pass zero explicitly to create an object.
+  optional uint64 expected_version = 4;
+  Value state = 5;
+  // Supply both command_id and fingerprint to retain a receipt.
+  optional string command_id = 6;
+  optional string fingerprint = 7;
+  Value result = 8;
+  string turn_token = 9;
+}
+
+message CommitObjectTurnResponse {
+  // Current version on conflict, original committed version on duplicate.
+  optional uint64 version = 1;
+  optional bool committed = 2;
+  optional bool duplicate = 3;
+  ObjectReceipt receipt = 4;
+}
+
+// A worker pulls a compatible head with claim. Only the owning attempt
+// may renew, checkpoint, complete or fail an invocation.
+message InvokeObjectRequest {
+  string origin = 1;
+  string name = 2;
+  string action = 3;
+  optional string key = 4;
+  optional string invocation_id = 5;
+  optional string method = 6;
+  Value input = 7;
+  optional uint32 max_attempts = 8;
+  optional uint32 lease_ms = 9;
+  optional string turn_token = 10;
+  optional uint32 checkpoint_index = 11;
+  Value state = 12;
+  Value progress = 13;
+  Value result = 14;
+  optional bool retryable = 15;
+  optional string wait_id = 16;
+  Value value = 17;
+  Value instruction = 18;
+  optional string message_id = 19;
+  optional string target_name = 20;
+  optional string target_key = 21;
+  Value payload = 22;
+  repeated ActorMessage messages = 23;
+}
+
+message ActorMessage {
+  string message_id = 1;
+  string target_name = 2;
+  string target_key = 3;
+  Value payload = 4;
+}
+
+message InvokeObjectResponse {
+  // idle for an empty claim, otherwise queued, running, suspended, succeeded,
+  // failed or cancelled.
+  string status = 1;
+  optional string name = 2;
+  optional string key = 3;
+  optional string invocation_id = 4;
+  optional string method = 5;
+  optional uint32 sequence = 6;
+  optional uint32 attempt = 7;
+  optional uint32 max_attempts = 8;
+  optional uint32 checkpoint_index = 9;
+  Value input = 10;
+  Value progress = 11;
+  Value result = 12;
+  // Only a successful claim includes a lease and a snapshot of written state.
+  optional string turn_token = 13;
+  Value state = 14;
+  optional string wait_id = 15;
+  Value steering = 16;
+  Value resume_value = 17;
+}

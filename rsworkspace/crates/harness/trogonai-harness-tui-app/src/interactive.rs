@@ -83,6 +83,7 @@ use trogonai_harness_core::app::{
     SessionResumeError,
 };
 use trogonai_harness_core::app_bootstrap_runtime::BootstrapConfig;
+use trogonai_harness_core::app_pending_submission_runtime::CredentialReadiness;
 use trogonai_harness_core::app_render_runtime::pending_prompt_activity_visible;
 use trogonai_harness_core::background_task::BackgroundTask;
 use trogonai_harness_core::command_effects::{
@@ -99,6 +100,7 @@ use trogonai_harness_host::{
     CancelToken, Clipboard, Clock, Entropy, Environment, NoSoundPlayer, PrivateDirHandle, ProcessSpawn,
     ProgramClipboard, Timer, Tracer, UrlOpener, trace_log,
 };
+use trogonai_harness_host_native::NativeDirectoryTree;
 use trogonai_harness_host_native::terminal_resize::NativeTerminalResize;
 use trogonai_harness_images::catalog::ImageIdCounter;
 use trogonai_harness_images::commands::ImageComposer;
@@ -175,7 +177,7 @@ use trogonai_harness_session::{FALLBACK_TITLE, ResumableSessionPage};
 use trogonai_harness_skills::commands::{
     CommandRequest as SkillsCommandRequest, CommandResult as SkillsCommandResult, Provider as SkillsCommandProvider,
 };
-use trogonai_harness_skills::{InstallHost, ManagedSkills, SkillName, trace_diagnostics};
+use trogonai_harness_skills::{InstallHost, ManagedSkills, SkillHost, SkillName, trace_diagnostics};
 use trogonai_harness_terminal::engine::Grid;
 use trogonai_harness_text::markdown_payload::{CodeBlockPayload, TablePayload};
 use trogonai_harness_tooling::command_output::Stream as CommandOutputStream;
@@ -2644,7 +2646,7 @@ impl<'runtime, 'host> NativeCommandHandlers<'runtime, 'host> {
         self.publish_notice(SemanticNotice::new(
             "undo",
             trogonai_harness_types::NoticeTone::Neutral,
-            "Nothing to undo.",
+            "Undoing file changes isn't supported yet.",
         ))
     }
 
@@ -3224,7 +3226,7 @@ impl<'runtime, 'host> NativeCommandHandlers<'runtime, 'host> {
             .unwrap_or_default();
         let loaded = trogonai_harness_agent::startup_skills::load_skills(
             self.runtime.environment.as_ref(),
-            self.runtime.files.as_ref(),
+            SkillHost::new(self.runtime.files.as_ref(), self.runtime.host.directories()),
             &self.runtime.workspace_root,
             &ROOT_POLICY,
             &authorities,
@@ -4589,10 +4591,14 @@ impl trogonai_harness_core::app_pending_submission_runtime::PendingSubmissionEff
         Ok(true)
     }
 
-    fn collect_pending_prompt_credential(
-        &mut self,
-    ) -> Result<trogonai_harness_core::app_pending_submission_runtime::CredentialReadiness, Self::Error> {
-        Ok(trogonai_harness_core::app_pending_submission_runtime::CredentialReadiness::Current)
+    fn collect_pending_prompt_credential(&mut self) -> Result<CredentialReadiness, Self::Error> {
+        // A read that finds no key is `Current` too: the prompt then fails
+        // where its route is read, naming the key.
+        Ok(if self.runtime.awaiting_prompt_credential() {
+            CredentialReadiness::Pending
+        } else {
+            CredentialReadiness::Current
+        })
     }
 
     fn collect_pending_skill_refresh(
@@ -6025,6 +6031,12 @@ impl NativeAppRuntimeComposition<'_> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_some()
+    }
+
+    /// Whether a prompt has to wait for the stored-credential read: it is still
+    /// running and no sign-in has supplied a credential meanwhile.
+    fn awaiting_prompt_credential(&self) -> bool {
+        self.credential_resolution_pending() && self.startup().is_none_or(|startup| startup.credential.is_none())
     }
 
     /// Installs a finished stored-credential resolution, or leaves it
@@ -7689,10 +7701,15 @@ impl NativeAppRuntimeComposition<'_> {
         let startup = self
             .startup()
             .ok_or_else(|| "provider credential unavailable".to_owned())?;
-        let credential = startup
-            .credential
-            .as_ref()
-            .ok_or_else(|| "provider credential unavailable".to_owned())?;
+        // A key removed after the prompt was admitted still names what is
+        // missing and how to give it, not only that something is.
+        let credential = startup.credential.as_ref().ok_or_else(|| {
+            trogonai_harness_core::app_auth_composition::missing_prompt_credential_message(
+                startup.active_provider,
+                &startup.configured_providers,
+            )
+            .into_owned()
+        })?;
         let route = PromptRoute {
             model: ModelId::new(state.model.as_str()).map_err(|error| error.to_string())?,
             authorization: credential.token.clone().into(),
@@ -8956,6 +8973,20 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             return Ok(true);
         }
         drop(submission);
+        // This prompt cannot wait behind the one already waiting, and has no
+        // route before the key arrives. Refusing it keeps it in the composer.
+        if self.awaiting_prompt_credential() {
+            <Self as trogonai_harness_core::app::AppRuntimeComposition>::write_domain_notice(
+                self,
+                SemanticNotice::new(
+                    "prompt",
+                    trogonai_harness_types::NoticeTone::Warning,
+                    "The provider key is still loading. Send this prompt again in a moment.",
+                ),
+                true,
+            )?;
+            return Ok(false);
+        }
         let queued =
             trogonai_harness_core::app_submission_composition::Runtime::snapshot_and_admit_interactive_prompt_with_skill_bindings(
                 &mut effects,
@@ -9549,6 +9580,29 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         let mut handlers = NativeCommandHandlers::new(self);
         AppCommandHandlers::<NativeCommandHandlers<'_, '_>>::route(&mut handlers, command)?;
         handlers.finish().await
+    }
+
+    /// Refuses a prompt before it is shown as started when the selected
+    /// configured provider reads a key and none resolved, naming the key.
+    ///
+    /// A credential still loading in the background is not a missing one,
+    /// so the prompt goes ahead and waits for that read once it is submitted.
+    async fn ensure_prompt_credential(&self) -> Result<bool, String> {
+        if self.credential_resolution_pending() {
+            return Ok(true);
+        }
+        let Some(startup) = self.startup() else {
+            return Ok(true);
+        };
+        let Some(notice) = trogonai_harness_core::app_auth_composition::missing_prompt_credential_refusal(
+            startup.active_provider,
+            startup.credential.is_some(),
+            &startup.configured_providers,
+        ) else {
+            return Ok(true);
+        };
+        <Self as trogonai_harness_core::app::AppRuntimeComposition>::write_domain_notice(self, notice, true)?;
+        Ok(false)
     }
 
     async fn open_setup_hub(&self) -> Result<(), String> {
@@ -11909,14 +11963,14 @@ fn applied_interactive_launch(launch: &InteractiveLaunch) -> AppliedInteractiveL
 
 fn discover_interactive_skill_runtime(
     environment: &dyn Environment,
-    files: &dyn FileSystem,
+    host: SkillHost<'_>,
     workspace_root: &std::path::Path,
     tracer: &Tracer,
     authorities: &trogonai_harness_skills::SymlinkAuthorities,
 ) -> trogonai_harness_skills::runtime::SkillRuntime {
     let loaded = futures_executor::block_on(trogonai_harness_agent::startup_skills::load_skills(
         environment,
-        files,
+        host,
         workspace_root,
         &ROOT_POLICY,
         authorities,
@@ -11938,7 +11992,6 @@ pub fn run_native(launch: InteractiveLaunch, machine: &Machine) -> u8 {
         &trogonai_harness_host_native::terminal_output::NativeTerminalOutput::new(),
         &trogonai_harness_host_native::terminal_window::NativeTerminalWindow::new(),
         &trogonai_harness_host_native::terminal_title::NativeTerminalTitle::new(),
-        &Tracer::disabled(),
     )
 }
 
@@ -11955,10 +12008,6 @@ fn record_starting_route(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the native composition root keeps each terminal capability explicit"
-)]
 fn run_native_interactive(
     launch: InteractiveLaunch,
     machine: &Machine,
@@ -11967,7 +12016,6 @@ fn run_native_interactive(
     output: &dyn trogonai_harness_host::terminal_output::TerminalOutput,
     window: &dyn trogonai_harness_host::terminal_window::TerminalWindow,
     title: &dyn trogonai_harness_host::TerminalTitle,
-    tracer: &Tracer,
 ) -> u8 {
     let profile = match ProfileSeams::open(machine) {
         Ok(profile) => profile,
@@ -12288,7 +12336,7 @@ fn run_native_interactive(
     skill_authorities.replace(interactive_startup.skill_symlink_authorities.clone());
     let interactive_skill_runtime = discover_interactive_skill_runtime(
         machine.environment.as_ref(),
-        machine.files.as_ref(),
+        SkillHost::new(machine.files.as_ref(), Some(&NativeDirectoryTree::new())),
         &machine.working_directory,
         &session_tracer,
         &interactive_startup.skill_symlink_authorities,
@@ -12606,6 +12654,7 @@ fn run_native_interactive(
         trogonai_version: env!("CARGO_PKG_VERSION"),
         record_requested: applied_launch.record_requested,
     };
+    let tracer = runtime.tracer.as_ref();
     let deps = InteractiveDeps {
         start_worker: Rc::new(|app: &mut InteractiveApp| {
             app.start_worker_loop()

@@ -73,6 +73,7 @@ async fn image_is_forwarded(reference: Value, expected: &str) -> TestResult {
     let calls = fake.calls("POST", "/v3/sandboxes");
     let body = &calls.first().ok_or("no create call")?.body;
     assert_eq!(body["image"], expected);
+    assert_eq!(body["architecture"], "amd64");
     assert!(body.get("runtime").is_none());
     Ok(())
 }

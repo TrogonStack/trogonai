@@ -1156,6 +1156,16 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
         self.active.journal.state().await
     }
 
+    /// [`Self::journal_state`], keeping why the stored journal could not be confirmed.
+    pub(crate) async fn confirmed_journal_state(
+        &self,
+    ) -> Result<
+        trogonai_harness_agent::portable_journal::JournalState,
+        trogonai_harness_agent::portable_journal::JournalError,
+    > {
+        self.active.journal.confirmed_state().await
+    }
+
     /// Compacts the acknowledged journal prefix while retaining interrupted work.
     pub async fn snapshot_journal(&self) -> Result<(), trogonai_harness_agent::portable_journal::JournalError> {
         self.active.journal.snapshot().await

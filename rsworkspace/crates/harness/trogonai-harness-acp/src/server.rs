@@ -54,7 +54,7 @@ use trogonai_harness_session::store::SessionStore;
 use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_session::writable::commit::CommitError;
 use trogonai_harness_session::{DurableHistory, ReplacementReason};
-use trogonai_harness_skills::{ROOT_POLICY, SkillRuntime, trace_diagnostics};
+use trogonai_harness_skills::{ROOT_POLICY, SkillHost, SkillRuntime, trace_diagnostics};
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::{
     CacheLimits, HookRuntime, HookRuntimeView, Modes, SearchProvider, WebFetchCache, WebSearchRuntime,
@@ -1188,7 +1188,7 @@ pub struct SharedWriter(Arc<Mutex<Writer<Box<dyn FrameSink>>>>);
 mod constants;
 mod responses;
 use crate::checkpoint_context::{CheckpointContext, CheckpointModel, CheckpointProducer, ToolSchemaDigest};
-use constants::{APP_VERSION, MISSING_CONFIGURED_CREDENTIAL_MESSAGE, WRITER_LOCK_POISONED};
+use constants::{APP_VERSION, WRITER_LOCK_POISONED};
 use trogonai_harness_types::service_tier::PremiumLatencyCapability;
 
 impl SharedWriter {
@@ -1879,8 +1879,7 @@ impl<Transport> ServerState<Transport> {
     }
 
     /// Replaces the session's durable state with what the session runtime
-    /// now holds, when a failed tail left the log owing a replacement, and
-    /// otherwise brings the session listing up to the session.
+    /// now holds, when a failed tail left the log owing a replacement.
     ///
     /// The web core's session has no writable log, so it returns at the same
     /// check.
@@ -1896,7 +1895,7 @@ impl<Transport> ServerState<Transport> {
         let Some(writable) = log.as_mut() else {
             return Ok(());
         };
-        let flushed = if writable.needs_final_state_replacement() {
+        if writable.needs_final_state_replacement() {
             let mut current = writable.state().clone();
             let restored = {
                 let runtime = active.runtime.borrow();
@@ -1925,13 +1924,7 @@ impl<Transport> ServerState<Transport> {
             }
         } else {
             Ok(())
-        };
-        // A landed replacement already carried the listing; after a refused one
-        // the bookkeeping commits it left behind are still in the log.
-        writable
-            .publish_listing_if_behind(&self.host.log_options, &self.host.session_host())
-            .await;
-        flushed
+        }
     }
 }
 /// This binary's operating system, as the permission planner names it.
@@ -2254,7 +2247,7 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         .replace(startup.skill_symlink_authorities.clone());
     let loaded_skills = load_skills(
         state.host.environment.as_ref(),
-        state.host.files.as_ref(),
+        SkillHost::new(state.host.files.as_ref(), state.host.platform.directories()),
         startup.workspace_root.as_path(),
         &ROOT_POLICY,
         &startup.skill_symlink_authorities,
@@ -2455,12 +2448,11 @@ async fn switch_to_configured_provider<Transport: HttpTransport>(
     };
     let mut credential_switch = ProviderCredentialRollback::capture(state, session);
     if !select_credential_for_provider(state, target).await {
-        write_error(
-            state,
-            msg,
-            error_code::INVALID_REQUEST,
-            MISSING_CONFIGURED_CREDENTIAL_MESSAGE,
-        )?;
+        let message = trogonai_harness_auth::configured_credentials::missing_credential_help(
+            target,
+            &state.connection.borrow().configured_providers,
+        );
+        write_error(state, msg, error_code::INVALID_REQUEST, message)?;
         return Ok(false);
     }
     let saved_model = state

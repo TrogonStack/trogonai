@@ -27,7 +27,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
 #[path = "support/private_modes.rs"]
 mod private_modes;
 #[path = "support/turn_guidance.rs"]
@@ -182,6 +187,7 @@ fn fixture(scenario: Scenario) -> Fixture {
     ));
     private_modes::create_private_dir_all(dir.join("home")).unwrap();
     std::fs::create_dir_all(dir.join("work")).unwrap();
+    std::fs::create_dir_all(dir.join("user-home")).unwrap();
     let dir = dir.canonicalize().unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -199,7 +205,7 @@ fn fixture(scenario: Scenario) -> Fixture {
         "model_metadata":{"mock":{"context_window":100000,"max_output_tokens":4000,"supports_tool_use":true}}}}});
     private_modes::write_private(dir.join("home/settings.json"), settings.to_string()).unwrap();
     if scenario == Scenario::Script {
-        let server = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_script_steps_server.py");
+        let server = fixture::path("mcp_script_steps_server.py");
         let config = json!({"mcp":{"steps":{
             "command":"/usr/bin/python3",
             "args":["-I","-S",server,dir.join("calls.log")],
@@ -211,12 +217,25 @@ fn fixture(scenario: Scenario) -> Fixture {
 }
 
 fn agent(fixture: &Fixture, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .args(["ask", "--provider", "mock", "--model", "mock", "--yolo", "--json"])
         .args(args)
         .current_dir(fixture.dir.join("work"))
+        // Nothing of the developer's home, such as an installed skill, may reach the prompt.
+        .env_clear()
+        // A coverage run names where each child writes its profile.
+        .envs(
+            SystemEnv
+                .var_os("LLVM_PROFILE_FILE")
+                .map(|profile| ("LLVM_PROFILE_FILE", profile)),
+        )
+        .env("HOME", fixture.dir.join("user-home"))
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .env("SHELL", "/bin/bash")
         .env("TROGONAI_AGENT_HOME", fixture.dir.join("home"))
+        .env("TROGONAI_AGENT_DISABLE_KEYCHAIN", "1")
+        .env("TROGONAI_AGENT_AUTO_UPGRADE", "0")
         .env("NO_COLOR", "1")
         .env("TROGONAI_AGENT_SCRIPT_SANDBOX", "djs")
         .stdout(Stdio::piped())

@@ -9,6 +9,7 @@ use trogon_sandbox_contract::{
     RunCommandResponse, RunCommandStartedResponse, StdinMode, UnixSignal,
 };
 use trogon_sandbox_protocol::{VerifiedVerbScope, global_verifier};
+use trogon_sandbox_providers::BoundedDocker;
 
 #[derive(Clone)]
 pub(super) struct ControlledExecution {
@@ -246,7 +247,7 @@ impl DockerWorkerProvider {
             .ok_or_else(custody_error)?;
         tokio::time::timeout(Duration::from_secs(15), async {
             runtime.verify_mount(&self.docker, &owner.container_id, &mount).await.map_err(|_| custody_error())?;
-            let inspected = self.docker.inspect_container(&owner.container_id, None).await.map_err(|_| custody_error())?;
+            let inspected = self.docker.bounded_inspect_container(&owner.container_id, None).await.map_err(|_| custody_error())?;
             if inspected.id.as_deref() != Some(owner.container_id.as_str()) {
                 return Err(custody_error());
             }
@@ -403,7 +404,7 @@ impl DockerWorkerProvider {
                     .find(|(id, meta)| {
                         meta.lease_id == request.lease_id
                             && meta.name.as_ref().map(ProcessName::as_str) == Some(name)
-                            && matches!(executions.get(*id), Some(ExecutionState::Running { .. }))
+                            && executions.get(*id).is_some_and(|state| state.exit_code().is_none())
                     })
                     .map(|(id, _)| id.clone())
             } else {

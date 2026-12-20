@@ -3,14 +3,21 @@ load("//.config/bazel:rust.bzl", "workspace_crate")
 
 cargo_build_script(
     name = "trogonai-harness-tui-app_bs",
-    # The build script reads the file-tool components from this directory, as the
-    # CLI's does, so the tests that launch trogonai-tui run instead of being
-    # ignored as "tool components not built".
-    build_script_env = {
-        "TROGONAI_HARNESS_COMPONENTS_DIR": "$(execpath //rsworkspace/crates/harness:release_tool_components)",
-    },
+    # The build script reads the file-tool components from this directory, and
+    # marks the tests that launch trogonai-tui ignored when it has none. Only a
+    # `-c opt` build puts the components in the binary, and without them it exits
+    # at start-up, so only that build names the directory.
+    build_script_env = select({
+        "//rsworkspace/crates/harness/trogonai-harness-cli:release_build": {
+            "TROGONAI_HARNESS_COMPONENTS_DIR": "$(execpath //rsworkspace/crates/harness:release_tool_components)",
+        },
+        "//conditions:default": {},
+    }),
     crate_root = "build.rs",
-    data = ["//rsworkspace/crates/harness:release_tool_components"],
+    data = select({
+        "//rsworkspace/crates/harness/trogonai-harness-cli:release_build": ["//rsworkspace/crates/harness:release_tool_components"],
+        "//conditions:default": [],
+    }),
     srcs = [
         "build.rs",
         "build/constants.rs",
@@ -31,21 +38,16 @@ workspace_crate(
     # The tests start the CLI's MCP fixture servers.
     data = ["//rsworkspace/crates/harness/trogonai-harness-cli:test_fixtures"],
     integration_tests = {
-        # These drive the trogonai-tui binary in a terminal, through a
-        # pseudo-terminal or tmux. The Bazel sandbox puts no tmux on PATH, and
-        # the tests start the binary from a scratch directory where its
-        # runfiles-relative path does not resolve.
-        # `mise run github:workflows:ci-cargo:bazel-manual-tests` runs them under
-        # cargo.
-        "effort_menu_pty": {"tags": ["manual"]},
-        "file_picker_pty": {"tags": ["manual"]},
-        "fork_session_pty": {"tags": ["manual"]},
-        "fresh_session_scrollback_pty": {"tags": ["manual"]},
-        "full_transcript_pty": {"tags": ["manual"]},
         # Reads the test sources, to find a test that names the binary without
         # the guard in `tests/support/tui_binary.rs`.
         "launch_entry_point": {"data": ["tests/*.rs"]},
-        "model_catalog_freshness_pty": {"tags": ["manual"]},
+        # The tests tagged `manual` below launch trogonai-tui, which needs the
+        # file-tool components that only a `-c opt` build carries. In the
+        # default build that `bazel test //...` uses, each such test is ignored or
+        # fails at once naming the missing components.
+        # `mise run github:workflows:ci-cargo:bazel-manual-tests` runs them under
+        # cargo. To run one under Bazel, pass `-c opt`.
+        "full_transcript_pty": {"tags": ["manual"]},
         "native_approval_recovery": {"tags": ["manual"]},
         "native_crash_recovery": {"tags": ["manual"]},
         "native_durable_turn_queue": {"tags": ["manual"]},
@@ -59,6 +61,13 @@ workspace_crate(
         "native_terminal_environment": {"tags": ["manual"]},
         "native_worker_hardness": {"tags": ["manual"]},
         "release_binary_pty": {"tags": ["manual"]},
+        # These also drive it in tmux, which the Bazel sandbox does not have: even
+        # with `-c opt` they pass there without running.
+        "effort_menu_pty": {"tags": ["manual"]},
+        "file_picker_pty": {"tags": ["manual"]},
+        "fork_session_pty": {"tags": ["manual"]},
+        "fresh_session_scrollback_pty": {"tags": ["manual"]},
+        "model_catalog_freshness_pty": {"tags": ["manual"]},
         "tmux_image_paste_pty": {"tags": ["manual"]},
         "tmux_reset_pty": {"tags": ["manual"]},
     },

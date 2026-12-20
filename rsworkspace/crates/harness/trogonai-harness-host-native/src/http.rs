@@ -219,10 +219,7 @@ impl NativeHttpTransport {
             .0
             .iter()
             .map(|certificate| ureq::tls::Certificate::from_der(certificate).to_owned());
-        let admitted_tls_config = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::Rustls)
-            .root_certs(certificates.into())
-            .build();
+        let admitted_tls_config = crate::tls_roots::client_tls_config(certificates.into());
         Ok(Self {
             timeout: Some(timeout),
             pool: None,
@@ -273,12 +270,12 @@ fn build_ephemeral_agent(
     redirects: Redirects,
     admitted_tls_config: Option<&ureq::tls::TlsConfig>,
 ) -> ureq::Agent {
-    let mut config = ureq::Agent::config_builder().http_status_as_error(false);
     // An explicitly admitted set means exactly that set; only a transport
     // without one picks up the process's extra roots.
-    if let Some(tls_config) = admitted_tls_config.or(crate::tls_roots::process_tls_config()) {
-        config = config.tls_config(tls_config.clone());
-    }
+    let tls_config = admitted_tls_config.map_or_else(crate::tls_roots::process_tls_config, Clone::clone);
+    let mut config = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .tls_config(tls_config);
     if matches!(redirects, Redirects::Returned) {
         config = config.max_redirects(0);
     }

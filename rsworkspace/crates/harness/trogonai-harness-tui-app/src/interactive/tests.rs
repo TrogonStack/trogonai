@@ -128,12 +128,15 @@ use trogonai_harness_upgrade::{AutoUpgrade, CurrentBuild};
 use std::future::Future;
 use std::io::{Read as _, Write as _};
 use std::num::{NonZeroU64, NonZeroUsize};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::task::{Context, Poll};
 use trogonai_harness_contracts::Tool as _;
 use trogonai_harness_contracts::hook::{
     HandlerError, HandlerName, Hook, SessionEndHandler, SessionEndInput, SessionStartHandler, SessionStartInput,
 };
 use trogonai_harness_core::app_submission_composition::SubmissionCompositionApplication as _;
+use trogonai_harness_render::transcript_blocks::{TranscriptEntryClass, entry_class_for_entry};
 use trogonai_harness_session::interrupted_observation::InterruptedObservation;
 use trogonai_harness_tooling::command_artifact::CommandArtifacts as _;
 use trogonai_harness_tooling::command_replay::ReplaySpoolStore as _;
@@ -347,6 +350,20 @@ fn wait_for_processed_prompts(runtime: &NativeAppRuntimeComposition<'_>, count: 
         std::thread::sleep(Duration::from_millis(5));
     }
     ready(runtime)
+}
+
+/// Draws worker events, as the UI loop does, until `reached` holds. A turn
+/// starts only once its prompt card is drawn.
+fn draw_until(runtime: &NativeAppRuntimeComposition<'_>, what: &str, mut reached: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        native_worker::collect(runtime, &NoopNotifications).expect("the worker events are drawn");
+        if reached() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting until {what}");
+        std::thread::yield_now();
+    }
 }
 
 fn worker_drain_debug(runtime: &NativeAppRuntimeComposition<'_>) -> String {
@@ -981,10 +998,96 @@ fn act_on_pending_batch_in_background(
     })
 }
 
-/// `run_native_interactive` itself blocks on real terminal input/output
-/// until the session ends, so nothing in this file calls it directly
-/// even to build a `NativeAppRuntimeComposition` for a test. What is
-/// tested here is `register_ask_user_question_interactive`, the free
+/// Ending the TUI with two presses of Ctrl-C writes the line that says when
+/// the exit was requested, through the tracer the machine's environment
+/// selects. This runs the whole native composition over a scripted terminal,
+/// since the tracer is chosen where the application is composed.
+#[test]
+fn a_ctrl_c_exit_writes_its_shutdown_line_to_the_configured_trace_log() {
+    let home = std::env::temp_dir().join(format!(
+        "trogonai-tui-shutdown-trace-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("the clock is after the epoch")
+            .as_nanos()
+    ));
+    let workspace = home.join("workspace");
+    std::fs::create_dir_all(&workspace).expect("a fresh temp HOME directory can be created");
+    let home = home.canonicalize().expect("the scratch HOME was just created");
+    let workspace = home.join("workspace");
+    let trace = home.join("trace.log");
+    // A provider on this machine, so startup asks no outside service for models.
+    let profile = home.join(Profile::DIR_NAME);
+    let settings = profile.join("settings.json");
+    std::fs::create_dir(&profile).expect("the profile directory can be created");
+    std::fs::write(
+        &settings,
+        serde_json::json!({
+            "context": false,
+            "session_titles": false,
+            "provider": "local",
+            "models": {"local": "local/model"},
+            "providers": {"local": {
+                "protocol": "openai-chat-completions",
+                "base_url": "http://127.0.0.1:9/v1",
+                "auth": {"type": "none"},
+                "tool_choice_mode": "send"
+            }}
+        })
+        .to_string(),
+    )
+    .expect("the settings can be written");
+    // The profile is refused when its group can write to it, as a umask of 002 allows.
+    #[cfg(unix)]
+    for (path, mode) in [(&profile, 0o700), (&settings, 0o600)] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("the profile can be made private");
+    }
+    let machine = Machine::over(
+        Arc::new(environment(&[
+            ("HOME", home.to_str().expect("a temp path is utf8")),
+            ("PATH", "/usr/bin:/bin"),
+            ("SHELL", "/bin/sh"),
+            ("TERM", "xterm-256color"),
+            // Detecting the theme reads the terminal's reply from the input,
+            // which would take the scripted presses for that reply.
+            ("TROGONAI_AGENT_THEME", "dark"),
+            ("TROGONAI_AGENT_DISABLE_KEYCHAIN", "1"),
+            ("TROGONAI_AGENT_AUTO_UPGRADE", "0"),
+            ("TROGONAI_AGENT_TRACE_LOG", trace.to_str().expect("a temp path is utf8")),
+            ("TROGONAI_AGENT_TRACE_SCOPES", "shutdown"),
+        ])),
+        workspace,
+        SystemEntropy::open().expect("entropy opens"),
+        Arc::new(RecordingAcpStreams::default()),
+    );
+    // Hangs up once both presses are read, so a missed exit fails the test
+    // instead of leaving it waiting for input.
+    let input = trogonai_harness_host::terminal_input::ScriptedTerminalInput::closing(b"\x03\x03");
+
+    let code = run_native_interactive(
+        InteractiveLaunch::default(),
+        &machine,
+        &trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode,
+        &input,
+        &trogonai_harness_host::terminal_output::CapturingTerminalOutput::new(),
+        &trogonai_harness_host::terminal_window::FixedTerminalWindow::new(
+            trogonai_harness_types::WindowSize::new(24, 80).expect("valid terminal size"),
+        ),
+        &trogonai_harness_host::NoTerminalTitle,
+    );
+
+    let traced = std::fs::read_to_string(&trace).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(code, 0, "the session ends without an error");
+    assert_eq!(
+        traced.matches("event=ctrl_c_exit_activated active_turn=false").count(),
+        1,
+        "the exit request is traced once: {traced:?}"
+    );
+}
+
+/// Tests `register_ask_user_question_interactive`, the free
 /// function `run_native_interactive` itself calls to register the tool
 /// with a real asker: the same production call, not a copy of its body,
 /// driven through a real `call()` that blocks on the same
@@ -2049,7 +2152,7 @@ fn interactive_startup_discovers_skills_and_a_dollar_menu_shows_a_non_zero_count
 
     let mut discovered = discover_interactive_skill_runtime(
         &environment,
-        &files,
+        SkillHost::new(&files, Some(&files)),
         std::path::Path::new("/home/ada/workspace"),
         &tracer,
         &trogonai_harness_skills::SymlinkAuthorities::default(),
@@ -2807,6 +2910,7 @@ fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
         runtime
             .collect_loop_facts()
             .expect("the UI collector admits the pending prompt");
+        native_worker::collect(&runtime, &NoopNotifications).expect("the prompt card is drawn");
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(
@@ -2887,6 +2991,14 @@ fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
             drop(panel);
             AppRuntimeComposition::close_info_panel(&runtime);
             assert!(!AppRuntimeComposition::info_panel_active(&runtime));
+        }
+        if command == "/undo" {
+            let transcript = runtime.transcript.lock().unwrap();
+            let entries = format!("{:?}", transcript.entries().last());
+            assert!(
+                entries.contains("isn't supported yet") && !entries.contains("Nothing to undo"),
+                "/undo must not claim there was nothing to take back: {entries}"
+            );
         }
     }
     assert_eq!(
@@ -3116,6 +3228,7 @@ fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
         runtime
             .collect_loop_facts()
             .expect("the UI collector admits the holding prompt");
+        native_worker::collect(&runtime, &NoopNotifications).expect("the prompt card is drawn");
         std::thread::sleep(Duration::from_millis(1));
     }
 
@@ -5037,18 +5150,10 @@ fn stale_resume_views_are_written_for_current_and_parked_owners() {
                 cancel: &cancel,
                 tracer: &tracer,
             };
-            let wait = HeldCommitWait {
-                within: Duration::from_secs(5),
-                clock: Arc::clone(&runtime.clock_handle),
-                timer: Arc::clone(&runtime.timer),
-                cancel: cancel.clone(),
-            };
             *runtime.writable.lock().unwrap() = Some(trogonai_harness_session::NativeWritableSession::from_event_log(
-                block_on(trogonai_harness_session::start::start_event_log_session(
-                    &runtime.session_store,
+                block_on(runtime.session_store.root().start_writable_session(
                     state,
                     &SessionLogOptions::default(),
-                    wait,
                     &host,
                 ))
                 .unwrap(),
@@ -5805,14 +5910,9 @@ fn exercise_blocking_worker_fixture(unwind: bool) {
         started.elapsed() < Duration::from_millis(200),
         "enqueue must not wait for the blocking turn runner"
     );
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < deadline && !turn_entered.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(
-        turn_entered.load(Ordering::SeqCst),
-        "the worker thread must enter the turn runner"
-    );
+    draw_until(&runtime, "the worker thread entered the turn runner", || {
+        turn_entered.load(Ordering::SeqCst)
+    });
     assert!(
         runtime.processed_prompts.lock().unwrap().is_empty(),
         "the blocking turn has not finished yet"
@@ -8284,6 +8384,180 @@ fn a_pause_without_a_credential_asks_for_sign_in_instead_of_continuing() {
     });
 }
 
+/// Selects the built-in `openrouter` provider with no key resolved, the
+/// state #2929 starts from.
+fn give_runtime_openrouter_without_its_key(runtime: &NativeAppRuntimeComposition<'_>) {
+    let mut startup =
+        trogonai_harness_cli::ask::test_fixtures::test_present_key_startup(DEFAULT_MODEL, MaxAgentSteps::default());
+    startup.credential = None;
+    startup.active_provider = ProviderId::parse("openrouter").expect("a configured provider id");
+    startup.configured_providers = trogonai_harness_config::Registry::default();
+    *runtime.startup.lock().unwrap() = Some(Arc::new(startup));
+}
+
+const OPENROUTER_MISSING_KEY: &str =
+    "Provider openrouter has no key. Set OPENROUTER_API_KEY, or save a key with trogonai-agent setup openrouter.";
+
+/// The transcript as the person reads it, without its line wrapping.
+fn shown_transcript(runtime: &NativeAppRuntimeComposition<'_>) -> String {
+    visible_text(&runtime.transcript.lock().unwrap().prepare_transcript_source(None).bytes)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn a_prompt_for_a_configured_provider_without_its_key_is_refused_before_it_starts_naming_the_key() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        give_runtime_openrouter_without_its_key(runtime);
+
+        let admitted =
+            block_on(AppRuntimeComposition::ensure_prompt_credential(runtime)).expect("the credential check runs");
+
+        assert!(!admitted, "a prompt with no key for its provider must not be admitted");
+        let shown = shown_transcript(runtime);
+        assert!(shown.contains(OPENROUTER_MISSING_KEY), "{shown}");
+    });
+}
+
+#[test]
+fn a_prompt_for_a_configured_provider_with_its_key_is_admitted() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        let mut startup =
+            trogonai_harness_cli::ask::test_fixtures::test_present_key_startup(DEFAULT_MODEL, MaxAgentSteps::default());
+        assert!(startup.credential.is_some(), "the fixture resolves a key");
+        startup.active_provider = ProviderId::parse("openrouter").expect("a configured provider id");
+        startup.configured_providers = trogonai_harness_config::Registry::default();
+        *runtime.startup.lock().unwrap() = Some(Arc::new(startup));
+
+        assert!(block_on(AppRuntimeComposition::ensure_prompt_credential(runtime)).expect("the credential check runs"));
+    });
+}
+
+#[test]
+fn a_key_gone_after_admission_names_the_key_rather_than_an_internal_error() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        give_runtime_openrouter_without_its_key(runtime);
+
+        let error = runtime
+            .live_prompt_route()
+            .expect_err("no route runs without the provider's key");
+
+        assert_eq!(error, OPENROUTER_MISSING_KEY);
+    });
+}
+
+/// Ticks the facts the render loop collects until `done`, the way the loop
+/// does: the credential and MCP reads land on whichever tick they finish by.
+fn collect_loop_facts_until(
+    runtime: &NativeAppRuntimeComposition<'_>,
+    waiting_for: &str,
+    done: impl Fn(&NativeAppRuntimeComposition<'_>) -> bool,
+) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while !done(runtime) {
+        assert!(std::time::Instant::now() < deadline, "timed out: {waiting_for}");
+        runtime.collect_loop_facts().expect("the loop facts collect");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Submits `prompt` while the stored key is still being read, then ticks
+/// until everything but the key is ready for it.
+fn submit_while_the_key_is_loading(runtime: &NativeAppRuntimeComposition<'_>, holds: &StartupHolds, prompt: &str) {
+    holds.discovery.release();
+    assert!(block_on(AppRuntimeComposition::ensure_prompt_credential(runtime)).expect("the credential check runs"));
+    assert!(
+        runtime
+            .admit_submitted_text_prompt(prompt, &[])
+            .expect("the prompt is taken")
+    );
+    runtime.note_submitted_prompt_frame_committed();
+    collect_loop_facts_until(runtime, "the MCP read the prompt started", |runtime| {
+        let mcp = runtime.mcp_on_use.lock().unwrap();
+        mcp.prompt.is_some() && !mcp.pending()
+    });
+    runtime.collect_loop_facts().expect("the loop facts collect");
+}
+
+#[test]
+fn a_prompt_sent_while_the_key_is_loading_waits_and_runs_with_the_loaded_key() {
+    let resolved = SelectedCredential::new(
+        trogonai_harness_types::Credential::new("late-key").expect("a non-empty credential"),
+        CredentialSource::AiGatewayApiKey,
+    );
+    with_freshly_bootstrapped_native_runtime_resolving_to(
+        CredentialRead::Held,
+        StartupCredentialOutcome {
+            credential: Some(resolved.clone()),
+            stored_key_status: StoredKeyReadStatus::NotAttempted,
+        },
+        |runtime, holds| {
+            submit_while_the_key_is_loading(runtime, holds, "hello");
+            assert!(
+                runtime.submission.lock().unwrap().pending.is_some(),
+                "the prompt must wait for the key, not fail: {}",
+                shown_transcript(runtime)
+            );
+            assert_eq!(runtime.worker.lock().unwrap().queued_prompt_count(), 0);
+
+            holds.credential.release();
+            collect_loop_facts_until(runtime, "the waiting prompt is queued", |runtime| {
+                runtime.worker.lock().unwrap().queued_prompt_count() == 1
+            });
+
+            let queued = runtime
+                .worker
+                .lock()
+                .unwrap()
+                .try_take_next_prompt(&runtime.tracer)
+                .expect("the waiting prompt reaches the worker");
+            assert_eq!(queued.prompt, "hello");
+            assert_eq!(queued.route.authorization, resolved.token.into());
+        },
+    );
+}
+
+#[test]
+fn a_prompt_sent_while_the_key_is_loading_fails_naming_the_key_once_none_is_found() {
+    with_freshly_bootstrapped_native_runtime(CredentialRead::Held, |runtime, holds| {
+        give_runtime_openrouter_without_its_key(runtime);
+        submit_while_the_key_is_loading(runtime, holds, "hello");
+        assert!(
+            runtime.submission.lock().unwrap().pending.is_some(),
+            "the prompt must not fail before the read finishes: {}",
+            shown_transcript(runtime)
+        );
+
+        holds.credential.release();
+        collect_loop_facts_until(runtime, "the waiting prompt fails", |runtime| {
+            runtime.submission.lock().unwrap().pending.is_none()
+        });
+
+        assert_eq!(runtime.worker.lock().unwrap().queued_prompt_count(), 0);
+        let shown = shown_transcript(runtime);
+        assert!(shown.contains(OPENROUTER_MISSING_KEY), "{shown}");
+    });
+}
+
+/// An error here would leave the input loop, so the second prompt is
+/// refused, which keeps it in the composer.
+#[test]
+fn a_second_prompt_sent_while_the_key_is_loading_stays_in_the_composer() {
+    with_freshly_bootstrapped_native_runtime(CredentialRead::Held, |runtime, holds| {
+        submit_while_the_key_is_loading(runtime, holds, "first");
+
+        assert_eq!(runtime.admit_submitted_text_prompt("second", &[]), Ok(false));
+
+        let submission = runtime.submission.lock().unwrap();
+        let waiting = submission.pending.as_ref().expect("the first prompt still waits");
+        assert_eq!(waiting.draft.prompt, "first");
+        drop(submission);
+        let shown = shown_transcript(runtime);
+        assert!(shown.contains("The provider key is still loading."), "{shown}");
+    });
+}
+
 /// Builds a committed-file edit turn whose after-content is small enough
 /// to stay inline on its own, with no externalization pass needed, the
 /// shape a small edit keeps from the moment it is committed.
@@ -9406,7 +9680,7 @@ fn a_composer_typed_login_command_signs_in_through_the_footer_picker() {
         SessionWorkspaceRoot::new("/workspace").expect("workspace root"),
         migration,
     );
-    let interactive_files = MemoryFileSystem::new();
+    let interactive_files = MemoryFileSystem::new().with_directory("/home/test/.trogonai-agent");
     let files_snapshot = interactive_files.clone();
     let trace_log_path = Path::new("/home/test/.trogonai-agent/trace.log");
     let trace_log_bytes = b"first traced line\nsecond traced line\n".to_vec();
@@ -9934,7 +10208,7 @@ fn a_composer_typed_trace_command_writes_the_report_through_the_real_router() {
         SessionWorkspaceRoot::new("/workspace").expect("workspace root"),
         migration,
     );
-    let interactive_files = MemoryFileSystem::new();
+    let interactive_files = MemoryFileSystem::new().with_directory("/home/test/.trogonai-agent");
     let files_snapshot = interactive_files.clone();
     let trace_log_path = Path::new("/home/test/.trogonai-agent/trace.log");
     let trace_log_bytes = b"first traced line\nsecond traced line\n".to_vec();

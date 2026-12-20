@@ -122,6 +122,17 @@ defmodule DurableNats.Client do
     exception -> {:error, exception}
   end
 
+  @doc "Bind a durable object to this origin and key. Pass `transport: :nats` to use NATS."
+  @spec object(t(), DurableNats.Object.t(), String.t(), keyword()) ::
+          DurableNats.Object.Handle.t()
+  def object(%__MODULE__{} = client, definition, key, opts \\ []),
+    do: DurableNats.Object.bind(client, definition, key, opts)
+
+  @doc "Bind an actor address without loading its handlers. Pass `transport: :nats` to use NATS."
+  @spec actor(t(), String.t(), String.t(), keyword()) :: DurableNats.ActorClient.t()
+  def actor(%__MODULE__{} = client, name, key, opts \\ []),
+    do: DurableNats.ActorClient.bind(client, name, key, opts)
+
   @doc "Stop the client, releasing the NATS connection."
   @spec stop(t()) :: :ok
   def stop(%__MODULE__{lazy_nats: nil}), do: :ok

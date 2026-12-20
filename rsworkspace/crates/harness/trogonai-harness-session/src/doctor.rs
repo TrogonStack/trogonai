@@ -22,7 +22,7 @@ use crate::conversation_storage::{
     inspect_conversation_state,
 };
 use crate::discovery::{cleanup_candidate_diagnostic, compaction_growth_diagnostic};
-use crate::doctor_recovered_copies::unreferenced_copies;
+use crate::doctor_recovered_copies::{RecoverySource, unreferenced_copies};
 use crate::latest_pointer::LATEST_SESSIONS_DIR;
 use crate::layout;
 use crate::loaded_writable::open_conversation_writable_session_settling;
@@ -400,7 +400,11 @@ async fn inspect_conversation_session(
         Ok(ConversationRead::Unsettled(boundary)) => {
             report(diagnostics, session_id, DoctorIssueKind::CleanupCandidate);
             if let Some(boundary) = boundary {
-                for copy in unreferenced_copies(store, conversation, session_id, boundary, inspection).await {
+                let source = RecoverySource::Conversation {
+                    store: conversation,
+                    boundary,
+                };
+                for copy in unreferenced_copies(store, source, session_id, inspection).await {
                     report(diagnostics, &copy, DoctorIssueKind::RecoveredCopyUnreferenced);
                 }
             }
@@ -590,6 +594,12 @@ async fn inspect_schema_v3_session(
                 }
             },
         );
+        let source = RecoverySource::SchemaV3 {
+            dir: session_dir.as_ref(),
+        };
+        for copy in unreferenced_copies(store, source, session_id, inspection).await {
+            report(diagnostics, &copy, DoctorIssueKind::RecoveredCopyUnreferenced);
+        }
         return;
     };
 

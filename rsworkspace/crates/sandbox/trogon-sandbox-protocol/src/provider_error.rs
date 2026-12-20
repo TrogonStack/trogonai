@@ -19,7 +19,7 @@ pub enum ProviderError {
     #[error(transparent)]
     Snapshot(#[from] SnapshotError),
     /// The backing platform failed.
-    #[error("{0}")]
+    #[error(transparent)]
     Backend(Box<dyn std::error::Error + Send + Sync>),
 }
 

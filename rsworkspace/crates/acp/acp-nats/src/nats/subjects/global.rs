@@ -9,6 +9,7 @@ subjects! {
     AuthenticateSubject() = "{}.v1.global.agent.authenticate", Some(AcpStream::Global);
     LogoutSubject() = "{}.v1.global.agent.logout", Some(AcpStream::Global);
     AuthStatusSubject() = "{}.v1.global.agent.auth.status", None;
+    QuotaStatusSubject() = "{}.v1.global.agent.quota.status", None;
     SessionNewSubject() = "{}.v1.global.agent.session.new", Some(AcpStream::Global);
     SessionListSubject() = "{}.v1.global.agent.session.list", None;
     SessionOptionsSubject() = "{}.v1.global.agent.session.options", None;

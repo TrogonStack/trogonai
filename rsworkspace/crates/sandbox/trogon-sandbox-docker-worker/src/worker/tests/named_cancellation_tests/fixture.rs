@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// The argument vector that runs `script` as a node ES module with `args`.
+pub(super) fn node_module(script: &str, args: &[&str]) -> Vec<String> {
+    let head = ["node", "--input-type=module", "-e", script];
+    head.iter().chain(args).map(|&argument| argument.to_owned()).collect()
+}
+
 impl Fixture {
     pub(super) async fn new(bound: bool) -> anyhow::Result<Self> {
         Self::with_capabilities(bound, Vec::new()).await

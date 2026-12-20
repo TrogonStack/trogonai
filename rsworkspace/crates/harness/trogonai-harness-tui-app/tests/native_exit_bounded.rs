@@ -13,6 +13,9 @@
 use std::path::Path;
 use std::time::Duration;
 
+#[path = "../../trogonai-harness-cli/tests/support/fixture.rs"]
+mod fixture;
+
 #[path = "../../trogonai-harness-cli/tests/support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 use terminal_acceptance_tests as terminal_acceptance;
@@ -46,9 +49,14 @@ use trogonai_harness_types::{ToolCall, ToolCallId, ToolName, UnixMillis};
 /// something stopped bounding at all -- rather than on ordinary scheduling
 /// noise.
 const EXIT_BUDGET: Duration = Duration::from_secs(8);
-/// Hang guard for a whole multi-turn scenario. Waits for a state run until
-/// it; only `EXIT_BUDGET` and the explicit `until_within` budgets are claims.
+/// Hang guard for a whole scenario, startup included. Waits for a state run
+/// until it; only `EXIT_BUDGET` and the explicit `until_within` budgets are
+/// claims.
 const SCENARIO_WATCHDOG: Duration = Duration::from_secs(45);
+
+fn start_scenario(test: &str, profile: &terminal_acceptance::Profile, environment: &[(&str, &str)]) -> AcceptancePty {
+    AcceptancePty::start_with_watchdog(test, profile, &["tui"], environment, SCENARIO_WATCHDOG)
+}
 
 fn declare_local_mcp_server(home: &Path, args: &[&str]) {
     let settings = serde_json::json!({"mcp":{"wire":{
@@ -58,10 +66,6 @@ fn declare_local_mcp_server(home: &Path, args: &[&str]) {
     }}});
     std::fs::write(home.join(".trogonai-agent/mcp.json"), settings.to_string())
         .expect("the isolated profile owns its MCP configuration");
-}
-
-fn fixture_path() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../trogonai-harness-cli/tests/fixtures/mcp_wire_server.py")
 }
 
 /// Every owned pid this test started must be gone once exit returns: no
@@ -326,10 +330,9 @@ fn unavailable_owner_fixture_reclaims_owned_processes_when_assertions_unwind() {
     let mut rescue = FixtureRescue::new(profile.home());
     let mut admitted = Vec::new();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let pty = AcceptancePty::start_with_environment(
+        let pty = start_scenario(
             TEST,
             &profile,
-            &["tui"],
             &[
                 ("TROGONAI_AGENT_TERMINAL_HOST_IDLE_MS", "30000"),
                 ("TROGONAI_AGENT_TERMINAL_TEST_OWNER_PRESENCE", "unavailable"),
@@ -421,7 +424,7 @@ fn a_tui_exit_is_bounded_against_a_provider_stream_held_open() {
     let provider = terminal_acceptance::Provider::new(vec![Reply::PendingStream("TROGONAI_EXIT_BOUNDED_PENDING")]);
     let profile = terminal_acceptance::Profile::new("exit-stream-held", Some(provider.url()), false);
     provider.retain_requests(&profile);
-    let pty = AcceptancePty::start(TEST, &profile, &["tui"]);
+    let pty = start_scenario(TEST, &profile, &[]);
     pty.submit("Start a turn that never finishes.");
     pty.until("TROGONAI_EXIT_BOUNDED_PENDING");
 
@@ -475,7 +478,7 @@ fn a_tui_exit_is_bounded_against_a_held_http_mcp_delete() {
         "http-mcp-wire",
         &[("TROGONAI_AGENT_MCP_FIXTURE_DELETE_HOLD_S", "2")],
     );
-    let pty = AcceptancePty::start(TEST, &profile, &["tui"]);
+    let pty = start_scenario(TEST, &profile, &[]);
     assert_eq!(fixture.initializations(), 1);
     assert_eq!(fixture.deletes(), 0);
 
@@ -520,12 +523,14 @@ fn a_tui_exit_is_bounded_against_a_deaf_stdio_mcp_server() {
         profile.home(),
         &[
             &python,
-            fixture_path().to_str().expect("fixture path is utf-8"),
+            fixture::path("mcp_wire_server.py")
+                .to_str()
+                .expect("fixture path is utf-8"),
             "stdio-deaf",
             log.to_str().expect("log path is utf-8"),
         ],
     );
-    let pty = AcceptancePty::start(TEST, &profile, &["tui"]);
+    let pty = start_scenario(TEST, &profile, &[]);
 
     let fixture_pid: u32 = {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -584,7 +589,7 @@ fn a_tui_exit_is_bounded_with_a_running_tty_shell_left_owned() {
     }]);
     let profile = terminal_acceptance::Profile::new("exit-tty-owned", Some(provider.url()), false);
     provider.retain_requests(&profile);
-    let pty = AcceptancePty::start_with_environment(TEST, &profile, &["tui"], pty_harness::HOST_IDLE_ENVIRONMENT);
+    let pty = start_scenario(TEST, &profile, pty_harness::HOST_IDLE_ENVIRONMENT);
     pty.submit("Start the heartbeat.");
     pty.until("Would you like to run the following command?");
     pty_harness::write_master(&pty.master, b"1");
@@ -634,7 +639,7 @@ fn a_crash_leaves_no_owned_survivors_with_a_tty_shell_and_an_mcp_server() {
     let profile = terminal_acceptance::Profile::new("crash-tty-mcp", Some(provider.url()), false);
     provider.retain_requests(&profile);
     let fixture = mcp_acceptance::HttpFixture::start(profile.home());
-    let pty = AcceptancePty::start_with_environment(TEST, &profile, &["tui"], pty_harness::HOST_IDLE_ENVIRONMENT);
+    let pty = start_scenario(TEST, &profile, pty_harness::HOST_IDLE_ENVIRONMENT);
     assert_eq!(fixture.initializations(), 1);
     pty.submit("Start the heartbeat.");
     pty.until("Would you like to run the following command?");
@@ -708,7 +713,7 @@ fn a_forced_missing_owner_presence_ends_the_terminal_even_though_the_owner_is_al
     provider.retain_requests(&profile);
     let mut environment: Vec<(&str, &str)> = pty_harness::HOST_IDLE_ENVIRONMENT.to_vec();
     environment.push(("TROGONAI_AGENT_TERMINAL_TEST_OWNER_PRESENCE", "missing"));
-    let pty = AcceptancePty::start_with_environment(TEST, &profile, &["tui"], &environment);
+    let pty = start_scenario(TEST, &profile, &environment);
     pty.submit("Start the heartbeat.");
     pty.until("Would you like to run the following command?");
     pty_harness::write_master(&pty.master, b"1");

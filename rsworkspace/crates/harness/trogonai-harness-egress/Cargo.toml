@@ -10,6 +10,7 @@ repository = "https://github.com/TrogonStack/trogonai"
 [dependencies]
 trogonai-harness-host-native = { workspace = true }
 trogonai-harness-tools = { workspace = true }
+trogon-std = { workspace = true, features = ["tls"] }
 httparse = { workspace = true }
 rcgen = { workspace = true, features = ["ring", "crypto"] }
 rustls = { workspace = true, features = ["tls12"] }
