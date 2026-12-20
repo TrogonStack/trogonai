@@ -71,7 +71,7 @@ class BootstrapTests(unittest.TestCase):
         return {name: observed[name] for name in FLAGS}
 
     def test_inspections_disable_auto_install_before_python(self):
-        for action in ("preflight", "requirements", "plan", "atlas-origin"):
+        for action in ("preflight", "requirements", "plan", "atlas-origin", "atlas-native-origin"):
             with self.subTest(action=action):
                 self.assertEqual(self.invoke("verify", action, "--json"), OFFLINE)
 
@@ -81,6 +81,7 @@ class BootstrapTests(unittest.TestCase):
             ("verify", "--repo=orders", "plan"),
             ("verify", "--repo", "plan", "preflight"),
             ("verify", "--repo=preflight", "atlas-origin"),
+            ("verify", "--repo=preflight", "atlas-native-origin"),
             ("verify", "--repo", "first folder", "--repo=second", "--repo", "third", "atlas-origin", "--json"),
         ):
             with self.subTest(arguments=arguments):
@@ -122,6 +123,7 @@ class BootstrapTests(unittest.TestCase):
             ("verify", "check", "--only", "requirements"),
             ("verify", "check", "--only", "plan"),
             ("verify", "check", "--only", "atlas-origin"),
+            ("verify", "check", "--only", "atlas-native-origin"),
             ("verify", "check", "--only", "preflight"),
             ("verify", "--repo", "plan", "check"),
             ("verify", "--repo=preflight", "check"),
