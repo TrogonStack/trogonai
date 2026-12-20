@@ -122,21 +122,19 @@ fn call(name: &str, input_json: &str) -> ToolRoleCall {
     }
 }
 
-/// Runs one call in `state`, or `None` when the component is not built.
-async fn run(state: ToolRoleState, name: &str, input_json: &str) -> Option<ToolRoleRun> {
+/// Runs one call in `state`.
+async fn run(state: ToolRoleState, name: &str, input_json: &str) -> ToolRoleRun {
     let artifact = if name == GREP {
         "trogonai-grep-tool.wasm"
     } else {
         "trogonai-glob-tool.wasm"
     };
-    let path = required_component(artifact)?;
+    let path = required_component(artifact);
     let engine = engine().expect("engine");
     let component = load_tool_component(&engine, &path).expect("component loads");
-    Some(
-        describe_and_call(&engine, &component, state, call(name, input_json))
-            .await
-            .expect("the call runs"),
-    )
+    describe_and_call(&engine, &component, state, call(name, input_json))
+        .await
+        .expect("the call runs")
 }
 
 fn content(run: ToolRoleRun) -> String {
@@ -153,19 +151,13 @@ async fn glob_counts_matching_paths_in_the_native_words() {
     root.write(&root.workspace().join("src/deep/b.rs"), "");
     root.write(&root.workspace().join("src/c.txt"), "");
 
-    let Some(counted) = run(root.state(), GLOB, r#"{"pattern":"**/*.rs","mode":"count"}"#).await else {
-        return;
-    };
+    let counted = run(root.state(), GLOB, r#"{"pattern":"**/*.rs","mode":"count"}"#).await;
     assert_eq!(content(counted), "[glob] count 2 matches for **/*.rs\n");
 
-    let none = run(root.state(), GLOB, r#"{"pattern":"*.zig","mode":"count"}"#)
-        .await
-        .expect("built");
+    let none = run(root.state(), GLOB, r#"{"pattern":"*.zig","mode":"count"}"#).await;
     assert_eq!(content(none), "[glob] count 0 matches for *.zig\n");
 
-    let refused = run(root.state(), GLOB, r#"{"pattern":"*","mode":"files_with_matches"}"#)
-        .await
-        .expect("built");
+    let refused = run(root.state(), GLOB, r#"{"pattern":"*","mode":"files_with_matches"}"#).await;
     match refused.outcome.expect_err("an unknown mode is refused") {
         CallError::InvalidArguments(message) => {
             assert_eq!(message, "glob_files field \"mode\" must be one of matches, count")
@@ -180,14 +172,10 @@ async fn a_glob_given_a_file_matches_that_file_by_its_name() {
     let root = TempRoot::new("file");
     root.write(&root.workspace().join("src/a.rs"), "");
 
-    let Some(hit) = run(root.state(), GLOB, r#"{"pattern":"*.rs","path":"src/a.rs"}"#).await else {
-        return;
-    };
+    let hit = run(root.state(), GLOB, r#"{"pattern":"*.rs","path":"src/a.rs"}"#).await;
     assert_eq!(content(hit), "[glob] 1 matches for *.rs\n - src/a.rs\n");
 
-    let miss = run(root.state(), GLOB, r#"{"pattern":"*.zig","path":"src/a.rs"}"#)
-        .await
-        .expect("built");
+    let miss = run(root.state(), GLOB, r#"{"pattern":"*.zig","path":"src/a.rs"}"#).await;
     assert_eq!(content(miss), "[glob] no matches for *.zig\n");
 }
 
@@ -197,14 +185,10 @@ async fn a_glob_whose_fixed_prefix_names_nothing_matches_nothing() {
     let root = TempRoot::new("base");
     root.write(&root.workspace().join("src/a.rs"), "");
 
-    let Some(walked) = run(root.state(), GLOB, r#"{"pattern":"src/*.rs"}"#).await else {
-        return;
-    };
+    let walked = run(root.state(), GLOB, r#"{"pattern":"src/*.rs"}"#).await;
     assert_eq!(content(walked), "[glob] 1 matches for src/*.rs\n - src/a.rs\n");
 
-    let absent = run(root.state(), GLOB, r#"{"pattern":"missing/*.rs"}"#)
-        .await
-        .expect("built");
+    let absent = run(root.state(), GLOB, r#"{"pattern":"missing/*.rs"}"#).await;
     assert_eq!(content(absent), "[glob] no matches for missing/*.rs\n");
 }
 
@@ -218,15 +202,12 @@ async fn an_approved_external_directory_is_searched_and_named_by_its_canonical_p
     let outside = root.outside();
     let shown = outside.display();
 
-    let Some(grep) = run(
+    let grep = run(
         root.lending(&approved(&outside)),
         GREP,
         &format!(r#"{{"pattern":"needle","path":"{shown}"}}"#),
     )
-    .await
-    else {
-        return;
-    };
+    .await;
     let text = content(grep);
     assert!(
         text.contains(&format!(" - {shown}/below/child.txt:1: needle child\n")),
@@ -240,8 +221,7 @@ async fn an_approved_external_directory_is_searched_and_named_by_its_canonical_p
         GLOB,
         &format!(r#"{{"pattern":"below/*.txt","path":"{shown}"}}"#),
     )
-    .await
-    .expect("built");
+    .await;
     assert_eq!(
         content(glob),
         format!("[glob] 1 matches for below/*.txt\n - {shown}/below/child.txt\n")
@@ -257,15 +237,12 @@ async fn an_approved_external_file_is_searched_alone() {
     root.write(&root.outside().join("two.txt"), "needle two\n");
     let shown = file.display();
 
-    let Some(grep) = run(
+    let grep = run(
         root.lending(&approved(&file)),
         GREP,
         &format!(r#"{{"pattern":"needle","path":"{shown}"}}"#),
     )
-    .await
-    else {
-        return;
-    };
+    .await;
     let text = content(grep);
     assert!(text.contains(&format!(" - {shown}:1: needle one\n")), "{text}");
     assert!(!text.contains("two"), "{text}");
@@ -275,8 +252,7 @@ async fn an_approved_external_file_is_searched_alone() {
         GLOB,
         &format!(r#"{{"pattern":"*.txt","path":"{shown}"}}"#),
     )
-    .await
-    .expect("built");
+    .await;
     assert_eq!(content(glob), format!("[glob] 1 matches for *.txt\n - {shown}\n"));
 }
 
@@ -289,15 +265,12 @@ async fn an_external_path_with_no_approved_target_stays_refused() {
 
     for name in [GREP, GLOB] {
         let pattern = if name == GREP { "needle" } else { "*" };
-        let Some(refused) = run(
+        let refused = run(
             root.state(),
             name,
             &format!(r#"{{"pattern":"{pattern}","path":"{shown}"}}"#),
         )
-        .await
-        else {
-            return;
-        };
+        .await;
         assert!(
             matches!(refused.outcome, Err(CallError::Denied(_))),
             "{name}: {:?}",
@@ -329,16 +302,14 @@ async fn a_file_the_users_global_excludes_file_ignores_is_left_out() {
         state
     };
 
-    let Some(grep) = run(at_home(), GREP, r#"{"pattern":"needle"}"#).await else {
-        return;
-    };
+    let grep = run(at_home(), GREP, r#"{"pattern":"needle"}"#).await;
     let text = content(grep);
     assert!(text.contains("kept.txt:1: needle"), "{text}");
     assert!(!text.contains("notes.swp"), "{text}");
 
-    let glob = run(at_home(), GLOB, r#"{"pattern":"*"}"#).await.expect("built");
+    let glob = run(at_home(), GLOB, r#"{"pattern":"*"}"#).await;
     assert_eq!(content(glob), "[glob] 1 matches for *\n - kept.txt\n");
 
-    let homeless = run(root.state(), GLOB, r#"{"pattern":"*"}"#).await.expect("built");
+    let homeless = run(root.state(), GLOB, r#"{"pattern":"*"}"#).await;
     assert!(content(homeless).contains(" - notes.swp\n"));
 }

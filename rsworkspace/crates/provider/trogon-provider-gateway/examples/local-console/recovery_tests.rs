@@ -14,9 +14,35 @@ struct Fixture {
     account: String,
 }
 
-async fn body(response: Response) -> Value {
+pub(super) async fn body(response: Response) -> Value {
     let bytes = axum::body::to_bytes(response.into_body(), 65536).await.unwrap();
     serde_json::from_slice(&bytes).unwrap()
+}
+
+pub(super) fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap()
+}
+
+/// Follows a started sign-in through the local issuer, back to the callback.
+pub(super) async fn follow_grant(http: &reqwest::Client, started: &Response) -> Url {
+    let mut url = Url::parse(started.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+    for _ in 0..2 {
+        assert_eq!(url.host_str(), Some("127.0.0.1"));
+        let response = http
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| ())
+            .expect("loopback grant failed");
+        assert_eq!(response.status(), Code::SEE_OTHER);
+        url = Url::parse(response.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+    }
+    url
 }
 
 impl Fixture {
@@ -44,24 +70,7 @@ impl Fixture {
             .await
             .unwrap();
         assert_eq!(start.status(), Code::SEE_OTHER);
-        let http = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(15))
-            .build()
-            .unwrap();
-        let mut url = Url::parse(start.headers()[header::LOCATION].to_str().unwrap()).unwrap();
-        for _ in 0..2 {
-            assert_eq!(url.host_str(), Some("127.0.0.1"));
-            let response = http
-                .get(url)
-                .send()
-                .await
-                .map_err(|_| ())
-                .expect("loopback grant failed");
-            assert_eq!(response.status(), Code::SEE_OTHER);
-            url = Url::parse(response.headers()[header::LOCATION].to_str().unwrap()).unwrap();
-        }
+        let url = follow_grant(&http_client(), &start).await;
         assert_eq!(url.origin().ascii_serialization(), host.origin);
         assert_eq!(url.path(), "/auth/provider/callback");
         let receipt = Form::parse(url.query().unwrap().as_bytes()).unwrap();
