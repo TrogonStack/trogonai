@@ -38,3 +38,13 @@ pub const BRANCH_PREFIX: &str = "trogonai/agent-";
 /// immediate: this crate has no timer, and the race is over by the time git
 /// has been spawned again.
 pub(super) const ADD_ATTEMPTS: usize = 3;
+
+/// Why a git older than 2.36 cannot list the worktree the runtime looks for.
+pub(super) const OLD_GIT_NEWLINE_PATH: &str = "this git is older than 2.36 and has no `worktree list -z`, so it \
+                                               cannot list a worktree whose path holds a newline; use git 2.36 or \
+                                               later, or an agent home whose path has none";
+
+/// Why the listing of a git older than 2.36 was not read.
+pub(super) const OLD_GIT_UNREADABLE_LIST: &str = "this git is older than 2.36 and has no `worktree list -z`, and \
+                                                  its newline-separated listing could not be read safely (a \
+                                                  worktree path may hold a newline); use git 2.36 or later";

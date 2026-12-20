@@ -1016,20 +1016,20 @@ fn answered_with(calls: Vec<ToolCall>) -> ProviderCompletion {
 
 #[test]
 fn an_answer_whose_calls_all_add_up_is_not_refused() {
-    assert!(RefusedCalls::of(&answered_with(vec![call("one", "read_file", "{}")]), &[]).is_none());
+    assert!(RefusedCalls::of(&answered_with(vec![call("one", "read_file", "{}")])).is_none());
 }
 
 #[test]
 fn an_answer_that_asked_for_nothing_has_no_calls_to_refuse() {
-    assert!(RefusedCalls::of(&answered_with(Vec::new()), &[]).is_none());
+    assert!(RefusedCalls::of(&answered_with(Vec::new())).is_none());
 }
 
 #[test]
 fn two_calls_that_cannot_be_told_apart_are_refused_together() {
-    let refused = RefusedCalls::of(
-        &answered_with(vec![call("one", "read_file", "{}"), call("one", "read_file", "{}")]),
-        &[],
-    )
+    let refused = RefusedCalls::of(&answered_with(vec![
+        call("one", "read_file", "{}"),
+        call("one", "read_file", "{}"),
+    ]))
     .expect("calls that will not run");
 
     assert_eq!(refused, RefusedCalls::DuplicateIdentity);
@@ -1042,8 +1042,8 @@ fn two_calls_that_cannot_be_told_apart_are_refused_together() {
 #[test]
 fn a_call_named_too_long_to_write_down_names_the_field_it_failed_on() {
     let oversized = "n".repeat(trogonai_harness_types::MAX_CONVERSATION_IDENTITY_BYTES + 1);
-    let refused = RefusedCalls::of(&answered_with(vec![call(&oversized, "read_file", "{}")]), &[])
-        .expect("calls that will not run");
+    let refused =
+        RefusedCalls::of(&answered_with(vec![call(&oversized, "read_file", "{}")])).expect("calls that will not run");
 
     assert_eq!(refused, RefusedCalls::UnstorableIdentity(IdentityField::Id));
     assert_eq!(refused.outcome(), PromptOutcome::UnstorableToolIdentity);
@@ -1059,7 +1059,7 @@ fn a_result_the_provider_reported_that_does_not_add_up_is_refused() {
         provider_result_fault: Some(ProviderResultFault::Unmatched),
         ..answered_with(vec![call("one", "read_file", "{}")])
     };
-    let refused = RefusedCalls::of(&answer, &[]).expect("calls that will not run");
+    let refused = RefusedCalls::of(&answer).expect("calls that will not run");
 
     assert_eq!(refused, RefusedCalls::ProviderResult(ProviderResultFault::Unmatched));
     assert_eq!(refused.outcome(), PromptOutcome::MalformedProviderResult);
@@ -1068,33 +1068,13 @@ fn a_result_the_provider_reported_that_does_not_add_up_is_refused() {
 }
 
 #[test]
-fn a_call_reusing_an_id_an_earlier_step_answered_is_refused() {
-    let earlier = call("call_0", "read_file", "{}");
-    let turn = [
-        Message::assistant(None, vec![earlier.clone()]),
-        Message::tool_result(earlier.id.clone(), earlier.name.clone(), "read it", ToolStatus::Success),
-    ];
-
-    let refused = RefusedCalls::of(&answered_with(vec![call("call_0", "read_file", "{}")]), &turn)
-        .expect("a call the turn already ran under that id");
-
-    assert_eq!(refused, RefusedCalls::ReusedIdentity);
-    assert_eq!(refused.outcome(), PromptOutcome::DuplicateToolIdentity);
-    assert_eq!(refused.fault(), "reused");
-    assert!(RefusedCalls::of(&answered_with(vec![call("call_1", "read_file", "{}")]), &turn).is_none());
-}
-
-#[test]
 fn arguments_the_provider_already_ran_on_and_nobody_can_read_close_their_own_rows() {
-    let refused = RefusedCalls::of(
-        &answered_with(vec![ToolCall::provider_executed(
-            ToolCallId::new("one").expect("a static call id"),
-            tool("read_file"),
-            "{not json".to_owned(),
-            "already done".to_owned(),
-        )]),
-        &[],
-    )
+    let refused = RefusedCalls::of(&answered_with(vec![ToolCall::provider_executed(
+        ToolCallId::new("one").expect("a static call id"),
+        tool("read_file"),
+        "{not json".to_owned(),
+        "already done".to_owned(),
+    )]))
     .expect("calls that will not run");
 
     assert_eq!(refused, RefusedCalls::ProviderArguments);
@@ -1111,7 +1091,7 @@ fn an_answer_that_never_completed_is_refused_somewhere_else() {
         ..answered_with(vec![call("one", "read_file", "{}"), call("one", "read_file", "{}")])
     };
 
-    assert!(RefusedCalls::of(&answer, &[]).is_none());
+    assert!(RefusedCalls::of(&answer).is_none());
 }
 
 #[test]

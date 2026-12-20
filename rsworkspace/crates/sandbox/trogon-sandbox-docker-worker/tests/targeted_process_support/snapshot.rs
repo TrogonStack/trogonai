@@ -21,7 +21,8 @@ use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::{ArtifactType, Digest, OciArtifactRef};
 use trogon_sandbox_docker_worker::snapshot::ROOTFS_LAYER_MEDIA_TYPE;
 
-use crate::targeted_process_support::{IMAGE, Native, bounded, fresh_id, kill_then_remove};
+use crate::targeted_process_support::{IMAGE, Native, bounded, fresh_id};
+use trogon_nats::test_support::kill_then_remove;
 
 const ROOTFS_BOUND: usize = 512 * 1024 * 1024;
 const COMPRESSED_BOUND: usize = 128 * 1024 * 1024;
@@ -43,8 +44,29 @@ fn digest(bytes: &[u8]) -> String {
 #[derive(Default)]
 struct Effects {
     mutations: Vec<(String, String)>,
-    barriers: HashMap<String, (String, bool)>,
+    barriers: HashMap<String, Barrier>,
     failed: bool,
+}
+
+struct Barrier {
+    container: String,
+    registered_at: i64,
+    completed: bool,
+}
+
+fn unix_nanos() -> i64 {
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(elapsed.as_nanos()).unwrap_or(i64::MAX)
+}
+
+/// Marks the barriers of `container` that were registered before one of its execs ended at `ended_at`.
+///
+/// Podman 4.9 does not name the exec in its event. Events arrive in order, so any exec that ended after the barrier was
+/// registered still shows that the observer has seen every effect from before it.
+fn complete_barriers_registered_before(state: &mut Effects, container: &str, ended_at: i64) {
+    for barrier in state.barriers.values_mut() {
+        barrier.completed |= barrier.container == container && barrier.registered_at < ended_at;
+    }
 }
 
 /// Marks the barriers of `container` whose marker is in the command of the finished `exec`. The command is read from
@@ -54,7 +76,7 @@ async fn complete_barriers(docker: &Docker, state: &Mutex<Effects>, container: &
     if !lock()
         .barriers
         .values()
-        .any(|(id, completed)| id == container && !completed)
+        .any(|barrier| barrier.container == container && !barrier.completed)
     {
         return;
     }
@@ -63,9 +85,9 @@ async fn complete_barriers(docker: &Docker, state: &Mutex<Effects>, container: &
         return;
     };
     let arguments = config.arguments.unwrap_or_default();
-    for (marker, (id, completed)) in &mut lock().barriers {
-        if id == container && arguments.iter().any(|argument| argument.contains(marker.as_str())) {
-            *completed = true;
+    for (marker, barrier) in &mut lock().barriers {
+        if barrier.container == container && arguments.iter().any(|argument| argument.contains(marker.as_str())) {
+            barrier.completed = true;
         }
     }
 }
@@ -126,6 +148,9 @@ impl NativeEffects {
                         "exec_die" | "exec_died" => {
                             if let Some(exec) = labels.get("execID") {
                                 complete_barriers(&docker, &state, &id, exec).await;
+                            } else if let Some(ended_at) = event.time_nano {
+                                let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                                complete_barriers_registered_before(&mut state, &id, ended_at);
                             }
                             continue;
                         }
@@ -159,7 +184,14 @@ impl NativeEffects {
             state.barriers.len() < 4 && !state.barriers.contains_key(marker),
             "native effect barrier bound exceeded"
         );
-        state.barriers.insert(marker.into(), (container.into(), false));
+        state.barriers.insert(
+            marker.into(),
+            Barrier {
+                container: container.into(),
+                registered_at: unix_nanos(),
+                completed: false,
+            },
+        );
         Ok(())
     }
 
@@ -173,7 +205,7 @@ impl NativeEffects {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .barriers
                     .get(marker)
-                    .is_some_and(|(_, completed)| *completed)
+                    .is_some_and(|barrier| barrier.completed)
                 {
                     return Ok::<_, anyhow::Error>(());
                 }

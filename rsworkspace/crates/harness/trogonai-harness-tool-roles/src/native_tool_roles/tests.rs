@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_artifacts::component_artifact;
 
 #[test]
 fn a_component_path_must_name_something() {
@@ -30,17 +31,37 @@ fn embedded_bytes_that_are_not_a_component_are_refused_by_name() {
 }
 
 #[test]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        error_string_comparison,
+        reason = "that the message a person reads names the cause is the contract under test"
+    )
+)]
+fn a_component_that_does_not_load_says_why() {
+    let missing = tempfile::tempdir().expect("a directory").path().join("missing.wasm");
+    let cause = std::fs::read(&missing).expect_err("no such file").to_string();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let error = runtime
+        .block_on(CompiledToolRoles::load(&[
+            ToolComponentPath::new(missing).expect("a path")
+        ]))
+        .expect_err("a missing component is refused")
+        .to_string();
+    assert!(error.contains(&cause), "the system's error is missing from: {error}");
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
+#[test]
 fn embedded_components_are_admitted_as_their_files_are() {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components");
     let names = ["trogonai-write-tool.wasm", "trogonai-edit-tool.wasm"];
-    let Ok(bytes) = names
-        .iter()
-        .map(|name| std::fs::read(directory.join(name)))
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        eprintln!("skipping: needs the tool components; run mise run harness:components");
-        return;
-    };
+    let files = names.map(|name| component_artifact(name).expect("not built; run mise run harness:components"));
+    let bytes = files
+        .each_ref()
+        .map(|file| std::fs::read(file).expect("a built component"));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -53,10 +74,7 @@ fn embedded_components_are_admitted_as_their_files_are() {
     let from_bytes = runtime
         .block_on(CompiledToolRoles::load_embedded(&embedded, None))
         .expect("the components load from bytes");
-    let paths: Vec<ToolComponentPath> = names
-        .iter()
-        .map(|name| ToolComponentPath::new(directory.join(name)).expect("a path"))
-        .collect();
+    let paths = files.map(|file| ToolComponentPath::new(file).expect("a path"));
     let from_files = runtime
         .block_on(CompiledToolRoles::load(&paths))
         .expect("the components load from files");

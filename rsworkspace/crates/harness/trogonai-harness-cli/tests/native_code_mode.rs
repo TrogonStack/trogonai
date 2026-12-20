@@ -19,6 +19,10 @@ use terminal_acceptance_tests::Reply;
 
 use terminal_acceptance_tests::private_modes;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -71,7 +75,7 @@ fn configure(profile: &terminal_acceptance_tests::Profile, allow_inner: bool) {
     // The programs here find their tools themselves; none is offered to the model up front.
     settings["context_limits"] = json!({ "mcp_upfront_schema_bytes": 0 });
     std::fs::write(path, settings.to_string()).unwrap();
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_large_text_server.py");
+    let fixture = fixture::path("mcp_large_text_server.py");
     private_modes::write_private(
         profile.home().join(".trogonai-agent/mcp.json"),
         json!({"mcp":{"bulk":{
@@ -86,7 +90,7 @@ fn configure(profile: &terminal_acceptance_tests::Profile, allow_inner: bool) {
 fn run_ask(profile: &terminal_acceptance_tests::Profile, engine: &OsStr) {
     let stdout = profile.home().join("stdout.internal.trogonai.md");
     let stderr = profile.home().join("stderr.internal.trogonai.md");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    let mut child = Command::new(agent_binary::path())
         .arg("ask")
         .arg("--no-save")
         .arg("Run the controlled tool acceptance request.")

@@ -43,6 +43,19 @@ pub struct ScheduleSummary {
         ::buffa_types::google::protobuf::Timestamp,
         ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
     >,
+    /// Cadence anchor of an interval schedule created with a start time. Absent
+    /// for every other schedule, including intervals anchored at planning time.
+    ///
+    /// Field 6: `every_starts_at`
+    #[serde(
+        rename = "everyStartsAt",
+        alias = "every_starts_at",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub every_starts_at: ::buffa::MessageField<
+        ::buffa_types::google::protobuf::Timestamp,
+        ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
+    >,
 }
 impl ::core::fmt::Debug for ScheduleSummary {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -52,6 +65,7 @@ impl ::core::fmt::Debug for ScheduleSummary {
             .field("completed", &self.completed)
             .field("next_occurrence_at", &self.next_occurrence_at)
             .field("last_occurrence_at", &self.last_occurrence_at)
+            .field("every_starts_at", &self.every_starts_at)
             .finish()
     }
 }
@@ -101,6 +115,14 @@ impl ::buffa::Message for ScheduleSummary {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.every_starts_at.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.every_starts_at.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -128,6 +150,14 @@ impl ::buffa::Message for ScheduleSummary {
                 buf,
             );
             self.last_occurrence_at.write_to(__cache, buf);
+        }
+        if self.every_starts_at.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                6u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.every_starts_at.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -184,6 +214,17 @@ impl ::buffa::Message for ScheduleSummary {
                     ctx,
                 )?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.every_starts_at.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -196,6 +237,7 @@ impl ::buffa::Message for ScheduleSummary {
         self.completed = false;
         self.next_occurrence_at = ::buffa::MessageField::none();
         self.last_occurrence_at = ::buffa::MessageField::none();
+        self.every_starts_at = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ScheduleSummary {

@@ -1,3 +1,5 @@
+use trogon_sandbox_contract::GuestArchitecture;
+
 use super::*;
 use crate::config::{BaseRootfs, FirecrackerBinary, FirecrackerConfig, KernelImage, StateDir};
 
@@ -20,6 +22,21 @@ fn only_a_networked_worker_claims_allow_lists() {
         assert_eq!(isolation.egress_enforcement, EgressEnforcementLevel::Mandatory);
         assert!(!isolation.supports_tls_intercept.is_supported());
         assert!(!isolation.supports_secret_substitution.is_supported());
+    }
+}
+
+#[test]
+fn the_guest_has_the_architecture_of_the_host() {
+    let host = match std::env::consts::ARCH {
+        "x86_64" => Some(GuestArchitecture::Amd64),
+        "aarch64" => Some(GuestArchitecture::Arm64),
+        _ => None,
+    };
+    for networked in [false, true] {
+        assert_eq!(
+            for_worker(networked, false).placement.guest,
+            host.map(GuestRuntime::native_linux)
+        );
     }
 }
 

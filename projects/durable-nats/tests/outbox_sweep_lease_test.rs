@@ -11,7 +11,7 @@ use testcontainers::{
     core::{IntoContainerPort, WaitFor},
     GenericImage, ImageExt,
 };
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 fn clock_ahead_by(millis: i64) -> ServerClock {
     ServerClock::with_local_source(move || chrono::Utc::now().timestamp_millis() + millis)
@@ -27,13 +27,14 @@ async fn servers_sharing_a_bucket_take_turns_sweeping_it() -> anyhow::Result<()>
         );
         (None, url)
     } else {
-        let container = GenericImage::new("nats", "2.14.6")
-            .with_exposed_port(4222.tcp())
-            .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
-            .with_cmd(["-js"])
-            .start_tied()
-            .await?;
-        let port = container.get_host_port_ipv4(4222).await?;
+        let container = start_tied(|| {
+            GenericImage::new("nats", "2.14.6")
+                .with_exposed_port(4222.tcp())
+                .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+                .with_cmd(["-js"])
+        })
+        .await?;
+        let port = published_port(&container, 4222).await;
         (Some(container), format!("nats://127.0.0.1:{port}"))
     };
     let first = durable_nats::stream::ensure_kv(&async_nats::jetstream::new(

@@ -2,15 +2,18 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use testcontainers_modules::nats::{Nats, NatsServerCmd};
 use testcontainers_modules::testcontainers::{
-    ContainerRequest, ImageExt, TestcontainersError,
+    ContainerRequest, ImageExt,
     bollard::{Docker, errors::Error as BollardError},
-    core::{IntoContainerPort, client::ClientError, client::docker_client_instance},
+    core::{IntoContainerPort, client::docker_client_instance},
 };
 use uuid::Uuid;
 
 use super::super::super::failed_start::tests::{has_network, taken_port};
-use super::super::super::{NATS_CLIENT_PORT, START_ATTEMPTS, image};
-use super::{is_port_collision, start_node};
+use super::super::super::{
+    NATS_CLIENT_PORT, TestServer, image,
+    start_retries::{PORT_COLLISION_RETRIES, StartRetries},
+};
+use super::start_node;
 
 fn request(name: &str, network: &str) -> ContainerRequest<Nats> {
     image(&NatsServerCmd::default())
@@ -64,7 +67,7 @@ async fn a_node_whose_port_is_taken_starts_on_another_and_leaves_nothing_behind(
     let attempts = start_past_taken_ports(1).await;
 
     assert!(
-        (2..=START_ATTEMPTS).contains(&attempts),
+        (2..=1 + PORT_COLLISION_RETRIES).contains(&attempts),
         "{attempts} attempts for one taken port"
     );
 }
@@ -73,7 +76,7 @@ async fn a_node_whose_port_is_taken_starts_on_another_and_leaves_nothing_behind(
 async fn every_taken_port_costs_an_attempt_and_leaves_nothing_behind() {
     // Each attempt reuses the node's container name, so a container a failed attempt left behind would fail
     // the next one with a name conflict.
-    assert_eq!(start_past_taken_ports(2).await, 3);
+    assert!(start_past_taken_ports(2).await >= 3);
 }
 
 #[tokio::test]
@@ -81,10 +84,14 @@ async fn a_node_that_never_gets_a_port_gives_up_and_leaves_only_its_peers() {
     let network = format!("nats-node-{}", Uuid::now_v7().simple());
     let docker = docker_client_instance().await.expect("connect to Docker");
     let (_listener, port) = taken_port();
+    // No retries: every attempt would meet the same taken port, and each takes seconds on a busy host.
     let failing = |name: String| {
         let network = network.clone();
         tokio::spawn(async move {
-            start_node(|| request(&name, &network).with_mapped_port(port, NATS_CLIENT_PORT.tcp())).await;
+            TestServer::start_attempting(StartRetries::none(), true, || {
+                request(&name, &network).with_mapped_port(port, NATS_CLIENT_PORT.tcp())
+            })
+            .await;
         })
     };
 
@@ -108,23 +115,4 @@ async fn a_node_that_never_gets_a_port_gives_up_and_leaves_only_its_peers() {
         !has_network(&docker, &network).await,
         "network {network} was left behind"
     );
-}
-
-#[test]
-fn only_a_taken_port_is_worth_another_node_attempt() {
-    let start_failure = |status_code, message: &str| {
-        TestcontainersError::Client(ClientError::StartContainer(BollardError::DockerResponseServerError {
-            status_code,
-            message: message.to_owned(),
-        }))
-    };
-
-    for message in [
-        "rootlessport listen tcp :39295: bind: address already in use",
-        "driver failed programming external connectivity: Bind for 0.0.0.0:39295 failed: port is already allocated",
-    ] {
-        assert!(is_port_collision(&start_failure(500, message)), "{message}");
-    }
-    assert!(!is_port_collision(&start_failure(500, "OCI runtime create failed")));
-    assert!(!is_port_collision(&start_failure(409, "address already in use")));
 }

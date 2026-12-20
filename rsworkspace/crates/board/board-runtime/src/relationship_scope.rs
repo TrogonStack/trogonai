@@ -60,12 +60,12 @@ pub(crate) fn map_references(
         RelatedAdded(event) => (&mut event.issue, &mut event.other),
         RelatedRemoved(event) => (&mut event.issue, &mut event.other),
         ChildPlaced(event) => {
-            for id in event.before.iter_mut().chain(event.previous_parent.iter_mut()) {
+            for id in event.before.iter_mut().chain(event.previous_parent_issue_id.iter_mut()) {
                 *id = convert(id)?;
             }
-            (&mut event.child, &mut event.parent)
+            (&mut event.child, &mut event.parent_issue_id)
         }
-        ChildRemoved(event) => (&mut event.child, &mut event.parent),
+        ChildRemoved(event) => (&mut event.child, &mut event.parent_issue_id),
         DependencyAdded(event) => (&mut event.blocked, &mut event.blocker),
         DependencyRemoved(event) => (&mut event.blocked, &mut event.blocker),
     };

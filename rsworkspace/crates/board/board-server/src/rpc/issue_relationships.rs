@@ -63,7 +63,7 @@ fn output(result: IssueRelationships) -> api::IssueRelationships {
             .collect(),
         issue_id: result.issue_id,
         related: result.related,
-        parent: result.parent,
+        parent_issue_id: result.parent,
         children: result.children,
         blocks: result.blocks,
         blocked_by: result.blocked_by,
@@ -105,7 +105,7 @@ impl Gateway {
         self.caller(&ctx, &req.board_id).await?;
         let action = match req.action.ok_or_else(|| invalid("relationship action is required"))? {
             Action::SetParent(v) => RelationshipAction::SetParent {
-                parent: v.parent,
+                parent: v.parent_issue_id,
                 before: v.before,
             },
             Action::RemoveParent(_) => RelationshipAction::RemoveParent,

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -42,6 +43,68 @@ test('non-JS files catch embedded single-specifier CommonJS calls without false 
   assert.deepEqual(checkFile('scripts/gate.py', `${REQ}(\n  "error" not in data,\n  "failed"\n)\n`), []);
   assert.deepEqual(checkFile('src/lib.rs', `fn ${REQ}(name: &str) {}\n`), []);
   assert.equal(checkFile('scripts/run.sh', `node -e "const fs = ${REQ}('node:fs')"\n`).length, 1);
+  assert.equal(
+    checkFile('.config/mise/tasks/check/example', `#!/usr/bin/env bash\nnode -e "${REQ}('node:fs')"\n`).length,
+    1,
+  );
+});
+
+test('workflows must use jdx/mise-action instead of setup-node or pnpm/action-setup', () => {
+  const setupNode = `${'actions'}/setup-node`;
+  const pnpmSetup = `${'pnpm'}/action-setup`;
+  assert.equal(checkFile('.github/workflows/example.yml', `steps:\n  - uses: ${setupNode}@v7\n`).length, 1);
+  assert.equal(checkFile('.github/workflows/example.yml', `steps:\n  - uses: "${pnpmSetup}@v5"\n`).length, 1);
+  assert.equal(
+    checkFile('.github/workflows/example.yml', `steps:\n  - name: Node\n    uses: '${setupNode}@abc123'\n`).length,
+    1,
+  );
+  assert.equal(checkFile('.github/workflows/example.yml', `steps:\n  - {uses: ${setupNode}@v4}\n`).length, 1);
+  assert.equal(
+    checkFile('.github/workflows/example.yml', `steps:\n  - { name: setup, "uses": '${pnpmSetup}@v4' }\n`).length,
+    1,
+  );
+  assert.equal(checkFile('.github/workflows/example.yml', `steps:\n  - "uses": ${setupNode}@v4\n`).length, 1);
+  assert.equal(
+    checkFile('.github/workflows/example.yml', `steps:\n  - uses: >-\n      ${setupNode}@v4\n`).length,
+    1,
+  );
+  assert.equal(
+    checkFile('.github/workflows/example.yml', `steps:\n  - uses:\n      ${pnpmSetup}@v4\n`).length,
+    1,
+  );
+  assert.deepEqual(
+    checkFile(
+      '.github/workflows/example.yml',
+      [
+        `# Do not use ${setupNode} or ${pnpmSetup}; pin tools in mise.`,
+        'steps:',
+        `  - name: Install Node with mise instead of ${setupNode}`,
+        '    uses: jdx/mise-action@v5',
+        '  - name: Write workflow fixture',
+        '    run: |',
+        "      cat <<'EOF' > fixture.yml",
+        '      steps:',
+        `        - uses: ${setupNode}@v4`,
+        `        - uses: ${pnpmSetup}@v4`,
+        '      EOF',
+        '',
+      ].join('\n'),
+    ),
+    [],
+  );
+});
+
+test('PR validation and full lint CI tasks both enforce check:esm', () => {
+  const validatePr = readFileSync(
+    path.join(ROOT, '.config/mise/tasks/github/workflows/ci-bazel/validate-pr'),
+    'utf8',
+  );
+  const ciLint = readFileSync(
+    path.join(ROOT, '.config/mise/tasks/github/workflows/ci-bazel/lint'),
+    'utf8',
+  );
+  assert.match(validatePr, /mise run --skip-tools check:esm/);
+  assert.match(ciLint, /mise run --skip-tools check:esm/);
 });
 
 test('repository has zero CommonJS violations', () => {

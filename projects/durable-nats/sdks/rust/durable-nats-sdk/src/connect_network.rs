@@ -316,11 +316,11 @@ fn map_kind_to_endpoint(kind: &str) -> Option<(&'static str, &'static str)> {
         "schedule.create" => Some(("ScheduleService", "Create")),
         "schedule.delete" => Some(("ScheduleService", "Delete")),
         "worker.announce" => Some(("WorkerService", "Announce")),
-        "object.invoke" => Some(("ObjectService", "Invoke")),
-        "object.get" => Some(("ObjectService", "Get")),
-        "object.commit" => Some(("ObjectService", "Commit")),
-        "object.turn" => Some(("ObjectService", "Turn")),
-        "object.turn.commit" => Some(("ObjectService", "CommitTurn")),
+        "object.invoke" => Some(("ObjectService", "InvokeObject")),
+        "object.get" => Some(("ObjectService", "GetObject")),
+        "object.commit" => Some(("ObjectService", "CommitObject")),
+        "object.turn" => Some(("ObjectService", "TurnObject")),
+        "object.turn.commit" => Some(("ObjectService", "CommitObjectTurn")),
         "signal.send" => Some(("SignalService", "Send")),
         "signal.receive" => Some(("SignalService", "Receive")),
         "signal.bind" => Some(("SignalService", "Bind")),
@@ -1714,6 +1714,23 @@ mod tests {
     }
 
     // ── map_kind_to_endpoint ─────────────────────────────────────────────────
+
+    #[test]
+    fn endpoint_mapping_object() {
+        for (kind, method) in [
+            ("object.invoke", "InvokeObject"),
+            ("object.get", "GetObject"),
+            ("object.commit", "CommitObject"),
+            ("object.turn", "TurnObject"),
+            ("object.turn.commit", "CommitObjectTurn"),
+        ] {
+            assert_eq!(
+                map_kind_to_endpoint(kind),
+                Some(("ObjectService", method)),
+                "{kind}"
+            );
+        }
+    }
 
     #[test]
     fn endpoint_mapping_promise() {

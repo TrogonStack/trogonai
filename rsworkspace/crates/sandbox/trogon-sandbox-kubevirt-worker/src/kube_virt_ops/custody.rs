@@ -184,7 +184,9 @@ impl KubeVirtOps {
     /// The candidate an idle, undeleted VM describes through its receipt, revision, and annotations.
     fn annotated_candidate(&self, vm: &DynamicObject) -> Option<WarmCandidate> {
         let metadata = &vm.metadata;
-        let idle = metadata.deletion_timestamp.is_none() && label(metadata, WARM_POOL_LABEL) == Some(WARM_POOL_IDLE);
+        let idle = metadata.deletion_timestamp.is_none()
+            && label(metadata, WARM_POOL_LABEL) == Some(WARM_POOL_IDLE)
+            && self.config.serves_vm(vm);
         let name = metadata.name.as_deref().filter(|_| idle)?;
         let receipt = self.receipt(name, vm).ok()?;
         let revision = metadata

@@ -3,12 +3,14 @@
 
 use serde_json::{Value, json};
 use std::process::{Command, Output};
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 use terminal_acceptance_tests::{Profile, Provider, Reply};
 
 fn ask(profile: &Profile, args: &[&str], step_env: Option<&str>) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .args(["ask", "--json", "--no-save", "--timeout", "10000"])
         .args(args)
