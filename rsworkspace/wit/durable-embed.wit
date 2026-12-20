@@ -30,6 +30,8 @@ interface durable-journal-v1 {
     check-current: func(access: claim-access) -> result<_, authority-error>;
     confirm-current: async func(access: claim-access) -> result<_, authority-error>;
     load-current: async func(access: claim-access, max-bytes: u32, max-events: u32) -> result<journal-load, authority-error>;
+    /// Returns once the claim may no longer be current. The caller checks it.
+    revoked: async func();
     info: func() -> result<binding-info, binding-error>;
     load: async func(max-bytes: u32, max-events: u32) -> result<journal-load, journal-error>;
     append: async func(expected: cursor, event: list<u8>) -> result<cursor, journal-error>;

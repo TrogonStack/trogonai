@@ -29,3 +29,8 @@ pub(crate) const NOTICE_LIMIT: usize = 16;
 
 /// How many provider events the stream bridge queues before the host stream waits for the reader.
 pub(crate) const EVENT_BACKLOG: usize = 1024;
+
+#[cfg(feature = "durable-worker")]
+/// The pause before waiting again when the host reports a revocation its store cannot
+/// confirm, as a closing store does until its session is gone.
+pub(crate) const UNDECIDED_REVOCATION_PAUSE: std::time::Duration = std::time::Duration::from_millis(20);

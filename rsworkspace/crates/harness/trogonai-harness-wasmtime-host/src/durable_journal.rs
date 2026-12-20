@@ -12,13 +12,17 @@ use trogonai_harness_host::handoff::{ClaimAccess, HandoffError, HandoffStore, Se
 use trogonai_harness_host::journal::{
     JournalCursor, JournalEpoch, JournalId, JournalSequence, JournalStoreError, LoadBounds, MAX_LOAD_BYTES,
 };
-use trogonai_harness_types::{ContentHash, SessionId};
+use trogonai_harness_types::{ContentHash, SessionId, UnixMillis};
 use wasmtime::component::{Accessor, HasSelf, Resource};
 
 use crate::core::trogonstack::trogonai::host_tools::ToolError;
 use crate::durable_embed::trogonstack::trogonai::durable_journal_v1 as wit;
 use crate::{HostPolicy, HostState, StoreScope};
 use trogonai_harness_host::claim_guard::{ClaimWait, GuardError, retain_current};
+
+mod constants;
+
+use constants::CLAIM_SAMPLE;
 
 /// A host-selected store, namespace and current claim. Wire names confer no authority.
 #[derive(Clone)]
@@ -63,6 +67,13 @@ impl JournalGrant {
     ) -> Self {
         self.wait_context = Some(JournalTiming { clock, timer });
         self
+    }
+
+    /// Whether the admitted clock has reached the claim's deadline, which no store has to announce.
+    fn expired(&self) -> bool {
+        self.wait_context.as_ref().is_some_and(|timing| {
+            UnixMillis::from_system_time(timing.clock.now()).is_none_or(|now| now >= self.claim.deadline())
+        })
     }
 
     fn check(&self, state: &HostState) -> Result<(), wit::BindingError> {
@@ -452,6 +463,22 @@ impl wit::HostBindingWithStore<HostState> for HasSelf<HostState> {
                 .await
                 .map_err(current_error)?;
             accessor.with(|mut access| current_scope(&grant, access.get()))
+        }
+    }
+
+    fn revoked(
+        accessor: &Accessor<HostState, Self>,
+        resource: Resource<wit::Binding>,
+    ) -> impl Future<Output = ()> + Send {
+        let grant = current_grant(accessor, resource);
+        async move {
+            let Ok(grant) = grant else { return };
+            let ended = async {
+                while accessor.with(|mut access| current_scope(&grant, access.get())).is_ok() && !grant.expired() {
+                    tokio::time::sleep(CLAIM_SAMPLE).await;
+                }
+            };
+            futures_util::future::select(grant.store.revoked(&grant.claim), Box::pin(ended)).await;
         }
     }
 
