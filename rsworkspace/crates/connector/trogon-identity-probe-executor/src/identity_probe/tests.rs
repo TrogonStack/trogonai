@@ -292,6 +292,7 @@ struct AuthorityState {
     authorized: Option<AuthorizedIdentityProbe>,
     error: Option<IdentityError>,
     calls: usize,
+    delay: Duration,
 }
 
 #[derive(Clone, Default)]
@@ -301,15 +302,16 @@ struct FakeAuthority {
 
 impl IdentityProbeAuthority for FakeAuthority {
     async fn authorize(&self, _request: &IdentityProbeRequest) -> Result<AuthorizedIdentityProbe, IdentityError> {
-        let mut state = self.state.lock().expect("authority lock");
-        state.calls += 1;
-        if let Some(error) = &state.error {
-            return Err(error.clone());
+        let (delay, error, authorized) = {
+            let mut state = self.state.lock().expect("authority lock");
+            state.calls += 1;
+            (state.delay, state.error.clone(), state.authorized.clone())
+        };
+        if let Some(error) = error {
+            return Err(error);
         }
-        state
-            .authorized
-            .clone()
-            .ok_or_else(|| IdentityError::Missing("registered identity-probe worker".to_owned()))
+        tokio::time::sleep(delay).await;
+        authorized.ok_or_else(|| IdentityError::Missing("registered identity-probe worker".to_owned()))
     }
 }
 
@@ -582,6 +584,7 @@ fn harness_with_audit<A: IdentityProbeAudit + Clone>(audit: A) -> Harness<A> {
             authorized: Some(authorized_for(&release, worker_public)),
             error: None,
             calls: 0,
+            delay: Duration::ZERO,
         })),
     };
     let resolver = FakeResolver::new(resolve_service.clone());
@@ -672,6 +675,24 @@ async fn durable_attempt_audit_allows_only_one_probe_even_without_an_active_conn
         fact.release_definition_sha256.as_slice(),
         harness.request.connector_release.definition_digest.value.as_slice()
     );
+}
+
+#[tokio::test]
+async fn authorization_latency_is_included_in_attempt_window_and_audit_time() {
+    let mut harness = harness();
+    {
+        let mut state = harness.authority.state.lock().unwrap();
+        state.authorized.as_mut().unwrap().attempt_expires_at = now() + Duration::from_secs(1);
+        state.delay = Duration::from_millis(2_100);
+    }
+    let clock_start = std::time::Instant::now();
+    harness.executor = harness
+        .executor
+        .with_clock(move || NOW_SECONDS + i64::try_from(clock_start.elapsed().as_secs()).unwrap_or(i64::MAX));
+    let error = harness.executor.probe(harness.request.clone()).await.unwrap_err();
+    assert!(matches!(error, IdentityError::Invalid(message) if message.contains("attempt is not open")));
+    assert!(harness.audit.requests.lock().unwrap().is_empty());
+    assert_no_dispatch(&harness);
 }
 
 #[tokio::test]
@@ -1145,6 +1166,7 @@ async fn nats_composition_runs_the_probe_on_the_worker_route_with_pinned_custody
             authorized: Some(authorized_for(&release, worker_public)),
             error: None,
             calls: 0,
+            delay: Duration::ZERO,
         })),
     };
     let audit = FakeAudit::new();
