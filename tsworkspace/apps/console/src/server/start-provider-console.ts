@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { isAbsolute, resolve } from 'node:path';
 
-import { boardUpstream } from './board-gateway.ts';
+import { boardTerminalUpstream, boardUpstream } from './board-gateway.ts';
 import { localhostTLS } from './localhost-tls.ts';
 import { providerConsole } from './provider-console.ts';
 import { RelayStartupError, checkProviderRelay, consoleListener } from './provider-relay.ts';
@@ -27,6 +27,7 @@ async function start() {
     relayPort,
     authMode,
     boardUpstream: boardUpstream(process.env.TROGONAI_BOARD_UPSTREAM_URL),
+    boardTerminalUpstream: boardTerminalUpstream(process.env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL),
   });
   const tls = development
     ? localhostTLS()

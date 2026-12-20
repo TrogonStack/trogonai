@@ -163,12 +163,11 @@ function plaintextAllowed({ hostname }: URL) {
   );
 }
 
-// TROGONAI_BOARD_UPSTREAM_URL names the Board gateway origin the Console server forwards to.
-export function boardUpstream(value: string | undefined): URL | undefined {
+function parseUpstream(name: string, noun: string, value: string | undefined): URL | undefined {
   if (value === undefined || value === '') return undefined;
   const invalid = () =>
     new RelayStartupError(
-      'Set TROGONAI_BOARD_UPSTREAM_URL to the Board gateway origin, for example https://board.internal, with no credentials, path, query or fragment. Plain http is only for loopback and in-cluster service names.',
+      `Set ${name} to the ${noun} origin, for example https://board.internal, with no credentials, path, query or fragment. Plain http is only for loopback and in-cluster service names.`,
     );
   let url: URL;
   try {
@@ -190,6 +189,17 @@ export function boardUpstream(value: string | undefined): URL | undefined {
   return url;
 }
 
+// TROGONAI_BOARD_UPSTREAM_URL names the Board gateway origin the Console server forwards to.
+export function boardUpstream(value: string | undefined): URL | undefined {
+  return parseUpstream('TROGONAI_BOARD_UPSTREAM_URL', 'Board gateway', value);
+}
+
+// TROGONAI_BOARD_TERMINAL_UPSTREAM_URL names the origin that serves /v1/ws. The Board server does not serve
+// it: the sandbox WebSocket gateway does. It follows the same rules as the Board upstream and defaults to it.
+export function boardTerminalUpstream(value: string | undefined): URL | undefined {
+  return parseUpstream('TROGONAI_BOARD_TERMINAL_UPSTREAM_URL', 'sandbox WebSocket gateway', value);
+}
+
 function refuse(res: ServerResponse, status: number, code: string, message: string, state: string) {
   res
     .writeHead(status, { 'Content-Type': 'application/json', 'TrogonAI-Board-State': state })
@@ -198,6 +208,8 @@ function refuse(res: ServerResponse, status: number, code: string, message: stri
 
 export type BoardGatewayOptions = {
   upstream?: URL;
+  // Serves the terminal WebSocket only. Defaults to `upstream` when unset.
+  terminalUpstream?: URL;
   credentials: BoardCredentials;
   // Only the local development server holds a static Board token. A deployment never sets it.
   devToken?: string;
@@ -207,6 +219,7 @@ export type BoardGatewayOptions = {
 
 export function boardGateway(options: BoardGatewayOptions) {
   const { upstream, credentials, devToken, sameOrigin } = options;
+  const terminalUpstream = options.terminalUpstream ?? upstream;
   const state: BoardState = !upstream
     ? 'not-configured'
     : credentials === 'oidc' || (credentials === 'dev-token' && !devToken)
@@ -283,12 +296,17 @@ export function boardGateway(options: BoardGatewayOptions) {
     // its own upgrade handling, for example the Vite reload socket.
     upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
       if (req.url !== boardTerminalPath) return false;
-      if (state !== 'ready' || !upstream) {
+      if (credentials === 'oidc' || (credentials === 'dev-token' && !devToken) || !terminalUpstream) {
         socket.once('error', () => socket.destroy());
         socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
         return true;
       }
-      return forwardTerminalUpgrade({ upstream, authorization: terminalAuthorization, sameOrigin }, req, socket, head);
+      return forwardTerminalUpgrade(
+        { upstream: terminalUpstream, authorization: terminalAuthorization, sameOrigin },
+        req,
+        socket,
+        head,
+      );
     },
     // Returns false for any request that is not a Board path so the caller can keep its own routing.
     handle(req: IncomingMessage, res: ServerResponse): boolean {
@@ -348,6 +366,7 @@ export function localBoardGateway(env: NodeJS.ProcessEnv, origin: string) {
   }
   return boardGateway({
     upstream: boardUpstream(env.TROGONAI_BOARD_UPSTREAM_URL),
+    terminalUpstream: boardTerminalUpstream(env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL),
     credentials: 'dev-token',
     devToken,
     sameOrigin: consolePageRequest(origin),
