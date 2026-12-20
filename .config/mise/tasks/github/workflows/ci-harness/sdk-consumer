@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+#MISE description="Check, lint and test the SDK consumer fixture from its own workspace and lockfile"
+#MISE depends=["harness:file-tool-components"]
+set -euo pipefail
+
+# The fixture is a workspace of its own, so neither Bazel nor a run over
+# rsworkspace reaches it. Its sessions load the file tool components that the
+# native adapter embeds from rsworkspace/target/components.
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+source "$root/.config/mise/lib/test-umask.sh"
+cd "$root/rsworkspace"
+manifest=crates/harness/trogonai-harness-sdk/tests/fixtures/consumer/Cargo.toml
+# Share the workspace's target directory, which is the one CI caches.
+export CARGO_TARGET_DIR="$PWD/target"
+# Format at rsworkspace's width (rustfmt finds rsworkspace/rustfmt.toml from the
+# fixture's files) and lint with warnings denied, as the main workspace does.
+cargo fmt --manifest-path "$manifest" --check
+cargo clippy --locked --all-targets --all-features --manifest-path "$manifest" -- -D warnings
+exec cargo test --locked --no-fail-fast --all-features --manifest-path "$manifest" -- "$@"

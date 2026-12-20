@@ -102,7 +102,7 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| Provi
     placement: PlacementCapability {
         regions: Vec::new(),
         supports_native_passthrough: Supported,
-        ..Default::default()
+        ..PlacementCapability::container_only()
     },
     ingress: Default::default(),
 });

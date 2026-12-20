@@ -1,5 +1,6 @@
 use std::{env::VarError, fmt, path::PathBuf, time::Duration};
 
+use trogon_dashboard_auth::{DashboardAuthentication, GatewaySessionSpec, OidcSpec, SecretRef};
 use trogon_std::env::{ReadEnv, non_blank_var};
 
 use super::constants::{
@@ -28,6 +29,8 @@ pub enum SignInConfigError {
     TokenAuthMethod,
     #[error("{BROWSER_TOKEN_ENTRY} must be {LOCAL_DEVELOPMENT} or unset")]
     TokenEntry,
+    #[error("invalid shared dashboard authentication: {0}")]
+    Contract(#[from] trogon_dashboard_auth::ValidationError),
 }
 
 /// How Board presents its client credentials at the token endpoint.
@@ -212,6 +215,34 @@ impl SignInConfig {
             session_lifetime,
             token_auth_method,
         }))
+    }
+
+    /// Projects Board's environment settings into the shared product-surface authentication contract.
+    ///
+    /// The sign-in implementation keeps reading the mounted secret and owning discovery, token verification, and
+    /// sessions. This projection validates the structural contract shared by Board and the Console gateway.
+    pub fn dashboard_authentication(&self, issuer: &str) -> Result<DashboardAuthentication, SignInConfigError> {
+        let lifetime = self.session_lifetime.as_duration().as_secs();
+        Ok(DashboardAuthentication::direct_oidc(
+            "board",
+            "oidc",
+            OidcSpec {
+                issuer: issuer.to_owned(),
+                client_id: self.client_id.as_str().to_owned(),
+                client_secret_ref: Some(SecretRef {
+                    kind: "File".to_owned(),
+                    name: self.client_secret_file.display().to_string(),
+                    key: "value".to_owned(),
+                }),
+                callback_path: CALLBACK_PATH.to_owned(),
+                scopes: vec!["openid".to_owned()],
+            },
+            self.public_url.origin(),
+            GatewaySessionSpec {
+                max_age_seconds: lifetime,
+                idle_timeout_seconds: lifetime,
+            },
+        )?)
     }
 }
 

@@ -6,6 +6,11 @@ For a Rust fix, show that its new test fails without it:
 `mise run rust:fix-proof <crate> <test-filter> <file>:<line>[-<end>]` (add
 `--base origin/main` when the fix replaced a line). Only `PROVEN` counts.
 
+Before you finish a change under `rsworkspace/crates/sandbox`, run
+`mise run github:workflows:ci-sandbox-ratchets:file-sizes` and
+`mise run github:workflows:ci-sandbox-ratchets:ignored-tests`. Both take seconds,
+and no `check:*` task runs them.
+
 Follow repository ADRs during implementation and review.
 
 A Rust test that needs NATS uses `trogon_nats::test_support` (see
@@ -16,6 +21,9 @@ when a run is killed.
 In a cloud sandbox whose network policy blocks the `helm` or `skills` downloads,
 build the harness components with
 `MISE_DISABLE_TOOLS="helm,aqua:helm/helm,npm:skills" mise run harness:components`.
+On a local Mac, if `npm:skills` fails its sigstore provenance check, use
+`MISE_DISABLE_TOOLS=npm:skills mise run harness:components`. The component tasks
+don't need `npm:skills`; only the `skills:*` tasks do.
 CLI and TUI tests that register file tools need those components.
 
 The `trogonai-harness-agent` tests need only the ten file tool components: build them
@@ -42,3 +50,9 @@ Shared agent skills live in `.agents/skills`, and `.claude/skills` links to it.
 Add one with `mise run skills:add <source> <skill>`, which records it in
 `skills-lock.json`; commit both, and never edit an added skill by hand. Name
 personal skills `internal-*` so git ignores them.
+
+JavaScript and TypeScript across this repository are ESM-only: never add `.cjs`
+or `.cts` files, `require()`, or `module.exports`; set `"type": "module"` in
+every `package.json`; and pass `--input-type=module` for inline `node -e`
+snippets that use `import`. Pin Node.js and pnpm versions only in
+`.config/mise/config.toml` and install them in workflows via `jdx/mise-action`.

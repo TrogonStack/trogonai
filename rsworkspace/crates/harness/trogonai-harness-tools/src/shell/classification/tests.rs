@@ -21,6 +21,16 @@ fn interact_classification_follows_optional_input() {
             false,
             false,
         ),
+        (
+            json!({"action":"interact","session_id":"shell-r","keys":[]}),
+            true,
+            true,
+        ),
+        (
+            json!({"action":"interact","session_id":"shell-r","keys":["ctrl-c"]}),
+            false,
+            false,
+        ),
     ];
     for (arguments, expect_reads_only, expect_process_local) in cases {
         let input = super::super::decode::try_decode(&arguments).expect("fixture decodes");
@@ -73,6 +83,15 @@ fn terminal_session_completed_action_label_matches_interact_and_stop() {
             .terminal_session_completed_action_label(&call(
                 "send",
                 r#"{"action":"interact","session_id":"shell-r","chars":"ls\n"}"#
+            ))
+            .as_deref(),
+        Some("Sent input to")
+    );
+    assert_eq!(
+        registry
+            .terminal_session_completed_action_label(&call(
+                "press",
+                r#"{"action":"interact","session_id":"shell-r","keys":["enter"]}"#
             ))
             .as_deref(),
         Some("Sent input to")

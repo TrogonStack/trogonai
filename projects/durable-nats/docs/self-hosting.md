@@ -86,7 +86,10 @@ other existing stream settings.
 Configure durable storage in the NATS server configuration. Use a configuration
 file for authentication, TLS, account limits, clustering, and storage in a
 long-lived deployment. `durable-nats dev` starts a disposable NATS 2.14.6
-container with an ephemeral store and is not a production deployment mode.
+container with an ephemeral store and is not a production deployment mode. The
+container goes when the command ends. If the command is killed or its terminal
+closes, removing the container needs the `docker` CLI on `PATH`; without it,
+remove the container named at startup by hand.
 
 Set `--partitions` before the first bootstrap and keep it consistent across
 every engine instance sharing the bucket. With no `--subscribe`, an instance

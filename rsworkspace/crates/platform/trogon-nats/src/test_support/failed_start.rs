@@ -64,17 +64,17 @@ async fn remove(attempt: &str, network: Option<&str>) {
     let docker = match docker_client_instance().await {
         Ok(docker) => docker,
         Err(error) => {
-            eprintln!("cannot remove what a failed NATS testcontainer start left: {error}");
+            eprintln!("cannot remove what a failed testcontainer start left: {error}");
             return;
         }
     };
     if let Err(error) = remove_containers(&docker, attempt).await {
-        eprintln!("failed NATS testcontainer start left its container behind: {error}");
+        eprintln!("failed testcontainer start left its container behind: {error}");
     }
     if let Some(network) = network
         && let Err(error) = remove_unused_network(&docker, network).await
     {
-        eprintln!("failed NATS testcontainer start left network {network} behind: {error}");
+        eprintln!("failed testcontainer start left network {network} behind: {error}");
     }
 }
 
@@ -94,7 +94,13 @@ async fn remove_unused_network(docker: &Docker, network: &str) -> Result<(), Bol
 async fn remove_containers(docker: &Docker, attempt: &str) -> Result<(), BollardError> {
     for id in containers_where(docker, "label", &format!("{LABEL}={attempt}")).await? {
         let options = RemoveContainerOptionsBuilder::new().force(true).v(true).build();
-        docker.remove_container(&id, Some(options)).await?;
+        match docker.remove_container(&id, Some(options)).await {
+            // Docker is removing it already, or has: it does that itself for a tied container that stopped.
+            Err(BollardError::DockerResponseServerError {
+                status_code: 404 | 409, ..
+            }) => {}
+            removed => removed?,
+        }
     }
     Ok(())
 }
