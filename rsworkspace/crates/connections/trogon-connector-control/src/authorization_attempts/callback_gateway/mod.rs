@@ -43,8 +43,8 @@ pub use exchange::{
 };
 pub use ingress::{
     CallbackIngress, CallbackIngressError, CallbackIngressReply, CallbackQuery, CallbackQueryError,
-    CallbackServicePool, CallbackServicePoolError, GatewayCallbackRequest, GatewaySessionError, VerifiedGatewaySession,
-    browser_cookie_max_age,
+    CallbackServicePool, CallbackServicePoolError, GatewayCallbackRequest, GatewaySessionError,
+    StagedCallbackContinuation, VerifiedGatewaySession, browser_cookie_max_age,
 };
 pub use state::{
     CallbackStateAuthority, Ed25519StateSigner, RotatingStateVerifier, SharedStateAuthority,
