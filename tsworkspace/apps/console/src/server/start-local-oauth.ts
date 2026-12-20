@@ -38,6 +38,7 @@ async function start() {
     origin,
     localOAuth: backend.handle,
     gateway: compose ? composeGateway() : undefined,
+    composeIssuer: compose ? config.issuer : undefined,
   });
   const server = createServer(compose ? composeTLS(directory) : localhostTLS(), handler);
   server.once('close', backend.close);

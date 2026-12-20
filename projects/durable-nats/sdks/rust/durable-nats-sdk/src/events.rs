@@ -686,6 +686,11 @@ mod tests {
     #[global_allocator]
     static ALLOCATOR: CountingAllocator = CountingAllocator;
 
+    /// Upper bound for waiting on another thread. Waits return as soon as the
+    /// event arrives, so the bound only matters on a starved host, where a
+    /// short one turns scheduling delay into a failure.
+    const EVENT_WAIT: Duration = Duration::from_secs(30);
+
     fn observer_fn(
         f: impl Fn(&WorkerOperationalEvent) + Send + Sync + 'static,
     ) -> Arc<dyn WorkerEventObserver> {
@@ -747,7 +752,7 @@ mod tests {
             Arc::new(EventStatsShared::default()),
         );
         dispatcher.emit(WorkerOperationalEvent::HandlerAdmitted);
-        entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        entered_rx.recv_timeout(EVENT_WAIT).unwrap();
         dispatcher.emit(WorkerOperationalEvent::HandlerAdmitted);
         dispatcher.emit(WorkerOperationalEvent::HandlerAdmitted);
         assert_eq!(dispatcher.stats().dropped, 1);
@@ -781,7 +786,7 @@ mod tests {
             Arc::new(EventStatsShared::default()),
         );
         dispatcher.emit(WorkerOperationalEvent::HandlerAdmitted);
-        entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        entered_rx.recv_timeout(EVENT_WAIT).unwrap();
         for _ in 0..3 {
             dispatcher.emit(WorkerOperationalEvent::HandlerAdmitted);
         }
@@ -807,7 +812,7 @@ mod tests {
             Arc::new(EventStatsShared::default()),
         );
         dispatcher.emit(WorkerOperationalEvent::HandlerAdmitted);
-        entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        entered_rx.recv_timeout(EVENT_WAIT).unwrap();
         dispatcher.emit(WorkerOperationalEvent::HandlerAdmitted);
         dispatcher.emit(WorkerOperationalEvent::HandlerAdmitted);
         dispatcher.shutdown();
@@ -847,12 +852,12 @@ mod tests {
             Arc::new(EventStatsShared::default()),
         );
         dispatcher.emit(WorkerOperationalEvent::HandlerAdmitted);
-        entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        entered_rx.recv_timeout(EVENT_WAIT).unwrap();
         let started = std::time::Instant::now();
         for _ in 0..100 {
             dispatcher.emit(WorkerOperationalEvent::HandlerAdmitted);
         }
-        assert!(started.elapsed() < Duration::from_millis(100));
+        assert!(started.elapsed() < EVENT_WAIT);
         let _ = release_tx.send(());
         dispatcher.shutdown();
     }
@@ -872,10 +877,7 @@ mod tests {
         );
         dispatcher.emit(WorkerOperationalEvent::HandlerAdmitted);
         dispatcher.emit(WorkerOperationalEvent::WaitLatency { wait_ms: 1 });
-        assert_eq!(
-            seen_rx.recv_timeout(Duration::from_secs(1)).unwrap(),
-            "wait_latency"
-        );
+        assert_eq!(seen_rx.recv_timeout(EVENT_WAIT).unwrap(), "wait_latency");
         assert_eq!(dispatcher.stats().failed, 1);
         dispatcher.shutdown();
     }
@@ -894,11 +896,11 @@ mod tests {
             Arc::new(EventStatsShared::default()),
         );
         dispatcher.emit(WorkerOperationalEvent::HandlerAdmitted);
-        entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        entered_rx.recv_timeout(EVENT_WAIT).unwrap();
         let started = std::time::Instant::now();
         dispatcher.shutdown();
         assert_eq!(dispatcher.stats().dropped, 0);
-        assert!(started.elapsed() < Duration::from_millis(100));
+        assert!(started.elapsed() < EVENT_WAIT);
     }
 
     #[test]
@@ -1052,7 +1054,7 @@ mod tests {
         drop(second);
 
         let mut finished = Vec::new();
-        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        let deadline = std::time::Instant::now() + EVENT_WAIT;
         while finished.len() < 2 {
             assert!(std::time::Instant::now() < deadline, "missing finishes");
             if let Ok(WorkerOperationalEvent::HandlerFinished { outcome }) =

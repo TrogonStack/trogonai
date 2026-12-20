@@ -11,7 +11,6 @@ use trogonai_harness_types::{ModelId, Profile, UnixMillis};
 use crate::durable_state::DurableSessionPreferences;
 use crate::layout::WorkspaceRoot;
 use crate::migration::MigrationSettings;
-use crate::start::start_legacy_event_log_session;
 
 use super::*;
 
@@ -245,8 +244,7 @@ fn a_session_standing_among_the_sessions_is_not_thrown_away_by_the_staging() {
     let harness = Harness::new();
     let store = store_over(&home());
     let staging = staging(&store);
-    let session = block_on(start_legacy_event_log_session(
-        &store,
+    let session = block_on(store.root().start_conversation_session(
         state("ordinary1"),
         &Options::default(),
         &harness.host(),

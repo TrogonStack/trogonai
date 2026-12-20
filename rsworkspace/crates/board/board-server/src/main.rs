@@ -136,6 +136,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
                 .context("shared dashboard authentication contract")?
                 .public_view(),
         ),
+        BrowserAccess::TrustedProxy(config) => Some(config.public_view()),
         BrowserAccess::WithoutSignIn(_) => None,
     };
     let store = store.with_tenant_id(required(&env, "BOARD_TENANT")?);
@@ -162,6 +163,8 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
         Err(env::VarError::NotPresent) => authority,
         Err(error) => return Err(error.into()),
     };
+    // NATS and background workers keep their workload credentials even behind an OIDC ingress.
+    let service_authority = matches!(browser_access, BrowserAccess::TrustedProxy(_)).then(|| authority.clone());
     let (authority, browser_routes) = match browser_access {
         BrowserAccess::SignIn(config) => {
             // Bad settings or an unreadable secret stop startup here. Reaching the IdP and the session buckets does
@@ -176,6 +179,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
                 BrowserRoutes::SignIn(sign_in),
             )
         }
+        BrowserAccess::TrustedProxy(config) => authority.with_trusted_proxy(&config)?,
         BrowserAccess::WithoutSignIn(token_entry) => (authority, BrowserRoutes::WithoutSignIn(token_entry)),
     };
     store.provision_starter_definitions().await?;
@@ -197,10 +201,17 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
     let queue = TaskQueue::open(&store).await?;
     let claim_retention = claim_retention::window(env.var(TASK_CLAIM_RETENTION_SECS))?;
     let reactors = Box::pin(board_server::reactors::Reactors::open_with_env(&store, &env)).await?;
-    let gateway = Arc::new(Gateway {
+    let http_gateway = Arc::new(Gateway {
         store: store.clone(),
         auth: Arc::new(authority),
     });
+    let gateway = match service_authority {
+        Some(auth) => Arc::new(Gateway {
+            store: store.clone(),
+            auth: Arc::new(auth),
+        }),
+        None => http_gateway.clone(),
+    };
     let _micro = gateway.micro(&nc).await?;
     let gateway_ingress_handles = Box::pin(board_server::gateway_ingress::start_sources(
         gateway.clone(),
@@ -259,18 +270,24 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
                         .as_deref()
                         .context("BOARD_VERCEL_COMPAT_TEAM is required for Vercel watcher wakes")?;
                     let delivery = wake_config.into_delivery(&env, team, &bindings)?;
-                    let (router, wakes) =
-                        gateway.router_with_vercel_wakes(&board, url, &audience, team, bindings, Arc::new(delivery))?;
+                    let (router, wakes) = http_gateway.router_with_vercel_wakes(
+                        &board,
+                        url,
+                        &audience,
+                        team,
+                        bindings,
+                        Arc::new(delivery),
+                    )?;
                     (router, Some(wakes))
                 }
                 None => (
-                    gateway.router_with_vercel_config(&board, url, &audience, team.as_deref(), bindings)?,
+                    http_gateway.router_with_vercel_config(&board, url, &audience, team.as_deref(), bindings)?,
                     None,
                 ),
             }
         }
         (Err(env::VarError::NotPresent), Err(env::VarError::NotPresent)) if wake_config.is_none() => {
-            (gateway.router(), None)
+            (http_gateway.router(), None)
         }
         _ => {
             anyhow::bail!("BOARD_VERCEL_COMPAT_BOARD and BOARD_VERCEL_COMPAT_URL must both be set")

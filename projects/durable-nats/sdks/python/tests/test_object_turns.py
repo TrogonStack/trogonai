@@ -29,6 +29,7 @@ from durable_nats_sdk.wire import (
     ResponseHead,
     VERSION,
 )
+from tests._timeouts import HANG_DEADLINE
 
 
 def _add(ctx: ObjectContext[int], number: int) -> int:
@@ -79,7 +80,7 @@ async def test_same_key_waits_before_entry_while_views_and_other_keys_progress()
     a = ObjectHandle(network, definition, "a")
     other = ObjectHandle(network, definition, "a")
     b = ObjectHandle(network, definition, "b")
-    async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
+    async with asyncio.timeout(HANG_DEADLINE), asyncio.TaskGroup() as tasks:
         first = tasks.create_task(a.call_exclusive("pause", 1, command_id="one"))
         await entered.wait()
         second = tasks.create_task(other.call_exclusive("pause", 2))
@@ -193,7 +194,7 @@ async def test_interrupted_wait_withdraws_without_running_or_rejoining(reason) -
     network.send = send
     handler = AsyncMock()
     a = ObjectHandle(network, _counter(take=handler), "a")
-    async with asyncio.timeout(3):
+    async with asyncio.timeout(HANG_DEADLINE):
         waiting = asyncio.create_task(
             a.call_exclusive(
                 "take", command_id="one", wait_timeout=0.1 if reason == "timeout" else 2
@@ -235,7 +236,7 @@ async def test_release_on_handler_error_and_on_caller_cancellation() -> None:
 
     a = ObjectHandle(network, _counter(block=block, fail=fail), "a")
     task = asyncio.create_task(a.call_exclusive("block"))
-    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(entered.wait(), HANG_DEADLINE)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -298,7 +299,7 @@ async def test_renew_then_cancel_handler_when_renewal_fails() -> None:
     network.send = send
     a = ObjectHandle(network, _counter(hold=hold), "a")
     with pytest.raises(ObjectTurnLostError):
-        await asyncio.wait_for(a.call_exclusive("hold", lease_ms=1000), 3)
+        await asyncio.wait_for(a.call_exclusive("hold", lease_ms=1000), HANG_DEADLINE)
     assert renewals == 2 and cancelled.is_set()
     assert await a.call("add", 3) == 3
 
@@ -470,6 +471,6 @@ async def test_unknown_renewal_outcome_cancels_handler_without_commit() -> None:
     network.send = send
     a = ObjectHandle(network, _counter(hold=hold), "a")
     with pytest.raises(ObjectTurnLostError):
-        await asyncio.wait_for(a.call_exclusive("hold", lease_ms=1000), 3)
+        await asyncio.wait_for(a.call_exclusive("hold", lease_ms=1000), HANG_DEADLINE)
     assert calls == ["enqueue", "object.get", "renew", "release"]
     assert await a.call("add", 11) == 11

@@ -29,7 +29,7 @@ use trogonai_harness_host::http::HttpError;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::{ConnectionLifecycle, Console, ConsoleError, Profile, Profiles, failure, same_origin};
+use super::{ConnectionLifecycle, ConsoleError, Profile, Profiles, ProviderConsole, failure, same_origin};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -132,18 +132,19 @@ impl Submission {
 }
 
 pub(in crate::console) async fn test_prompt(
-    State(app): State<Arc<Console>>,
+    State(app): State<Arc<ProviderConsole>>,
     request: Request,
-) -> Result<Response, StatusCode> {
+) -> axum::response::Result<Response> {
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     if !same_origin(headers, &app.origin) {
-        return Err(StatusCode::FORBIDDEN);
+        return Err(StatusCode::FORBIDDEN.into());
     }
-    let person = app.sessions.authenticate(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let session = app.auth.authenticate(headers).await?;
+    let person = &session.person;
     let oauth = app.oauth.as_ref().ok_or(StatusCode::NOT_FOUND)?;
     if parts.uri.query().is_some() {
-        return Err(StatusCode::BAD_REQUEST);
+        return Err(StatusCode::BAD_REQUEST.into());
     }
     let mut types = headers.get_all(header::CONTENT_TYPE).iter();
     if types
@@ -153,17 +154,17 @@ pub(in crate::console) async fn test_prompt(
         != Some("application/x-www-form-urlencoded")
         || types.next().is_some()
     {
-        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE.into());
     }
     let bytes = to_bytes(body, 12 * 1024).await.map_err(|_| StatusCode::BAD_REQUEST)?;
     let form: Submission = serde_urlencoded::from_bytes(&bytes).map_err(|_| StatusCode::BAD_REQUEST)?;
     let revision = form.revision()?;
     let profile = oauth.profiles.select(Some(&form.slot)).ok_or(StatusCode::BAD_REQUEST)?;
-    let route = oauth.gateways.find(&person, profile).ok_or(StatusCode::FORBIDDEN)?;
+    let route = oauth.gateways.find(person, profile).ok_or(StatusCode::FORBIDDEN)?;
     if form.expected_model != route.model {
-        return Err(StatusCode::CONFLICT);
+        return Err(StatusCode::CONFLICT.into());
     }
-    let status = tokio::time::timeout(Duration::from_secs(10), oauth.control.current(&person, profile))
+    let status = tokio::time::timeout(Duration::from_secs(10), oauth.control.current(person, profile))
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .map_err(failure)?
@@ -172,11 +173,10 @@ pub(in crate::console) async fn test_prompt(
         || status.resource.connection_id.value != form.connection_id
         || status.stream_revision != revision
     {
-        return Err(StatusCode::CONFLICT);
+        return Err(StatusCode::CONFLICT.into());
     }
-    let live = || app.sessions.authenticate(headers).as_ref() == Some(&person);
-    if !live() {
-        return Err(StatusCode::UNAUTHORIZED);
+    if !session.is_live() {
+        return Err(StatusCode::UNAUTHORIZED.into());
     }
     let pin = gateway_connection_sha256(
         &oauth.tenant,
@@ -187,8 +187,8 @@ pub(in crate::console) async fn test_prompt(
         &route.model,
     );
     let result = route.invoke(&pin, &form.prompt).await;
-    if !live() {
-        return Err(StatusCode::UNAUTHORIZED);
+    if !session.is_live() {
+        return Err(StatusCode::UNAUTHORIZED.into());
     }
     Ok(result)
 }
