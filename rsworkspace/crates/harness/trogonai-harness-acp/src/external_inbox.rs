@@ -13,6 +13,7 @@ use trogonai_harness_agent::external_work::{
     PendingExternalResult, ProducerId, RegisteredOperation,
 };
 use trogonai_harness_agent::portable_journal::{Journal, JournalError, JournalEvent, JournalToolResult};
+use trogonai_harness_host::claim_guard::on_own_wake;
 use trogonai_harness_host::handoff::{ClaimAccess, HandoffError, HandoffStore, WorkerClaim};
 use trogonai_harness_host::journal::{JournalId, JournalStoreError};
 
@@ -349,7 +350,7 @@ async fn run_transport<T>(
     let mut completed = None;
     loop {
         let step = {
-            let guarded = Box::pin(poll_fn(|cx| {
+            let guarded = Box::pin(on_own_wake(poll_fn(|cx| {
                 match store.check(claim) {
                     Ok(()) => {}
                     Err(HandoffError::Storage(JournalStoreError::Unavailable)) => {
@@ -374,7 +375,7 @@ async fn run_transport<T>(
                     }
                     Err(error) => Poll::Ready(Err(ExternalWorkError::Authority(error))),
                 }
-            }));
+            })));
             match select(guarded, Box::pin(store.revoked(claim))).await {
                 Either::Left((step, observer)) => {
                     drop(observer);

@@ -1,7 +1,6 @@
 use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use trogonai_harness_host::handoff::{
@@ -15,6 +14,7 @@ use trogonai_harness_host::journal::{
 use trogonai_harness_types::{ContentHash, SessionId, UnixMillis};
 
 use super::bindings::trogonstack::trogonai::durable_journal_v1 as wit;
+use super::constants::UNDECIDED_REVOCATION_PAUSE;
 
 pub(super) struct BoundStore {
     pub(super) binding: wit::Binding,
@@ -298,11 +298,18 @@ impl HandoffStore for BoundStore {
         })
     }
     async fn revoked(&self, claim: &WorkerClaim) {
-        while matches!(
-            self.check(claim),
-            Ok(()) | Err(HandoffError::Storage(JournalStoreError::Unavailable))
-        ) {
-            super::bindings::wasi::clocks::monotonic_clock::wait_for(Duration::from_millis(1).as_nanos() as u64).await;
+        // The host watches its own store. A check is a durable write there, so polling
+        // one here would hold the journal lock against the turn's own appends.
+        loop {
+            self.binding.revoked().await;
+            if !matches!(
+                self.check(claim),
+                Ok(()) | Err(HandoffError::Storage(JournalStoreError::Unavailable))
+            ) {
+                return;
+            }
+            super::bindings::wasi::clocks::monotonic_clock::wait_for(UNDECIDED_REVOCATION_PAUSE.as_nanos() as u64)
+                .await;
         }
     }
     async fn recovery_target(&self, _: &WorkerClaim, _: RecoveryTarget) -> Result<RecoveryTarget, HandoffError> {
