@@ -52,7 +52,17 @@ pub enum GitSubcommand {
     /// worktree that still holds changes.
     WorktreeRemove,
     /// `git worktree list` as NUL-separated porcelain.
+    ///
+    /// Git learned `-z` here in 2.36; an older git refuses the switch, and
+    /// [`Self::WorktreeListLines`] is what it can answer instead.
     WorktreeList,
+    /// `git worktree list` as newline-separated porcelain, for a git older
+    /// than 2.36 that has no `-z` for it.
+    ///
+    /// Such a git prints each path raw, so a path holding a newline spills
+    /// into lines of its own and its reader has to refuse what it cannot
+    /// tell apart.
+    WorktreeListLines,
     /// `git branch -D`.
     BranchDelete,
 }
@@ -91,6 +101,7 @@ impl GitSubcommand {
             Self::WorktreeAdd => &["worktree", "add", "--quiet"],
             Self::WorktreeRemove => &["worktree", "remove"],
             Self::WorktreeList => &["worktree", "list", "--porcelain", "-z"],
+            Self::WorktreeListLines => &["worktree", "list", "--porcelain"],
             Self::BranchDelete => &["branch", "-D"],
         }
     }

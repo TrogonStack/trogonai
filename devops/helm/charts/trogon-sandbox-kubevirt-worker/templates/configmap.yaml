@@ -11,6 +11,9 @@ data:
   {{- with .Values.image }}
   SANDBOX_KUBEVIRT_IMAGE: {{ . | quote }}
   {{- end }}
+  {{- with .Values.guestArchitecture }}
+  SANDBOX_KUBEVIRT_GUEST_ARCHITECTURE: {{ . | quote }}
+  {{- end }}
   SANDBOX_K8S_NAMESPACE: {{ .Values.k8sNamespace | quote }}
   SANDBOX_WORKER_ID: {{ .Values.workerId | default (include "trogon-sandbox-kubevirt-worker.fullname" .) | quote }}
   SANDBOX_KUBEVIRT_STATE_DIR: {{ .Values.stateDir | quote }}

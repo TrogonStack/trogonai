@@ -67,3 +67,16 @@ async fn a_size_outside_the_advertised_ranges_is_refused_by_the_shared_check() -
     assert_eq!(env.fly.machines().len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_dispatch_for_another_guest_platform_is_refused_by_the_shared_check() -> TestResult {
+    let env = Env::start().await?;
+    let mut payload = dispatch_payload(&env, "foreign", None, request_json(), vec![])?;
+    payload.request = request_with(|wire| {
+        wire["spec"]["platform"] = json!({"guest": {"os": "linux", "architecture": "arm64"}});
+    })?;
+    let denied = env.provider.lease_dispatch(&payload).await;
+    assert!(matches!(denied, Err(FlyProviderError::Guest(_))), "{denied:?}");
+    assert!(env.fly.calls().is_empty());
+    Ok(())
+}

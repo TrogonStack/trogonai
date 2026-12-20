@@ -44,12 +44,13 @@ fn plain_http_is_supported_only_when_a_configured_endpoint_uses_it() {
     assert!(CollectorGrant::for_endpoints(["https://user:secret@collector.example/"]).is_err());
 }
 
-#[test]
-fn an_https_client_can_be_built_once_the_exporter_installs_a_provider() {
-    // Both rustls providers are compiled into this binary, as into the agent,
-    // so without a process default this builder panics.
-    install_tls_provider();
+#[tokio::test]
+async fn an_https_export_negotiates_post_quantum_key_exchange() {
+    trogon_std::install_default_crypto_provider();
+    let collector = trogon_std::tls::test_support::KeyExchangeRecorder::start();
+    let uri = format!("https://localhost:{}/v1/traces", collector.address().port());
 
-    let _config = rustls::ClientConfig::builder();
-    assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+    let _ = default_send_request(request(http::Method::POST, &uri), None).await;
+
+    assert_eq!(collector.next_group(), Some(rustls::NamedGroup::X25519MLKEM768));
 }

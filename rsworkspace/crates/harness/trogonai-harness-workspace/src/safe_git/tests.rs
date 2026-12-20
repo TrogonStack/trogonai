@@ -142,6 +142,7 @@ fn every_subcommand_runs_after_the_programs_are_switched_off() {
         GitSubcommand::WorktreeAdd,
         GitSubcommand::WorktreeRemove,
         GitSubcommand::WorktreeList,
+        GitSubcommand::WorktreeListLines,
         GitSubcommand::BranchDelete,
     ] {
         let command = git.command(subcommand.hardened().iter().copied());
@@ -167,6 +168,15 @@ fn every_subcommand_runs_after_the_programs_are_switched_off() {
 fn a_worktree_is_never_removed_by_force() {
     assert!(!GitSubcommand::WorktreeRemove.hardened().contains(&"--force"));
     assert!(!GitSubcommand::WorktreeRemove.hardened().contains(&"-f"));
+}
+
+#[test]
+fn the_worktree_list_for_an_older_git_differs_only_by_dropping_its_nul_switch() {
+    let nul = GitSubcommand::WorktreeList.hardened();
+    let lines = GitSubcommand::WorktreeListLines.hardened();
+
+    assert_eq!(nul.last(), Some(&"-z"));
+    assert_eq!(&nul[..nul.len() - 1], lines);
 }
 
 #[test]

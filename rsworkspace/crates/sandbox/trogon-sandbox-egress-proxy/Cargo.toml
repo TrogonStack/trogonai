@@ -51,7 +51,7 @@ tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 trogon-sandbox-contract = { workspace = true }
 trogon-sandbox-credential-client = { workspace = true }
 trogon-sandbox-protocol = { workspace = true }
-trogon-std = { workspace = true }
+trogon-std = { workspace = true, features = ["tls"] }
 url = { workspace = true }
 x509-parser = { workspace = true }
 
@@ -75,4 +75,5 @@ rustls-pemfile = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "test-util"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["tls-test-support"] }
 x509-parser = { workspace = true, features = ["verify"] }

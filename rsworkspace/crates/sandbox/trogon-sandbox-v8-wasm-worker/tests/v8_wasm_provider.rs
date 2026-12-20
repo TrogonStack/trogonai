@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use trogon_sandbox_contract::{LeaseId, LifecycleEvent, ProviderKind};
-use trogon_sandbox_protocol::Provider;
+use trogon_sandbox_protocol::{Provider, ProviderError};
 use trogon_sandbox_v8_wasm_worker::{V8WasmLeaseError, WorkerBindingError};
 
 use support::guests;
@@ -150,6 +150,17 @@ async fn a_privileged_lease_is_refused() -> TestResult {
             .await
             .is_err()
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_that_names_a_guest_platform_is_refused() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (_, provider) = provider();
+    let request = Lease::mounted(dir.path(), "js").guest("amd64").build()?;
+
+    let error = provider.lease(&request, &LeaseId::new("lease-guest")).await.err();
+    assert!(matches!(error, Some(ProviderError::GuestUnsupported(_))), "{error:?}");
     Ok(())
 }
 

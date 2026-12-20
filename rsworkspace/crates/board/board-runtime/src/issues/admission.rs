@@ -173,7 +173,7 @@ impl Store {
         match phase {
             Phase::Created => {
                 if let Some(issue) = book.issues.get(&attempt.root) {
-                    self.materialize_issue_conversation(board, issue, true).await?;
+                    Box::pin(self.materialize_issue_conversation(board, issue, true)).await?;
                 }
                 self.claim_issue_root(board, attempt, ClaimAction::Finalize).await?;
             }

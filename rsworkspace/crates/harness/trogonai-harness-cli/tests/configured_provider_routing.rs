@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
 use std::sync::atomic::AtomicBool;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/private_modes.rs"]
 mod private_modes;
 
@@ -127,7 +129,7 @@ fn assert_native_ask_route(authenticated: bool) {
         "providers":{"wire":{"protocol":"openai-chat-completions","base_url":format!("http://{address}/v1"),"auth":if authenticated { json!({"type":"bearer","env":"TROGONAI_CONFIGURED_LOOPBACK_KEY"}) } else { json!({"type":"none"}) },"tool_choice_mode":"send"}}
     });
     private_modes::write_private(profile.0.join(".trogonai-agent/settings.json"), settings.to_string()).unwrap();
-    let mut child = sandboxed(env!("CARGO_BIN_EXE_trogonai-agent"))
+    let mut child = sandboxed(agent_binary::path())
         .args([
             "ask",
             "--json",
@@ -256,7 +258,7 @@ fn a_native_ask_retries_a_cut_connection_without_leaving_a_token_request_open() 
             "providers":{"wire":{"protocol":"openai-chat-completions","base_url":format!("http://{address}/v1"),"auth":{"type":"none"}}}
         }).to_string(),
     ).unwrap();
-    let mut child = sandboxed(env!("CARGO_BIN_EXE_trogonai-agent"))
+    let mut child = sandboxed(agent_binary::path())
         .args([
             "ask",
             "--json",
@@ -383,7 +385,7 @@ fn a_native_acp_prompt_completes_without_an_extra_client_frame_or_stdin_eof() {
     let profile = Profile::new();
     private_modes::write_private(profile.0.join(".trogonai-agent/settings.json"), json!({"provider":"wire", "models":{"wire":"wire/model"}, "context":false, "session_titles":false, "providers":{"wire":{"protocol":"openai-chat-completions","base_url":format!("http://{address}/v1"),"auth":{"type":"none"}}}}).to_string()).unwrap();
     let mut child = AcpChild(
-        sandboxed(env!("CARGO_BIN_EXE_trogonai-agent"))
+        sandboxed(agent_binary::path())
             .args(["acp", "--model", "wire/model"])
             .env_clear()
             .env("HOME", &profile.0)
@@ -496,7 +498,7 @@ fn answering_with_usage(
     )
 )]
 fn trogonai_in(profile: &Profile, args: &[&str]) -> Command {
-    let mut command = sandboxed(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = sandboxed(agent_binary::path());
     command
         .args(args)
         .env_clear()

@@ -329,6 +329,61 @@ impl ProcessSpawner for FakeSpawner {
     }
 }
 
+/// Spawns engines the way a stolen port would break them: the first engine
+/// finds its port held by another listener and exits, the second one starts.
+struct StolenPortSpawner {
+    inner: FakeSpawner,
+    thief: Mutex<Vec<std::net::TcpListener>>,
+}
+
+impl ProcessSpawner for StolenPortSpawner {
+    fn spawn_engine(
+        &self,
+        binary: &Path,
+        args: &[String],
+        cwd: &Path,
+        log_path: &Path,
+    ) -> io::Result<SpawnedProcess> {
+        let first = self.inner.engine_args.lock().unwrap().is_empty();
+        self.inner.spawn_engine(binary, args, cwd, log_path)?;
+        let script = if first {
+            let address = args.iter().skip_while(|arg| *arg != "--http-addr").nth(1);
+            self.thief
+                .lock()
+                .unwrap()
+                .push(std::net::TcpListener::bind(address.unwrap())?);
+            "echo 'address already in use' >&2; exit 1".to_owned()
+        } else {
+            format!(
+                "echo 'Server started. NATS transport + Connect-RPC HTTP on x.' >> '{}'; exec sleep 30",
+                log_path.display()
+            )
+        };
+        let child = tokio::process::Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .kill_on_drop(true)
+            .spawn()?;
+        let pid = child.id().unwrap();
+        Ok(SpawnedProcess {
+            pid,
+            pgid: pid,
+            child: Some(child),
+        })
+    }
+
+    fn spawn_watchdog(
+        &self,
+        record_path: &Path,
+        parent_pid: u32,
+        log_path: &Path,
+        env: &BTreeMap<String, String>,
+    ) -> io::Result<SpawnedProcess> {
+        self.inner
+            .spawn_watchdog(record_path, parent_pid, log_path, env)
+    }
+}
+
 fn env(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
     entries
         .iter()
@@ -1061,6 +1116,44 @@ async fn record_contents_and_update_order_are_pinned() {
     let cleaned = read_run_record(&record_path).unwrap();
     assert!(cleaned.cleanup_complete);
     assert!(record_path.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn engine_start_recovers_when_its_port_is_taken() {
+    let directory = TestDir::new("stolen-port");
+    let run_id = "stolen-port";
+    let record_path = directory.path().join(format!("{run_id}.json"));
+    let docker = Arc::new(Mutex::new(DockerState::new(run_id)));
+    let spawner = Arc::new(StolenPortSpawner {
+        inner: FakeSpawner::default(),
+        thief: Mutex::new(Vec::new()),
+    });
+    let mut deps = disposable_test_deps(docker, record_path, Arc::new(FakeSpawner::default()));
+    deps.spawner = spawner.clone();
+    let options = HarnessOptions {
+        env: env(&[(RECORD_ENV, directory.path().to_str().unwrap())]),
+        run_id: Some(run_id.to_owned()),
+        record_path: None,
+        extra_args: Vec::new(),
+        engine: false,
+        deps,
+    };
+    let mut live = LiveHarness::start(options).await.unwrap().unwrap();
+    live.start_engine().await.unwrap();
+    let attempts = spawner.inner.engine_args.lock().unwrap().clone();
+    assert_eq!(attempts.len(), 2);
+    let address = |args: &Vec<String>| {
+        args.iter()
+            .skip_while(|arg| *arg != "--http-addr")
+            .nth(1)
+            .cloned()
+            .unwrap()
+    };
+    assert_ne!(address(&attempts[0]), address(&attempts[1]));
+    assert_eq!(live.http_addr(), address(&attempts[1]));
+    live.stop_engine().await.unwrap();
+    live.close().await.unwrap();
 }
 
 #[tokio::test]

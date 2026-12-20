@@ -1711,7 +1711,7 @@ async fn round2_create_keys_follow_the_operation_across_retries() {
             );
         }
     }
-    for group in keys.chunks_exact(3) {
+    for group in keys.as_chunks::<3>().0 {
         assert_eq!(group[0], group[1]);
         assert_ne!(group[0], group[2]);
     }
