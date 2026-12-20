@@ -81,6 +81,10 @@ Use [manifest version 2](record-domain-decisions.md) to give a question a stable
 
 Use [`trogon verify plan`](plan-verification-work.md) to separate questions for a domain expert from proposed checks, assumption work and implementation bindings. It preserves missing work without executing or assigning it.
 
+## Inspect an Atlas origin
+
+[Associate a supported Atlas scenario origin](inspect-atlas-origin.md) with a declared requirement under an independently selected issuer pin. The origin inspection preserves the original model reference and leaves semantic correspondence and approval unestablished.
+
 ## Read the evidence
 
 Before a full check, the report identifies the configured checks as not run.

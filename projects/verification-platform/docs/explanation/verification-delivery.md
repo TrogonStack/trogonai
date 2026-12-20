@@ -59,6 +59,10 @@ and checks it uses, the correspondence still trusted and the remaining
 unknowns. A failed or unsupported path must remain visible. An opt-out
 requires its own reviewed decision; an unanswered question is not an opt-out.
 
+## Inspect the original Atlas source
+
+The [supported origin inspector](../how-to/inspect-atlas-origin.md) associates a declared requirement with an authenticated Scheduler scenario using the existing adapter and an independent issuer pin. It preserves the model, slice and scenario identities and source artifact hashes. A retained owner record is not a new native checker run, and the association does not supply an approval or a correspondence proof.
+
 ## Next product boundaries
 
 The read-only report does not decide whether an obligation has been
