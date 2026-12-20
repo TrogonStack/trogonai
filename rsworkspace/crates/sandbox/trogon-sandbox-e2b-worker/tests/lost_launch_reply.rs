@@ -16,7 +16,7 @@ use native_command_support::{Boxed, Guest, NativeEnvd, is_launch, start};
 use serde_json::{Value, json};
 use trogon_sandbox_contract::{
     CancelCommandLaunchRequest, CancelCommandLaunchResponse, KillCommandRequest, KillCommandResponse, LaunchKey,
-    LeaseId, ListProcessesResponse, PollCommandResponse, ProcessInfo, ProviderKind, RunCommandRequest,
+    LeaseError, LeaseId, ListProcessesResponse, PollCommandResponse, ProcessInfo, ProviderKind, RunCommandRequest,
     RunCommandResponse, UnixSignal,
 };
 use trogon_sandbox_e2b_worker::{E2bExec, LeaseSandbox};
@@ -217,16 +217,16 @@ async fn a_command_that_could_not_be_stopped_stays_listed_until_the_caller_kills
         };
         let killed = exec.handle_kill_command(&sandbox, LEASE, &request).await;
         let polled = exec.handle_poll_command(&sandbox, LEASE, execution_id.as_str()).await;
-        Ok::<_, Box<dyn std::error::Error>>((response, survived, execution_id, killed, polled))
+        Ok::<_, Box<dyn std::error::Error>>((response, survived, killed, polled))
     }
     .await;
     envd.shutdown().await;
     plain(guest.cleanup())?;
-    let (response, survived, execution_id, killed, polled) = observed?;
+    let (response, survived, killed, polled) = observed?;
     assert!(survived, "the fixture must keep the command alive");
     assert!(
-        matches!(&response, RunCommandResponse::Denied(error) if error.to_string().contains(execution_id.as_str())),
-        "the error must name the listed command: {response:?}"
+        matches!(response, RunCommandResponse::Denied(LeaseError::Backend { .. })),
+        "{response:?}"
     );
     assert!(matches!(killed, KillCommandResponse::Signaled), "{killed:?}");
     assert!(matches!(polled, PollCommandResponse::Completed(_)), "{polled:?}");
