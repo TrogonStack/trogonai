@@ -135,6 +135,28 @@ repeating any child effect. It reuses the compiled component and connection.
 This simulates loss before settlement and excludes process startup, delivery
 delay and lease expiry.
 
+#### Local Docker results
+
+[Raw samples and binary hashes](../conformance/latency/wasm-checkpoints.json)
+for the debug build on December 20, 2026. Each row summarizes three trials
+in milliseconds. This workload measures the Wasm counter separately from
+the Python latency matrix.
+
+| Transport | Interval | Median write | Median recovery | Recovery range |
+|---|---:|---:|---:|---:|
+| NATS | Off | 5672.6 | 4050.1 | 4015.5 to 4064.6 |
+| NATS | 50 | 5683.1 | 1067.9 | 1040.6 to 1337.6 |
+| NATS | 100 | 5888.9 | 1910.5 | 1833.4 to 2796.4 |
+| Connect | Off | 7227.9 | 2909.6 | 2364.5 to 3088.4 |
+| Connect | 50 | 7798.8 | 717.6 | 683.7 to 1237.7 |
+| Connect | 100 | 7439.9 | 1546.5 | 1322.6 to 2276.5 |
+
+Saving every 50 calls gave the fastest recovery in each round. The last
+marker covered 150 calls, leaving 50 to replay. Saving every 100 left 100.
+Write times varied, including a 23.64 s Connect trial at interval 100.
+This small local sample cannot establish production tail latency or the
+cost of searching a busy origin.
+
 ## Core module compatibility
 
 Existing core modules import functions from `durable` and export `run`.
