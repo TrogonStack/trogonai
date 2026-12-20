@@ -80,9 +80,8 @@ pub(super) struct Connection {
     pub(super) ledger: ledger::Ledger,
     pub(super) until: Instant,
     pub(super) link: Option<Link>,
-    pub(super) removals: TaskTracker,
-    /// The bus and the relay journal's restore server, when isolated.
-    pub(super) servers: Option<[TlsTestServer; 2]>,
+    /// The containers of an isolated connection.
+    pub(super) servers: Option<connection::Servers>,
 }
 
 #[derive(Default)]

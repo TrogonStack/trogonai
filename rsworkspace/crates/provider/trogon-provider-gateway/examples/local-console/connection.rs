@@ -14,6 +14,33 @@ pub(super) async fn limited(mut reply: reqwest::Response, limit: usize) -> Resul
     Ok(bytes)
 }
 
+/// The servers of an isolated connection. Dropping a server blocks until Docker has
+/// removed its container. No caller has a reason to wait for that, so dropping this,
+/// in a panic too, leaves it to `removals`.
+pub(super) struct Servers {
+    pub(super) running: Vec<TlsTestServer>,
+    removals: TaskTracker,
+}
+
+impl Servers {
+    pub fn new(removals: TaskTracker) -> Self {
+        Self {
+            running: Vec::new(),
+            removals,
+        }
+    }
+}
+
+impl Drop for Servers {
+    fn drop(&mut self) {
+        let servers = std::mem::take(&mut self.running);
+        // Outside a runtime there is nothing to hand them to, and they are removed here.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            self.removals.spawn_blocking_on(move || drop(servers), &runtime);
+        }
+    }
+}
+
 /// The disposable services of an in-memory connection that is still being set up.
 pub(super) struct Enrollment {
     id: String,
@@ -22,24 +49,37 @@ pub(super) struct Enrollment {
     broker: NativeBrokerFixture,
     client: async_nats::Client,
     restore: async_nats::Client,
-    pub(super) servers: [TlsTestServer; 2],
 }
 
 impl Enrollment {
-    pub async fn start(tenant: &TenantAccount, provider: ChatGpt, auth: Authorization) -> Self {
+    pub async fn start(servers: &mut Servers, tenant: &TenantAccount, provider: ChatGpt, auth: Authorization) -> Self {
+        let servers = &mut servers.running;
         let id = random();
         let since = Instant::now();
-        let (bus_server, _, client) = bus().await;
-        let (restore_server, _, restore) = bus().await;
+        let (_, client) = bus_in(servers).await;
+        let (_, restore) = bus_in(servers).await;
         let (kind, broker, lifetime) = match auth {
             Authorization::Plan(grant) => (
                 Provider::ChatGpt,
-                Box::pin(NativeBrokerFixture::start(tenant.as_str(), &id, grant, provider)).await,
+                Box::pin(NativeBrokerFixture::start(
+                    servers,
+                    tenant.as_str(),
+                    &id,
+                    grant,
+                    provider,
+                ))
+                .await,
                 28800,
             ),
             Authorization::Router(key) => (
                 Provider::OpenRouter,
-                Box::pin(NativeBrokerFixture::start_openrouter(tenant.as_str(), &id, key)).await,
+                Box::pin(NativeBrokerFixture::start_openrouter(
+                    servers,
+                    tenant.as_str(),
+                    &id,
+                    key,
+                ))
+                .await,
                 3600,
             ),
         };
@@ -50,7 +90,6 @@ impl Enrollment {
             broker,
             client,
             restore,
-            servers: [bus_server, restore_server],
         }
     }
 
@@ -59,16 +98,15 @@ impl Enrollment {
         tenant: &TenantAccount,
         person: SubjectPrincipal,
         simulated: bool,
-        removals: TaskTracker,
+        servers: Servers,
     ) -> Result<Connection, ()> {
         let Self {
             id,
             kind,
             until,
-            broker,
+            mut broker,
             client,
             restore,
-            servers,
         } = self;
         let js = jetstream::new(client);
         let ledger = ledger::Ledger::new(js.clone(), broker.local_history(), ledger::Positions::default());
@@ -77,7 +115,7 @@ impl Enrollment {
         ))
         .await;
         let Ok(service) = service else {
-            if release(broker, Some(servers), &removals).await.is_err() {
+            if broker.close().await.is_err() {
                 terminal::error(constants::CLEANUP_FAILED);
             }
             return Err(());
@@ -89,7 +127,6 @@ impl Enrollment {
             broker,
             until,
             link: None,
-            removals,
             servers: Some(servers),
         };
         if c.service.active().await != Ok(true) || kind == Provider::OpenRouter && c.verify().await != Ok(true) {
@@ -100,18 +137,6 @@ impl Enrollment {
     }
 }
 
-/// Dropping an isolated connection's fixtures blocks until Docker has removed
-/// their containers, which the caller has no reason to wait for.
-async fn release(
-    mut broker: NativeBrokerFixture,
-    servers: Option<[TlsTestServer; 2]>,
-    removals: &TaskTracker,
-) -> Result<(), ()> {
-    let closed = broker.close().await;
-    removals.spawn_blocking(move || drop((broker, servers)));
-    closed
-}
-
 impl Connection {
     /// An in-memory connection with its own isolated broker and bus.
     pub async fn start(host: &Host, auth: Authorization) -> Result<Self, ()> {
@@ -119,10 +144,10 @@ impl Connection {
         let person = host.person.clone();
         let provider = host.provider.clone();
         let simulated = host.simulated;
-        let removals = host.removals.clone();
+        let mut servers = Servers::new(host.removals.clone());
         tokio::spawn(async move {
-            let enrollment = Box::pin(Enrollment::start(&tenant, provider, auth)).await;
-            Box::pin(enrollment.activate(&tenant, person, simulated, removals)).await
+            let enrollment = Box::pin(Enrollment::start(&mut servers, &tenant, provider, auth)).await;
+            Box::pin(enrollment.activate(&tenant, person, simulated, servers)).await
         })
         .await
         .map_err(|_| ())?
@@ -164,9 +189,10 @@ impl Connection {
         }
     }
 
-    async fn close(self) -> Result<(), ()> {
+    async fn close(mut self) -> Result<(), ()> {
         drop(self.service);
-        release(self.broker, self.servers, &self.removals).await?;
+        self.broker.close().await?;
+        drop(self.servers);
         // Don't release the slot to a new enrollment while revocation is still writing.
         if let Some(link) = self.link {
             link.clear().await?;

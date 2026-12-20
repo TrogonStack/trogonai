@@ -369,10 +369,26 @@ fn hold_removals() -> Vec<std::sync::mpsc::Sender<()>> {
 }
 
 /// `tokio::net` would look the name up on a blocking thread, and they may all be taken.
-fn running(servers: &[String; 2]) -> [bool; 2] {
+fn running(addresses: &[String]) -> usize {
+    addresses
+        .iter()
+        .filter(|address| std::net::TcpStream::connect(address).is_ok())
+        .count()
+}
+
+fn addresses(servers: &connection::Servers) -> Vec<String> {
     servers
-        .each_ref()
-        .map(|address| std::net::TcpStream::connect(address).is_ok())
+        .running
+        .iter()
+        .map(|server| server.address().to_owned())
+        .collect()
+}
+
+/// An isolated connection refuses to start against a live provider.
+async fn live_host(home: &tempfile::TempDir, provider: ChatGpt) -> Arc<Host> {
+    Host::start(home.path().to_owned(), 8443, provider, false)
+        .await
+        .unwrap()
 }
 
 #[test]
@@ -380,8 +396,7 @@ fn running(servers: &[String; 2]) -> [bool; 2] {
 fn a_disconnect_answers_before_its_containers_are_removed_and_shutdown_removes_them() {
     bounded_runtime().block_on(async {
         let mut f = Box::pin(Fixture::enroll()).await;
-        let servers = f.connection().servers.as_ref().unwrap();
-        let servers = servers.each_ref().map(|server| server.address().to_owned());
+        let servers = addresses(f.connection().servers.as_ref().unwrap());
         let hold = hold_removals();
         let form = Form::parse(f.account.as_bytes()).unwrap();
         let reply = tokio::time::timeout(
@@ -392,10 +407,10 @@ fn a_disconnect_answers_before_its_containers_are_removed_and_shutdown_removes_t
         .expect("the disconnect waits for the removals")
         .unwrap();
         assert_eq!(reply.status(), Code::NO_CONTENT);
-        assert_eq!(running(&servers), [true; 2]);
+        assert_eq!(running(&servers), 4);
         drop(hold);
         Box::pin(f.stop()).await;
-        assert_eq!(running(&servers), [false; 2]);
+        assert_eq!(running(&servers), 0);
     });
 }
 
@@ -406,30 +421,65 @@ fn a_failed_enrollment_answers_before_its_containers_are_removed_and_shutdown_re
     bounded_runtime().block_on(async {
         let home = tempfile::Builder::new().prefix("recovery").tempdir_in("/tmp").unwrap();
         let (_issuer, provider, listener) = issuer::Provider::start().await;
-        // An isolated connection refuses to start against a live provider.
-        let host = Host::start(home.path().to_owned(), 8443, provider.clone(), false)
-            .await
-            .unwrap();
+        let host = live_host(&home, provider.clone()).await;
+        let mut servers = connection::Servers::new(host.removals.clone());
         let key = SecretString::new(local_stack_tests::rotated_access()).unwrap();
         let enrollment = Box::pin(connection::Enrollment::start(
+            &mut servers,
             &host.tenant,
             provider,
             Authorization::Router(key),
         ))
         .await;
-        let servers = enrollment.servers.each_ref().map(|server| server.address().to_owned());
+        let started = addresses(&servers);
         let hold = hold_removals();
         let result = tokio::time::timeout(
             Duration::from_secs(60),
-            Box::pin(enrollment.activate(&host.tenant, host.person.clone(), host.simulated, host.removals.clone())),
+            Box::pin(enrollment.activate(&host.tenant, host.person.clone(), host.simulated, servers)),
         )
         .await
         .expect("the failed enrollment waits for the removals");
         assert!(result.is_err());
-        assert_eq!(running(&servers), [true; 2]);
+        assert_eq!(running(&started), 4);
         drop(hold);
         host.shutdown().await;
-        assert_eq!(running(&servers), [false; 2]);
+        assert_eq!(running(&started), 0);
+        listener.abort();
+    });
+}
+
+#[test]
+#[ignore = "requires Docker, OpenBao and Node"]
+fn a_panic_while_the_broker_starts_leaves_its_containers_for_shutdown_to_remove() {
+    trogon_std::tls::install_default_crypto_provider();
+    bounded_runtime().block_on(async {
+        let home = tempfile::Builder::new().prefix("recovery").tempdir_in("/tmp").unwrap();
+        let (_issuer, provider, listener) = issuer::Provider::start().await;
+        let host = live_host(&home, provider.clone()).await;
+        let mut servers = connection::Servers::new(host.removals.clone());
+        // The last step of the broker's start panics on a subject it can't decode.
+        let grant = Grant {
+            registration: Registration {
+                client_id: "registered".into(),
+                subject_hash: String::new(),
+            },
+            access: SecretString::new(rotated_access()).unwrap(),
+            refresh: SecretString::new(rotated_access()).unwrap(),
+            expires_at: i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()).unwrap() + 3600,
+            earliest_refresh_at: None,
+            scopes: vec!["openid".into()],
+        };
+        let start = connection::Enrollment::start(&mut servers, &host.tenant, provider, Authorization::Plan(grant));
+        let started = std::panic::AssertUnwindSafe(Box::pin(start)).catch_unwind().await;
+        assert!(started.is_err());
+        let started = addresses(&servers);
+        assert_eq!(running(&started), 4);
+        let hold = hold_removals();
+        drop(servers);
+        assert_eq!(running(&started), 4);
+        drop(hold);
+        host.shutdown().await;
+        assert_eq!(running(&started), 0);
         listener.abort();
     });
 }
