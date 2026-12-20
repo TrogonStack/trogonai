@@ -143,12 +143,11 @@ fn tools_menu(pty: &pty_harness::AcceptancePty) -> Vec<u8> {
     output
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn delayed_native_authentication_cannot_replace_a_changed_endpoint() {
     const TEST: &str = "delayed_native_authentication_cannot_replace_a_changed_endpoint";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -209,12 +208,11 @@ fn delayed_native_authentication_cannot_replace_a_changed_endpoint() {
     );
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn native_authentication_survives_a_different_servers_endpoint_reload() {
     const TEST: &str = "native_authentication_survives_a_different_servers_endpoint_reload";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -273,12 +271,11 @@ fn native_authentication_survives_a_different_servers_endpoint_reload() {
     assert!(provider.requests().is_empty());
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn native_exit_closes_the_concrete_session_owned_by_a_pending_sign_in() {
     const TEST: &str = "native_exit_closes_the_concrete_session_owned_by_a_pending_sign_in";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -308,12 +305,11 @@ fn native_exit_closes_the_concrete_session_owned_by_a_pending_sign_in() {
     assert!(!wire.iter().any(|frame| frame["method"] == "token"));
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn native_authentication_without_reload_keeps_its_completion() {
     const TEST: &str = "native_authentication_without_reload_keeps_its_completion";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -384,12 +380,11 @@ fn native_authentication_without_reload_keeps_its_completion() {
     assert_eq!(wire.lines().filter(|line| line.contains("\"token\"")).count(), 1);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn native_authentication_preserves_the_manual_link_when_the_browser_fails() {
     const TEST: &str = "native_authentication_preserves_the_manual_link_when_the_browser_fails";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -414,21 +409,37 @@ fn native_authentication_preserves_the_manual_link_when_the_browser_fails() {
     pty.finish();
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn fresh_process_mcp_auth_probes_the_resource_and_skips_non_json_issuer_metadata() {
     headless_auth(false, false, false);
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn headless_auth_open_launches_the_printed_url_once() {
     headless_auth(true, false, false);
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn headless_auth_environment_suppresses_explicit_open() {
     headless_auth(true, true, false);
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn headless_auth_error_callback_fails_without_exchanging_a_token() {
     headless_auth(false, false, true);
@@ -760,12 +771,11 @@ fn menu_sign_in_roundtrip(test: &str, opener_fails: bool) {
     finish_menu(pty, &mut frames);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn native_menu_sign_in_retains_its_link_and_one_attempt_through_completion() {
     const TEST: &str = "native_menu_sign_in_retains_its_link_and_one_attempt_through_completion";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -774,12 +784,11 @@ fn native_menu_sign_in_retains_its_link_and_one_attempt_through_completion() {
     menu_sign_in_roundtrip(TEST, false);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn native_menu_sign_in_keeps_manual_recovery_after_opener_failure() {
     const TEST: &str = "native_menu_sign_in_keeps_manual_recovery_after_opener_failure";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -788,12 +797,11 @@ fn native_menu_sign_in_keeps_manual_recovery_after_opener_failure() {
     menu_sign_in_roundtrip(TEST, true);
 }
 
-#[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
-#[test]
 #[cfg_attr(
-    trogonai_missing_tool_components,
-    ignore = "needs the tool components; run mise run harness:file-tool-components"
+    trogonai_ignore_terminal_tests,
+    ignore = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS=1 was set at build time, or the tool components are missing; run mise run harness:file-tool-components"
 )]
+#[test]
 fn adding_a_native_http_server_starts_one_owned_sign_in_when_challenged() {
     const TEST: &str = "adding_a_native_http_server_starts_one_owned_sign_in_when_challenged";
     if pty_harness::acceptance_child_or_skip(TEST) {
@@ -832,6 +840,10 @@ fn adding_a_native_http_server_starts_one_owned_sign_in_when_challenged() {
     pty.finish();
 }
 
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:file-tool-components"
+)]
 #[test]
 fn top_level_http_add_completes_one_owned_oauth_exchange() {
     let profile = terminal_acceptance::Profile::new("mcp-cli-add-sign-in", None, false);

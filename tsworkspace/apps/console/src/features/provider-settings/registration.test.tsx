@@ -35,7 +35,7 @@ function receipt(init?: RequestInit, overrides: Partial<RegisterConnectionRespon
 }
 
 async function registrationForm() {
-  const context = setup();
+  const context = await setup();
   context.request.mockResolvedValueOnce(success(first, second));
   await context.search(' project-a ');
   await screen.findByText(second);

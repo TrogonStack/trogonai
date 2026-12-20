@@ -9,7 +9,9 @@ use crate::CancelToken;
 use crate::clock::{Clock, Timer};
 use crate::handoff::{ClaimAccess, HandoffError};
 use crate::journal::JournalStoreError;
+use futures_util::StreamExt as _;
 use futures_util::future::{Either, select};
+use futures_util::stream::FuturesUnordered;
 use trogonai_harness_types::UnixMillis;
 
 use crate::handoff::{HandoffStore, WorkerClaim};
@@ -43,6 +45,16 @@ enum Step<T> {
 
 fn transient(error: &HandoffError) -> bool {
     matches!(error, HandoffError::Storage(JournalStoreError::Unavailable))
+}
+
+/// Polls `future` only when something it waits for wakes it, however often a caller
+/// with other work beside it polls this.
+///
+/// A claimed operation checks its authority on every poll, and a durable store syncs
+/// for every check under its journal lock. Polls that a sibling's timer causes would
+/// keep that lock from the journal writes the operation itself is waiting for.
+pub async fn on_own_wake<F: Future>(future: F) -> F::Output {
+    FuturesUnordered::from_iter([future]).select_next_some().await
 }
 
 /// Owns a pending future or its exact Ready payload until current authority is confirmed.
@@ -130,8 +142,11 @@ pub async fn retain_current<F: Future>(
             Either::Right((error, _)) => error,
         }
     };
-    match select(Box::pin(stop), Box::pin(execution)).await {
+    match select(Box::pin(stop), Box::pin(on_own_wake(execution))).await {
         Either::Left((error, _)) => Err(error),
         Either::Right((result, _)) => result,
     }
 }
+
+#[cfg(test)]
+mod tests;

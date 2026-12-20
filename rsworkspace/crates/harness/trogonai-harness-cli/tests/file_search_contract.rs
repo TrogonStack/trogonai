@@ -1,8 +1,9 @@
 //! Search authorization must survive discovered aliases without losing approved content.
 //!
 //! Each contract runs against the `grep_files` component
-//! `TROGONAI_AGENT_TOOL_COMPONENTS` selects, and skips, saying so, when
-//! `mise run harness:components` has not built the components.
+//! `TROGONAI_AGENT_TOOL_COMPONENTS` selects. Cargo reports it as ignored when
+//! `mise run harness:file-tool-components` has not built the components; Bazel
+//! builds them for this test.
 
 #![cfg(unix)]
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
@@ -14,8 +15,12 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt as _;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
+#[path = "support/tool_components.rs"]
+mod tool_components;
 
 /// The directory of components that answer the calls.
 ///
@@ -26,23 +31,8 @@ mod terminal_acceptance_tests;
 struct Served(PathBuf);
 
 impl Served {
-    /// The built components, or `None` to skip.
-    fn components() -> Option<Self> {
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components");
-        let built = [
-            "trogonai-workspace-read-tool.wasm",
-            "trogonai-list-files-tool.wasm",
-            "trogonai-grep-tool.wasm",
-            "trogonai-glob-tool.wasm",
-            "trogonai-write-tool.wasm",
-            "trogonai-edit-tool.wasm",
-        ]
-        .iter()
-        .all(|name| directory.join(name).is_file());
-        if !built {
-            eprintln!("skipping: needs the tool components; run mise run harness:components");
-        }
-        built.then_some(Self(directory))
+    fn components() -> Self {
+        Self(tool_components::directory())
     }
 }
 
@@ -58,11 +48,11 @@ fn local_command(profile: &terminal_acceptance_tests::Profile, served: &Served, 
     let mut command = {
         let mut command = Command::new("/usr/bin/sandbox-exec");
         command.args(["-p", &terminal_acceptance_tests::sandbox_policy(profile.home())]);
-        command.arg(env!("CARGO_BIN_EXE_trogonai-agent"));
+        command.arg(agent_binary::path());
         command
     };
     #[cfg(not(target_os = "macos"))]
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .args(args)
         .env_clear()
@@ -323,10 +313,9 @@ fn corpus(profile: &terminal_acceptance_tests::Profile) {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn component_file_search_keeps_discovered_aliases_inside_the_explicit_narrow_grant() {
-    let Some(served) = Served::components() else {
-        return;
-    };
+    let served = Served::components();
     let calls = [
         ("narrow-walk", json!({"path":"allowed","pattern":"SEARCH_"}), "success"),
         (
@@ -370,10 +359,9 @@ fn component_file_search_keeps_discovered_aliases_inside_the_explicit_narrow_gra
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn component_file_search_retains_cross_subdirectory_aliases_under_a_broad_workspace_grant() {
-    let Some(served) = Served::components() else {
-        return;
-    };
+    let served = Served::components();
     let calls = [
         ("broad-walk", json!({"path":"allowed","pattern":"SEARCH_"}), "success"),
         (
@@ -408,10 +396,9 @@ fn component_file_search_retains_cross_subdirectory_aliases_under_a_broad_worksp
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn component_file_search_retains_internal_aliases_inside_an_explicit_external_root_grant() {
-    let Some(served) = Served::components() else {
-        return;
-    };
+    let served = Served::components();
     let calls = [
         (
             "external-direct",
@@ -474,10 +461,9 @@ fn mode_000_blocks_reads() -> bool {
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn component_file_search_distinguishes_literal_negative_unreadable_and_oversized_outcomes() {
-    let Some(served) = Served::components() else {
-        return;
-    };
+    let served = Served::components();
     let mut calls = vec![
         (
             "outcome-literal",
@@ -555,10 +541,9 @@ fn component_file_search_distinguishes_literal_negative_unreadable_and_oversized
 }
 
 #[test]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn component_file_search_standard_relative_rules_preserve_allows_and_deny_alias_targets() {
-    let Some(served) = Served::components() else {
-        return;
-    };
+    let served = Served::components();
     for broad in [false, true] {
         // With `broad`, the call names a root the rules allow and a rule denies
         // a directory inside it. The gate admits the call by its root, so the

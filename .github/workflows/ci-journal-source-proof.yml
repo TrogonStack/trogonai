@@ -53,6 +53,20 @@ jobs:
         if: ${{ steps.scope.outputs.run == 'true' }}
         run: mise run --skip-tools github:workflows:ci-journal-source-proof:direct-check
 
+      - name: Check native journal codec contracts and mutation sensitivity
+        if: ${{ steps.scope.outputs.run == 'true' }}
+        run: mise run --skip-tools github:workflows:ci-journal-source-proof:native-check
+
+      - name: Upload native journal test evidence
+        if: ${{ steps.scope.outputs.run == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: journal-native-checks-${{ github.run_attempt }}
+          path: projects/scheduler-journal-native-checks/.evidence/native-tests.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload direct Rust constructor receipt
         if: ${{ steps.scope.outputs.run == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

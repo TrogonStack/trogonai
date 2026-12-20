@@ -155,7 +155,7 @@ fn answered(finish: Option<FinishReason>, calls: Vec<ToolCall>) -> ProviderCompl
 }
 
 fn read(answer: &ProviderCompletion, last_word: Option<LastWord>) -> AnswerVerdict {
-    AnswerVerdict::of(answer, &[], VisionMode::Unavailable, last_word)
+    AnswerVerdict::of(answer, VisionMode::Unavailable, last_word)
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn a_step_told_to_look_that_never_looked_has_nothing_to_act_on() {
     let answer = answered(Some(FinishReason::Stop), Vec::new());
 
     assert_eq!(
-        AnswerVerdict::of(&answer, &[], VisionMode::Required, None),
+        AnswerVerdict::of(&answer, VisionMode::Required, None),
         AnswerVerdict::Unusable(UnusableAnswer::MissingRequiredVisionCall)
     );
 }

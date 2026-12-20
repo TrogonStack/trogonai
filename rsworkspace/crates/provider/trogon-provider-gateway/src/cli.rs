@@ -46,8 +46,12 @@ pub(crate) enum Command {
         origin: String,
         #[arg(long)]
         issuer: String,
+        /// Public OIDC client for login managed by the Console.
+        #[arg(long, required_unless_present = "proxy_audience", conflicts_with = "proxy_audience")]
+        client_id: Option<String>,
+        /// Audience required on signed bearer tokens forwarded by the OIDC proxy.
         #[arg(long)]
-        client_id: String,
+        proxy_audience: Option<String>,
         /// Tenant pinned by this relay's NATS grant.
         #[arg(long)]
         tenant: String,

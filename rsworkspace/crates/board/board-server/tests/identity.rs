@@ -37,10 +37,11 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, rand_core::OsRng, traits::PublicKeyParts};
 use serde_json::{Value, json};
 use std::{
-    process::{Command, Stdio},
+    process::Command,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use trogon_std::DockerContainer;
 use ulid::Ulid;
 
 const ACCOUNT: &str = "board-test";
@@ -88,27 +89,16 @@ fn signed_claims(issuer: &str, claims: &[Value]) -> Result<(Arc<JwksOidcVerifier
 }
 
 struct SpiceDb {
-    name: String,
+    _container: DockerContainer,
     endpoint: String,
     token: String,
     client: reqwest::Client,
 }
 
-impl Drop for SpiceDb {
-    fn drop(&mut self) {
-        let _ = Command::new("docker")
-            .args(["stop", "--time", "1", &self.name])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-}
-
 impl SpiceDb {
     async fn start() -> Result<Self> {
-        let name = format!("board-identity-{}", Ulid::generate().to_string().to_lowercase());
         // Joining the process lifeline's PID namespace takes the server down with a test process that aborts
-        // or is killed, which never runs the drop that stops it.
+        // or is killed, which never runs the drop that removes it.
         let lifeline = format!("container:{}", common::process_lifeline().await);
         let started = Command::new("docker")
             .args([
@@ -117,28 +107,20 @@ impl SpiceDb {
                 "--rm",
                 "--pid",
                 &lifeline,
-                "--name",
-                &name,
                 "--publish",
                 "127.0.0.1::8443",
                 "authzed/spicedb:v1.53.0",
                 "serve-testing",
                 "--http-enabled",
             ])
-            .stdout(Stdio::null())
-            .status()?;
-        ensure!(started.success(), "SpiceDB test server failed to start");
-        let mut graph = Self {
-            name,
-            endpoint: String::new(),
+            .output();
+        let container = DockerContainer::from_run("the SpiceDB test server", started)?;
+        let graph = Self {
+            endpoint: format!("http://{}", container.published_address(8443)?),
+            _container: container,
             token: Ulid::generate().to_string(),
             client: reqwest::Client::new(),
         };
-        let port = Command::new("docker")
-            .args(["port", &graph.name, "8443/tcp"])
-            .output()?;
-        ensure!(port.status.success(), "SpiceDB port unavailable");
-        graph.endpoint = format!("http://{}", std::str::from_utf8(&port.stdout)?.trim());
         let response = tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 let result = graph
@@ -1395,8 +1377,9 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
             })
             .await?;
     }
-    let link: api::ChangeIssueRelationshipsRequest =
-        serde_json::from_value(json!({"boardId":partner,"issueId":"1","setParent":{"parent":format!("{board}/1")}}))?;
+    let link: api::ChangeIssueRelationshipsRequest = serde_json::from_value(
+        json!({"boardId":partner,"issueId":"1","setParent":{"parentIssueId":format!("{board}/1")}}),
+    )?;
     let tenant_field: api::SaveTenantIssueDefinitionRequest = serde_json::from_value(
         json!({"id":"internal-notes","definition":{"name":"Internal notes","field":{"visibility":"restricted","text":{}}}}),
     )?;

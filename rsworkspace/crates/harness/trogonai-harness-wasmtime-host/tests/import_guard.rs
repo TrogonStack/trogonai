@@ -23,13 +23,9 @@ fn component(wat_text: &str) -> anyhow::Result<(wasmtime::Engine, Component)> {
 fn every_built_component_resolves_no_forbidden_import() -> anyhow::Result<()> {
     let engine = engine()?;
     // Every artifact `components` builds, not a copy of its list that can drift.
-    let Some(names) = recorded_components() else {
-        return Ok(());
-    };
+    let names = recorded_components();
     for name in &names {
-        let Some(path) = required_component(name) else {
-            return Ok(());
-        };
+        let path = required_component(name);
         let component = load_component(&engine, path)?;
         assert_eq!(forbidden_imports(&engine, &component), Vec::<String>::new(), "{name}");
     }

@@ -181,7 +181,7 @@ jobs:
         with:
           prefix-key: v1-sandbox-conformance-benches
           workspaces: rsworkspace -> target
-          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          # Hosted runs only: the repository's cache budget is full (#3726).
           save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Build the benches

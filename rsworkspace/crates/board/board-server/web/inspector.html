@@ -115,6 +115,20 @@
         <section id="task-details" aria-labelledby="task-details-title" hidden>
           <h3 id="task-details-title">Task details</h3>
           <dl id="task-metadata"></dl>
+          <section id="task-terminal" aria-label="Sandbox terminal" hidden>
+            <div class="task-lease-actions">
+              <button type="button" id="terminal-watch">View terminal</button>
+              <button type="button" id="terminal-write">Resume with input</button>
+              <button type="button" id="terminal-detach" hidden>Detach</button>
+            </div>
+            <p id="terminal-status" role="status"></p>
+            <p id="terminal-gap" role="alert" hidden>Output is incomplete. Earlier text is unavailable.</p>
+            <pre id="terminal-log" tabindex="0" aria-label="Terminal output" hidden></pre>
+            <form id="terminal-command" hidden>
+              <label>Send a line to the running shell<input name="line" maxlength="4096" autocomplete="off" spellcheck="false"></label>
+              <button>Send line</button>
+            </form>
+          </section>
           <section id="task-edit-controls" aria-label="Edit task" hidden>
             <div class="task-edit-actions">
               <button id="task-edit-assignment" type="button" hidden>Change assignment</button>
@@ -138,6 +152,19 @@
               <button id="task-renew" type="button" hidden>Renew lease</button>
               <button id="task-release" type="button" hidden>Release task</button>
             </div>
+          </section>
+          <section id="task-permission-controls" aria-label="Pending agent permission" hidden>
+            <h4>Agent permission request</h4>
+            <p id="task-permission-summary" aria-live="polite"></p>
+            <pre id="task-permission-operation"></pre>
+            <p>Board omits raw input. Check the full operation in a trusted source before approving it. An “always” choice may apply to future calls according to the agent’s policy.</p>
+            <label id="task-permission-verification">
+              <input id="task-permission-verified" type="checkbox" autocomplete="off">
+              I independently verified the action, arguments and target.
+            </label>
+            <p>Board records your decision. Delivery to the agent is unconfirmed.</p>
+            <div id="task-permission-options" class="task-edit-actions"></div>
+            <button id="task-permission-cancel" type="button">Cancel request</button>
           </section>
           <section id="task-status-controls" aria-label="Task status actions" hidden>
             <div class="task-edit-actions">

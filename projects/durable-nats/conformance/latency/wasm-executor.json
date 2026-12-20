@@ -1,0 +1,621 @@
+{
+  "baseline": "e7221bd6204ffc45feae9f54adfdc95e26c3416b",
+  "before_sha256": "81e630af764a80a8031955c3a2b7880f663988b8859e4be6c905a42c686a4270",
+  "after_sha256": "1a7663becd84c5e9886c9032364843c137b0deb3aaa2f573473fb4824067f340",
+  "benchmark_sha256": "8409f2eba9fc960e2a3d72df39558317b898a012aad470d5d1cd3b5c02334944",
+  "broker": "nats:2.14.6",
+  "profile": "release",
+  "platform": "macOS arm64, shared host",
+  "concurrency": 1,
+  "interval_zero": "disabled",
+  "samples": [
+    {
+      "engine": "before",
+      "transport": "Nats",
+      "round": 0,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797778448,
+      "write_us": 6028875,
+      "resume_us": 866718
+    },
+    {
+      "engine": "before",
+      "transport": "Nats",
+      "round": 0,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797778455,
+      "write_us": 1262001,
+      "resume_us": 156947
+    },
+    {
+      "engine": "before",
+      "transport": "Nats",
+      "round": 0,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797778456,
+      "write_us": 1041693,
+      "resume_us": 269052
+    },
+    {
+      "engine": "before",
+      "transport": "Connect",
+      "round": 0,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797778469,
+      "write_us": 6560628,
+      "resume_us": 1115758
+    },
+    {
+      "engine": "before",
+      "transport": "Connect",
+      "round": 0,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797778477,
+      "write_us": 15086551,
+      "resume_us": 1638420
+    },
+    {
+      "engine": "before",
+      "transport": "Connect",
+      "round": 0,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797778494,
+      "write_us": 17288179,
+      "resume_us": 1220873
+    },
+    {
+      "engine": "after",
+      "transport": "Nats",
+      "round": 0,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797778565,
+      "write_us": 10364695,
+      "resume_us": 2518283
+    },
+    {
+      "engine": "after",
+      "transport": "Nats",
+      "round": 0,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797778578,
+      "write_us": 31939580,
+      "resume_us": 6211513
+    },
+    {
+      "engine": "after",
+      "transport": "Nats",
+      "round": 0,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797778616,
+      "write_us": 10933279,
+      "resume_us": 2217727
+    },
+    {
+      "engine": "after",
+      "transport": "Connect",
+      "round": 0,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797778653,
+      "write_us": 9316807,
+      "resume_us": 2033766
+    },
+    {
+      "engine": "after",
+      "transport": "Connect",
+      "round": 0,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797778664,
+      "write_us": 3348644,
+      "resume_us": 197746
+    },
+    {
+      "engine": "after",
+      "transport": "Connect",
+      "round": 0,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797778668,
+      "write_us": 4183829,
+      "resume_us": 592031
+    },
+    {
+      "engine": "after",
+      "transport": "Connect",
+      "round": 1,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797778739,
+      "write_us": 6260718,
+      "resume_us": 163405
+    },
+    {
+      "engine": "after",
+      "transport": "Connect",
+      "round": 1,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797778746,
+      "write_us": 4604863,
+      "resume_us": 795619
+    },
+    {
+      "engine": "after",
+      "transport": "Connect",
+      "round": 1,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797778751,
+      "write_us": 3337259,
+      "resume_us": 1064267
+    },
+    {
+      "engine": "after",
+      "transport": "Nats",
+      "round": 1,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797778764,
+      "write_us": 5311581,
+      "resume_us": 910030
+    },
+    {
+      "engine": "after",
+      "transport": "Nats",
+      "round": 1,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797778770,
+      "write_us": 41921002,
+      "resume_us": 1560668
+    },
+    {
+      "engine": "after",
+      "transport": "Nats",
+      "round": 1,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797778814,
+      "write_us": 5710249,
+      "resume_us": 1869827
+    },
+    {
+      "engine": "before",
+      "transport": "Connect",
+      "round": 1,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797778869,
+      "write_us": 4623187,
+      "resume_us": 272202
+    },
+    {
+      "engine": "before",
+      "transport": "Connect",
+      "round": 1,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797778874,
+      "write_us": 4858585,
+      "resume_us": 396088
+    },
+    {
+      "engine": "before",
+      "transport": "Connect",
+      "round": 1,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797778879,
+      "write_us": 1728281,
+      "resume_us": 816899
+    },
+    {
+      "engine": "before",
+      "transport": "Nats",
+      "round": 1,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797778890,
+      "write_us": 1592953,
+      "resume_us": 295341
+    },
+    {
+      "engine": "before",
+      "transport": "Nats",
+      "round": 1,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797778892,
+      "write_us": 4720378,
+      "resume_us": 530757
+    },
+    {
+      "engine": "before",
+      "transport": "Nats",
+      "round": 1,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797778897,
+      "write_us": 3903738,
+      "resume_us": 1811035
+    },
+    {
+      "engine": "before",
+      "transport": "Nats",
+      "round": 2,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797778952,
+      "write_us": 2515848,
+      "resume_us": 559238
+    },
+    {
+      "engine": "before",
+      "transport": "Nats",
+      "round": 2,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797778955,
+      "write_us": 3090610,
+      "resume_us": 2006396
+    },
+    {
+      "engine": "before",
+      "transport": "Nats",
+      "round": 2,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797778961,
+      "write_us": 4876161,
+      "resume_us": 381856
+    },
+    {
+      "engine": "before",
+      "transport": "Connect",
+      "round": 2,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797779032,
+      "write_us": 2846613,
+      "resume_us": 944136
+    },
+    {
+      "engine": "before",
+      "transport": "Connect",
+      "round": 2,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797779035,
+      "write_us": 7666956,
+      "resume_us": 937630
+    },
+    {
+      "engine": "before",
+      "transport": "Connect",
+      "round": 2,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797779045,
+      "write_us": 9301260,
+      "resume_us": 547362
+    },
+    {
+      "engine": "after",
+      "transport": "Nats",
+      "round": 2,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797779168,
+      "write_us": 1980535,
+      "resume_us": 561362
+    },
+    {
+      "engine": "after",
+      "transport": "Nats",
+      "round": 2,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797779171,
+      "write_us": 1689979,
+      "resume_us": 626926
+    },
+    {
+      "engine": "after",
+      "transport": "Nats",
+      "round": 2,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797779173,
+      "write_us": 2559978,
+      "resume_us": 343398
+    },
+    {
+      "engine": "after",
+      "transport": "Connect",
+      "round": 2,
+      "interval": 100,
+      "entries": 200,
+      "unix_s": 1797779182,
+      "write_us": 1737291,
+      "resume_us": 560059
+    },
+    {
+      "engine": "after",
+      "transport": "Connect",
+      "round": 2,
+      "interval": 0,
+      "entries": 200,
+      "unix_s": 1797779184,
+      "write_us": 5187414,
+      "resume_us": 814833
+    },
+    {
+      "engine": "after",
+      "transport": "Connect",
+      "round": 2,
+      "interval": 50,
+      "entries": 200,
+      "unix_s": 1797779190,
+      "write_us": 3155599,
+      "resume_us": 765419
+    }
+  ],
+  "paired_native": {
+    "benchmark_sha256": "91646dc363c9ebc7091200b4d54a9d2297015e43e34939c9c1a435ee344463d2",
+    "concurrency": 2,
+    "method": "Independent engines and brokers. One workflow per engine. Both wait at a barrier immediately before recovery. Brokers reused with new origins across four rounds.",
+    "samples": [
+      {
+        "transport": "Nats",
+        "round": 0,
+        "interval": 0,
+        "entries": 200,
+        "unix_s": 1797779326,
+        "write_us": 8678184,
+        "resume_us": 7073418,
+        "engine": "before"
+      },
+      {
+        "transport": "Nats",
+        "round": 0,
+        "interval": 0,
+        "entries": 200,
+        "unix_s": 1797779326,
+        "write_us": 8739527,
+        "resume_us": 7333569,
+        "engine": "after"
+      },
+      {
+        "transport": "Nats",
+        "round": 0,
+        "interval": 50,
+        "entries": 200,
+        "unix_s": 1797779342,
+        "write_us": 66107098,
+        "resume_us": 1050067,
+        "engine": "after"
+      },
+      {
+        "transport": "Nats",
+        "round": 0,
+        "interval": 50,
+        "entries": 200,
+        "unix_s": 1797779342,
+        "write_us": 65890474,
+        "resume_us": 1339103,
+        "engine": "before"
+      },
+      {
+        "transport": "Nats",
+        "round": 0,
+        "interval": 100,
+        "entries": 200,
+        "unix_s": 1797779410,
+        "write_us": 10228345,
+        "resume_us": 1286539,
+        "engine": "after"
+      },
+      {
+        "transport": "Nats",
+        "round": 0,
+        "interval": 100,
+        "entries": 200,
+        "unix_s": 1797779410,
+        "write_us": 10450285,
+        "resume_us": 1553973,
+        "engine": "before"
+      },
+      {
+        "transport": "Nats",
+        "round": 1,
+        "interval": 50,
+        "entries": 200,
+        "unix_s": 1797779422,
+        "write_us": 3518529,
+        "resume_us": 186765,
+        "engine": "after"
+      },
+      {
+        "transport": "Nats",
+        "round": 1,
+        "interval": 50,
+        "entries": 200,
+        "unix_s": 1797779422,
+        "write_us": 3509466,
+        "resume_us": 1643245,
+        "engine": "before"
+      },
+      {
+        "transport": "Nats",
+        "round": 1,
+        "interval": 100,
+        "entries": 200,
+        "unix_s": 1797779427,
+        "write_us": 4804363,
+        "resume_us": 1362136,
+        "engine": "after"
+      },
+      {
+        "transport": "Nats",
+        "round": 1,
+        "interval": 100,
+        "entries": 200,
+        "unix_s": 1797779427,
+        "write_us": 4887469,
+        "resume_us": 1376307,
+        "engine": "before"
+      },
+      {
+        "transport": "Nats",
+        "round": 1,
+        "interval": 0,
+        "entries": 200,
+        "unix_s": 1797779433,
+        "write_us": 4536234,
+        "resume_us": 2206982,
+        "engine": "after"
+      },
+      {
+        "transport": "Nats",
+        "round": 1,
+        "interval": 0,
+        "entries": 200,
+        "unix_s": 1797779433,
+        "write_us": 4743677,
+        "resume_us": 2336851,
+        "engine": "before"
+      },
+      {
+        "transport": "Nats",
+        "round": 2,
+        "interval": 100,
+        "entries": 200,
+        "unix_s": 1797779440,
+        "write_us": 5921345,
+        "resume_us": 761362,
+        "engine": "after"
+      },
+      {
+        "transport": "Nats",
+        "round": 2,
+        "interval": 100,
+        "entries": 200,
+        "unix_s": 1797779440,
+        "write_us": 5878640,
+        "resume_us": 814770,
+        "engine": "before"
+      },
+      {
+        "transport": "Nats",
+        "round": 2,
+        "interval": 0,
+        "entries": 200,
+        "unix_s": 1797779447,
+        "write_us": 3447324,
+        "resume_us": 1232594,
+        "engine": "after"
+      },
+      {
+        "transport": "Nats",
+        "round": 2,
+        "interval": 0,
+        "entries": 200,
+        "unix_s": 1797779447,
+        "write_us": 3502052,
+        "resume_us": 1281611,
+        "engine": "before"
+      },
+      {
+        "transport": "Nats",
+        "round": 2,
+        "interval": 50,
+        "entries": 200,
+        "unix_s": 1797779452,
+        "write_us": 6118420,
+        "resume_us": 845836,
+        "engine": "before"
+      },
+      {
+        "transport": "Nats",
+        "round": 2,
+        "interval": 50,
+        "entries": 200,
+        "unix_s": 1797779452,
+        "write_us": 6089239,
+        "resume_us": 863809,
+        "engine": "after"
+      },
+      {
+        "transport": "Nats",
+        "round": 3,
+        "interval": 0,
+        "entries": 200,
+        "unix_s": 1797779459,
+        "write_us": 7609596,
+        "resume_us": 1061684,
+        "engine": "after"
+      },
+      {
+        "transport": "Nats",
+        "round": 3,
+        "interval": 0,
+        "entries": 200,
+        "unix_s": 1797779459,
+        "write_us": 7800030,
+        "resume_us": 1312512,
+        "engine": "before"
+      },
+      {
+        "transport": "Nats",
+        "round": 3,
+        "interval": 50,
+        "entries": 200,
+        "unix_s": 1797779468,
+        "write_us": 9382603,
+        "resume_us": 2841190,
+        "engine": "before"
+      },
+      {
+        "transport": "Nats",
+        "round": 3,
+        "interval": 50,
+        "entries": 200,
+        "unix_s": 1797779468,
+        "write_us": 9539036,
+        "resume_us": 2889727,
+        "engine": "after"
+      },
+      {
+        "transport": "Nats",
+        "round": 3,
+        "interval": 100,
+        "entries": 200,
+        "unix_s": 1797779481,
+        "write_us": 12317862,
+        "resume_us": 993550,
+        "engine": "before"
+      },
+      {
+        "transport": "Nats",
+        "round": 3,
+        "interval": 100,
+        "entries": 200,
+        "unix_s": 1797779481,
+        "write_us": 12200064,
+        "resume_us": 998209,
+        "engine": "after"
+      }
+    ]
+  },
+  "limitations": "Shared host. Separate live validation overlapped the first serial round. A separate read probe overlapped the start of paired recovery. Serial and concurrent results are separate experiments."
+}

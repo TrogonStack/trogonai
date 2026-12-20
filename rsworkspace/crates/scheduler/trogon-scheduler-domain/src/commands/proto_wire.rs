@@ -5,9 +5,9 @@ use trogonai_proto::convert::{TimestampConversionError, datetime_from_timestamp,
 use trogonai_proto::scheduler::schedules::v1;
 
 use super::domain::{
-    CatchupWindow, Delivery, DeliveryRoute, EveryDuration, MessageContent, MessageHeaders, RRuleDateTime,
-    RRuleExpression, RRuleTimezone, SamplingSource, SamplingSubject, Schedule, ScheduleEventStatus, ScheduleHeaders,
-    ScheduleId, ScheduleMessage, TtlDuration,
+    CatchupWindow, Delivery, DeliveryRoute, EveryDuration, EveryStartsAt, MessageContent, MessageHeaders,
+    RRuleDateTime, RRuleExpression, RRuleTimezone, SamplingSource, SamplingSubject, Schedule, ScheduleEventStatus,
+    ScheduleHeaders, ScheduleId, ScheduleMessage, TtlDuration,
 };
 use super::{CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule};
 
@@ -29,6 +29,8 @@ pub enum CommandWireError {
     InvalidCatchupWindow(#[from] trogonai_proto::convert::DurationConversionError),
     #[error("invalid every duration: {0}")]
     InvalidEvery(#[from] super::domain::EveryDurationError),
+    #[error("invalid every starts_at: {0}")]
+    InvalidEveryStartsAt(#[from] super::domain::EveryStartsAtError),
     #[error("invalid message headers: {0}")]
     InvalidHeaders(#[from] super::domain::MessageHeadersError),
     #[error("invalid schedule headers: {0}")]
@@ -153,8 +155,16 @@ fn schedule_from_proto(schedule: &v1::Schedule) -> Result<Schedule, CommandWireE
                 .every
                 .as_option()
                 .ok_or(CommandWireError::MissingField("schedule.every"))?;
+            let starts_at = every
+                .starts_at
+                .as_option()
+                .map(|timestamp| -> Result<_, CommandWireError> {
+                    Ok(EveryStartsAt::new(datetime_from_timestamp(timestamp)?)?)
+                })
+                .transpose()?;
             Ok(Schedule::Every {
                 every: EveryDuration::try_from(std_from_duration(duration)?)?,
+                starts_at,
             })
         }
         v1::schedule::Kind::Cron(cron) => {

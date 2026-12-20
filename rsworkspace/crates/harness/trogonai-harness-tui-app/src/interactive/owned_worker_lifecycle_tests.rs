@@ -194,11 +194,7 @@ fn bounded_worker_holds_real_session_persistence_until_original_join() {
     };
     runtime.start_worker_loop().expect("worker starts");
     runtime.queue_prompt_text("blocked ownership probe").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while !turn_entered.load(Ordering::SeqCst) {
-        assert!(Instant::now() < deadline, "runner entered");
-        std::thread::yield_now();
-    }
+    draw_until(&runtime, "the runner entered", || turn_entered.load(Ordering::SeqCst));
     let held = Arc::strong_count(&runtime.session_persistence) > 1;
     let original = runtime.worker_join.lock().unwrap().take().unwrap();
     let (joined_tx, joined_rx) = mpsc::channel();

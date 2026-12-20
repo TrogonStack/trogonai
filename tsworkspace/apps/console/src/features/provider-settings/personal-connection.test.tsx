@@ -5,7 +5,7 @@ import { RunSessionTurnRequestSchema, RunSessionTurnResponseSchema } from '@trog
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ProviderSettings from './provider-settings';
-import { failure, mockSessionChange, pending, setup } from './test-support';
+import { failure, mockSessionChange, pending, setup, stubProviderFetch } from './test-support';
 
 const scope = { label: 'Personal provider', project: 'personal-project' };
 const binding = { connectionId: 'personal-connection', revision: '9007199254740993' };
@@ -38,13 +38,13 @@ function answer(init: RequestInit, model = 'provider/model') {
 }
 
 async function openAccount(reply: Response = Response.json(active)) {
-  const context = setup('bedrock');
+  const context = await setup('bedrock');
   context.request.mockResolvedValueOnce(reply);
   await context.user.click(button('Connect or manage accounts'));
   return context;
 }
 
-async function send({ user }: ReturnType<typeof setup>) {
+async function send({ user }: Awaited<ReturnType<typeof setup>>) {
   fireEvent.change(await screen.findByRole('textbox', { name: 'Session prompt' }), { target: { value: prompt } });
   await user.click(button('Send prompt'));
 }
@@ -58,7 +58,7 @@ afterEach(() => {
 
 describe('personal provider OAuth', () => {
   it('keeps project settings out of status and the same-origin consent form', async () => {
-    const { user, request, project } = setup('bedrock');
+    const { user, request, project } = await setup('bedrock');
     fireEvent.change(project, { target: { value: 'different-project' } });
     expect(request).not.toHaveBeenCalled();
     request.mockResolvedValueOnce(Response.json({ ...scope, state: 'available' }));
@@ -88,7 +88,7 @@ describe('personal provider OAuth', () => {
   it('rereads status after the OAuth redirect and sends one authorized Session turn under the checked revision', async () => {
     window.history.replaceState(null, '', '/provider-settings?oauth=returned');
     const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(active));
-    vi.stubGlobal('fetch', request);
+    stubProviderFetch(request);
     render(<ProviderSettings />);
     const input = await screen.findByRole('textbox', { name: 'Session prompt' });
     expect(request).toHaveBeenCalledTimes(1);
@@ -209,7 +209,7 @@ describe('personal provider OAuth', () => {
   });
 
   it('discards status replies after returning to the project', async () => {
-    const { request, user } = setup('bedrock');
+    const { request, user } = await setup('bedrock');
     const delayed = pending();
     request.mockReturnValueOnce(delayed.response);
     await user.click(button('Connect or manage accounts'));
@@ -267,7 +267,7 @@ describe('provider selection', () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json(groupedHome))
       .mockResolvedValueOnce(Response.json(south));
-    vi.stubGlobal('fetch', request);
+    stubProviderFetch(request);
     render(<ProviderSettings />);
     expect(await screen.findByRole('combobox', { name: 'Provider' })).toHaveValue('North');
     expect(request.mock.calls[0]![0]).toBe('/auth/provider/status');
@@ -286,7 +286,7 @@ describe('provider selection', () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(failure(401, 'unauthenticated'))
       .mockResolvedValueOnce(Response.json(groupedHome));
-    vi.stubGlobal('fetch', request);
+    stubProviderFetch(request);
     const signedOut = render(<ProviderSettings />);
     expect(await screen.findByText(/Sign in to view your personal accounts/)).toBeVisible();
     expect(screen.queryByRole('textbox', { name: 'Project ID' })).not.toBeInTheDocument();
@@ -302,27 +302,27 @@ describe('provider selection', () => {
     expect(request.mock.calls[1]![1]!.body).toBeUndefined();
     signedIn.unmount();
     render(<ProviderSettings />);
-    expect(button('Connect or manage accounts')).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Connect or manage accounts' })).toBeEnabled();
     expect(request).toHaveBeenCalledTimes(2);
   });
 
   it('keeps Console sign-in available when tab storage is blocked', async () => {
     vi.stubGlobal('sessionStorage', undefined);
     const request = vi.fn<typeof fetch>().mockResolvedValueOnce(failure(401, 'unauthenticated'));
-    vi.stubGlobal('fetch', request);
+    stubProviderFetch(request);
     render(<ProviderSettings />);
-    fireEvent.click(button('Connect or manage accounts'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect or manage accounts' }));
     expect(await screen.findByText(/Sign in to view your personal accounts/)).toBeVisible();
     expect(fireEvent.submit(button('Sign in').closest('form')!)).toBe(true);
     expect(request).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects injected account and provider choices on the onboarding link', () => {
+  it('rejects injected account and provider choices on the onboarding link', async () => {
     window.history.replaceState(null, '', '/provider-settings?view=personal&slot=work&provider=South');
     const request = vi.fn<typeof fetch>();
-    vi.stubGlobal('fetch', request);
+    stubProviderFetch(request);
     render(<ProviderSettings />);
-    expect(button('Connect or manage accounts')).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Connect or manage accounts' })).toBeEnabled();
     expect(request).not.toHaveBeenCalled();
   });
 
@@ -378,7 +378,7 @@ describe('provider selection', () => {
   it('restores the provider after automatic return and discards an older Session answer on switch', async () => {
     window.history.replaceState(null, '', '/provider-settings?oauth=returned&slot=work');
     const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(groupedWork));
-    vi.stubGlobal('fetch', request);
+    stubProviderFetch(request);
     render(<ProviderSettings />);
     expect(await screen.findByRole('combobox', { name: 'Provider' })).toHaveValue('South');
     expect(picker()).toHaveValue('work');
@@ -431,7 +431,7 @@ describe('personal account selection', () => {
   it('restores the returned slot and reconnects the same account in a new tab', async () => {
     window.history.replaceState(null, '', '/provider-settings?oauth=returned&slot=work');
     const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ ...work, state: 'reconnect' }));
-    vi.stubGlobal('fetch', request);
+    stubProviderFetch(request);
     render(<ProviderSettings />);
     expect(await screen.findByRole('combobox', { name: 'Provider account' })).toHaveValue(secondary.slot);
     expect(Object.fromEntries(request.mock.calls[0]![1]!.body as URLSearchParams)).toEqual({ slot: secondary.slot });
@@ -450,7 +450,7 @@ describe('personal account selection', () => {
   it('requires explicit action to recover when the returned profile has disappeared', async () => {
     window.history.replaceState(null, '', '/provider-settings?oauth=returned&slot=work');
     const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(home));
-    vi.stubGlobal('fetch', request);
+    stubProviderFetch(request);
     render(<ProviderSettings />);
     expect(await screen.findByRole('alert')).toHaveTextContent(/Could not check/);
     expect(request).toHaveBeenCalledTimes(1);

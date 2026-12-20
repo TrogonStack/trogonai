@@ -37,6 +37,23 @@ pub(crate) const EXECUTION_ID_ENV: &str = trogon_sandbox_contract::CommandEnv::R
 
 pub(crate) const SIGNAL_EXEC_USER: &str = "0";
 
+/// The first pause between scans for a command whose process does not exist
+/// yet. Each scan is an exec of its own, so the pause doubles up to
+/// [`SIGNAL_RESCAN_MAX`] to spare an engine that is already slow.
+pub(crate) const SIGNAL_RESCAN_INTERVAL: Duration = Duration::from_millis(250);
+
+pub(crate) const SIGNAL_RESCAN_MAX: Duration = Duration::from_secs(2);
+
+/// How long a caller's signal waits for the command's process to appear. It
+/// ends before the client's 10 s request timeout, so the caller still gets the
+/// answer.
+pub(crate) const KILL_APPEAR_LIMIT: Duration = Duration::from_secs(8);
+
+/// How long a passed deadline waits for the command's process to appear, so
+/// the command cannot outlive its deadline by starting late. First output on a
+/// loaded rootless Podman engine took up to 44 s (#3123).
+pub(crate) const DEADLINE_APPEAR_LIMIT: Duration = Duration::from_secs(60);
+
 pub(crate) const OUTPUT_SETTLE_GRACE: Duration = Duration::from_secs(5);
 
 /// How long a wait outside a targeted cleanup gives a killed container to
@@ -51,6 +68,10 @@ pub(crate) const REMOVAL_WAIT_CEILING: Duration = Duration::from_secs(300);
 /// How long removal waits pause before subscribing again to the engine's
 /// removal events after the subscription ends or fails.
 pub(crate) const ENGINE_EVENTS_RETRY: Duration = Duration::from_secs(1);
+
+/// The longest break in following the engine's events that still counts as
+/// following them: the next wait takes over within one [`ENGINE_EVENTS_RETRY`].
+pub(crate) const ENGINE_EVENTS_HANDOVER: Duration = ENGINE_EVENTS_RETRY.saturating_mul(2);
 
 /// How much of the broker's reply window a targeted cleanup may spend on
 /// removal waits. The rest covers the reply itself and the ledger write after
@@ -97,3 +118,6 @@ pub(crate) const DEFAULT_VOLUME_REGION: &str = "us-east-1";
 
 /// How many times a checkpoint tries to unpause its source before retiring the lease.
 pub(crate) const THAW_ATTEMPTS: u32 = 3;
+
+/// How long a failed command launch waits for its supervisor to end before its outcome stays unproven.
+pub(crate) const WITHDRAW_LIMIT: Duration = Duration::from_secs(10);

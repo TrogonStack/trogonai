@@ -233,10 +233,8 @@ impl StreamConsumer<HostState> for NeverReads {
 
 type Opened = (Store<HostState>, embed::Embed, Result<ResourceAny, SessionError>);
 
-async fn open_session(state: HostState) -> anyhow::Result<Option<Opened>> {
-    let Some(path) = support::required_component("trogonai-embed.wasm") else {
-        return Ok(None);
-    };
+async fn open_session(state: HostState) -> anyhow::Result<Opened> {
+    let path = support::required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, path)?;
     let mut store = store(&engine, state);
@@ -245,7 +243,7 @@ async fn open_session(state: HostState) -> anyhow::Result<Option<Opened>> {
     let session = store
         .run_concurrent(async |accessor| agent.call_open(accessor, Some(OPEN.to_vec())).await)
         .await??;
-    Ok(Some((store, instance, session)))
+    Ok((store, instance, session))
 }
 
 async fn prompt(
@@ -350,9 +348,7 @@ async fn a_session_store_that_is_down_at_open_refuses_cleanly() -> anyhow::Resul
     let stores = HostStores::in_memory().with_sessions(Arc::new(UnavailableSessionBackend));
     let state = HostState::with_in_memory_stores(stores)
         .with_provider_service(support::host_provider_service(Arc::new(Provider(Arc::default()))));
-    let Some((_store, _instance, session)) = open_session(state).await? else {
-        return Ok(());
-    };
+    let (_store, _instance, session) = open_session(state).await?;
     assert!(matches!(session, Err(SessionError::Failed(_))), "{session:?}");
     Ok(())
 }
@@ -385,9 +381,7 @@ async fn persistence_failure_settles_once(
     let stores = HostStores::in_memory().with_sessions(Arc::clone(&sessions) as Arc<dyn SessionBackend>);
     let state = HostState::with_in_memory_stores(stores)
         .with_provider_service(support::host_provider_service(Arc::new(Provider(Arc::clone(&turns)))));
-    let Some((mut store, instance, session)) = open_session(state).await? else {
-        return Ok(());
-    };
+    let (mut store, instance, session) = open_session(state).await?;
     let session = session.map_err(|error| anyhow::anyhow!("open: {error:?}"))?;
     assert_eq!(sessions.commits.load(Ordering::SeqCst), 1, "open persisted the session");
 
@@ -439,9 +433,7 @@ async fn a_consumer_that_never_reads_does_not_hold_the_turn_or_the_journal() -> 
     let turns = Arc::new(AtomicUsize::new(0));
     let state = HostState::in_memory()
         .with_provider_service(support::host_provider_service(Arc::new(Provider(Arc::clone(&turns)))));
-    let Some((mut store, instance, session)) = open_session(state).await? else {
-        return Ok(());
-    };
+    let (mut store, instance, session) = open_session(state).await?;
     let session = session.map_err(|error| anyhow::anyhow!("open: {error:?}"))?;
     let agent = instance.trogonstack_trogonai_agent();
 
@@ -480,9 +472,7 @@ async fn an_oversized_request_id_or_prompt_is_rejected_without_a_turn() -> anyho
     let turns = Arc::new(AtomicUsize::new(0));
     let state = HostState::in_memory()
         .with_provider_service(support::host_provider_service(Arc::new(Provider(Arc::clone(&turns)))));
-    let Some((mut store, instance, session)) = open_session(state).await? else {
-        return Ok(());
-    };
+    let (mut store, instance, session) = open_session(state).await?;
     let session = session.map_err(|error| anyhow::anyhow!("open: {error:?}"))?;
     let agent = instance.trogonstack_trogonai_agent();
 
@@ -526,9 +516,7 @@ async fn a_mid_stream_provider_failure_settles_the_turn_once() -> anyhow::Result
     let state = HostState::in_memory().with_provider_service(support::host_provider_service(Arc::new(Interrupted(
         Arc::clone(&turns),
     ))));
-    let Some((mut store, instance, session)) = open_session(state).await? else {
-        return Ok(());
-    };
+    let (mut store, instance, session) = open_session(state).await?;
     let session = session.map_err(|error| anyhow::anyhow!("open: {error:?}"))?;
 
     assert_eq!(

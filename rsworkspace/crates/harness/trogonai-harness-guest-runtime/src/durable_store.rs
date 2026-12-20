@@ -1,7 +1,7 @@
+use std::future::Future;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use trogonai_harness_host::handoff::{
@@ -15,6 +15,7 @@ use trogonai_harness_host::journal::{
 use trogonai_harness_types::{ContentHash, SessionId, UnixMillis};
 
 use super::bindings::trogonstack::trogonai::durable_journal_v1 as wit;
+use super::constants::{UNDECIDED_ATTEMPTS, UNDECIDED_PAUSE};
 
 pub(super) struct BoundStore {
     pub(super) binding: wit::Binding,
@@ -23,16 +24,34 @@ pub(super) struct BoundStore {
     started: AtomicBool,
 }
 
-impl BoundStore {
-    pub(super) fn open(session: &str) -> Result<Arc<Self>, wit::BindingError> {
-        let binding = wit::open(session)?;
-        binding.check()?;
-        let info = binding.info()?;
-        Self::from_binding(session, binding, info)
-    }
+async fn pause() {
+    super::bindings::wasi::clocks::monotonic_clock::wait_for(UNDECIDED_PAUSE.as_nanos() as u64).await;
+}
 
+/// Asks the host again, a bounded number of times, while its store could not decide.
+///
+/// Each ask already waits for the store's lock, so running out means the store
+/// stayed busy for several of those waits, not for one.
+async fn decided<T, E, Asked>(undecided: impl Fn(&E) -> bool, ask: impl Fn() -> Asked) -> Result<T, E>
+where
+    Asked: Future<Output = Result<T, E>>,
+{
+    for _ in 1..UNDECIDED_ATTEMPTS {
+        match ask().await {
+            Err(error) if undecided(&error) => pause().await,
+            result => return result,
+        }
+    }
+    ask().await
+}
+
+impl BoundStore {
     pub(super) async fn open_confirmed(session: &str) -> Result<Arc<Self>, wit::AdmissionError> {
-        let confirmed = wit::open_confirmed(session.to_owned()).await?;
+        let confirmed = decided(
+            |error| matches!(error, wit::AdmissionError::Unavailable),
+            || wit::open_confirmed(session.to_owned()),
+        )
+        .await?;
         Self::from_binding(session, confirmed.binding, confirmed.info).map_err(|_| wit::AdmissionError::Denied)
     }
 
@@ -68,27 +87,54 @@ impl BoundStore {
         }))
     }
 
-    pub(super) async fn begin(&self) -> Result<(), wit::BindingError> {
-        self.binding.check()?;
-        if !self.started.load(Ordering::SeqCst) {
-            self.binding.start().await?;
-            self.started.store(true, Ordering::SeqCst);
-        }
-        self.binding.check()
+    /// Waits for the host to decide whether the claim still has this access.
+    pub(super) async fn current(&self, access: wit::ClaimAccess) -> Result<(), wit::AuthorityError> {
+        decided(
+            |error| matches!(error, wit::AuthorityError::Unavailable),
+            || self.binding.confirm_current(access),
+        )
+        .await
     }
 
+    pub(super) async fn begin(&self) -> Result<(), HandoffError> {
+        if self.started.load(Ordering::SeqCst) {
+            return self.current(wit::ClaimAccess::Execution).await.map_err(authority_error);
+        }
+        decided(undecided_binding, || self.binding.start())
+            .await
+            .map_err(|error| match error {
+                wit::BindingError::Unavailable => JournalStoreError::Unavailable.into(),
+                wit::BindingError::Denied | wit::BindingError::Stale | wit::BindingError::Unsupported => {
+                    HandoffError::Fenced
+                }
+            })?;
+        self.started.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Yields the open turn. The host reports an undecided store only before it yields.
+    pub(super) async fn suspend(&self) -> Result<wit::RetainedWork, wit::BindingError> {
+        decided(undecided_binding, || self.binding.suspend()).await
+    }
+
+    fn bound(&self, claim: &WorkerClaim) -> Result<(), JournalStoreError> {
+        if claim != &self.claim {
+            return Err(JournalStoreError::Fenced);
+        }
+        Ok(())
+    }
+
+    /// Only the bound journal is reachable. The host decides the claim inside each operation.
     fn namespace(&self, id: &JournalId) -> Result<(), JournalStoreError> {
         if id != self.claim.journal_id() {
             return Err(JournalStoreError::Invalid);
         }
-        self.binding
-            .check_current(wit::ClaimAccess::Journal)
-            .map_err(authority_error)
-            .map_err(|error| match error {
-                HandoffError::Storage(error) => error,
-                _ => JournalStoreError::Fenced,
-            })
+        Ok(())
     }
+}
+
+fn undecided_binding(error: &wit::BindingError) -> bool {
+    matches!(error, wit::BindingError::Unavailable)
 }
 
 fn authority_error(error: wit::AuthorityError) -> HandoffError {
@@ -144,7 +190,6 @@ impl JournalStore for BoundStore {
             .load(bounds.bytes() as u32, bounds.events() as u32)
             .await
             .map_err(storage_error)?;
-        self.namespace(id)?;
         let position = cursor(load.cursor)?;
         if position.epoch != self.claim.epoch() {
             return Err(JournalStoreError::Fenced);
@@ -178,7 +223,6 @@ impl JournalStore for BoundStore {
             .append(wire_cursor(expected), event.to_vec())
             .await
             .map_err(storage_error)?;
-        self.namespace(id)?;
         cursor(actual)
     }
 
@@ -192,8 +236,7 @@ impl JournalStore for BoundStore {
         self.binding
             .checkpoint(wire_cursor(expected), snapshot.to_vec())
             .await
-            .map_err(storage_error)?;
-        self.namespace(id)
+            .map_err(storage_error)
     }
 
     async fn put_blob(&self, id: &JournalId, digest: &ContentHash, bytes: &[u8]) -> Result<(), JournalStoreError> {
@@ -204,14 +247,12 @@ impl JournalStore for BoundStore {
         self.binding
             .put_blob(digest.to_string(), bytes.to_vec())
             .await
-            .map_err(storage_error)?;
-        self.namespace(id)
+            .map_err(storage_error)
     }
 
     async fn get_blob(&self, id: &JournalId, digest: &ContentHash) -> Result<Option<Vec<u8>>, JournalStoreError> {
         self.namespace(id)?;
         let value = self.binding.get_blob(digest.to_string()).await.map_err(storage_error)?;
-        self.namespace(id)?;
         if let Some(bytes) = &value {
             if bytes.len() > MAX_LOAD_BYTES {
                 return Err(JournalStoreError::TooLarge);
@@ -233,8 +274,10 @@ impl HandoffStore for BoundStore {
         Err(HandoffError::Unsupported)
     }
     async fn start(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
-        self.check(claim)?;
-        self.begin().await.map_err(|_| HandoffError::Fenced)
+        if claim != &self.claim {
+            return Err(HandoffError::Fenced);
+        }
+        self.begin().await
     }
     fn check(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
         if claim != &self.claim {
@@ -256,10 +299,7 @@ impl HandoffStore for BoundStore {
         if claim != &self.claim {
             return Err(HandoffError::Fenced);
         }
-        self.binding
-            .confirm_current(access(mode))
-            .await
-            .map_err(authority_error)
+        self.current(access(mode)).await.map_err(authority_error)
     }
     async fn load_claimed(
         &self,
@@ -298,11 +338,17 @@ impl HandoffStore for BoundStore {
         })
     }
     async fn revoked(&self, claim: &WorkerClaim) {
-        while matches!(
-            self.check(claim),
-            Ok(()) | Err(HandoffError::Storage(JournalStoreError::Unavailable))
-        ) {
-            super::bindings::wasi::clocks::monotonic_clock::wait_for(Duration::from_millis(1).as_nanos() as u64).await;
+        // The host watches its own store. A check is a durable write there, so polling
+        // one here would hold the journal lock against the turn's own appends.
+        loop {
+            self.binding.revoked().await;
+            if !matches!(
+                self.check(claim),
+                Ok(()) | Err(HandoffError::Storage(JournalStoreError::Unavailable))
+            ) {
+                return;
+            }
+            pause().await;
         }
     }
     async fn recovery_target(&self, _: &WorkerClaim, _: RecoveryTarget) -> Result<RecoveryTarget, HandoffError> {
@@ -323,7 +369,7 @@ impl HandoffStore for BoundStore {
         expected: JournalCursor,
         event: &[u8],
     ) -> Result<JournalCursor, JournalStoreError> {
-        self.check(claim).map_err(|_| JournalStoreError::Fenced)?;
+        self.bound(claim)?;
         self.append(claim.journal_id(), expected, event).await
     }
     async fn checkpoint_claimed(
@@ -332,7 +378,7 @@ impl HandoffStore for BoundStore {
         expected: JournalCursor,
         snapshot: &[u8],
     ) -> Result<(), JournalStoreError> {
-        self.check(claim).map_err(|_| JournalStoreError::Fenced)?;
+        self.bound(claim)?;
         self.checkpoint(claim.journal_id(), expected, snapshot).await
     }
 }
