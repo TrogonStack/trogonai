@@ -1,5 +1,6 @@
 disallowed-methods = [
     { path = "trogon_decider::Decider::decide", reason = "test deciders through trogon_decider::testing::TestCase (given/when/then); do not call decide directly" },
+    { path = "testcontainers::core::RawContainer::get_host_port_ipv4", reason = "finds no port on Podman 4.9, which reports an empty HostIp (#3591); use trogon_nats::test_support::published_port" },
     # bollard reads unary replies and error bodies with no deadline (#3398). `wait_container` and the streaming
     # calls stay allowed: they are meant to stay open.
     { path = "bollard::Docker::commit_container", reason = "no deadline on the reply; use trogon_sandbox_providers::BoundedDocker::bounded_commit_container" },

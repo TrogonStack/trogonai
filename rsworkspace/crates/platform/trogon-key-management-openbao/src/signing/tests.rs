@@ -10,7 +10,7 @@ use trogon_key_management::{
     BindingVersion, KeyAdmission, KeyBackendLifecycle, KeyBinding, KeyCapability, KeyPurpose, KeyState,
     KeyUseDenialReason, ResourceId, ResourceTypeId, TenantId, test_support::check_signing_conformance,
 };
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{body_json, method, path},
@@ -357,7 +357,7 @@ async fn real_openbao_signing_conformance() -> Result<(), Box<dyn std::error::Er
     let address = format!(
         "http://{}:{}",
         container.get_host().await?,
-        container.get_host_port_ipv4(8200).await?
+        published_port(&container, 8200).await
     );
     let token = "test-token";
     let client = reqwest::Client::new();

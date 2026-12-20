@@ -7,7 +7,7 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 use testcontainers_modules::{postgres::Postgres, testcontainers::ImageExt};
 use tracing_subscriber::{Layer, layer::SubscriberExt};
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 #[derive(Clone, Default)]
 struct LogBuffer(Arc<Mutex<Vec<u8>>>);
 impl std::io::Write for LogBuffer {
@@ -43,7 +43,7 @@ async fn mcp_errors_are_safe_and_audits_exclude_sql_parameters_and_rows() {
     let dsn = format!(
         "postgres://postgres:postgres@{}:{}/postgres",
         container.get_host().await.unwrap(),
-        container.get_host_port_ipv4(5432).await.unwrap()
+        published_port(&container, 5432).await
     );
     let pool = sqlx::PgPool::connect(&dsn).await.unwrap();
     sqlx::query("CREATE TABLE public.customers (id integer, email text)")

@@ -31,7 +31,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 #[derive(Default)]
 struct Permissions {
@@ -70,7 +70,7 @@ impl Fixture {
             .await
             .unwrap();
         let host = container.get_host().await.unwrap();
-        let port = container.get_host_port_ipv4(5432).await.unwrap();
+        let port = published_port(&container, 5432).await;
         let admin = PgPool::connect(&format!("postgres://postgres:postgres@{host}:{port}/postgres"))
             .await
             .unwrap();
@@ -811,7 +811,7 @@ async fn mcp_spicedb_and_postgres_enforce_hard_column_denial_together() {
     let endpoint = format!(
         "http://{}:{}",
         spice.get_host().await.unwrap(),
-        spice.get_host_port_ipv4(50051.tcp()).await.unwrap()
+        published_port(&spice, 50051).await
     );
     let channel = tonic::transport::Channel::from_shared(endpoint.clone())
         .unwrap()

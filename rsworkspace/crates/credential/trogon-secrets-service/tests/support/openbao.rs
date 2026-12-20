@@ -3,7 +3,7 @@ use testcontainers_modules::testcontainers::{
     ContainerAsync, GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
 };
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 use trogon_secret_store::{
     OpenBaoSecretStore, OpenBaoTransport, SecretStoreCreateTokenSet, TokenSetCreatePolicy, TokenSetRef,
 };
@@ -43,7 +43,7 @@ impl OpenBaoFixture {
         .await
         .expect("start OpenBao testcontainer");
         let host = container.get_host().await.expect("OpenBao host");
-        let port = container.get_host_port_ipv4(OPENBAO_PORT).await.expect("OpenBao port");
+        let port = published_port(&container, OPENBAO_PORT).await;
         let address = format!("http://{host}:{port}");
         let mut fixture = Self::at(address, Zeroizing::new(OPENBAO_DEV_ROOT_TOKEN.to_owned()));
         fixture.container = Some(container);
