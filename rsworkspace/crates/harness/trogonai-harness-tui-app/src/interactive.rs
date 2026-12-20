@@ -7690,10 +7690,15 @@ impl NativeAppRuntimeComposition<'_> {
         let startup = self
             .startup()
             .ok_or_else(|| "provider credential unavailable".to_owned())?;
-        let credential = startup
-            .credential
-            .as_ref()
-            .ok_or_else(|| "provider credential unavailable".to_owned())?;
+        // A key removed after the prompt was admitted still names what is
+        // missing and how to give it, not only that something is.
+        let credential = startup.credential.as_ref().ok_or_else(|| {
+            trogonai_harness_core::app_auth_composition::missing_prompt_credential_message(
+                startup.active_provider,
+                &startup.configured_providers,
+            )
+            .into_owned()
+        })?;
         let route = PromptRoute {
             model: ModelId::new(state.model.as_str()).map_err(|error| error.to_string())?,
             authorization: credential.token.clone().into(),
@@ -9550,6 +9555,29 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         let mut handlers = NativeCommandHandlers::new(self);
         AppCommandHandlers::<NativeCommandHandlers<'_, '_>>::route(&mut handlers, command)?;
         handlers.finish().await
+    }
+
+    /// Refuses a prompt before it is shown as started when the selected
+    /// configured provider reads a key and none resolved, naming the key.
+    ///
+    /// A credential still loading in the background is not a missing one,
+    /// so the prompt goes ahead while that read is pending.
+    async fn ensure_prompt_credential(&self) -> Result<bool, String> {
+        if self.credential_resolution_pending() {
+            return Ok(true);
+        }
+        let Some(startup) = self.startup() else {
+            return Ok(true);
+        };
+        let Some(notice) = trogonai_harness_core::app_auth_composition::missing_prompt_credential_refusal(
+            startup.active_provider,
+            startup.credential.is_some(),
+            &startup.configured_providers,
+        ) else {
+            return Ok(true);
+        };
+        <Self as trogonai_harness_core::app::AppRuntimeComposition>::write_domain_notice(self, notice, true)?;
+        Ok(false)
     }
 
     async fn open_setup_hub(&self) -> Result<(), String> {
