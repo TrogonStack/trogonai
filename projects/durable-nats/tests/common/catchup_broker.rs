@@ -2,7 +2,7 @@ use testcontainers::{
     core::{IntoContainerPort, Mount, WaitFor},
     ContainerAsync, GenericImage, ImageExt,
 };
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 pub async fn broker() -> anyhow::Result<(Option<ContainerAsync<GenericImage>>, async_nats::Client)>
 {
@@ -21,20 +21,21 @@ pub async fn broker() -> anyhow::Result<(Option<ContainerAsync<GenericImage>>, a
         );
         (None, address)
     } else {
-        let container = GenericImage::new("nats", "2.14.6")
-            .with_exposed_port(4222.tcp())
-            .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
-            .with_mount(Mount::bind_mount(
-                format!(
-                    "{}/tests/fixtures/nats-catchup-capacity.conf",
-                    env!("CARGO_MANIFEST_DIR")
-                ),
-                "/nats.conf",
-            ))
-            .with_cmd(["-c", "/nats.conf"])
-            .start_tied()
-            .await?;
-        let port = container.get_host_port_ipv4(4222).await?;
+        let container = start_tied(|| {
+            GenericImage::new("nats", "2.14.6")
+                .with_exposed_port(4222.tcp())
+                .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+                .with_mount(Mount::bind_mount(
+                    format!(
+                        "{}/tests/fixtures/nats-catchup-capacity.conf",
+                        env!("CARGO_MANIFEST_DIR")
+                    ),
+                    "/nats.conf",
+                ))
+                .with_cmd(["-c", "/nats.conf"])
+        })
+        .await?;
+        let port = published_port(&container, 4222).await;
         (Some(container), format!("nats://127.0.0.1:{port}"))
     };
     let client = async_nats::connect(address).await?;

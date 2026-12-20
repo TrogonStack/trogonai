@@ -44,11 +44,11 @@ tempfile = { workspace = true }
 testcontainers-modules = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 tracing-subscriber = { workspace = true }
-trogon-std = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["docker", "test-support"] }
 
 [features]
 default = []
-test-support = ["dep:rcgen", "dep:signal-hook", "dep:tempfile", "dep:testcontainers-modules"]
+test-support = ["dep:rcgen", "dep:signal-hook", "dep:tempfile", "dep:testcontainers-modules", "trogon-std/docker"]
 
 [[test]]
 name = "tls_handshake"

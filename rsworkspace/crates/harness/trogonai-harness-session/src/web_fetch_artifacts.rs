@@ -352,7 +352,7 @@ pub struct Store {
     names_durable: bool,
     display_dir: String,
     quota: Quota,
-    /// Set from before a write's first await until its reservation is known to match the directory.
+    /// Set from before a write's bytes can land until its reservation is known to match the directory.
     recount_due: bool,
 }
 
@@ -472,11 +472,12 @@ impl Store {
 
     /// Writes fetched bytes under a handle the caller already has.
     ///
-    /// Room is claimed before the write and given back if it does not happen,
-    /// so a fetch that would put the store over is refused while refusing it is
-    /// still free. The bytes land as a whole file or not at all. A dropped
-    /// future cannot say whether they did, so the next write counts the
-    /// directory again before claiming room.
+    /// Room is checked before anything is made, so a fetch that would put the
+    /// store over is refused while refusing it is still free. It is claimed once
+    /// the directory is ready, since nothing can land before then, and given back
+    /// if the write does not happen. The bytes land as a whole file or not at
+    /// all. A future dropped while they were landing cannot say whether they did,
+    /// so the next write counts the directory again before claiming room.
     ///
     /// # Errors
     ///
@@ -492,18 +493,14 @@ impl Store {
             self.reconcile().await?;
             self.recount_due = false;
         }
-        self.quota.reserve(bytes.len())?;
+        let mut reserved = self.quota;
+        reserved.reserve(bytes.len())?;
+        let dir = self.writable_dir().await?;
+        self.quota = reserved;
         self.recount_due = true;
-        let (written, settled) = match self.writable_dir().await {
-            Ok(dir) => {
-                let written = dir.replace(&handle.leaf(), bytes).await;
-                // An unconfirmed rename can leave the file in place, so its room stays claimed.
-                let settled = !matches!(written, Err(DurableError::Indeterminate(_)));
-                (written.map_err(StoreError::Durable), settled)
-            }
-            Err(error) => (Err(error), true),
-        };
-        if settled {
+        let written = dir.replace(&handle.leaf(), bytes).await;
+        // An unconfirmed rename can leave the file in place, so its room stays claimed.
+        if !matches!(written, Err(DurableError::Indeterminate(_))) {
             self.recount_due = false;
             if written.is_err() {
                 self.quota.rollback(bytes.len());

@@ -101,7 +101,10 @@ pub fn capability_profile(config: &ProxmoxConfig) -> ProviderCapabilityProfile {
             vcpu_millis: ResourceRange::new(MIN_VCPU_MILLIS, MAX_VCPU_MILLIS).ok(),
             ..ResourceCapability::default()
         },
-        placement: PlacementCapability::default(),
+        placement: PlacementCapability {
+            template: Some(config.image.clone()),
+            ..PlacementCapability::provider_image_only()
+        },
         ingress: IngressCapability {
             max_exposed_ports: Some(0),
         },

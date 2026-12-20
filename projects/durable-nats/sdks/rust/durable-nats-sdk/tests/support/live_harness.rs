@@ -2,8 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -44,6 +43,10 @@ pub const WATCHDOG_EXIT_TIMEOUT_MS: u64 = 5_000;
 pub const ENGINE_TERM_GRACE_MS: u64 = 2_000;
 pub const ENGINE_KILL_GRACE_MS: u64 = 1_000;
 pub const LOCK_TIMEOUT_MS: u64 = 30_000;
+const CHILD_REAP_TIMEOUT: Duration = Duration::from_secs(10);
+const ENGINE_START_ATTEMPTS: usize = 3;
+const ENGINE_READY_BANNER: &str = "Server started.";
+const MAX_ENGINE_LOG_SCAN_BYTES: u64 = 1 << 20;
 
 pub const REASON_CONTAINER_RUNTIME: &str =
     "container runtime unavailable: set DURABLE_NATS_LIVE_DOCKER or start the docker daemon";
@@ -655,9 +658,9 @@ impl BrokerConnector for NatsConnector {
                 );
             }
         }
-        let client = options
-            .connect(url)
+        let client = tokio::time::timeout(Duration::from_secs(10), options.connect(url))
             .await
+            .map_err(|_| "broker connect timed out".to_owned())?
             .map_err(|error| error.to_string())?;
         Ok(Box::new(NatsBroker { client }))
     }
@@ -1735,7 +1738,7 @@ async fn reap_watchdog(state: &mut CleanupState) -> LiveResult<()> {
         }
         if state.deps.clock.monotonic_ms() >= deadline {
             let _ = child.start_kill();
-            let _ = child.wait().await;
+            reap_child(&mut child).await;
             return Ok(());
         }
         state.deps.clock.sleep_ms(50);
@@ -1752,7 +1755,7 @@ async fn cleanup_state(mut state: CleanupState, reap: bool) -> LiveResult<()> {
         let result = cleanup_record(&mut record, &state.env, &state.deps).await;
         if result.is_ok() {
             if let Some(mut child) = state.engine_child.take() {
-                let _ = child.wait().await;
+                reap_child(&mut child).await;
             }
         }
         record.cleanup_attempts = record.cleanup_attempts.saturating_add(1);
@@ -2279,17 +2282,50 @@ impl LiveHarness {
         Ok(())
     }
 
+    /// Starts the engine. The engine is a separate process that binds its own
+    /// port, so a port picked by `free_port` can be taken by someone else before
+    /// the engine binds it. When the harness picked the port, a failed start is
+    /// retried on a fresh port; a pinned address (an engine restart) is tried once
+    /// because clients already hold its URL.
     async fn spawn_engine(&mut self, binary: &Path) -> LiveResult<()> {
+        let pinned = self.record.http_addr.is_some();
+        let attempts = if pinned { 1 } else { ENGINE_START_ATTEMPTS };
+        let mut last = None;
+        for _ in 0..attempts {
+            match self.spawn_engine_once(binary).await {
+                Ok(()) => return Ok(()),
+                Err(error @ LiveError::Prerequisite(_)) => {
+                    self.abandon_engine_attempt().await;
+                    if !pinned {
+                        self.record.http_addr = None;
+                    }
+                    last = Some(error);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(last.unwrap_or_else(|| LiveError::Internal("no engine start attempt ran".to_owned())))
+    }
+
+    async fn abandon_engine_attempt(&mut self) {
+        let _ = stop_engine_record(&self.record, &self.deps);
+        if let Some(mut child) = self.engine_child.take() {
+            let _ = child.start_kill();
+            reap_child(&mut child).await;
+        }
+        self.record.engine_pid = None;
+        self.record.engine_pgid = None;
+    }
+
+    async fn spawn_engine_once(&mut self, binary: &Path) -> LiveResult<()> {
         let http_addr = self
             .record
             .http_addr
             .clone()
-            .unwrap_or_else(|| format!("127.0.0.1:{}", free_port().unwrap_or(0)));
-        if http_addr.ends_with(":0") {
-            return Err(LiveError::Internal(
-                "could not reserve an engine HTTP port".to_owned(),
-            ));
-        }
+            .map_or_else(|| free_port().map(|port| format!("127.0.0.1:{port}")), Ok)
+            .map_err(|error| {
+                LiveError::Internal(format!("could not reserve an engine HTTP port: {error}"))
+            })?;
         self.record.http_addr = Some(http_addr.clone());
         self.record.engine_pid = None;
         self.record.engine_pgid = None;
@@ -2309,6 +2345,7 @@ impl LiveHarness {
         .collect::<Vec<_>>();
         let cwd = std::env::current_dir()?;
         let log_path = append_suffix(&self.record_path, ".engine.log");
+        let log_offset = fs::metadata(&log_path).map_or(0, |metadata| metadata.len());
         let spawned = self
             .deps
             .spawner
@@ -2322,7 +2359,7 @@ impl LiveHarness {
 
         let deadline = self.deps.clock.monotonic_ms() + 30_000;
         loop {
-            if port_open(&http_addr) {
+            if engine_logged_ready(&log_path, log_offset) {
                 return Ok(());
             }
             if let Some(child) = self.engine_child.as_mut() {
@@ -2412,7 +2449,7 @@ impl LiveHarness {
     pub async fn stop_engine(&mut self) -> LiveResult<()> {
         stop_engine_record(&self.record, &self.deps)?;
         if let Some(mut child) = self.engine_child.take() {
-            let _ = child.wait().await;
+            reap_child(&mut child).await;
         }
         self.record.engine_pid = None;
         self.record.engine_pgid = None;
@@ -2514,14 +2551,32 @@ fn free_port() -> io::Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
-fn port_open(address: &str) -> bool {
-    let Ok(mut addresses) = address.to_socket_addrs() else {
+/// Waits for a child to exit, but never longer than `CHILD_REAP_TIMEOUT`.
+async fn reap_child(child: &mut tokio::process::Child) {
+    if tokio::time::timeout(CHILD_REAP_TIMEOUT, child.wait())
+        .await
+        .is_err()
+    {
+        let _ = child.start_kill();
+    }
+}
+
+/// True when the engine appended its start-up banner to its log after `offset`.
+/// The banner is printed only once the engine has bound its own HTTP listener,
+/// so unlike a TCP connect it cannot be satisfied by another process that took
+/// the port.
+fn engine_logged_ready(log_path: &Path, offset: u64) -> bool {
+    let Ok(mut file) = File::open(log_path) else {
         return false;
     };
-    let Some(address) = addresses.next() else {
+    if file.seek(SeekFrom::Start(offset)).is_err() {
         return false;
-    };
-    TcpStream::connect_timeout(&address, Duration::from_millis(250)).is_ok()
+    }
+    let mut text = String::new();
+    file.take(MAX_ENGINE_LOG_SCAN_BYTES)
+        .read_to_string(&mut text)
+        .is_ok()
+        && text.contains(ENGINE_READY_BANNER)
 }
 
 pub async fn watchdog_main(

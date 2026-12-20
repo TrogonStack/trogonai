@@ -77,9 +77,12 @@ it('offers local OAuth without the hosted directory, then checks and forgets the
   fireEvent.click(button('Check again'));
   fireEvent.click(await screen.findByRole('button', { name: 'Disconnect account' }));
   expect(screen.getByText(/will remain valid/)).toBeVisible();
+  const timeout = vi.spyOn(AbortSignal, 'timeout');
   request.mockResolvedValueOnce(new Response(null, { status: 204 }));
   fireEvent.click(button('Confirm disconnection'));
   expect(await screen.findByText('Disconnected from this browser.')).toBeVisible();
+  expect(timeout).toHaveBeenLastCalledWith(50_000);
+  timeout.mockRestore();
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     '/auth/provider/status',
     '/auth/provider/status',

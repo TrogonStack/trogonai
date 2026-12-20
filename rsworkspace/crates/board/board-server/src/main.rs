@@ -100,7 +100,20 @@ async fn main() -> Result<()> {
     let metrics = board_server::telemetry::init_metrics_with_env(&env)?;
     let nats = BoardNatsConnection::from_env(&env)?;
     let nc = trogon_nats::connect_or_fail(&nats.nats_config(), trogon_nats::constants::DEFAULT_TIMEOUT).await?;
-    let store = Store::open(async_nats::jetstream::new(nc.clone())).await?;
+    let supervision_writes = non_blank_var(&env, constants::SUPERVISION_WRITES)
+        .map(|value| value.parse::<bool>())
+        .transpose()
+        .context("BOARD_SUPERVISION_WRITES must be true or false")?
+        .unwrap_or(false);
+    let live_run_details = non_blank_var(&env, constants::LIVE_RUN_DETAILS)
+        .map(|value| value.parse::<bool>())
+        .transpose()
+        .context("BOARD_LIVE_RUN_DETAILS must be true or false")?
+        .unwrap_or(false);
+    let store = Store::open(async_nats::jetstream::new(nc.clone()))
+        .await?
+        .with_supervision_writes(supervision_writes)
+        .with_live_run_details(live_run_details);
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let local_worker = tokio::spawn(transfer_worker::run(store.clone(), stopped));
     let result = Box::pin(serve(store, nc, env)).await;
@@ -116,6 +129,15 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
     let browser_access = BrowserAccess::from_env(&env)?;
     let audience = required(&env, "BOARD_OIDC_AUDIENCE")?;
     let issuer = required(&env, "BOARD_OIDC_ISSUER")?;
+    let public_authentication = match &browser_access {
+        BrowserAccess::SignIn(config) => Some(
+            config
+                .dashboard_authentication(&issuer)
+                .context("shared dashboard authentication contract")?
+                .public_view(),
+        ),
+        BrowserAccess::WithoutSignIn(_) => None,
+    };
     let store = store.with_tenant_id(required(&env, "BOARD_TENANT")?);
     let authority = TenantAuthority::discover(
         &issuer,
@@ -254,7 +276,7 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
             anyhow::bail!("BOARD_VERCEL_COMPAT_BOARD and BOARD_VERCEL_COMPAT_URL must both be set")
         }
     };
-    let router = browser_routes.mount(router);
+    let router = browser_routes.mount_with_public_authentication(router, public_authentication);
     let addr = env.var("BOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let worker = async {
