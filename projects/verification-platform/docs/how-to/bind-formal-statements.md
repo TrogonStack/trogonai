@@ -8,6 +8,33 @@ Set `TROGON` to your trusted executable and install the pinned Lean tools
 as described in the [repository CLI guide](repository-cli.md). Run this
 example in a consuming Git repository without a verification configuration.
 
+## Generate the starter requirements
+
+For a new checks project, generate the known Lean model rules and their
+exact statement bindings together:
+
+```sh
+"$TROGON" verify init --project schedules --example lean --requirements
+git add .config/trogon verification
+git commit -s -m "test: retain Lean starter requirements"
+"$TROGON" verify requirements
+"$TROGON" verify plan
+"$TROGON" verify check
+```
+
+Review the generated version 3 `.config/trogon/requirements.json` alongside
+`.config/trogon/verify.json`. The requirements describe the starter model,
+leave `implementation: []`, and explicitly ask which production implementation
+should implement each rule. They remain unproved declarations.
+
+`--requirements` requires the checks profile and a Lean example. You may
+combine other examples, but the generated requirements bind only the known
+Lean rules. The command refuses existing or linked destinations before
+writing the batch. It does not infer requirements from your application.
+
+The remaining steps show how to write a binding manually in a separate
+fresh repository. Omit `--requirements` on that path.
+
 ## Configure and review the target
 
 Create the Lean starter:

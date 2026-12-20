@@ -69,6 +69,11 @@ def parse():
         help="Repeat to combine Lean (default), TLA+ and local Hydro checks with mutation controls",
     )
     init.add_argument(
+        "--requirements",
+        action="store_true",
+        help="Generate the known Lean model rules with exact requirement statement bindings",
+    )
+    init.add_argument(
         "--github",
         action="store_true",
         help="Add a read-only GitHub Actions check pinned to this tool revision",
@@ -293,7 +298,10 @@ def dispatch(args):
     root, state = locate(args.repo or args.cwd)
     if args.action == "init":
         default = re.sub("[^a-z0-9]+", "-", root.name.lower())[:44].strip("-")
-        result = initialize(root, args.project or default, args.profile, args.example, args.github)
+        result = initialize(
+            root, args.project or default, args.profile, args.example, args.github,
+            requirements=args.requirements,
+        )
         for example in args.example:
             result["next"] += (
                 f"\nFor setup and a deliberate failure run trogon verify reproduce --example {example}"
