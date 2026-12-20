@@ -33,6 +33,7 @@ fn run_input(cwd: Option<&str>) -> Input {
         reload: false,
         session_id: None,
         chars: None,
+        keys: Vec::new(),
         force: false,
     }
 }

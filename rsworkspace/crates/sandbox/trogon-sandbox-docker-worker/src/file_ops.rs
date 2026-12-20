@@ -49,6 +49,7 @@ use trogon_sandbox_file_ops::{
     ArchiveSummary, ChangeHint, EditOutcome, EditSpec, FileOpError, FsRoot, Manifest, ManifestDiff, ManifestEntry,
     ManifestSource, StreamHasher,
 };
+use trogon_sandbox_providers::BoundedDocker;
 use trogon_sandbox_providers::next_within_idle;
 
 mod constants;
@@ -118,7 +119,7 @@ impl ContainerAccess for DockerContainer<'_> {
     async fn changes_since_creation(&self) -> Option<Result<Vec<(String, u8)>, String>> {
         Some(
             self.docker
-                .container_changes(&self.container_id)
+                .bounded_container_changes(&self.container_id)
                 .await
                 .map(|changes| {
                     changes

@@ -5,11 +5,6 @@ use trogonai_harness_types::ToolName;
 
 use super::*;
 
-fn built() -> Option<PathBuf> {
-    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/components");
-    directory.join(CHECK_COMPONENT).is_file().then_some(directory)
-}
-
 #[test]
 fn no_declared_check_registers_nothing() {
     let mut registry = Registry::new();
@@ -27,11 +22,16 @@ fn no_declared_check_registers_nothing() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_check_tool,
+    ignore = "needs the check tool component; run mise run harness:components"
+)]
 fn a_declared_check_is_served_with_its_name_and_purpose_in_the_schema() {
-    let Some(directory) = built() else {
-        eprintln!("skipping: needs {CHECK_COMPONENT}; run mise run harness:components");
-        return;
-    };
+    // The directory the build script checked.
+    let directory = option_env!("TROGONAI_HARNESS_COMPONENTS_DIR").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components"),
+        PathBuf::from,
+    );
     let workspace = tempfile::tempdir().expect("workspace");
     let profile = tempfile::tempdir().expect("profile");
     let checks = Checks::parse(&json!({

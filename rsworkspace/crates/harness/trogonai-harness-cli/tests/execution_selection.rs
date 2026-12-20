@@ -6,6 +6,9 @@ use std::process::Command;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+
 #[test]
 fn an_egress_policy_cannot_be_ignored_by_direct_or_hidden_terminal_surfaces() {
     for backend in [None, Some("direct")] {
@@ -16,7 +19,7 @@ fn an_egress_policy_cannot_be_ignored_by_direct_or_hidden_terminal_surfaces() {
             vec!["ask", "hello"],
             vec!["--trogonai-internal-terminal-host"],
         ] {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+            let mut command = Command::new(agent_binary::path());
             command
                 .env_clear()
                 .env("TROGONAI_AGENT_EGRESS_POLICY", "policy.json")
@@ -38,7 +41,7 @@ fn an_egress_policy_cannot_be_ignored_by_direct_or_hidden_terminal_surfaces() {
 #[cfg(unix)]
 #[test]
 fn a_non_utf8_egress_policy_cannot_disappear_from_execution_configuration() {
-    let output = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    let output = Command::new(agent_binary::path())
         .env_clear()
         .env("TROGONAI_AGENT_EXECUTION_BACKEND", "docker")
         .env("TROGONAI_AGENT_EGRESS_POLICY", std::ffi::OsString::from_vec(vec![0xff]))
@@ -63,7 +66,7 @@ fn persistent_shell_approval_docker_refuses_native_session_surfaces_before_initi
         vec!["--foreground-session"],
         vec!["--trogonai-internal-terminal-host"],
     ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+        let mut child = Command::new(agent_binary::path())
             .env_clear()
             .env("TROGONAI_AGENT_EXECUTION_BACKEND", "docker")
             .args(&arguments)

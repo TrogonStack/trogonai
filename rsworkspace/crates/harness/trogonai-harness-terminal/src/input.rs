@@ -52,6 +52,11 @@ pub type InvalidControlInput = InvalidControlInputError;
 pub struct ControlInput(u8);
 
 impl ControlInput {
+    /// Ctrl-C, which interrupts the foreground program.
+    pub const CTRL_C: Self = Self(b'c');
+    /// Ctrl-D, which ends the input a program reads.
+    pub const CTRL_D: Self = Self(b'd');
+
     /// The control character `character` names.
     ///
     /// # Errors

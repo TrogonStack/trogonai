@@ -103,6 +103,7 @@ struct FaultStore {
     mode: AtomicUsize,
     trips: AtomicUsize,
     starts: AtomicUsize,
+    next_check_is_busy: AtomicBool,
     extend_after_claim: AtomicBool,
     pause_before_publication: AtomicBool,
     publication_waiting: AtomicBool,
@@ -119,6 +120,7 @@ impl FaultStore {
             mode: AtomicUsize::new(0),
             trips: AtomicUsize::new(0),
             starts: AtomicUsize::new(0),
+            next_check_is_busy: AtomicBool::new(false),
             extend_after_claim: AtomicBool::new(false),
             pause_before_publication: AtomicBool::new(false),
             publication_waiting: AtomicBool::new(false),
@@ -329,6 +331,9 @@ impl HandoffStore for FaultStore {
     }
 
     fn check(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
+        if self.next_check_is_busy.swap(false, Ordering::SeqCst) {
+            return Err(JournalStoreError::Unavailable.into());
+        }
         self.native.check(claim)
     }
 
@@ -573,6 +578,32 @@ fn a_recreated_adapter_reopens_the_same_on_disk_invocation_without_a_duplicate_m
         );
         run(worker).await;
         assert_eq!(fixture.factory.opens.get(), 2);
+        assert_eq!(fixture.factory.model.requests.load(Ordering::SeqCst), 1);
+    });
+}
+
+#[test]
+fn a_running_turn_outlives_a_claim_check_that_found_the_journal_busy() {
+    block_on(async {
+        let fixture = Fixture::new().await;
+        fixture.enqueue("queued-before-contention").await;
+        let store = Arc::new(FaultStore::with_scope_read(fixture.store()));
+        let host = PortableWorkerHost::new(
+            fixture.profile("host"),
+            fixture.binding.clone(),
+            HostScopeState::Active,
+            fixture.request("contended-worker", None),
+            store.clone(),
+            fixture.factory.clone(),
+        );
+        let worker = host.reopen().await.expect("fresh runtime and durable claim");
+        let turn = worker.run().await.expect("real worker turn admission");
+        store.next_check_is_busy.store(true, Ordering::SeqCst);
+        assert_eq!(
+            turn.await.expect("a busy journal does not revoke the claim"),
+            Settlement::Completed
+        );
+        assert!(!store.next_check_is_busy.load(Ordering::SeqCst));
         assert_eq!(fixture.factory.model.requests.load(Ordering::SeqCst), 1);
     });
 }

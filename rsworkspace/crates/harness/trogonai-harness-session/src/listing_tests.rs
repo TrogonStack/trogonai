@@ -665,10 +665,41 @@ fn every_session_that_reads_is_one_a_subagent_could_be_controlled_through() {
     );
 }
 
+/// Writes an index that lists each of `ids`, in that order.
+fn indexed_all(home: &Home, ids: &[&str]) {
+    let rows = ids
+        .iter()
+        .map(|id| {
+            let mut row = SessionSummary::new(
+                SessionId::new(*id).expect("a session id"),
+                UnixMillis::new(100),
+                UnixMillis::new(100),
+                1,
+            );
+            row.workspace_root = Some(workspace());
+            row
+        })
+        .collect();
+    home.sessions.put_file(
+        summary_index::INDEX_FILE,
+        SessionIndex::new(rows).encode().into_bytes(),
+        Mode::PRIVATE_FILE,
+    );
+}
+
+/// The sessions a page offers, in name order: the index keeps its own order.
+fn page_ids(page: &MigrationCandidatePage) -> Vec<&str> {
+    let mut ids: Vec<&str> = page.ids.iter().map(SessionId::as_str).collect();
+    ids.sort_unstable();
+    ids
+}
+
 #[test]
 fn a_migration_walks_a_snapshot_it_takes_once_rather_than_the_directory() {
-    let home = Home::new().stored("s1", &snapshot("s1", "/projects/trogonai", 100, ""));
-    indexed(&home, "s1", Some("a name"));
+    let home = Home::new()
+        .stored("s1", &snapshot("s1", "/projects/trogonai", 100, ""))
+        .stored("s2", &snapshot("s2", "/projects/trogonai", 100, ""));
+    indexed_all(&home, &["s1", "s2"]);
     let store = home.writable_store();
     let harness = Harness::new();
 
@@ -680,10 +711,154 @@ fn a_migration_walks_a_snapshot_it_takes_once_rather_than_the_directory() {
     .expect("a page of what a migration still has to look at");
 
     assert_eq!(
-        page.ids.iter().map(SessionId::as_str).collect::<Vec<_>>(),
-        ["s1"],
+        page_ids(&page),
+        ["s1", "s2"],
         "the sessions worth asking come from the snapshot the migration walks"
     );
+    assert!(
+        home.sessions
+            .names()
+            .iter()
+            .any(|name| name == crate::constants::MIGRATION_SNAPSHOT_FILE),
+        "an index of more than one session is copied before it is walked: {:?}",
+        home.sessions.names()
+    );
+    let finished = block_on(relationship_migration_candidates(&store, page.cursor, &harness.host()))
+        .expect("the rest of the snapshot");
+    assert!(finished.ids.is_empty() && !finished.has_more, "{finished:?}");
+}
+
+#[test]
+fn a_first_migration_pass_over_an_index_of_one_session_takes_no_lock_and_writes_no_snapshot() {
+    let home = Home::new().stored("s1", &snapshot("s1", "/projects/trogonai", 100, ""));
+    indexed(&home, "s1", None);
+    let store = home.writable_store();
+    let harness = Harness::new();
+    let entries_before = home.sessions.names();
+    let syncs_before = home.home.faults().dir_syncs();
+
+    let page = block_on(relationship_migration_candidates(
+        &store,
+        MigrationCursor::default(),
+        &harness.host(),
+    ))
+    .expect("a page of what a migration still has to look at");
+
+    assert_eq!(page_ids(&page), ["s1"], "the one session is still offered");
+    assert!(!page.has_more);
+    assert_eq!(
+        home.home.faults().dir_syncs() - syncs_before,
+        0,
+        "a one-session index is walked where it is, so nothing is made durable"
+    );
+    assert_eq!(
+        home.sessions.names(),
+        entries_before,
+        "no index-claim lock file and no migration snapshot"
+    );
+
+    let again = block_on(relationship_migration_candidates(&store, page.cursor, &harness.host()))
+        .expect("a pass that already reached the end");
+    assert!(
+        again.ids.is_empty() && !again.has_more,
+        "a pass that reached the end of the index finds nothing more while it holds still: {again:?}"
+    );
+    assert_eq!(home.home.faults().dir_syncs() - syncs_before, 0);
+}
+
+#[test]
+fn a_lone_index_that_is_being_rewritten_is_not_walked_where_it_is() {
+    let home = Home::new().stored("s1", &snapshot("s1", "/projects/trogonai", 100, ""));
+    indexed(&home, "s1", None);
+    let store = home.writable_store();
+    let sessions = store.root().sessions().expect("an open sessions directory");
+    block_on(summary_index::write_index_marker(sessions)).expect("a marker that lands");
+
+    assert_eq!(
+        block_on(summary_index::read_lone_session_migration_page(
+            sessions,
+            MigrationCursor::default(),
+        ))
+        .expect("an answer"),
+        None,
+        "a listing marked as half-written is left to the snapshot path"
+    );
+}
+
+#[test]
+fn a_migration_that_walked_a_lone_index_walks_the_snapshot_once_another_session_is_indexed() {
+    let home = Home::new()
+        .stored("s1", &snapshot("s1", "/projects/trogonai", 100, ""))
+        .stored("s2", &snapshot("s2", "/projects/trogonai", 100, ""));
+    indexed(&home, "s1", None);
+    let store = home.writable_store();
+    let harness = Harness::new();
+    let lone = block_on(relationship_migration_candidates(
+        &store,
+        MigrationCursor::default(),
+        &harness.host(),
+    ))
+    .expect("a page from the index");
+
+    indexed_all(&home, &["s1", "s2"]);
+    let page = block_on(relationship_migration_candidates(&store, lone.cursor, &harness.host()))
+        .expect("a page from the snapshot");
+
+    assert_eq!(
+        page_ids(&page),
+        ["s1", "s2"],
+        "a cursor into the index does not resume a snapshot, so the walk starts over"
+    );
+    assert!(
+        home.sessions
+            .names()
+            .iter()
+            .any(|name| name == crate::constants::MIGRATION_SNAPSHOT_FILE)
+    );
+}
+
+#[test]
+fn a_snapshot_whose_sync_failed_is_refused_and_the_next_pass_walks_it() {
+    let home = Home::new()
+        .stored("s1", &snapshot("s1", "/projects/trogonai", 100, ""))
+        .stored("s2", &snapshot("s2", "/projects/trogonai", 100, ""));
+    indexed_all(&home, &["s1", "s2"]);
+    // The claim's lock file is already there, so the one directory sync the
+    // first pass makes is the snapshot's own.
+    home.sessions.put_file(
+        crate::constants::LATEST_SESSIONS_LOCK_FILE,
+        Vec::new(),
+        Mode::PRIVATE_FILE,
+    );
+    let store = home.writable_store();
+    let harness = Harness::new();
+    home.home.faults().fail_dir_sync_at(1);
+
+    let refused = block_on(relationship_migration_candidates(
+        &store,
+        MigrationCursor::default(),
+        &harness.host(),
+    ));
+
+    assert!(
+        refused.is_err(),
+        "a pass whose snapshot may not survive a crash says so instead of walking it"
+    );
+    assert_eq!(home.home.faults().dir_syncs(), 1, "the failed sync was the snapshot's");
+    assert!(
+        home.sessions
+            .names()
+            .iter()
+            .any(|name| name == crate::constants::MIGRATION_SNAPSHOT_FILE),
+        "the copy reached the directory before its sync failed"
+    );
+    let retried = block_on(relationship_migration_candidates(
+        &store,
+        MigrationCursor::default(),
+        &harness.host(),
+    ))
+    .expect("the next pass walks the copy");
+    assert_eq!(page_ids(&retried), ["s1", "s2"]);
 }
 
 #[test]

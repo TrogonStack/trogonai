@@ -82,4 +82,5 @@ export type SandboxClientApi = Pick<
   | 'removeUserFromGroup'
   | 'evidenceStream'
   | 'subscribeEvidence'
->;
+> &
+  Partial<Pick<SandboxWsClient, 'attachTerminal' | 'terminalDetach'>>;

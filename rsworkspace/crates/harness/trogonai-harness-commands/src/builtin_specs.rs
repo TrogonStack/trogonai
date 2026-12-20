@@ -679,11 +679,9 @@ pub static SLASH_SPECS: [SlashSpec; 41] = [
         .shown_in_welcome()
         .with_args()
         .accepting_payload(),
-    SlashSpec::new(SlashKind::Undo, "/undo").listed(SlashCatalogEntry::new(
-        "/undo",
-        "undo the latest tracked file operation",
-        SlashPresentationCategory::Session,
-    )),
+    // Typable but not offered: no session records the changes it makes to files,
+    // so all it can answer is that it is not supported.
+    SlashSpec::new(SlashKind::Undo, "/undo"),
     SlashSpec::new(SlashKind::Mcp, "/mcp")
         .listed(SlashCatalogEntry::new(
             "/mcp [list|resource|prompt|add|remove|path|reload|auth|logout]",

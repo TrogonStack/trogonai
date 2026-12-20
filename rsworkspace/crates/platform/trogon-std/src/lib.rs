@@ -1,5 +1,5 @@
 #![cfg_attr(
-    any(test, feature = "test-support"),
+    any(test, feature = "test-support", feature = "tls-test-support"),
     allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)
 )]
 
@@ -38,6 +38,8 @@
 
 pub mod args;
 pub mod dirs;
+#[cfg(feature = "docker")]
+pub mod docker;
 pub mod duration;
 pub mod env;
 pub mod fs;

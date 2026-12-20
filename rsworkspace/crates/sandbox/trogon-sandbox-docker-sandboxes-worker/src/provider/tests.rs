@@ -5,8 +5,9 @@ use std::time::Duration;
 use reqwest::{StatusCode, Url};
 use serde_json::{Value, json};
 use trogon_sandbox_contract::{
-    CancelIntent, DispatchAttemptId, LeaseAttemptIdentity, LeaseId, LeaseRequest, ProviderCleanupRequest,
-    ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, RunCommandRequest, TenantId, WorkerId,
+    CancelIntent, DispatchAttemptId, GuestArchitecture, GuestRuntime, LeaseAttemptIdentity, LeaseId, LeaseRequest,
+    ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, RunCommandRequest,
+    TenantId, WorkerId,
 };
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -199,6 +200,31 @@ fn compute_and_restrictions_are_decided_before_admission() -> anyhow::Result<()>
         prepare_create(&denied, &capability_profile(1)),
         Err(ProviderError::CpuBudgetUnsupported { cpu_seconds: 10 })
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_configured_architecture_is_advertised_and_created() -> anyhow::Result<()> {
+    let (server, fake) = FakeDocker::start(false).await;
+    let dir = tempfile::tempdir()?;
+    let provider = fake.provider(dir.path())?;
+    assert_eq!(provider.profile().placement.guest, None);
+    let provider = provider.with_guest_architecture(Some(GuestArchitecture::Arm64));
+    assert_eq!(
+        provider.profile().placement.guest,
+        Some(GuestRuntime::native_linux(GuestArchitecture::Arm64))
+    );
+
+    provider.lease_dispatch(&payload()?).await?;
+    let requests = server.received_requests().await.unwrap_or_default();
+    let create = requests
+        .iter()
+        .find(|request| request.method.as_str() == "POST" && request.url.path() == "/management/v1/sandboxes")
+        .ok_or_else(|| anyhow::anyhow!("no create request"))?;
+    assert_eq!(
+        create.body_json::<Value>()?["platform"],
+        json!({"os": "linux", "architecture": "arm64"})
+    );
     Ok(())
 }
 
