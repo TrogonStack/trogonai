@@ -544,7 +544,7 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
                 .into_option()
                 .ok_or_else(|| invalid("live_run is required"))
                 .map(|live_run| t::v1::TaskLiveRun {
-                    checkout: Some(live_run.checkout),
+                    checkout: (!live_run.checkout.is_empty()).then_some(live_run.checkout),
                     machine: Some(live_run.machine),
                     agent: Some(live_run.agent),
                     liveness: Some(live_run.liveness),

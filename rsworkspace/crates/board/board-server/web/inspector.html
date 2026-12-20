@@ -143,6 +143,11 @@
             <h4>Agent permission request</h4>
             <p id="task-permission-summary" aria-live="polite"></p>
             <pre id="task-permission-operation"></pre>
+            <p>Board omits raw input. Check the full operation in a trusted source before approving it. An “always” choice may apply to future calls according to the agent’s policy.</p>
+            <label id="task-permission-verification">
+              <input id="task-permission-verified" type="checkbox" autocomplete="off">
+              I independently verified the action, arguments and target.
+            </label>
             <p>Board records your decision. Delivery to the agent is unconfirmed.</p>
             <div id="task-permission-options" class="task-edit-actions"></div>
             <button id="task-permission-cancel" type="button">Cancel request</button>

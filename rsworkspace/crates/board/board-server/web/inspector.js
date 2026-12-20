@@ -31,6 +31,12 @@ const taskLeaseRecords = new Map();
 const taskEditDrafts = new Map();
 const taskStatusDrafts = new Map();
 const permissionWriteOwners = new Map();
+const permissionScopes = new Map([
+  ["allow_once", "Allow once"], ["allow_always", "Allow always"],
+  ["reject_once", "Reject once"], ["reject_always", "Reject always"],
+]);
+const permissionVerified = byId("task-permission-verified");
+let verificationRequest;
 const reactionChoices = new Map(reactionCatalog);
 const renderedReactions = new WeakMap();
 const notifiedMessages = new Set();
@@ -683,7 +689,9 @@ function renderTaskMetadata(task) {
   } else if (task.permission?.responseOptionId) {
     const {options, responseOptionId, toolCall} = task.permission;
     const answer = options?.find(option => option.optionId === responseOptionId);
-    fields.push(["Permission", (answer?.label || responseOptionId) + " for " + toolCall]);
+    const decision = answer ? permissionChoice(answer) : node("span", responseOptionId);
+    decision.append(" for " + toolCall);
+    fields.push(["Permission", decision]);
   }
   if (task.liveRun && hasLiveLease(task)) {
     fields.push(
@@ -714,41 +722,64 @@ function pendingPermission(task) {
   return permission;
 }
 
+function permissionChoice(option) {
+  const scope = permissionScopes.get(option.kind) || "Unknown scope";
+  const choice = node("span");
+  choice.append(node("strong", scope));
+  const label = option.label || option.optionId;
+  if (label !== scope) choice.append(" · ", node("bdi", label));
+  return choice;
+}
+
+function canChoosePermission(option) {
+  return option.kind === "reject_once" || option.kind === "reject_always" || permissionVerified.checked;
+}
+
+permissionVerified.addEventListener("change", renderTaskPermission);
+
 function renderTaskPermission() {
   const section = byId("task-permission-controls");
   const options = byId("task-permission-options");
   const permission = pendingPermission(currentThread?.task);
   const access = currentThread?.taskAccess || {};
+  const request = permission && JSON.stringify([session.board, currentThread.threadId, permission.epoch,
+    permission.session, permission.toolCall, permission.requestId]);
+  if (!access.canAnswerPermission || request !== verificationRequest) permissionVerified.checked = false;
+  verificationRequest = request;
+  permissionVerified.disabled = !access.canAnswerPermission;
   options.replaceChildren();
   section.hidden = !permission;
   if (!permission) return;
   byId("task-permission-summary").textContent =
     `Session ${permission.session} is waiting on tool call ${permission.toolCall} until ${new Date(Number(permission.expiresAtMs)).toLocaleTimeString()}.`;
   byId("task-permission-operation").textContent = permission.operation?.trim()
-    ? "Agent-reported operation:\n" + permission.operation
-    : "Operation details unavailable. Verify the action with the agent before allowing it.";
+    ? "Partial summary from the agent:\n" + permission.operation
+    : "Operation details unavailable.";
   for (const option of permission.options || []) {
-    const button = node("button", option.label || option.optionId);
+    const button = node("button");
+    button.append(permissionChoice(option));
     button.type = "button";
-    button.disabled = !access.canAnswerPermission;
-    button.addEventListener("click", () => operate(() => answerTaskPermission(permission, option.optionId, false)));
+    button.disabled = !access.canAnswerPermission || !canChoosePermission(option);
+    button.addEventListener("click", () => operate(() => answerTaskPermission(permission, option)));
     options.append(button);
   }
   const cancel = byId("task-permission-cancel");
   cancel.disabled = !access.canAnswerPermission;
-  cancel.onclick = () => operate(() => answerTaskPermission(permission, "", true));
+  cancel.onclick = () => operate(() => answerTaskPermission(permission, null));
 }
 
-async function answerTaskPermission(permission, optionId, cancelled) {
+async function answerTaskPermission(permission, option) {
   const thread = currentThread;
   if (permission !== pendingPermission(thread?.task) || !thread?.taskAccess?.canAnswerPermission) return;
+  if (option && !canChoosePermission(option)) return;
+  const cancelled = option === null;
   const action = {
     answerPermission: {
       requestId: permission.requestId,
       epoch: permission.epoch,
       session: permission.session,
       toolCall: permission.toolCall,
-      optionId,
+      optionId: option?.optionId || "",
       cancelled,
     },
   };

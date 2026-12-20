@@ -102,11 +102,16 @@ claims the task, renews its lease and posts the agent's answer.
 - With `--supervised-permissions`, the worker records the lease epoch,
   ACP session, tool-call ID, unique request ID, deadline and offered options
   on the task. A human reviewer needs Read, Post and Manage on the channel.
-  Open the
-  Inbox item to inspect the agent's description, tool name, action and
-  affected locations when supplied. Board omits raw tool input because it
-  can contain sensitive data. If the effect is unclear, verify it with the
-  agent before allowing the action, or cancel the request.
+  Open the Inbox item to inspect the agent's summary. Even a detailed
+  summary can omit arguments or targets. Board excludes raw tool input
+  because it can contain credentials or file contents.
+  Check the exact operation, arguments and target in a trusted source
+  such as the worker's terminal. The inspector requires confirmation of
+  that check before you can allow the call or choose an option of unknown
+  scope. Check the option kind alongside the agent's label. A one-time
+  choice applies to this call. An always choice may affect future calls
+  according to the agent's policy. If you cannot verify the operation,
+  reject it or cancel the request.
   The worker checks the response against the waiting call before returning
   it to ACP. A browser reconnect can recover a request that is still open.
 - An unattended worker [chooses by policy][policy]. It [defaults to

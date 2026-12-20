@@ -193,20 +193,20 @@ impl BoardPermissionResponder {
             && !current.as_ref().is_some_and(|p| matches_request(request, p))
             && Instant::now() < pending.deadline
         {
-            if !matches!(
+            if matches!(
                 timeout_at(pending.deadline, self.submit(task, request)).await,
                 Ok(Ok(()))
             ) {
-                return false;
+                pending.submission = Submission::Accepted;
             }
-            pending.submission = Submission::Accepted;
+            // The replay itself may have committed before its reply was lost.
             let Ok(Ok(after_replay)) = timeout(self.timeout, self.read(task)).await else {
                 return false;
             };
             current = after_replay;
         }
         let Some(current) = current.filter(|p| matches_request(request, p)) else {
-            return true;
+            return !matches!(pending.submission, Submission::Uncertain) || Instant::now() >= pending.deadline;
         };
         pending.submission = Submission::Accepted;
         self.cleanup(
@@ -250,6 +250,9 @@ impl BoardPermissionResponder {
                         || (!cancelled && !request.options.iter().any(|option| option.option_id == option_id))
                     {
                         return Err(PermissionError::InvalidOption);
+                    }
+                    if Instant::now() >= pending.deadline {
+                        return Err(PermissionError::TimedOut);
                     }
                     return Ok(PermissionChoice { option_id, cancelled });
                 }
@@ -343,9 +346,6 @@ impl PermissionResponder for BoardPermissionResponder {
         }
         if binding.cancelled.is_cancelled() {
             return Err(PermissionError::Cancelled);
-        }
-        if result.is_ok() && Instant::now() >= deadline {
-            return Err(PermissionError::TimedOut);
         }
         result
     }

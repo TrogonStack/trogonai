@@ -1360,10 +1360,15 @@ async fn permission_delivery_live_run_details_require_opt_in_before_persistence(
         },
         ..claim
     };
-    store.thread(BOARD, &report).await?;
+    let written = store.thread(BOARD, &report).await?;
     let detailed = store.clone().with_live_run_details(true);
     let state = detailed.thread_state(BOARD, &report.thread_id).await?;
     let run = state.task().unwrap().live_run().unwrap();
+    let transition = written.events.as_slice()[0].change().unwrap().task_event().unwrap();
+    let Some(board_domain::task::TaskEventCase::LiveRunRecorded(recorded)) = transition.case() else {
+        panic!("expected a live run report");
+    };
+    assert_eq!(recorded.live_run.as_option(), Some(run));
     assert_eq!(run.agent.as_deref(), Some("worker"));
     assert_eq!(run.liveness.as_deref(), Some("running"));
     assert!(
@@ -1379,5 +1384,57 @@ async fn permission_delivery_live_run_details_require_opt_in_before_persistence(
         state.task().unwrap().live_run().unwrap().checkout.as_deref(),
         Some("/workspace")
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn live_run_receipt_survives_details_policy_changes() -> anyhow::Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await)
+        .await?
+        .with_supervision_writes(true);
+    let owner = caller("owner", false);
+    let agent = caller("agent", true);
+    let (claim, epoch, now) = pending_permission(&store, &owner, &caller("observer", false)).await?;
+    grant(&store, &owner, "agent", agent.access.principal.clone()).await?;
+    let thread = &claim.thread_id;
+    let report = |checkout: &str| ThreadAction::Task {
+        command: TaskCommand::RecordLiveRun {
+            epoch,
+            session: "session-inbox".into(),
+            live_run: trogonai_proto::board::threads::v1::TaskLiveRun {
+                checkout: Some(checkout.into()),
+                agent: Some("worker".into()),
+                liveness: Some("running".into()),
+                ..Default::default()
+            },
+        },
+        now_ms: now + 20,
+    };
+    let detailed = store.clone().with_live_run_details(true);
+    for (writer, retry, key, expected) in [
+        (&store, &detailed, "minimal", None),
+        (&detailed, &store, "detailed", Some("/workspace")),
+    ] {
+        let original = writer
+            .write_message(BOARD, &agent, thread, Some(key.into()), report("/workspace"))
+            .await?;
+        let replay = retry
+            .write_message(BOARD, &agent, thread, Some(key.into()), report("/workspace"))
+            .await;
+        assert!(replay.is_ok(), "lost {key} receipt after policy change: {replay:?}");
+        assert_eq!(replay?.cursor, original.cursor);
+        let state = store.thread_state(BOARD, thread).await?;
+        assert_eq!(state.task().unwrap().live_run().unwrap().checkout.as_deref(), expected);
+        assert!(
+            retry
+                .write_message(BOARD, &agent, thread, Some(key.into()), report("/different"))
+                .await
+                .is_err_and(|error| matches!(
+                    error.downcast_ref(),
+                    Some(board_domain::thread::ThreadError::KeyConflict)
+                ))
+        );
+    }
     Ok(())
 }

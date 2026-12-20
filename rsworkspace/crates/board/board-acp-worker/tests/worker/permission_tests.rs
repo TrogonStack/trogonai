@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{PermissionOption, PermissionOptionKind};
 use axum::{extract::Request, middleware::Next, response::IntoResponse};
@@ -17,6 +18,8 @@ enum Fault {
     None,
     StallSubmission,
     HoldFirstSubmission,
+    LoseReplayReply,
+    RejectAllAttempts,
     StallRead,
     HoldClear,
     RejectFirstClear,
@@ -28,6 +31,7 @@ struct Gate {
     stalled: Notify,
     resume: Notify,
     delayed: Mutex<Option<ChangeTaskRequest>>,
+    replay_accepted: AtomicBool,
 }
 
 async fn intercept(
@@ -63,6 +67,12 @@ async fn intercept(
         return unavailable.into_response();
     }
     let submission = matches!(&action, Some(Action::RequestPermission(permission)) if permission.tool_call == "first");
+    if submission
+        && (matches!(fault, Fault::RejectAllAttempts)
+            || (matches!(fault, Fault::LoseReplayReply) && !armed.swap(true, Ordering::SeqCst)))
+    {
+        return unavailable.into_response();
+    }
     let read = request.uri().path().ends_with("/GetThread");
     if submission && matches!(fault, Fault::StallRead) {
         armed.store(true, Ordering::SeqCst);
@@ -72,6 +82,11 @@ async fn intercept(
         gate.resume.notified().await;
     }
     let response = next.run(request).await;
+    if submission && matches!(fault, Fault::LoseReplayReply) {
+        gate.replay_accepted
+            .store(response.status().is_success(), Ordering::SeqCst);
+        return unavailable.into_response();
+    }
     if submission && matches!(fault, Fault::LoseSubmissionReplyAndRejectFirstClear) {
         return unavailable.into_response();
     }
@@ -204,6 +219,48 @@ async fn permission_worker_fences_a_submission_arriving_after_an_empty_read() {
     .await
     .unwrap();
     assert_eq!(answer.unwrap().option_id, "yes");
+}
+
+#[tokio::test]
+async fn permission_worker_cleans_up_a_committed_replay_after_losing_its_reply() {
+    let (board, id, epoch, gate) = fixture(Fault::LoseReplayReply).await;
+    let worker = responder(&board, &id);
+    let result = worker.request(identity(epoch, "first"), options("Allow")).await;
+    assert_eq!(result, Err(PermissionError::Stale));
+    assert!(gate.replay_accepted.load(Ordering::SeqCst));
+    assert!(thread(&board, &id).await.task.permission.as_option().is_none());
+}
+
+#[tokio::test]
+async fn permission_worker_preserves_the_fence_after_an_unconfirmed_replay() {
+    let (board, id, epoch, _) = fixture(Fault::RejectAllAttempts).await;
+    let worker = responder(&board, &id);
+    let first = worker.request(identity(epoch, "first"), options("Allow")).await;
+    assert_eq!(first, Err(PermissionError::Stale));
+    let second = tokio::time::timeout(WAIT / 2, worker.request(identity(epoch, "second"), options("Allow"))).await;
+    assert_eq!(second, Ok(Err(PermissionError::Stale)));
+    assert!(thread(&board, &id).await.task.permission.as_option().is_none());
+}
+
+#[tokio::test]
+async fn permission_worker_preserves_an_approval_when_cleanup_crosses_the_deadline() {
+    let (board, id, epoch, gate) = fixture(Fault::HoldClear).await;
+    let timeout = Duration::from_secs(2);
+    let worker = BoardPermissionResponder::new(board.client.clone(), board.board.clone(), timeout);
+    worker.bind_task(&id);
+    let first = worker.request(identity(epoch, "first"), options("Allow"));
+    let deadline = tokio::time::Instant::now() + timeout;
+    let review_then_release = async {
+        approve_pending(&board, &id, "first").await;
+        gate.stalled.notified().await;
+        tokio::time::sleep_until(deadline + Duration::from_millis(50)).await;
+        gate.resume.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(WAIT, async { tokio::join!(first, review_then_release) })
+        .await
+        .unwrap();
+    assert_eq!(result.map(|answer| answer.option_id), Ok("yes".to_owned()));
+    assert!(thread(&board, &id).await.task.permission.as_option().is_none());
 }
 
 #[tokio::test]

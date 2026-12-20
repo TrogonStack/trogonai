@@ -655,34 +655,13 @@ impl Store {
         {
             return Err(SupervisionWritesDisabledError.into());
         }
-        let mut filtered;
-        let cmd = if !self.live_run_details
-            && matches!(
-                &cmd.action,
-                ThreadAction::Task {
-                    command: TaskCommand::RecordLiveRun { .. },
-                    ..
-                }
-            ) {
-            filtered = Box::new(cmd.clone());
-            if let ThreadAction::Task {
-                command: TaskCommand::RecordLiveRun { live_run, .. },
-                ..
-            } = &mut filtered.action
-            {
-                *live_run = board_domain::task::v1::TaskLiveRun {
-                    agent: live_run.agent.take(),
-                    liveness: live_run.liveness.take(),
-                    ..Default::default()
-                };
-            }
-            filtered.as_ref()
-        } else {
-            cmd
+        let write = board_domain::thread::ThreadWrite {
+            command: cmd,
+            live_run_details: self.live_run_details,
         };
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
-        let mut execution = snapshots.command(&adapter, cmd).with_expected_revision(expected);
+        let mut execution = snapshots.command(&adapter, &write).with_expected_revision(expected);
         // Live reports, renewal, cancellation and decisions can race on the same
         // thread. Re-decide against the winner so the lease and call fences
         // still apply. Never relax an explicit revision supplied by a caller.
