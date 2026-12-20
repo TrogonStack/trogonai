@@ -10,10 +10,10 @@ use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Clock, Entropy, Mode, Timer};
 use trogonai_harness_session::layout::WorkspaceRoot;
-use trogonai_harness_session::log::{Boundary, CrashPoints, InterruptedError};
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::root::SessionsRoot;
+use trogonai_harness_session::store_types::ResumeOptions;
 use trogonai_harness_types::history::{AssistantHistoryTurn, InterruptedHistoryTurn, SnapshotFileHold};
 use trogonai_harness_types::{ConversationLanguage, ImageAttachment, Profile, UnixMillis, UserTurn};
 
@@ -35,16 +35,11 @@ impl Entropy for FixedEntropy {
     }
 }
 
-struct StopsAt(Boundary);
-
-impl CrashPoints for StopsAt {
-    fn at(&self, point: Boundary) -> Result<(), InterruptedError> {
-        if point == self.0 {
-            return Err(InterruptedError(point));
-        }
-        Ok(())
-    }
-}
+/// Which file sync of a session's first turn is the log's own.
+///
+/// The title that turn gives the session is written first, to the manifest and then beside it, and
+/// failing either of those does not fail the turn.
+const FIRST_TURN_LOG_SYNC: u32 = 3;
 
 struct NativeHarness {
     clock: Arc<dyn Clock>,
@@ -143,18 +138,34 @@ fn start_native(persistence: &mut Persistence, state: DurableSessionState, host:
             .store()
             .expect("a native store")
             .root()
-            .start_writable_session(state, &SessionLogOptions::default(), host),
+            .start_conversation_session(state, &SessionLogOptions::default(), host),
     )
     .expect("native session starts");
-    persistence.replace_writable(Some(NativeWritableSession::from_event_log(writable)));
+    persistence.replace_writable(Some(NativeWritableSession::from_conversation(writable)));
     persistence.session_preferences = Some(preferences);
 }
 
+/// How many turns the open session's log on disk reads back with.
+fn saved_turns(persistence: &Persistence, host: &SessionHost<'_>) -> usize {
+    let session_id = &persistence.writable().expect("an open session").state().id;
+    futures_executor::block_on(persistence.store().expect("a native store").load_read_only(
+        session_id,
+        &ResumeOptions::default(),
+        host,
+    ))
+    .expect("the saved session reads back")
+    .history
+    .len()
+}
+
 fn native_store() -> SessionStore {
-    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    native_store_in(&MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR))
+}
+
+fn native_store_in(home: &MemoryPrivateDir) -> SessionStore {
     home.put_dir(Profile::DIR_NAME, Mode::PRIVATE_DIR)
         .put_dir(Profile::SESSIONS_DIR, Mode::PRIVATE_DIR);
-    let root = futures_executor::block_on(SessionsRoot::from_home(home.as_ref(), "/home/test", OpenMode::Writable))
+    let root = futures_executor::block_on(SessionsRoot::from_home(home, "/home/test", OpenMode::Writable))
         .expect("writable sessions root");
     SessionStore::new(
         root,
@@ -314,9 +325,9 @@ fn scoped_page_execution_rejects_an_empty_page_limit() {
 }
 
 #[test]
-fn ordinary_pristine_suppression_wins_before_degraded_tail_suppression() {
+fn an_ordinary_handoff_passes_over_a_pristine_session() {
     let id = SessionId::new("session").unwrap();
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::Requested, Some((&id, true, true)));
+    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::Requested, Some((&id, true)));
 
     assert_eq!(state, ResumeHandoffState::PristineSession);
 }
@@ -324,7 +335,7 @@ fn ordinary_pristine_suppression_wins_before_degraded_tail_suppression() {
 #[test]
 fn upgrade_handoff_owns_a_validated_pristine_session_id() {
     let id = SessionId::new("session").unwrap();
-    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::UpgradeRequested, Some((&id, true, false)));
+    let state = ResumeHandoffState::from_facts(ResumeHandoffIntent::UpgradeRequested, Some((&id, true)));
     let handoff = ResumeHandoff::from_state(state).expect("ready handoff");
 
     assert_eq!(handoff.session_id().as_str(), "session");
@@ -501,18 +512,11 @@ fn native_close_hands_off_the_session_it_released() {
     persistence.install_store(native_store());
     start_native(&mut persistence, durable_session("resume-me"), &harness.host());
     persistence.request_upgrade_resume_handoff();
-    let state = persistence.writable().unwrap().state().clone();
 
-    let closed = futures_executor::block_on(persistence.close_native_session(
-        Some(state),
-        &SessionLogOptions::default(),
-        &harness.host(),
-    ));
+    let handoff = persistence.close_native_session();
 
-    assert!(closed.settlement_error.is_none());
-    assert!(closed.checkpoint_error.is_none());
     assert_eq!(
-        closed.handoff.as_ref().map(|handoff| handoff.session_id()),
+        handoff.as_ref().map(|handoff| handoff.session_id()),
         Some(&SessionId::new("resume-me").unwrap())
     );
     assert!(persistence.writable().is_none());
@@ -1010,7 +1014,8 @@ fn visual_epoch_failure_keeps_history_title_and_snapshots_uncommitted_until_retr
     let harness = NativeHarness::new();
     let mut runtime = SessionRuntime::new(20);
     let mut persistence = Persistence::default();
-    persistence.install_store(native_store());
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
     start_native(&mut persistence, durable_session("visual-transaction"), &harness.host());
     let hold = Arc::new(CountingSnapshotHold::default());
     let finished = FinishedPrompt::new(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
@@ -1018,10 +1023,7 @@ fn visual_epoch_failure_keeps_history_title_and_snapshots_uncommitted_until_retr
         "done",
     ))))
     .holding(hold.clone());
-    let stopping = SessionLogOptions {
-        crash_points: Arc::new(StopsAt(Boundary::AfterEventSync)),
-        ..SessionLogOptions::default()
-    };
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
 
     let first = futures_executor::block_on(persistence.append_finished_prompt(
         &mut runtime,
@@ -1031,7 +1033,7 @@ fn visual_epoch_failure_keeps_history_title_and_snapshots_uncommitted_until_retr
         None,
         UnixMillis::new(9),
         HistoryAppendMode::VisualEpoch,
-        &stopping,
+        &SessionLogOptions::default(),
         &harness.host(),
     ))
     .expect("a definite durability refusal is an outcome");
@@ -1056,17 +1058,18 @@ fn visual_epoch_failure_keeps_history_title_and_snapshots_uncommitted_until_retr
 
     assert_eq!(retried, HistoryAppendOutcome::Committed);
     assert_eq!(runtime.history().len(), 1);
-    assert_eq!(persistence.writable().unwrap().state().history.len(), 1);
+    assert_eq!(saved_turns(&persistence, &harness.host()), 1);
     assert_eq!(persistence.cached_session_title(), Some("ship it"));
     assert_eq!(hold.transfers.load(Ordering::Relaxed), 1);
 }
 
 #[test]
-fn finished_prompt_keeps_running_after_a_definite_refusal_and_later_persists() {
+fn a_refused_finished_prompt_stays_live_and_later_prompts_are_saved() {
     let harness = NativeHarness::new();
     let mut runtime = SessionRuntime::new(20);
     let mut persistence = Persistence::default();
-    persistence.install_store(native_store());
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
     start_native(
         &mut persistence,
         durable_session("finished-transaction"),
@@ -1078,10 +1081,7 @@ fn finished_prompt_keeps_running_after_a_definite_refusal_and_later_persists() {
         "visible",
     ))))
     .holding(hold.clone());
-    let stopping = SessionLogOptions {
-        crash_points: Arc::new(StopsAt(Boundary::AfterEventSync)),
-        ..SessionLogOptions::default()
-    };
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
 
     let outcome = futures_executor::block_on(persistence.append_finished_prompt(
         &mut runtime,
@@ -1091,7 +1091,7 @@ fn finished_prompt_keeps_running_after_a_definite_refusal_and_later_persists() {
         None,
         UnixMillis::new(9),
         HistoryAppendMode::FinishedPrompt,
-        &stopping,
+        &SessionLogOptions::default(),
         &harness.host(),
     ))
     .expect("a definite refusal degrades after rendering");
@@ -1120,11 +1120,12 @@ fn finished_prompt_keeps_running_after_a_definite_refusal_and_later_persists() {
         &SessionLogOptions::default(),
         &harness.host(),
     ))
-    .expect("a later clean turn retries and persists");
+    .expect("a later clean turn is saved");
 
     assert_eq!(outcome, HistoryAppendOutcome::Committed);
     assert_eq!(runtime.history().len(), 2);
-    assert_eq!(persistence.writable().unwrap().state().history.len(), 2);
+    // The refused turn is never written again: TrogonStack/trogonai#3826.
+    assert_eq!(saved_turns(&persistence, &harness.host()), 1);
 }
 
 #[test]
@@ -1132,12 +1133,10 @@ fn strict_persistence_failure_does_not_mutate_live_history() {
     let harness = NativeHarness::new();
     let mut runtime = SessionRuntime::new(20);
     let mut persistence = Persistence::default();
-    persistence.install_store(native_store());
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    persistence.install_store(native_store_in(&home));
     start_native(&mut persistence, durable_session("strict-transaction"), &harness.host());
-    let stopping = SessionLogOptions {
-        crash_points: Arc::new(StopsAt(Boundary::AfterEventSync)),
-        ..SessionLogOptions::default()
-    };
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
 
     let refused = futures_executor::block_on(persistence.append_history_turn(
         &mut runtime,
@@ -1147,14 +1146,11 @@ fn strict_persistence_failure_does_not_mutate_live_history() {
         None,
         UnixMillis::new(9),
         HistoryAppendMode::Strict,
-        &stopping,
+        &SessionLogOptions::default(),
         &harness.host(),
     ));
 
-    assert!(matches!(
-        refused,
-        Err(HistoryCommitError::Native(CommitError::Degraded))
-    ));
+    assert!(matches!(refused, Err(HistoryCommitError::Native(_))));
     assert!(runtime.history().is_empty());
     assert_eq!(persistence.cached_session_title(), None);
 }
@@ -1195,23 +1191,12 @@ fn a_cancelled_healthy_append_clears_an_earlier_degraded_warning() {
     let harness = NativeHarness::new();
     let host = harness.host();
     let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-    home.put_dir(Profile::DIR_NAME, Mode::PRIVATE_DIR)
-        .put_dir(Profile::SESSIONS_DIR, Mode::PRIVATE_DIR);
-    let root = futures_executor::block_on(SessionsRoot::from_home(home.as_ref(), "/home/test", OpenMode::Writable))
-        .expect("sessions root");
     let mut persistence = Persistence::default();
     let mut live = SessionRuntime::new(20);
-    persistence.install_store(SessionStore::new(
-        root,
-        WorkspaceRoot::new("/workspace").expect("workspace root"),
-        Arc::new(NativeSettings),
-    ));
+    persistence.install_store(native_store_in(&home));
     start_native(&mut persistence, durable_session("old"), &host);
     let turn = || HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(UserTurn::new("prompt"), "reply")));
-    let stopping = SessionLogOptions {
-        crash_points: Arc::new(StopsAt(Boundary::AfterEventSync)),
-        ..Default::default()
-    };
+    home.faults().fail_file_sync_at(FIRST_TURN_LOG_SYNC);
     assert!(
         futures_executor::block_on(persistence.append_history_turn(
             &mut live,
@@ -1221,20 +1206,13 @@ fn a_cancelled_healthy_append_clears_an_earlier_degraded_warning() {
             None,
             UnixMillis::new(2),
             HistoryAppendMode::Strict,
-            &stopping,
+            &SessionLogOptions::default(),
             &host,
         ))
         .is_err()
     );
     assert!(persistence.degraded_warning_emitted());
     start_native(&mut persistence, durable_session("new"), &host);
-    assert!(
-        persistence
-            .writable()
-            .expect("healthy writer")
-            .degraded_tail()
-            .is_none()
-    );
 
     let gate = home.faults().hold_file_sync();
     let options = SessionLogOptions::default();

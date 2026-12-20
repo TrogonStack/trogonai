@@ -9442,37 +9442,12 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
         self.settle_finished_prompts_for_shutdown();
         mark("settle_finished_prompts");
         if capture_resume_handoff {
-            let host = self.session_host();
             let mut persistence = self
                 .session_persistence
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let current = persistence
-                .writable()
-                .map(|writable| {
-                    let totals = (
-                        writable.state().total_input_tokens,
-                        writable.state().total_output_tokens,
-                    );
-                    let mut session = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let now = UnixMillis::from_system_time(self.clock.now()).unwrap_or(UnixMillis::new(0));
-                    persistence.snapshot_current_state(&mut session, totals.0, totals.1, now)
-                })
-                .transpose();
-            let current = match current {
-                Ok(current) => current,
-                Err(error) => {
-                    persistence.record_shutdown_failure(error.to_string());
-                    None
-                }
-            };
-            let outcome = block_on(persistence.close_native_session(current, &SessionLogOptions::default(), &host));
-            if let Some(error) = outcome.settlement_error {
-                persistence.record_shutdown_failure(error.to_string());
-            } else if let Some(error) = outcome.checkpoint_error {
-                persistence.record_shutdown_failure(error.to_string());
-            }
-            *self.handoff.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = outcome.handoff;
+            *self.handoff.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                persistence.close_native_session();
         }
         let handoff = if capture_resume_handoff {
             let handoff = self

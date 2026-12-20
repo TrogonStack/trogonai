@@ -350,11 +350,7 @@ impl NativeBrokerFixture {
         grant_suffix: &str,
     ) -> Result<Self, ()> {
         trogon_std::tls::install_default_crypto_provider();
-        let endpoint = inputs.address.strip_prefix("http://127.0.0.1:").ok_or(())?;
-        if endpoint
-            .parse::<u16>()
-            .ok()
-            .is_none_or(|port| port == 0 || port.to_string() != endpoint)
+        if !loopback(&inputs.address)
             || connection.is_empty()
             || grant_suffix.is_empty()
             || grant_suffix.len() > 64
@@ -511,6 +507,14 @@ impl NativeBrokerFixture {
     }
 }
 
+#[allow(dead_code)] // Only the Compose demo reopens stores.
+fn loopback(address: &str) -> bool {
+    address.strip_prefix("http://127.0.0.1:").is_some_and(|port| {
+        port.parse::<u16>()
+            .is_ok_and(|number| number != 0 && number.to_string() == port)
+    })
+}
+
 // Owner-authorized removal must work even for a connection that can no
 // longer obtain a grant. Do not launch an executor or request decryption.
 #[allow(dead_code)]
@@ -520,7 +524,7 @@ pub(crate) async fn remove_credential(
     connection: &str,
     registration: Option<&Registration>,
 ) -> Result<(), ()> {
-    if inputs.address != "http://127.0.0.1:8200" {
+    if !loopback(&inputs.address) {
         return Err(());
     }
     let js = async_nats::jetstream::new(inputs.broker);
@@ -725,7 +729,7 @@ struct Initialization {
     root_token: SecretString,
 }
 
-async fn local_openbao() -> (Child, TempDir, OpenBaoFixture) {
+pub(crate) async fn local_openbao() -> (Child, TempDir, OpenBaoFixture) {
     // OpenBaoSecretStore uses the environment's HTTP proxy settings.
     for name in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
         assert!(SystemEnv.var_os(name).is_none(), "unset HTTP proxies for local custody");

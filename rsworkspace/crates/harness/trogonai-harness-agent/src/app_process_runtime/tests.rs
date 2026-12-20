@@ -1,13 +1,11 @@
 use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_host::trace::Tracer;
-use trogonai_harness_output::compaction_activity::{CompactionError, ErrorProvenance, Origin, State};
-use trogonai_harness_types::UnixMillis;
 use trogonai_harness_types::gateway::Credential;
-use trogonai_harness_types::{ModelId, NoticeTone, ToolName, TurnId};
+use trogonai_harness_types::{ModelId, NoticeTone, ToolName};
 
 use super::{
-    CooperativePromptApp, CooperativeWork, PromptFailure, PromptFailureKind, WorkerSurfaceTick,
-    compaction_error_handled, format_error_body, format_tool_execution_error, process_next_cooperative_prompt,
+    CooperativePromptApp, PromptFailure, PromptFailureKind, WorkerSurfaceTick, format_error_body,
+    format_tool_execution_error, process_next_cooperative_prompt,
 };
 use crate::parallel_execution::ToolRunError;
 use crate::prompt_queue::{PermissionSnapshot, PromptRoute, QueuedPrompt};
@@ -170,54 +168,4 @@ fn tool_argument_failures_include_detail_and_correction() {
 
     assert!(body.contains("invalid JSON syntax"));
     assert!(body.contains("valid JSON"));
-}
-
-#[test]
-fn compaction_activity_error_routing_requires_exact_operation_and_turn() {
-    let mut registry = State::default();
-    let operation = registry.begin(Origin::Manual, Some(7), UnixMillis::new(0));
-    let task = CooperativeWork::CompactContext {
-        turn_id: TurnId::new(7),
-        operation_id: Some(operation),
-    };
-    let provenance = ErrorProvenance {
-        operation_id: operation,
-        turn_id: Some(7),
-        err: CompactionError::InvalidCompactionHandoff,
-    };
-
-    assert!(compaction_error_handled(
-        task,
-        Some(&provenance),
-        CompactionError::InvalidCompactionHandoff,
-    ));
-    assert!(!compaction_error_handled(
-        task,
-        None,
-        CompactionError::InvalidCompactionHandoff,
-    ));
-    assert!(!compaction_error_handled(
-        task,
-        Some(&provenance),
-        CompactionError::OutOfMemory,
-    ));
-
-    let stale_operation = ErrorProvenance {
-        operation_id: registry.begin(Origin::Manual, Some(7), UnixMillis::new(0)),
-        ..provenance
-    };
-    assert!(!compaction_error_handled(task, Some(&stale_operation), provenance.err,));
-
-    let stale_turn = ErrorProvenance {
-        turn_id: Some(8),
-        ..provenance
-    };
-    assert!(!compaction_error_handled(task, Some(&stale_turn), provenance.err));
-
-    let mut queued = prompt("next");
-    queued.turn_id = TurnId::new(7);
-    let prompt = CooperativeWork::Prompt(&queued);
-    assert!(compaction_error_handled(prompt, Some(&provenance), provenance.err));
-    assert!(!compaction_error_handled(prompt, Some(&stale_turn), provenance.err));
-    assert!(!compaction_error_handled(prompt, None, provenance.err));
 }

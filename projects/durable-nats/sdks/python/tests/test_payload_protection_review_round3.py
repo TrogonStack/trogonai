@@ -41,6 +41,7 @@ from tests.test_payload_protection_paths import (
     _seed_task,
     _tamper_ciphertext,
 )
+from tests._timeouts import HANG_DEADLINE
 
 
 def _key(value: int) -> bytes:
@@ -177,7 +178,7 @@ async def test_race_wait_wakes_for_recorded_branch_error() -> None:
 
     recorder = asyncio.create_task(record_error())
     await asyncio.wait_for(
-        engine._wait_for_any_race_branch(["run/0"]), timeout=1.0
+        engine._wait_for_any_race_branch(["run/0"]), timeout=HANG_DEADLINE
     )
     await recorder
     assert engine._race_task_errors == [error]
@@ -196,7 +197,7 @@ async def test_race_wait_without_branch_error_waits_for_settlement() -> None:
     settler = asyncio.create_task(settle())
     engine = CoroutineEngine(network, codec, {}, "run", "pid")
     await asyncio.wait_for(
-        engine._wait_for_any_race_branch(["run/0"]), timeout=1.0
+        engine._wait_for_any_race_branch(["run/0"]), timeout=HANG_DEADLINE
     )
     await settler
     assert engine._race_task_errors == []
