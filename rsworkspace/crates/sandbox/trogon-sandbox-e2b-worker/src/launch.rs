@@ -5,7 +5,7 @@ use std::time::Duration;
 use async_nats::jetstream;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
-use trogon_sandbox_contract::{ProviderKind, WorkerId};
+use trogon_sandbox_contract::{GuestRuntime, ProviderKind, WorkerId};
 use trogon_sandbox_protocol::{
     AttemptLedger, AuthorityConfig, AuthorityMode, DEFAULT_HEARTBEAT_INTERVAL, announced_dispatch_protocol,
     nats_connect, register_fence_file, spawn_heartbeat_loop,
@@ -30,6 +30,7 @@ pub async fn launch(
     if let Some(url) = &args.envd_url {
         config = config.with_envd_url(url.clone())?;
     }
+    let guest = config.guest();
     let timeout = Duration::from_secs(args.http_timeout_secs);
     let api = E2bApi::new(config, timeout)?;
     let envd = Envd::new(timeout)?;
@@ -60,6 +61,7 @@ pub async fn launch(
         &worker_id,
         args.max_concurrent_leases,
         args.regions.clone(),
+        guest,
         Arc::clone(&e2b),
         cancel.clone(),
     );
@@ -88,6 +90,7 @@ fn spawn_heartbeats(
     worker_id: &WorkerId,
     max_concurrent_leases: u32,
     regions: Vec<String>,
+    guest: Option<GuestRuntime>,
     provider: Arc<E2bWorkerProvider>,
     cancel: CancellationToken,
 ) {
@@ -106,7 +109,7 @@ fn spawn_heartbeats(
                 let (worker_id, regions, provider) = (beat_id.clone(), regions.clone(), Arc::clone(&provider));
                 async move {
                     let current = u32::try_from(provider.active_lease_count().await).unwrap_or(u32::MAX);
-                    build_heartbeat(&worker_id, max_concurrent_leases, current, &regions, protocol)
+                    build_heartbeat(&worker_id, max_concurrent_leases, current, &regions, guest, protocol)
                 }
             },
         );

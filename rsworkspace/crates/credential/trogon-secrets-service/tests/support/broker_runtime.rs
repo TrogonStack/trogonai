@@ -839,7 +839,6 @@ struct BrokerFixture {
     #[allow(dead_code)]
     granted_authority: GrantedAuthority,
     grants: GrantPins,
-    _servers: Option<(TlsTestServer, TlsTestServer)>,
     _bao: openbao_fixture::OpenBaoContainer,
     executor: Client,
     executor_xkey: XKey,
@@ -860,7 +859,11 @@ struct BrokerFixture {
 }
 
 impl BrokerFixture {
+    /// Adds each server to `servers` as soon as it runs, so that when a later step
+    /// panics the caller decides when its container is removed.
+    #[allow(clippy::too_many_arguments)]
     async fn start(
+        servers: &mut Vec<TlsTestServer>,
         tenant_account: &str,
         connection: &str,
         original: TokenSetPlaintext,
@@ -892,7 +895,7 @@ impl BrokerFixture {
             broker_key.public_key(),
             executor_key.public_key()
         );
-        let nats = TlsTestServer::start_with_configuration(&configuration).await;
+        let nats = servers.push_mut(TlsTestServer::start_with_configuration(&configuration).await);
         let broker_client = ConnectOptions::new()
             .require_tls(true)
             .add_root_certificates(nats.ca())
@@ -909,11 +912,11 @@ impl BrokerFixture {
             .await
             .expect("connect executor");
         let restore_key = KeyPair::new_user();
-        let restore_server = TlsTestServer::start_with_configuration(&format!(
+        let restore_configuration = format!(
             "jetstream {{store_dir: \"/data\"}}\nauthorization {{users: [{{nkey: \"{}\"}}]}}",
             restore_key.public_key()
-        ))
-        .await;
+        );
+        let restore_server = servers.push_mut(TlsTestServer::start_with_configuration(&restore_configuration).await);
         let restore_client = ConnectOptions::new()
             .require_tls(true)
             .add_root_certificates(restore_server.ca())
@@ -926,7 +929,6 @@ impl BrokerFixture {
                 broker: broker_client,
                 restore: restore_client,
                 executor,
-                servers: Some((nats, restore_server)),
             },
             openbao,
             secret: secret_ref(),
@@ -982,7 +984,6 @@ impl BrokerFixture {
             broker: broker_client,
             restore: restore_client,
             executor,
-            servers,
         } = transport;
         let jetstream = async_nats::jetstream::new(broker_client.clone());
         let restore_js = async_nats::jetstream::new(restore_client);
@@ -1231,7 +1232,6 @@ impl BrokerFixture {
         Ok(Self {
             granted_authority,
             grants,
-            _servers: servers,
             secret_ref: reference,
             cleanup,
             // Drop the bootstrap store and administrator once scoped clients exist.

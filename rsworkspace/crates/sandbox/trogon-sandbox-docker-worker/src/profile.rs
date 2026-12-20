@@ -119,7 +119,7 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| Provi
         // The container engine is the worker's own host: no region choice.
         regions: Vec::new(),
         supports_native_passthrough: CapabilitySupport::Supported,
-        ..Default::default()
+        ..PlacementCapability::container_only()
     },
     ingress: Default::default(),
 });

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use trogon_sandbox_contract::{GuestArchitecture, GuestRuntime};
 use url::Url;
 use wiremock::matchers::{body_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -16,6 +17,20 @@ const BUILD: &str = "11111111-2222-4333-8444-555555555555";
 fn api(server: &MockServer) -> Result<E2bApi, Box<dyn std::error::Error>> {
     let config = E2bConfig::new(Url::parse(&server.uri())?, DEFAULT_DOMAIN, "test-key")?;
     Ok(E2bApi::new(config, Duration::from_secs(5))?)
+}
+
+#[test]
+fn only_the_hosted_api_has_a_known_guest() -> TestResult {
+    let guest = |url: &str| -> Result<_, Box<dyn std::error::Error>> {
+        Ok(E2bConfig::new(Url::parse(url)?, DEFAULT_DOMAIN, "test-key")?.guest())
+    };
+    assert_eq!(
+        guest(DEFAULT_API_URL)?,
+        Some(GuestRuntime::native_linux(GuestArchitecture::Amd64))
+    );
+    assert_eq!(guest("https://api.e2b.example.test")?, None);
+    assert_eq!(guest("https://api.e2b.app.example.test")?, None);
+    Ok(())
 }
 
 fn valid_template() -> Value {

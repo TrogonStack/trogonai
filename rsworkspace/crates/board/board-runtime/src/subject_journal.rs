@@ -6,6 +6,7 @@ use async_nats::jetstream::{
     message::PublishMessage,
     stream::{RawMessageError, RawMessageErrorKind},
 };
+use std::sync::Arc;
 use trogon_decider::{EventData, EventDecode, Evolve};
 use trogon_decider_nats::{
     StreamStoreError, StreamSubject, TROGON_EVENT_HEADER_PREFIX, TROGON_EVENT_TYPE, record_stream_message,
@@ -38,25 +39,29 @@ pub(crate) enum JournalError {
     Position(#[from] trogon_decider_runtime::InvalidStreamPositionError),
 }
 
-/// An event stream, read and appended one subject at a time.
+/// An event stream, read and appended one subject at a time. Its NATS handles, over 1 KB, sit
+/// behind an `Arc` to keep them out of the futures that hold a `Journal`.
 #[derive(Clone)]
 pub(crate) struct Journal {
+    handles: Arc<JournalHandles>,
+    stream_name: &'static str,
+}
+
+struct JournalHandles {
     js: jetstream::Context,
     stream: jetstream::stream::Stream,
-    stream_name: &'static str,
 }
 
 impl Journal {
     pub(crate) fn new(js: jetstream::Context, stream: jetstream::stream::Stream, stream_name: &'static str) -> Self {
         Self {
-            js,
-            stream,
+            handles: Arc::new(JournalHandles { js, stream }),
             stream_name,
         }
     }
 
     pub(crate) fn stream(&self) -> &jetstream::stream::Stream {
-        &self.stream
+        &self.handles.stream
     }
 
     /// Replays one subject from `after` (exclusive) through its head into `state`.
@@ -111,7 +116,7 @@ impl StreamRead<str> for Journal {
         max_events: u64,
     ) -> Result<ReadStreamResponse, JournalError> {
         let subject = subject(request.stream_id)?;
-        let current_position = subject_current_position(&self.stream, &subject).await?;
+        let current_position = subject_current_position(self.stream(), &subject).await?;
         let mut response = ReadStreamResponse {
             current_position,
             events: Vec::new(),
@@ -125,7 +130,7 @@ impl StreamRead<str> for Journal {
         };
         while next <= head && (response.events.len() as u64) < max_events {
             let message = match self
-                .stream
+                .stream()
                 .get_first_raw_message_by_subject(subject.as_str(), next)
                 .await
             {
@@ -167,7 +172,13 @@ impl StreamAppend<str> for Journal {
             StreamWritePrecondition::NoStream => message.expected_last_subject_sequence(0),
             _ => message,
         };
-        let published = match self.js.send_publish(request.stream_id.to_owned(), message).await?.await {
+        let published = match self
+            .handles
+            .js
+            .send_publish(request.stream_id.to_owned(), message)
+            .await?
+            .await
+        {
             Ok(ack) if ack.duplicate => return Err(JournalError::Duplicate),
             Ok(ack) => ack.sequence,
             Err(error)

@@ -188,6 +188,11 @@ async fn a_proxy_network_replaces_inherited_accept_rules_before_start() -> TestR
         profile.isolation.egress_enforcement,
         trogon_sandbox_contract::EgressEnforcementLevel::BestEffort
     );
+    assert_eq!(profile.placement.template.as_deref(), Some(IMAGE));
+    assert_eq!(
+        profile.placement.image_kinds,
+        [trogon_sandbox_contract::ImageKind::ProviderImage]
+    );
     env.provider.cancel(&lease).await?;
     let calls = env.fake.calls();
     let start = calls

@@ -207,7 +207,11 @@ function PlanAccount({
     setError(undefined);
     setAccount(undefined);
     try {
-      await clearPlan(slot, account, controller.signal);
+      const outcome = await clearPlan(slot, account, controller.signal);
+      if (outcome === 'removing') {
+        if (!controller.signal.aborted) setError('The change is still finishing. Check the ChatGPT connection soon.');
+        return;
+      }
     } catch {
       if (!controller.signal.aborted) setError('Could not confirm the change. Check the ChatGPT connection.');
       return;

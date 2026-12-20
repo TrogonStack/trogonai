@@ -75,7 +75,7 @@ pub const fn contract_for(surface: ShellSurface, action: Action) -> FieldContrac
                 conflicts: &[],
             },
             Action::Interact => FieldContract {
-                allowed: &["action", "session_id", "chars", "yield_time_ms"],
+                allowed: &["action", "session_id", "chars", "keys", "yield_time_ms"],
                 required: &["action", "session_id"],
                 conflicts: &[],
             },
@@ -128,7 +128,7 @@ pub const fn contract(action: Action) -> FieldContract {
             conflicts: &[("profile", "shell")],
         },
         Action::Interact => FieldContract {
-            allowed: &["action", "session_id", "chars", "yield_time_ms"],
+            allowed: &["action", "session_id", "chars", "keys", "yield_time_ms"],
             required: &["action", "session_id"],
             conflicts: &[],
         },
