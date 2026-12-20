@@ -26,6 +26,7 @@ export interface ActorMessageIntent {
   readonly targetName: string;
   readonly targetKey: string;
   readonly payload: Value;
+  readonly delivered?: boolean;
 }
 
 function fail(status: number, message: string): never {
@@ -49,6 +50,53 @@ function head(inbox: ActorInbox, now: number): Entry | undefined {
 
 export function actorBarrier(inbox: ActorInbox | undefined, now: number) {
   return { last: inbox?.records.size ?? 0, first: inbox && head(inbox, now)?.record.sequence };
+}
+
+export function dispatchActorMessages(
+  inboxes: Map<string, ActorInbox>,
+  messages: Map<string, ActorMessageIntent>,
+  now: number,
+): number {
+  let delivered = 0;
+  const pending = [...messages.values()]
+    .filter(message => message.delivered !== true)
+    .sort((left, right) => left.messageId.localeCompare(right.messageId));
+  for (const intent of pending) {
+    const address = JSON.stringify([intent.targetName, intent.targetKey]);
+    const inbox: ActorInbox = inboxes.get(address) ?? {
+      records: new Map<string, Entry>(),
+      pending: [],
+    };
+    head(inbox, now);
+    const existing = inbox.records.get(intent.messageId);
+    if (existing) {
+      if (existing.record.method === "message" && isDeepStrictEqual(existing.record.input, intent.payload)) {
+        messages.set(intent.messageId, { ...intent, delivered: true });
+        delivered++;
+      }
+      continue;
+    }
+    if (inbox.records.size >= 0xffffffff) continue;
+    const record: ActorRecord = {
+      name: intent.targetName,
+      key: intent.targetKey,
+      invocationId: intent.messageId,
+      method: "message",
+      input: structuredClone(intent.payload),
+      maxAttempts: 3,
+      sequence: inbox.records.size + 1,
+      status: "queued",
+      attempt: 0,
+      checkpointIndex: 0,
+    };
+    const entry = { record, acceptedAt: now };
+    inbox.records.set(intent.messageId, entry);
+    inbox.pending.push(entry);
+    inboxes.set(address, inbox);
+    messages.set(intent.messageId, { ...intent, delivered: true });
+    delivered++;
+  }
+  return delivered;
 }
 
 const actionFields: Record<ActorRequest["action"], string[]> = {
@@ -201,6 +249,7 @@ export function localActor(
       targetName: request.targetName,
       targetKey: request.targetKey,
       payload: structuredClone(request.payload),
+      delivered: false,
     };
     const old = messages.get(request.messageId);
     if (old && (old.targetName !== intent.targetName || old.targetKey !== intent.targetKey ||
@@ -226,6 +275,7 @@ export function localActor(
           targetName: message.targetName,
           targetKey: message.targetKey,
           payload: structuredClone(message.payload),
+          delivered: false,
         };
         const old = messages.get(message.messageId);
         if (old && (old.targetName !== intent.targetName || old.targetKey !== intent.targetKey ||

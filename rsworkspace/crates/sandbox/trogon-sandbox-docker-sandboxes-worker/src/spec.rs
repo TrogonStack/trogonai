@@ -59,15 +59,25 @@ pub(crate) fn prepare_create(
             "only an empty workspace without mounts, drives or ports is available",
         ));
     }
+    let guest = profile.placement.guest;
+    let mut platform = spec.platform().clone();
+    let serves_guest = platform
+        .guest
+        .take()
+        .is_none_or(|target| guest.is_some_and(|runtime| target.matches(runtime)));
+    if !serves_guest || !platform.is_default() {
+        return Err(ProviderError::Unsupported(
+            "only the guest platform this worker is configured for is available",
+        ));
+    }
     if spec.network_policy().is_some()
         || spec.fs_policy().is_some_and(|policy| !policy.is_empty())
         || spec.user().is_some()
         || spec.wasi_capabilities().is_some()
         || !spec.secret_bindings().is_empty()
-        || !spec.platform().is_default()
     {
         return Err(ProviderError::Unsupported(
-            "host policies, user overrides, alternate platforms and secret bindings are unavailable",
+            "host policies, user overrides and secret bindings are unavailable",
         ));
     }
     if !spec.retention().is_default()
@@ -125,6 +135,7 @@ pub(crate) fn prepare_create(
         ttl_seconds: Some(request.ttl_seconds),
         cpus,
         memory_mib,
+        guest_architecture: guest.map(|runtime| runtime.architecture),
     })
 }
 

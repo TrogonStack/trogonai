@@ -3,6 +3,8 @@
 //! Nothing in a killed tree can remove the containers its worker made, so they have to be tied to the test process
 //! lifeline instead: the worker puts them in the PID namespace of the lifeline container, and the kernel ends them
 //! with it.
+
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 mod image_support;
@@ -171,7 +173,7 @@ async fn a_run_killed_with_sigkill_leaves_no_workload_running() -> anyhow::Resul
     eprintln!("lifeline container 15 s after the kill: {lifeline_state}");
     // Only the two containers this run made, whatever the assertion says.
     for id in [&workload, &lifeline] {
-        let _ = targeted_process_support::kill_then_remove(&docker, id).await;
+        let _ = trogon_nats::test_support::kill_then_remove(&docker, id).await;
     }
     gone
 }

@@ -14,6 +14,10 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use trogonai_harness_agent::runtime_execution_memory::hook_context_message;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -41,7 +45,7 @@ impl AcpClient {
         )
     )]
     fn spawn(profile: &Profile, cwd: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+        let mut child = Command::new(agent_binary::path())
             .args(["acp", "--model", "pty/model"])
             .env_clear()
             .env("HOME", profile.home())
@@ -205,7 +209,7 @@ impl Mailbox {
     }
 
     fn server(&self) -> Value {
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_prompt_hook_server.py");
+        let fixture = fixture::path("mcp_prompt_hook_server.py");
         json!({
             "name": "mail",
             "command": "/usr/bin/python3",

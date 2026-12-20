@@ -1,6 +1,7 @@
 //! What the running host holds. The modules that use these types give them
 //! behaviour; this one stays below all of them.
 use super::*;
+use tokio_util::task::TaskTracker;
 
 pub(super) struct Host {
     pub(super) origin: String,
@@ -15,6 +16,8 @@ pub(super) struct Host {
     pub(super) sessions: Mutex<HashMap<Binding, Arc<Mutex<Session>>>>,
     pub(super) storage: Option<storage::Storage>,
     pub(super) plans: [Mutex<Plan>; 2],
+    /// Disposable containers still being removed. `Host::shutdown` waits for them.
+    pub(super) removals: TaskTracker,
     pub(super) _bus: Option<TlsTestServer>,
 }
 
@@ -77,7 +80,9 @@ pub(super) struct Connection {
     pub(super) ledger: ledger::Ledger,
     pub(super) until: Instant,
     pub(super) link: Option<Link>,
-    pub(super) _bus: Option<TlsTestServer>,
+    pub(super) removals: TaskTracker,
+    /// The bus and the relay journal's restore server, when isolated.
+    pub(super) servers: Option<[TlsTestServer; 2]>,
 }
 
 #[derive(Default)]

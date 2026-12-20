@@ -17,18 +17,18 @@ pub(crate) use async_trait::async_trait;
 pub(crate) use futures_util::StreamExt;
 pub(crate) use futures_util::task::noop_waker_ref;
 pub(crate) use trogonai::provider::{
-    EventStream, FinishReason, Message, ProviderCompletion, ProviderError, ProviderRequest,
-    StreamEvent, StreamProvider, ToolCall, ToolCallId, ToolName, ToolStatus,
+    EventStream, FinishReason, Message, ProviderCompletion, ProviderError, ProviderRequest, StreamEvent,
+    StreamProvider, ToolCall, ToolCallId, ToolName, ToolStatus,
 };
 pub(crate) use trogonai::{
-    Error, ModelId, Prompt, RequestId, SessionEvent, SessionId, SessionReopenError, StopReason,
-    System, TurnPresentationOutcome,
+    Error, ModelId, Prompt, RequestId, SessionEvent, SessionId, SessionReopenError, StopReason, System,
+    TurnPresentationOutcome,
 };
+pub(crate) use trogonai_harness_sdk_external_consumer_acceptance::typed_prompt;
 pub(crate) use trogonai_native::LocalHost;
 
 pub(crate) const FIRST: &str = "Read proof.txt once and retain the completed conversation.";
-pub(crate) const SECOND: &str =
-    "Use the retained conversation without reading the workspace again.";
+pub(crate) const SECOND: &str = "Use the retained conversation without reading the workspace again.";
 pub(crate) const SENTINEL: &str = "canonical-completed-session-read-proof";
 pub(crate) const FIRST_FINAL: &str = "first-canonical-answer";
 pub(crate) const SECOND_FINAL: &str = "second-fresh-prompt-answer";
@@ -80,17 +80,10 @@ impl Fixture {
             .lines()
             .filter_map(|line| line.split_once(CREATED).map(|(_, id)| id.trim()))
             .collect();
-        assert_eq!(
-            ids.len(),
-            1,
-            "childA emits exactly its actual completed SessionId"
-        );
+        assert_eq!(ids.len(), 1, "childA emits exactly its actual completed SessionId");
         let id = SessionId::new(ids[0]).unwrap();
         assert!(
-            self.state()
-                .join(id.as_str())
-                .join("session.json")
-                .is_file(),
+            self.state().join(id.as_str()).join("session.json").is_file(),
             "completed data must use the canonical native session directory and manifest"
         );
         assert!(!snapshot(&self.state()).is_empty());
@@ -116,13 +109,7 @@ impl Drop for OwnedChild {
     }
 }
 
-pub(crate) fn child(
-    fixture: &Fixture,
-    case: &str,
-    id: Option<&SessionId>,
-    state: &Path,
-    workspace: &Path,
-) -> String {
+pub(crate) fn child(fixture: &Fixture, case: &str, id: Option<&SessionId>, state: &Path, workspace: &Path) -> String {
     let sequence = NEXT.fetch_add(1, Ordering::SeqCst);
     let output = fixture.0.join(format!("{case}-{sequence}.child-output"));
     let file = std::fs::File::create(&output).unwrap();
@@ -172,10 +159,7 @@ pub(crate) fn child(
         "child must reach its actual acceptance marker: {output}"
     );
     assert!(
-        std::fs::read_dir(fixture.0.join("home"))
-            .unwrap()
-            .next()
-            .is_none(),
+        std::fs::read_dir(fixture.0.join("home")).unwrap().next().is_none(),
         "explicit state authority must not create a default home profile"
     );
     output
@@ -196,10 +180,7 @@ pub(crate) fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
                 assert!(kind.is_file() && kind.len() <= 16 * 1024 * 1024);
                 let bytes = std::fs::read(&path).unwrap();
                 *total += bytes.len();
-                assert!(
-                    *total <= 32 * 1024 * 1024,
-                    "bounded native state inspection"
-                );
+                assert!(*total <= 32 * 1024 * 1024, "bounded native state inspection");
                 out.insert(path.strip_prefix(root).unwrap().to_owned(), bytes);
             }
         }
@@ -281,12 +262,7 @@ impl StreamProvider for Provider {
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
         let index = self.calls.fetch_add(1, Ordering::SeqCst);
         assert_eq!(request.model.as_str(), "gpt-4");
-        assert!(
-            request
-                .tools
-                .iter()
-                .any(|tool| tool.name.as_str() == "read_file")
-        );
+        assert!(request.tools.iter().any(|tool| tool.name.as_str() == "read_file"));
         assert!(
             !request
                 .tools
@@ -298,7 +274,7 @@ impl StreamProvider for Provider {
             (ProviderMode::Create, 0) => {
                 assert_eq!(messages.len(), 1);
                 assert!(
-                    matches!(messages[0],Message::User{content,images} if content==FIRST&&images.is_empty())
+                    matches!(messages[0],Message::User{content,images} if typed_prompt(content)==FIRST&&images.is_empty())
                 );
                 let call = ToolCall::local(
                     ToolCallId::new("canonical-read").unwrap(),
@@ -355,7 +331,7 @@ impl StreamProvider for Provider {
                     if content==FIRST_FINAL&&tool_calls.is_empty())
                 );
                 assert!(
-                    matches!(messages[5],Message::User{content,images} if content==SECOND&&images.is_empty())
+                    matches!(messages[5],Message::User{content,images} if typed_prompt(content)==SECOND&&images.is_empty())
                 );
                 Ok(text(SECOND_FINAL))
             }
@@ -372,12 +348,7 @@ impl StreamProvider for Provider {
     }
 }
 
-pub(crate) fn configured(
-    workspace: &Path,
-    state: &Path,
-    provider: Arc<Provider>,
-    durable: bool,
-) -> System {
+pub(crate) fn configured(workspace: &Path, state: &Path, provider: Arc<Provider>, durable: bool) -> System {
     let native = if durable {
         LocalHost::durable_read_only(workspace, state)
             .expect("SDK must admit an explicit canonical state root apart from tool workspace")
@@ -396,10 +367,7 @@ pub(crate) fn bounded<F: Future>(future: F) -> F::Output {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut future = Box::pin(future);
     loop {
-        if let Poll::Ready(value) = future
-            .as_mut()
-            .poll(&mut Context::from_waker(noop_waker_ref()))
-        {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut Context::from_waker(noop_waker_ref())) {
             return value;
         }
         assert!(
@@ -416,8 +384,7 @@ pub(crate) fn drive(
     prompt: &str,
     expected: &str,
 ) -> Vec<trogonai::EventEnvelope> {
-    let mut run =
-        bounded(session.start(Prompt::identified(RequestId::new(id).unwrap(), prompt))).unwrap();
+    let mut run = bounded(session.start(Prompt::identified(RequestId::new(id).unwrap(), prompt))).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut events = Vec::new();
     while let Some(event) = bounded(run.next()) {
@@ -463,11 +430,7 @@ pub(crate) fn queued_case(case: &str, root: &Path, workspace: &Path, state: &Pat
             .expect("identified native intake must acknowledge the durable input");
         assert_eq!(&acknowledgement.session, id);
         assert_eq!(acknowledgement.input, input);
-        std::fs::write(
-            root.join("queued-acknowledged.boundary"),
-            b"ack-future-returned",
-        )
-        .unwrap();
+        std::fs::write(root.join("queued-acknowledged.boundary"), b"ack-future-returned").unwrap();
     } else {
         let before = metadata_witness(&root.join("journal"));
         let observed = bounded(queue.reconnect()).unwrap();
@@ -543,23 +506,13 @@ pub(crate) struct NodeWitness {
 }
 
 pub(crate) fn metadata_witness(root: &Path) -> BTreeMap<PathBuf, NodeWitness> {
-    fn walk(
-        root: &Path,
-        path: &Path,
-        bytes: &mut usize,
-        result: &mut BTreeMap<PathBuf, NodeWitness>,
-    ) {
+    fn walk(root: &Path, path: &Path, bytes: &mut usize, result: &mut BTreeMap<PathBuf, NodeWitness>) {
         let metadata = std::fs::symlink_metadata(path).unwrap();
         assert!(!metadata.file_type().is_symlink());
         assert!(metadata.is_dir() || metadata.is_file());
         let data = if metadata.is_file() {
-            *bytes = bytes
-                .checked_add(usize::try_from(metadata.len()).unwrap())
-                .unwrap();
-            assert!(
-                *bytes <= 32 * 1024 * 1024,
-                "retain existing total capture bound"
-            );
+            *bytes = bytes.checked_add(usize::try_from(metadata.len()).unwrap()).unwrap();
+            assert!(*bytes <= 32 * 1024 * 1024, "retain existing total capture bound");
             std::fs::read(path).unwrap()
         } else {
             Vec::new()
@@ -623,13 +576,11 @@ pub(crate) fn native_journal_store(
 }
 
 pub(crate) use trogonai_harness_host::handoff::{
-    ClaimAccess, ClaimRequest, HandoffError, HandoffStore, RecoveryTarget, Settlement,
-    WorkerAdmissionId, WorkerAdmissionReceipt, WorkerAdmissionRequest, WorkerAdmissionStatus,
-    WorkerClaim,
+    ClaimAccess, ClaimRequest, HandoffError, HandoffStore, RecoveryTarget, Settlement, WorkerAdmissionId,
+    WorkerAdmissionReceipt, WorkerAdmissionRequest, WorkerAdmissionStatus, WorkerClaim,
 };
 pub(crate) use trogonai_harness_host::journal::{
-    JournalCursor, JournalEpoch, JournalId, JournalLoad, JournalStore, JournalStoreError,
-    LoadBounds,
+    JournalCursor, JournalEpoch, JournalId, JournalLoad, JournalStore, JournalStoreError, LoadBounds,
 };
 pub(crate) use trogonai_harness_types::ContentHash;
 
@@ -650,11 +601,7 @@ impl ObservedNative {
 
 #[async_trait]
 impl JournalStore for ObservedNative {
-    async fn load(
-        &self,
-        id: &JournalId,
-        bounds: LoadBounds,
-    ) -> Result<JournalLoad, JournalStoreError> {
+    async fn load(&self, id: &JournalId, bounds: LoadBounds) -> Result<JournalLoad, JournalStoreError> {
         self.native.load(id, bounds).await
     }
     async fn append(
@@ -675,20 +622,11 @@ impl JournalStore for ObservedNative {
         self.mutations.fetch_add(1, Ordering::SeqCst);
         self.native.checkpoint(id, expected, snapshot).await
     }
-    async fn put_blob(
-        &self,
-        id: &JournalId,
-        digest: &ContentHash,
-        bytes: &[u8],
-    ) -> Result<(), JournalStoreError> {
+    async fn put_blob(&self, id: &JournalId, digest: &ContentHash, bytes: &[u8]) -> Result<(), JournalStoreError> {
         self.mutations.fetch_add(1, Ordering::SeqCst);
         self.native.put_blob(id, digest, bytes).await
     }
-    async fn get_blob(
-        &self,
-        id: &JournalId,
-        digest: &ContentHash,
-    ) -> Result<Option<Vec<u8>>, JournalStoreError> {
+    async fn get_blob(&self, id: &JournalId, digest: &ContentHash) -> Result<Option<Vec<u8>>, JournalStoreError> {
         self.native.get_blob(id, digest).await
     }
     async fn put_blob_at_epoch(
@@ -699,9 +637,7 @@ impl JournalStore for ObservedNative {
         bytes: &[u8],
     ) -> Result<(), JournalStoreError> {
         self.mutations.fetch_add(1, Ordering::SeqCst);
-        self.native
-            .put_blob_at_epoch(id, epoch, digest, bytes)
-            .await
+        self.native.put_blob_at_epoch(id, epoch, digest, bytes).await
     }
     async fn get_blob_at_epoch(
         &self,
@@ -729,10 +665,7 @@ impl HandoffStore for ObservedNative {
         self.authority_calls.fetch_add(1, Ordering::SeqCst);
         self.native.prepare_worker_admission(request).await
     }
-    async fn admit_worker_admission(
-        &self,
-        admission: &WorkerAdmissionReceipt,
-    ) -> Result<WorkerClaim, HandoffError> {
+    async fn admit_worker_admission(&self, admission: &WorkerAdmissionReceipt) -> Result<WorkerClaim, HandoffError> {
         self.mutations.fetch_add(1, Ordering::SeqCst);
         self.authority_calls.fetch_add(1, Ordering::SeqCst);
         self.native.admit_worker_admission(admission).await
@@ -767,11 +700,7 @@ impl HandoffStore for ObservedNative {
         self.authority_calls.fetch_add(1, Ordering::SeqCst);
         self.native.check_journal(claim)
     }
-    async fn confirm_claim(
-        &self,
-        claim: &WorkerClaim,
-        access: ClaimAccess,
-    ) -> Result<(), HandoffError> {
+    async fn confirm_claim(&self, claim: &WorkerClaim, access: ClaimAccess) -> Result<(), HandoffError> {
         self.authority_calls.fetch_add(1, Ordering::SeqCst);
         self.native.confirm_claim(claim, access).await
     }
@@ -797,10 +726,7 @@ impl HandoffStore for ObservedNative {
         self.authority_calls.fetch_add(1, Ordering::SeqCst);
         self.native.recovery_target(claim, proposed).await
     }
-    async fn bound_recovery_target(
-        &self,
-        claim: &WorkerClaim,
-    ) -> Result<Option<RecoveryTarget>, HandoffError> {
+    async fn bound_recovery_target(&self, claim: &WorkerClaim) -> Result<Option<RecoveryTarget>, HandoffError> {
         self.authority_calls.fetch_add(1, Ordering::SeqCst);
         self.native.bound_recovery_target(claim).await
     }
@@ -831,9 +757,7 @@ impl HandoffStore for ObservedNative {
     ) -> Result<(), JournalStoreError> {
         self.mutations.fetch_add(1, Ordering::SeqCst);
         self.authority_calls.fetch_add(1, Ordering::SeqCst);
-        self.native
-            .checkpoint_claimed(claim, expected, snapshot)
-            .await
+        self.native.checkpoint_claimed(claim, expected, snapshot).await
     }
 }
 
@@ -852,9 +776,7 @@ impl trogonai_harness_session::migration::MigrationSettings for ReopenPreference
         &self,
         _: &trogonai_harness_session::layout::WorkspaceRoot,
     ) -> trogonai_harness_session::durable_state::DurableSessionPreferences {
-        trogonai_harness_session::durable_state::DurableSessionPreferences::new(
-            ModelId::new("gpt-4").unwrap(),
-        )
+        trogonai_harness_session::durable_state::DurableSessionPreferences::new(ModelId::new("gpt-4").unwrap())
     }
 }
 
@@ -871,13 +793,8 @@ pub(crate) fn canonical_fixture_store(
     use trogonai_harness_session::native_embed::NativeEmbedSessionStore;
     use trogonai_harness_session::root::SessionsRoot;
 
-    let directory =
-        trogonai_harness_host_native::private_state::open_private_dir(&fixture.state()).unwrap();
-    let root = SessionsRoot::over(
-        PrivateStore::new(directory),
-        fixture.state(),
-        OpenMode::Writable,
-    );
+    let directory = trogonai_harness_host_native::private_state::open_private_dir(&fixture.state()).unwrap();
+    let root = SessionsRoot::over(PrivateStore::new(directory), fixture.state(), OpenMode::Writable);
     let workspace = fixture.workspace();
     let workspace = WorkspaceRoot::new(workspace.to_str().unwrap()).unwrap();
     NativeEmbedSessionStore::new(
@@ -951,8 +868,7 @@ pub(crate) fn observed_native(fixture: &Fixture) -> Arc<ObservedNative> {
     let before = bounded(observed.load(&control, guard_bounds())).unwrap();
     assert!(before.snapshot.is_none() && before.events.is_empty());
     assert_eq!(before.cursor.sequence.get(), 0);
-    let inbox =
-        trogonai_harness_acp::worker_handoff::WorkerInbox::new(observed.clone(), control.clone());
+    let inbox = trogonai_harness_acp::worker_handoff::WorkerInbox::new(observed.clone(), control.clone());
     let input = trogonai::QueuedInputId::new("intake-guard-positive-write").unwrap();
     assert_eq!(
         bounded(inbox.enqueue(input.clone(), "native observer positive control", &[])).unwrap(),
@@ -965,10 +881,7 @@ pub(crate) fn observed_native(fixture: &Fixture) -> Arc<ObservedNative> {
     );
     let after = bounded(observed.native.load(&control, guard_bounds())).unwrap();
     assert_eq!(after.cursor.epoch, before.cursor.epoch);
-    assert_eq!(
-        after.cursor.sequence.get(),
-        before.cursor.sequence.get() + 1
-    );
+    assert_eq!(after.cursor.sequence.get(), before.cursor.sequence.get() + 1);
     assert_eq!(after.events.len(), 1);
     let replayed = bounded(trogonai_harness_agent::portable_journal::Journal::open(
         observed.native.clone(),
@@ -976,33 +889,20 @@ pub(crate) fn observed_native(fixture: &Fixture) -> Arc<ObservedNative> {
     ))
     .unwrap();
     assert_eq!(replayed.state().pending_inputs().count(), 1);
-    assert_eq!(
-        replayed.state().pending_inputs().next().unwrap().input.id,
-        input
-    );
+    assert_eq!(replayed.state().pending_inputs().next().unwrap().input.id, input);
     assert!(replayed.state().history().is_empty() && replayed.state().open_turn().is_none());
     assert_eq!(
         bounded(inbox.enqueue(input.clone(), "native observer positive control", &[])).unwrap(),
         input
     );
-    assert_eq!(
-        observed.counts(),
-        (1, 0),
-        "a real exact retry is observational"
-    );
+    assert_eq!(observed.counts(), (1, 0), "a real exact retry is observational");
     observed
 }
 
 pub(crate) fn admitted_cold_fixture() -> (Fixture, SessionId) {
     let fixture = Fixture::new();
     let id = fixture.create();
-    child(
-        &fixture,
-        "reopen",
-        Some(&id),
-        &fixture.state(),
-        &fixture.workspace(),
-    );
+    child(&fixture, "reopen", Some(&id), &fixture.state(), &fixture.workspace());
     std::fs::remove_file(fixture.workspace().join("proof.txt")).unwrap();
     (fixture, id)
 }
@@ -1010,13 +910,7 @@ pub(crate) fn admitted_cold_fixture() -> (Fixture, SessionId) {
 pub(crate) fn guard_roots(fixtures: &[&Fixture]) -> Vec<PathBuf> {
     fixtures
         .iter()
-        .flat_map(|fixture| {
-            [
-                fixture.state(),
-                fixture.workspace(),
-                fixture.0.join("journal"),
-            ]
-        })
+        .flat_map(|fixture| [fixture.state(), fixture.workspace(), fixture.0.join("journal")])
         .collect()
 }
 
@@ -1075,15 +969,10 @@ pub(crate) fn require_guard_refusal(guard: IntakeGuard<'_>) {
         .map(|path| (path.clone(), metadata_witness(path)))
         .collect();
     let counts = observed.counts();
-    assert_eq!(
-        counts,
-        (1, 0),
-        "positive native control precedes the refusal case"
-    );
+    assert_eq!(counts, (1, 0), "positive native control precedes the refusal case");
     assert_eq!(provider.calls(), 0);
     assert!(!fixture.workspace().join("proof.txt").exists());
-    let capability =
-        trogonai::JournalCapability::admitted(id.clone(), journal.clone(), observed.clone());
+    let capability = trogonai::JournalCapability::admitted(id.clone(), journal.clone(), observed.clone());
     println!("SDK_INTAKE_GUARD_PREREQUISITES_VERIFIED={case}");
     let result = bounded(system.intake(id, capability));
     assert_eq!(
@@ -1091,11 +980,7 @@ pub(crate) fn require_guard_refusal(guard: IntakeGuard<'_>) {
         counts,
         "{case}: refusal must precede every native mutation or claim operation"
     );
-    assert_eq!(
-        provider.calls(),
-        0,
-        "{case}: refusal cannot invoke a provider"
-    );
+    assert_eq!(provider.calls(), 0, "{case}: refusal cannot invoke a provider");
     assert_eq!(
         bounded(observed.native.load(&journal, guard_bounds())).unwrap(),
         native_before,
@@ -1114,9 +999,7 @@ pub(crate) fn require_guard_refusal(guard: IntakeGuard<'_>) {
         Err(Error::Queue(actual)) => {
             assert_eq!(actual, expected, "{case}: exact typed intake refusal")
         }
-        Err(other) => panic!(
-            "SDK_INTAKE_GUARD_EXPECTED_TYPED_REFUSAL[{case}]: expected {expected:?}, got {other:?}"
-        ),
+        Err(other) => panic!("SDK_INTAKE_GUARD_EXPECTED_TYPED_REFUSAL[{case}]: expected {expected:?}, got {other:?}"),
         Ok(_) => {
             panic!("SDK_INTAKE_GUARD_EXPECTED_TYPED_REFUSAL[{case}]: invalid admission succeeded")
         }
@@ -1130,12 +1013,8 @@ pub(crate) fn completed_session_child_main() {
     let workspace = PathBuf::from(std::env::var_os(CHILD_WORKSPACE).unwrap());
     let state = PathBuf::from(std::env::var_os(CHILD_STATE).unwrap());
     assert!(root.is_absolute() && workspace.is_absolute() && state.is_absolute());
-    assert!(
-        workspace.starts_with(&root) && state.starts_with(&root) && !workspace.starts_with(&state)
-    );
-    let id = std::env::var(CHILD_ID)
-        .ok()
-        .map(|id| SessionId::new(id).unwrap());
+    assert!(workspace.starts_with(&root) && state.starts_with(&root) && !workspace.starts_with(&state));
+    let id = std::env::var(CHILD_ID).ok().map(|id| SessionId::new(id).unwrap());
     match case.as_str() {
         "create" | "volatile" => {
             let provider = Provider::new(ProviderMode::Create, &root);
@@ -1144,8 +1023,16 @@ pub(crate) fn completed_session_child_main() {
             let session = bounded(system.open()).unwrap();
             assert_eq!(provider.calls(), 0);
             let events = drive(&session, "completed-first-command", FIRST, FIRST_FINAL);
-            assert_eq!(events.iter().filter(|event|matches!(&event.event,SessionEvent::ToolFinished{call_id,result:Some(result),..}
-                if call_id.as_str()=="canonical-read"&&result.contains(SENTINEL))).count(),1);
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(
+                        |event| matches!(&event.event,SessionEvent::ToolFinished{call_id,result:Some(result),..}
+                if call_id.as_str()=="canonical-read"&&result.contains(SENTINEL))
+                    )
+                    .count(),
+                1
+            );
             assert_eq!(provider.calls(), 2);
             println!("{CREATED}{}", session.id().as_str());
             if case == "volatile" {
@@ -1153,10 +1040,7 @@ pub(crate) fn completed_session_child_main() {
                 drop(session);
                 let forbidden = Provider::new(ProviderMode::Forbid, &root);
                 let fresh = configured(&workspace, &state, forbidden.clone(), false);
-                assert!(matches!(
-                    bounded(fresh.reopen(&id)),
-                    Err(Error::NotImplemented(_))
-                ));
+                assert!(matches!(bounded(fresh.reopen(&id)), Err(Error::NotImplemented(_))));
                 assert_eq!(forbidden.calls(), 0);
                 assert!(snapshot(&state).is_empty());
             }
@@ -1171,8 +1055,8 @@ pub(crate) fn completed_session_child_main() {
                 &root,
             );
             let system = configured(&workspace, &state, provider.clone(), true);
-            let session = bounded(system.reopen(id.as_ref().unwrap()))
-                .expect("fresh facade loads completed canonical state");
+            let session =
+                bounded(system.reopen(id.as_ref().unwrap())).expect("fresh facade loads completed canonical state");
             assert_eq!(session.id(), id.as_ref().unwrap());
             assert_eq!(provider.calls(), 0, "reopen must not start model/tool work");
             if case == "continue" {

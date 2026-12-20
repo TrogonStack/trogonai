@@ -1,3 +1,8 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test support drives the daemon directly, outside the sandbox's deadlines"
+)]
+
 use std::collections::VecDeque;
 use std::future::Future;
 use std::io::Write;

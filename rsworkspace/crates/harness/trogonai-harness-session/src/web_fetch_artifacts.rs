@@ -10,7 +10,9 @@
 //! A store also has a ceiling, in bytes and in files, and reserving against it
 //! happens before the write rather than after: a fetch that would put the store
 //! over is refused while refusing it is still free, and a write that then fails
-//! gives the reservation back.
+//! gives the reservation back. A write dropped before it finished, or one whose
+//! file may be in place without being confirmed, is settled by counting the
+//! directory again before the next reservation.
 //!
 //! The directory itself is the private-state seam: names are resolved inside the
 //! store's own open handle rather than by building a path, the store is created
@@ -350,6 +352,8 @@ pub struct Store {
     names_durable: bool,
     display_dir: String,
     quota: Quota,
+    /// Set from before a write's bytes can land until its reservation is known to match the directory.
+    recount_due: bool,
 }
 
 impl Store {
@@ -385,6 +389,7 @@ impl Store {
             names_durable: false,
             display_dir: format!("{}/{RELATIVE_DIR}", session_path.trim_end_matches('/')),
             quota: Quota::new(limits),
+            recount_due: false,
         };
         store.reconcile().await?;
         Ok(store)
@@ -467,9 +472,12 @@ impl Store {
 
     /// Writes fetched bytes under a handle the caller already has.
     ///
-    /// Room is claimed before the write and given back if it does not happen,
-    /// so a fetch that would put the store over is refused while refusing it is
-    /// still free. The bytes land as a whole file or not at all.
+    /// Room is checked before anything is made, so a fetch that would put the
+    /// store over is refused while refusing it is still free. It is claimed once
+    /// the directory is ready, since nothing can land before then, and given back
+    /// if the write does not happen. The bytes land as a whole file or not at
+    /// all. A future dropped while they were landing cannot say whether they did,
+    /// so the next write counts the directory again before claiming room.
     ///
     /// # Errors
     ///
@@ -481,15 +489,24 @@ impl Store {
         mime_type: &str,
         bytes: &[u8],
     ) -> Result<Artifact, StoreError> {
-        self.quota.reserve(bytes.len())?;
-        let written = match self.writable_dir().await {
-            Ok(dir) => dir.replace(&handle.leaf(), bytes).await.map_err(StoreError::Durable),
-            Err(error) => Err(error),
-        };
-        if let Err(error) = written {
-            self.quota.rollback(bytes.len());
-            return Err(error);
+        if self.recount_due {
+            self.reconcile().await?;
+            self.recount_due = false;
         }
+        let mut reserved = self.quota;
+        reserved.reserve(bytes.len())?;
+        let dir = self.writable_dir().await?;
+        self.quota = reserved;
+        self.recount_due = true;
+        let written = dir.replace(&handle.leaf(), bytes).await;
+        // An unconfirmed rename can leave the file in place, so its room stays claimed.
+        if !matches!(written, Err(DurableError::Indeterminate(_))) {
+            self.recount_due = false;
+            if written.is_err() {
+                self.quota.rollback(bytes.len());
+            }
+        }
+        written?;
         Ok(Artifact {
             display_path: self.path_for(&handle),
             mime_type: normalized_mime(mime_type),

@@ -382,6 +382,11 @@ impl Store {
             },
         )
         .await?;
+        let keyed = std::sync::Arc::new(keyed_streams::KeyedHandles {
+            js: js.clone(),
+            stream: stream.clone(),
+            snapshots: snapshots.clone(),
+        });
         let shared = StoreHandles {
             deletions: std::sync::Arc::new(issues::deletion::DeletionProjection::new(
                 js.clone(),
@@ -394,49 +399,14 @@ impl Store {
             attachment_refs: Default::default(),
             pull_watchers: Default::default(),
             access_cache,
-            requests: keyed_streams::KeyedStreams::new(
-                js.clone(),
-                stream.clone(),
-                snapshots.clone(),
-                constants::REQUESTS_SCOPE,
-            ),
-            subscriptions: keyed_streams::KeyedStreams::new(
-                js.clone(),
-                stream.clone(),
-                snapshots.clone(),
-                constants::SUBSCRIPTIONS_SCOPE,
-            ),
-            inbox: keyed_streams::KeyedStreams::new(
-                js.clone(),
-                stream.clone(),
-                snapshots.clone(),
-                constants::INBOX_SCOPE,
-            ),
-            views: keyed_streams::KeyedStreams::new(
-                js.clone(),
-                stream.clone(),
-                snapshots.clone(),
-                constants::VIEWS_SCOPE,
-            ),
-            uploads: keyed_streams::KeyedStreams::new(
-                js.clone(),
-                stream.clone(),
-                snapshots.clone(),
-                constants::UPLOADS_SCOPE,
-            ),
-            github_automation: keyed_streams::KeyedStreams::new(
-                js.clone(),
-                stream.clone(),
-                snapshots.clone(),
-                constants::GITHUB_AUTOMATION_SCOPE,
-            ),
-            projects: keyed_streams::KeyedStreams::new(
-                js.clone(),
-                stream.clone(),
-                snapshots.clone(),
-                constants::PROJECTS_SCOPE,
-            ),
-            handles: handles::Handles::new(js.clone(), stream.clone(), snapshots.clone()),
+            requests: keyed_streams::KeyedStreams::new(keyed.clone(), constants::REQUESTS_SCOPE),
+            subscriptions: keyed_streams::KeyedStreams::new(keyed.clone(), constants::SUBSCRIPTIONS_SCOPE),
+            inbox: keyed_streams::KeyedStreams::new(keyed.clone(), constants::INBOX_SCOPE),
+            views: keyed_streams::KeyedStreams::new(keyed.clone(), constants::VIEWS_SCOPE),
+            uploads: keyed_streams::KeyedStreams::new(keyed.clone(), constants::UPLOADS_SCOPE),
+            github_automation: keyed_streams::KeyedStreams::new(keyed.clone(), constants::GITHUB_AUTOMATION_SCOPE),
+            projects: keyed_streams::KeyedStreams::new(keyed.clone(), constants::PROJECTS_SCOPE),
+            handles: handles::Handles::new(keyed),
             schemas,
             board_schemas: board_schemas::BoardSchemas::new(js.clone()),
             js,

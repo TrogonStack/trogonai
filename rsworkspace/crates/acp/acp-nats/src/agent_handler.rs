@@ -5,10 +5,10 @@ use agent_client_protocol::v1::schema::{
     ForkSessionRequest, ForkSessionResponse, InitializeRequest, InitializeResponse, ListProvidersRequest,
     ListProvidersResponse, ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, LoadSessionResponse,
     LogoutRequest, LogoutResponse, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
-    ResumeSessionRequest, ResumeSessionResponse, SessionOptionsRequest, SessionOptionsResponse, SessionStatusRequest,
-    SessionStatusResponse, SetProviderRequest, SetProviderResponse, SetSessionConfigOptionRequest,
-    SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse, SetSessionTitleRequest,
-    SetSessionTitleResponse, UnarchiveSessionRequest, UnarchiveSessionResponse,
+    QuotaStatusRequest, QuotaStatusResponse, ResumeSessionRequest, ResumeSessionResponse, SessionOptionsRequest,
+    SessionOptionsResponse, SessionStatusRequest, SessionStatusResponse, SetProviderRequest, SetProviderResponse,
+    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse,
+    SetSessionTitleRequest, SetSessionTitleResponse, UnarchiveSessionRequest, UnarchiveSessionResponse,
 };
 use agent_client_protocol::{Error, Result};
 
@@ -40,6 +40,7 @@ handler_trait! {
     }
     unsupported {
         auth_status(AuthStatusRequest) -> AuthStatusResponse;
+        quota_status(QuotaStatusRequest) -> QuotaStatusResponse;
         archive_session(ArchiveSessionRequest) -> ArchiveSessionResponse;
         unarchive_session(UnarchiveSessionRequest) -> UnarchiveSessionResponse;
         session_status(SessionStatusRequest) -> SessionStatusResponse;

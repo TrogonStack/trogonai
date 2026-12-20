@@ -1,8 +1,11 @@
 //! Docker, Kubernetes microVM and subprocess sandbox providers shared by the sandbox workers.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "tests drive the daemon directly"))]
+
 mod artifact_ref;
 mod artifact_sink;
 mod artifact_sink_error;
+mod bounded_docker;
 mod clone_cache;
 mod clone_credentials;
 mod commit_sha;
@@ -61,6 +64,7 @@ mod k8s_secrets;
 mod k8s_secrets_error;
 mod lease_spec;
 mod lease_spec_error;
+mod lifeline_tie;
 mod local_docker_egress;
 mod local_docker_handle;
 mod local_docker_launch;
@@ -70,7 +74,6 @@ mod local_docker_sidecar_launch;
 mod local_docker_sidecar_ready;
 mod local_docker_snapshot;
 mod local_docker_workspace;
-mod missing_container;
 mod noop_artifact_sink;
 mod process_spawner;
 mod proxy_uid_workload_error;
@@ -100,13 +103,14 @@ mod volume_cache_error;
 pub use artifact_ref::ArtifactRef;
 pub use artifact_sink::ArtifactSink;
 pub use artifact_sink_error::ArtifactSinkError;
+pub use bounded_docker::BoundedDocker;
 pub use clone_cache::{clone_credentials, try_clone_with_volume_cache};
 pub use clone_credentials::CloneCredentials;
 pub use commit_sha::CommitSha;
 pub use commit_sha_error::CommitShaError;
 pub use docker::constants::{
     DEFAULT_DOCKER_SOCKET, DOCKER_LABEL_ATTEMPT_ID, DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DOCKER_LABEL_ROLE,
-    TEST_LIFELINE_LABEL, WORKSPACE_MOUNT_PATH,
+    WORKSPACE_MOUNT_PATH,
 };
 pub use docker_engine::DockerEngine;
 pub use docker_engine_bollard::BollardEngine;
@@ -175,9 +179,9 @@ pub use k8s_secrets::{build_workspace_tar_secret, resolve_secret_bytes};
 pub use k8s_secrets_error::K8sSecretError;
 pub use lease_spec::{DEFAULT_LEASE_CPUS, lease_cpus, lease_timeout, translate_lease_request_to_sandbox_spec};
 pub use lease_spec_error::LeaseSpecError;
+pub use lifeline_tie::LifelineTie;
 pub use local_docker_handle::LocalDockerHandle;
 pub use local_docker_provider::LocalDockerProvider;
-pub use missing_container::is_missing_container;
 pub use noop_artifact_sink::NoopArtifactSink;
 pub use process_spawner::ProcessSpawner;
 pub use proxy_uid_workload_error::ProxyUidWorkloadError;
@@ -198,6 +202,9 @@ pub use subprocess_sandbox_handle::SubprocessSandboxHandle;
 pub use subprocess_sandbox_provider::SubprocessSandboxProvider;
 pub use tool_selector::ToolSelector;
 pub use tool_spec::ToolSpec;
+pub use trogon_std::docker::{
+    TEST_LIFELINE_CONTAINER_ENV, TEST_LIFELINE_LABEL_ONLY_ENV, in_unknown_state, is_missing_container,
+};
 pub use violation_sink_endpoint::ViolationSinkEndpoint;
 pub use violation_sink_endpoint_error::ViolationSinkEndpointError;
 pub use volume_cache_env::VolumeCacheEnv;

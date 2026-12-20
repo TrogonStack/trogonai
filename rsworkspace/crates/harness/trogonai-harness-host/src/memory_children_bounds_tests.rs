@@ -130,7 +130,7 @@ fn descriptor_mutations_keep_bounded_children_in_sync_with_the_index() {
 }
 
 #[test]
-fn held_memory_acquisition_does_not_turn_refusal_or_removed_directory_into_empty() {
+fn held_memory_acquisition_keeps_refusal_and_lists_a_removed_directory_as_empty() {
     block_on(async {
         let files = MemoryFileSystem::new()
             .with_directory("/w/locked")
@@ -145,10 +145,12 @@ fn held_memory_acquisition_does_not_turn_refusal_or_removed_directory_into_empty
         ));
         let removed = child(held.as_ref(), "removed").await;
         held.remove_child_dir("removed").await.unwrap();
-        assert!(matches!(
-            removed.children_bounded(limit(1)).await,
-            Err(FsError::NotFound(_))
-        ));
+        // As on a real host, the handle keeps the removed directory alive and
+        // empty.
+        let batch = removed.children_bounded(limit(1)).await.unwrap();
+        assert!(batch.entries().is_empty());
+        assert_eq!(batch.raw_entries(), 0);
+        assert_eq!(batch.coverage(), DirectoryCoverage::Complete);
     });
 }
 

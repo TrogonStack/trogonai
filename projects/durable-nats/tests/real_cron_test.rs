@@ -29,7 +29,7 @@ use testcontainers::{
     GenericImage, ImageExt,
 };
 use tokio::sync::watch;
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::start_tied;
 
 // ─── Wire helpers (mirrors cmd/client.rs) ─────────────────────────────────────
 
@@ -100,16 +100,17 @@ async fn request(
 #[ignore = "requires Docker"]
 async fn real_cron_schedule_fires_promise_on_debug_tick() {
     // 1. Start NATS 2.14.6 container.
-    let container = GenericImage::new("nats", "2.14.6")
-        .with_exposed_port(4222.tcp())
-        .with_wait_for(WaitFor::Duration {
-            length: Duration::from_secs(3),
-        })
-        .with_cmd(["-js"])
-        .with_startup_timeout(Duration::from_secs(30))
-        .start_tied()
-        .await
-        .expect("start NATS container");
+    let container = start_tied(|| {
+        GenericImage::new("nats", "2.14.6")
+            .with_exposed_port(4222.tcp())
+            .with_wait_for(WaitFor::Duration {
+                length: Duration::from_secs(3),
+            })
+            .with_cmd(["-js"])
+            .with_startup_timeout(Duration::from_secs(30))
+    })
+    .await
+    .expect("start NATS container");
 
     let host_port = container.get_host_port_ipv4(4222).await.unwrap();
     let nats_url = format!("nats://127.0.0.1:{host_port}");

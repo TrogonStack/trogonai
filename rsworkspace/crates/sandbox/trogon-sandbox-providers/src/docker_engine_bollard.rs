@@ -14,14 +14,15 @@ use bollard::query_parameters::{
 use bollard::{API_DEFAULT_VERSION, Docker, body_full};
 use bytes::Bytes;
 use futures::StreamExt;
+use trogon_sandbox_contract::GuestRuntime;
+use trogon_std::docker::{TEST_LIFELINE_LABEL, is_missing_container};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
-use crate::docker::constants::{
-    CPU_LIMIT_PROBE_IMAGE, DEFAULT_DOCKER_SOCKET, REQUEST_TIMEOUT_SECS, TEST_LIFELINE_LABEL,
-};
+use crate::BoundedDocker;
+use crate::docker::constants::{CPU_LIMIT_PROBE_IMAGE, DEFAULT_DOCKER_SOCKET, REQUEST_TIMEOUT_SECS};
 use crate::{
     CheckpointCreateSpec, CheckpointRestoreSpec, ContainerRunSpec, ContainerStartResult, DockerEngine, DockerError,
-    InspectStatus, is_missing_container, next_within_idle,
+    InspectStatus, LifelineTie, next_within_idle,
 };
 
 /// Whether the daemon failed an image import because a concurrent import of the same name got there first.
@@ -64,18 +65,17 @@ async fn collect_stream(
 /// The test process lifeline an engine ties its containers to; see [`BollardEngine::with_test_lifeline`].
 struct TestLifeline {
     container: String,
-    share_pid_namespace: bool,
+    tie: LifelineTie,
 }
 
 impl TestLifeline {
-    /// Labels the container with the lifeline and, when `share_pid_namespace` allows it, puts it in the lifeline's
-    /// PID namespace.
-    fn tie(&self, config: &mut ContainerCreateBody, share_pid_namespace: bool) {
+    /// Ties a container as `tie` asks, or with the label only when that is all this engine allows.
+    fn tie(&self, config: &mut ContainerCreateBody, tie: LifelineTie) {
         config
             .labels
             .get_or_insert_with(Default::default)
             .insert(TEST_LIFELINE_LABEL.to_owned(), self.container.clone());
-        if share_pid_namespace && self.share_pid_namespace {
+        if (self.tie, tie) == (LifelineTie::SharedPidNamespace, LifelineTie::SharedPidNamespace) {
             config.host_config.get_or_insert_with(Default::default).pid_mode =
                 Some(format!("container:{}", self.container));
         }
@@ -135,17 +135,14 @@ impl BollardEngine {
 
     /// Ties every container this engine creates to the test process lifeline `container`, so a killed test run
     /// leaves none behind. Each is labelled with the lifeline, and the next test process to start one removes the
-    /// containers of a lifeline that ended (`trogon_nats::test_support` docs). With `share_pid_namespace`, a
-    /// container also joins the lifeline's PID namespace, so the kernel kills it the moment the lifeline ends.
+    /// containers of a lifeline that ended (`trogon_nats::test_support` docs). With
+    /// [`LifelineTie::SharedPidNamespace`], a container also joins the lifeline's PID namespace.
     /// Restore targets never join: a restored process needs a PID namespace of its own. Nor may the containers of a
     /// worker with a warm pool: recycling resets a container by killing every process but its PID 1, which in the
     /// lifeline's namespace would end the lifeline. Production never sets this: a shared PID namespace is not
     /// isolation.
-    pub fn with_test_lifeline(mut self, container: String, share_pid_namespace: bool) -> Self {
-        self.test_lifeline = Some(TestLifeline {
-            container,
-            share_pid_namespace,
-        });
+    pub fn with_test_lifeline(mut self, container: String, tie: LifelineTie) -> Self {
+        self.test_lifeline = Some(TestLifeline { container, tie });
         self
     }
 
@@ -169,7 +166,7 @@ impl BollardEngine {
         };
         match self
             .client
-            .create_container(None::<bollard::query_parameters::CreateContainerOptions>, body)
+            .bounded_create_container(None::<bollard::query_parameters::CreateContainerOptions>, body)
             .await
         {
             Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(true),
@@ -186,17 +183,16 @@ impl BollardEngine {
         }
     }
 
-    /// Creates a container without starting it. `share_pid_namespace` says whether it may join the PID namespace of
-    /// the test lifeline, when there is one.
-    async fn create_stopped(&self, spec: ContainerRunSpec, share_pid_namespace: bool) -> Result<String, DockerError> {
+    /// Creates a container without starting it. `tie` is how it goes with the test lifeline, if any.
+    async fn create_stopped(&self, spec: ContainerRunSpec, tie: LifelineTie) -> Result<String, DockerError> {
         let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
         let mut config = Self::container_config(&spec, self.enforces_cpu_limit().await?);
         if let Some(lifeline) = &self.test_lifeline {
-            lifeline.tie(&mut config, share_pid_namespace);
+            lifeline.tie(&mut config, tie);
         }
         let create = self
             .client
-            .create_container(Some(options), config)
+            .bounded_create_container(Some(options), config)
             .await
             .map_err(DockerError::api("create_container"))?;
         Ok(create.id)
@@ -297,9 +293,22 @@ impl BollardEngine {
         Ok(result.status_code)
     }
 
+    /// The guest this daemon's containers run as on its own CPU, or `None` when that is not Linux on an architecture
+    /// leases can name. Containers share the daemon host's kernel, so this asks the daemon: the worker may be built for
+    /// another architecture or reach a daemon on another machine. An image the daemon could run through a QEMU binfmt
+    /// handler is emulated, and the daemon does not report those handlers.
+    pub async fn guest(&self) -> Result<Option<GuestRuntime>, DockerError> {
+        let info = self.client.bounded_info().await.map_err(DockerError::api("info"))?;
+        Ok(info
+            .architecture
+            .filter(|_| info.os_type.as_deref() == Some("linux"))
+            .and_then(|architecture| architecture.parse().ok())
+            .map(GuestRuntime::native_linux))
+    }
+
     /// Whether the daemon reports experimental mode enabled (needed for checkpoints).
     pub async fn experimental_enabled(&self) -> Result<bool, DockerError> {
-        let info = self.client.info().await.map_err(DockerError::api("info"))?;
+        let info = self.client.bounded_info().await.map_err(DockerError::api("info"))?;
         Ok(info.experimental_build.unwrap_or(false))
     }
 }
@@ -317,7 +326,7 @@ impl DockerEngine for BollardEngine {
         let container_id = self.create_container_stopped(spec).await?;
         if let Err(source) = self
             .client
-            .start_container(&container_id, None::<StartContainerOptions>)
+            .bounded_start_container(&container_id, None::<StartContainerOptions>)
             .await
         {
             if let Err(cleanup) = self.remove(&container_id).await {
@@ -331,7 +340,7 @@ impl DockerEngine for BollardEngine {
         } else {
             let detail = self
                 .client
-                .inspect_container(&container_id, None::<InspectContainerOptions>)
+                .bounded_inspect_container(&container_id, None::<InspectContainerOptions>)
                 .await
                 .map_err(DockerError::api("inspect_container"))?;
             detail
@@ -348,7 +357,7 @@ impl DockerEngine for BollardEngine {
     }
 
     async fn ensure_image(&self, image: &str) -> Result<(), DockerError> {
-        match self.client.inspect_image(image).await {
+        match self.client.bounded_inspect_image(image).await {
             Ok(_) => Ok(()),
             Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {
                 // The Engine API, unlike `docker run`, never pulls on its own. The daemon pulls through
@@ -366,7 +375,7 @@ impl DockerEngine for BollardEngine {
     }
 
     async fn create_container_stopped(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {
-        self.create_stopped(spec, true).await
+        self.create_stopped(spec, LifelineTie::SharedPidNamespace).await
     }
 
     async fn create_checkpoint_target(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {
@@ -376,7 +385,7 @@ impl DockerEngine for BollardEngine {
     async fn inspect(&self, container_id: &str) -> Result<InspectStatus, DockerError> {
         let detail = self
             .client
-            .inspect_container(container_id, None::<InspectContainerOptions>)
+            .bounded_inspect_container(container_id, None::<InspectContainerOptions>)
             .await
             .map_err(DockerError::api("inspect_container"))?;
 
@@ -398,7 +407,7 @@ impl DockerEngine for BollardEngine {
     async fn kill(&self, container_id: &str) -> Result<(), DockerError> {
         match self
             .client
-            .kill_container(container_id, None::<KillContainerOptions>)
+            .bounded_kill_container(container_id, None::<KillContainerOptions>)
             .await
         {
             Ok(()) => Ok(()),
@@ -418,7 +427,7 @@ impl DockerEngine for BollardEngine {
             .build();
         let listed = self
             .client
-            .list_containers(Some(options))
+            .bounded_list_containers(Some(options))
             .await
             .map_err(DockerError::api("list_containers"))?;
         Ok(listed
@@ -436,7 +445,7 @@ impl DockerEngine for BollardEngine {
 
     async fn remove(&self, container_id: &str) -> Result<(), DockerError> {
         let options = RemoveContainerOptionsBuilder::default().force(true).build();
-        match self.client.remove_container(container_id, Some(options)).await {
+        match self.client.bounded_remove_container(container_id, Some(options)).await {
             Ok(()) => Ok(()),
             Err(error) if is_missing_container(&error, container_id) => Ok(()),
             Err(error) => Err(DockerError::api("remove_container")(error)),
@@ -451,7 +460,7 @@ impl DockerEngine for BollardEngine {
             .build();
         let response = self
             .client
-            .commit_container(options, ContainerConfig::default())
+            .bounded_commit_container(options, ContainerConfig::default())
             .await
             .map_err(DockerError::api("commit_container"))?;
         Ok(response.id)
@@ -491,7 +500,9 @@ impl DockerEngine for BollardEngine {
                 // Two imports of the same name race inside the daemon: one deletes the existing
                 // image, the other recreates it first, and the first then fails with AlreadyExists.
                 // The tag is content-addressed, so whichever import won holds the same image.
-                Err(error) if lost_import_race(&error) && self.client.inspect_image(&reference).await.is_ok() => {
+                Err(error)
+                    if lost_import_race(&error) && self.client.bounded_inspect_image(&reference).await.is_ok() =>
+                {
                     return Ok(reference);
                 }
                 Err(error) => return Err(DockerError::api("create_image import stream")(error)),
@@ -520,7 +531,7 @@ impl DockerEngine for BollardEngine {
         };
 
         self.client
-            .create_checkpoint(container_id, options)
+            .bounded_create_checkpoint(container_id, options)
             .await
             .map_err(DockerError::api(
                 "create_checkpoint (requires experimental daemon + CRIU)",
@@ -528,7 +539,7 @@ impl DockerEngine for BollardEngine {
 
         let listed = self
             .client
-            .list_checkpoints(
+            .bounded_list_checkpoints(
                 container_id,
                 Some(ListCheckpointsOptions {
                     checkpoint_dir: Some(spec.checkpoint_dir.clone()),

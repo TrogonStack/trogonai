@@ -308,7 +308,8 @@ defmodule DurableNats.Local do
         promises: state.promises,
         tasks: Map.new(state.tasks, fn {id, task} -> {id, public_task(task)} end),
         callbacks: state.callbacks,
-        compensations: state.compensations
+        compensations: state.compensations,
+        actor_messages: state.actor_messages
       }
     end)
   end
@@ -508,6 +509,7 @@ defmodule DurableNats.Local do
       object_turns: %{},
       object_waiters: %{},
       actor_inboxes: %{},
+      actor_messages: %{},
       promises: %{},
       tasks: %{},
       callbacks: %{},
@@ -517,8 +519,17 @@ defmodule DurableNats.Local do
     }
   end
 
-  defp dispatch(state, "object.invoke", data),
-    do: DurableNats.Object.Inbox.dispatch(state, data)
+  defp dispatch(state, "object.invoke", data) do
+    state = DurableNats.Object.Inbox.dispatch_messages(state)
+
+    case DurableNats.Object.Inbox.dispatch(state, data) do
+      {:ok, reply, updated} ->
+        {:ok, reply, DurableNats.Object.Inbox.dispatch_messages(updated)}
+
+      {:error, reason, updated} ->
+        {:error, reason, DurableNats.Object.Inbox.dispatch_messages(updated)}
+    end
+  end
 
   defp dispatch(state, kind, data)
        when kind in ["object.get", "object.commit", "object.turn", "object.turn.commit"],
@@ -1511,9 +1522,18 @@ defmodule DurableNats.Local do
 
   defp encoded_size(state) do
     state
-    |> Map.take([:promises, :tasks, :objects, :object_turns, :object_waiters, :actor_inboxes])
+    |> Map.take([
+      :promises,
+      :tasks,
+      :objects,
+      :object_turns,
+      :object_waiters,
+      :actor_inboxes,
+      :actor_messages
+    ])
     |> Map.reject(fn {k, v} ->
-      k in [:objects, :object_turns, :object_waiters, :actor_inboxes] and v == %{}
+      k in [:objects, :object_turns, :object_waiters, :actor_inboxes, :actor_messages] and
+        v == %{}
     end)
     |> Jason.encode!()
     |> byte_size()

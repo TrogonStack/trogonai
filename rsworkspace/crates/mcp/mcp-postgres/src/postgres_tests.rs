@@ -1,3 +1,7 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test support drives the daemon directly, outside the sandbox's deadlines"
+)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::{QueryResult, decode, verify_bindings};
@@ -13,7 +17,7 @@ use testcontainers_modules::{
         core::client::docker_client_instance,
     },
 };
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::start_tied;
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 const ABORTING_CHILD: &str = "MCP_POSTGRES_ABORTING_CHILD";
@@ -21,7 +25,9 @@ const ABORTING_CHILD_ID: &str = "aborting-child-container=";
 
 /// A PostgreSQL server that goes with the test process however it ends, an abort or SIGKILL included.
 async fn start_postgres() -> ContainerAsync<Postgres> {
-    Postgres::default().with_tag("18.3-alpine").start_tied().await.unwrap()
+    start_tied(|| Postgres::default().with_tag("18.3-alpine"))
+        .await
+        .unwrap()
 }
 
 #[test]

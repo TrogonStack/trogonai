@@ -8,7 +8,7 @@ use testcontainers::{
     GenericImage, ImageExt,
 };
 use tokio::process::{Child, Command};
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::start_tied;
 
 const ORIGIN: &str = "object-live";
 
@@ -108,12 +108,13 @@ async fn nats(nc: &async_nats::Client, kind: &str, data: Value) -> anyhow::Resul
 #[ignore = "requires Docker"]
 async fn object_state_and_receipts_survive_engine_replacement_across_transports(
 ) -> anyhow::Result<()> {
-    let broker = GenericImage::new("nats", "2.14.6")
-        .with_exposed_port(4222.tcp())
-        .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
-        .with_cmd(["-js"])
-        .start_tied()
-        .await?;
+    let broker = start_tied(|| {
+        GenericImage::new("nats", "2.14.6")
+            .with_exposed_port(4222.tcp())
+            .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+            .with_cmd(["-js"])
+    })
+    .await?;
     let url = format!(
         "nats://127.0.0.1:{}",
         broker.get_host_port_ipv4(4222).await?
@@ -158,7 +159,10 @@ async fn object_state_and_receipts_survive_engine_replacement_across_transports(
     let claim = json!({"name":"counter","action":"claim","method":"add","leaseMs":1000});
     let submit = json!({"origin":ORIGIN,"name":"counter","key":"k","invocationId":"a",
         "action":"submit","method":"add","input":{"data":"Mw"}});
-    assert_eq!(first.post("InvokeObject", &submit, 200).await?["sequence"], 1);
+    assert_eq!(
+        first.post("InvokeObject", &submit, 200).await?["sequence"],
+        1
+    );
     let held = nats(&nc, "object.invoke", claim.clone()).await?;
     let mut checkpoint = json!({"origin":ORIGIN,"name":"counter","key":"k","invocationId":"a",
         "action":"checkpoint","turnToken":held["turnToken"],"state":{"data":"Mw"},
@@ -183,7 +187,10 @@ async fn object_state_and_receipts_survive_engine_replacement_across_transports(
     let busy = second.post("CommitObject", &turn_write, 409).await?;
     assert!(busy["message"].as_str().unwrap().contains("turn_busy"));
     let missing_token = second.post("CommitObjectTurn", &turn_write, 409).await?;
-    assert!(missing_token["message"].as_str().unwrap().contains("turn_busy"));
+    assert!(missing_token["message"]
+        .as_str()
+        .unwrap()
+        .contains("turn_busy"));
     turn_write["turnToken"] = json!("wrong");
     let lost = second.post("CommitObjectTurn", &turn_write, 409).await?;
     assert!(lost["message"].as_str().unwrap().contains("turn_lost"));
@@ -205,9 +212,15 @@ async fn object_state_and_receipts_survive_engine_replacement_across_transports(
         nats(&nc, "object.turn.commit", turn_write).await?["duplicate"],
         true
     );
-    assert_eq!(second.post("TurnObject", &acquire, 200).await?["granted"], false);
+    assert_eq!(
+        second.post("TurnObject", &acquire, 200).await?["granted"],
+        false
+    );
     let mut release = json!({"origin":ORIGIN,"name":"account","key":"turn","action":"release","turnToken":next["turnToken"]});
-    assert_eq!(second.post("TurnObject", &release, 200).await?["granted"], true);
+    assert_eq!(
+        second.post("TurnObject", &release, 200).await?["granted"],
+        true
+    );
     let last = second.post("TurnObject", &back, 200).await?;
     assert_eq!(last["granted"], true);
     assert_ne!(last["turnToken"], next["turnToken"]);
@@ -305,7 +318,10 @@ async fn object_state_and_receipts_survive_engine_replacement_across_transports(
        "checkpointIndex":1,"turnToken":retry["turnToken"],"state":{"data":"NA"},"result":{"data":"NA"}});
     let committed = nats(&nc, "object.invoke", done).await?;
     assert_eq!(committed["status"], "succeeded");
-    assert_eq!(competing.post("InvokeObject", &submit, 200).await?, committed);
+    assert_eq!(
+        competing.post("InvokeObject", &submit, 200).await?,
+        committed
+    );
     competing.child.kill().await?;
     concurrent_registrations(&url, &second).await?;
     second.child.kill().await?;
@@ -332,7 +348,10 @@ async fn concurrent_registrations(url: &str, first: &Engine) -> anyhow::Result<(
     };
     let mut release = json!({"origin":ORIGIN,"name":"account","key":"race",
         "action":"release","turnToken":owner["turnToken"]});
-    assert_eq!(second.post("TurnObject", &release, 200).await?["granted"], true);
+    assert_eq!(
+        second.post("TurnObject", &release, 200).await?["granted"],
+        true
+    );
     head["action"] = json!("poll");
     tail["action"] = json!("poll");
     assert_eq!(first.post("TurnObject", &tail, 200).await?["position"], 2);
@@ -340,8 +359,14 @@ async fn concurrent_registrations(url: &str, first: &Engine) -> anyhow::Result<(
     assert_eq!(grant["granted"], true);
     assert_eq!(first.post("TurnObject", &head, 200).await?, grant);
     release["turnToken"] = grant["turnToken"].clone();
-    assert_eq!(first.post("TurnObject", &release, 200).await?["granted"], true);
-    assert_eq!(second.post("TurnObject", &tail, 200).await?["granted"], true);
+    assert_eq!(
+        first.post("TurnObject", &release, 200).await?["granted"],
+        true
+    );
+    assert_eq!(
+        second.post("TurnObject", &tail, 200).await?["granted"],
+        true
+    );
     second.child.kill().await?;
     Ok(())
 }

@@ -1,27 +1,29 @@
 use std::process::Command;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use testcontainers_modules::testcontainers::{
     bollard::{
         Docker, body_full,
-        errors::Error as DockerError,
-        models::ContainerCreateBody,
+        models::{ContainerCreateBody, NetworkSettings},
         query_parameters::{
             CreateContainerOptions, RemoveContainerOptionsBuilder, StartContainerOptions,
             UploadToContainerOptionsBuilder,
         },
     },
-    core::{WaitFor, client::docker_client_instance},
+    core::WaitFor,
 };
 
 use super::*;
+use trogon_std::docker::TEST_LIFELINE_LABEL;
 use trogon_std::env::ReadEnv;
 
 #[test]
 fn a_startup_timeout_says_the_fixtures_budget_ran_out_not_that_the_broker_failed() {
     let message = start_failure(
         "start NATS testcontainer",
+        1,
         &TestcontainersError::WaitContainer(WaitContainerError::StartupTimeout),
     );
     assert!(
@@ -32,8 +34,64 @@ fn a_startup_timeout_says_the_fixtures_budget_ran_out_not_that_the_broker_failed
         "{message}"
     );
     assert!(message.contains("not a product failure"), "{message}");
-    let other = start_failure("start NATS testcontainer", &TestcontainersError::other("no id"));
+    let other = start_failure("start NATS testcontainer", 3, &TestcontainersError::other("no id"));
     assert!(!other.contains("timed out"), "{other}");
+    assert!(other.contains("attempts made: 3"), "{other}");
+}
+
+fn binding(host_ip: Option<&str>, host_port: &str) -> PortBinding {
+    PortBinding {
+        host_ip: host_ip.map(str::to_owned),
+        host_port: Some(host_port.to_owned()),
+    }
+}
+
+#[test]
+fn a_binding_with_an_empty_host_ip_publishes_the_port() {
+    // As rootless Podman 4.9.3 reports a port published without an address.
+    let inspected = ContainerInspectResponse {
+        network_settings: Some(NetworkSettings {
+            ports: Some(HashMap::from([(
+                "9999/tcp".to_owned(),
+                Some(vec![binding(Some(""), "39363")]),
+            )])),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert_eq!(host_port(&reported_bindings(inspected.clone(), 9999)), Some(39363));
+    assert_eq!(reported_bindings(inspected, 4222), []);
+}
+
+#[test]
+fn a_port_is_taken_from_a_binding_that_ipv4_clients_reach() {
+    assert_eq!(host_port(&[binding(None, "39363")]), Some(39363));
+    assert_eq!(
+        host_port(&[binding(Some("::"), "40000"), binding(Some("0.0.0.0"), "39363")]),
+        Some(39363)
+    );
+    assert_eq!(host_port(&[binding(Some("::"), "40000")]), None);
+    assert_eq!(host_port(&[binding(Some(""), "")]), None);
+}
+
+#[test]
+fn a_missing_port_blames_load_only_when_the_engine_reported_no_binding() {
+    let none = no_port_failure(9999, &Ok(Vec::new()));
+    assert!(none.contains("overloaded"), "{none}");
+
+    let unusable = no_port_failure(9999, &Ok(vec![binding(Some("::"), "40000")]));
+    assert!(!unusable.contains("overloaded"), "{unusable}");
+    assert!(unusable.contains("\"::\"") && unusable.contains("40000"), "{unusable}");
+
+    let failed = no_port_failure(
+        9999,
+        &Err(DockerError::DockerResponseServerError {
+            status_code: 404,
+            message: "no such container".to_owned(),
+        }),
+    );
+    assert!(!failed.contains("overloaded"), "{failed}");
+    assert!(failed.contains("no such container"), "{failed}");
 }
 
 #[tokio::test]
@@ -51,6 +109,42 @@ async fn every_fixture_request_gets_the_startup_budget_unless_it_chose_its_own()
         lifeline::tie(own, true).await.startup_timeout(),
         Some(Duration::from_secs(60))
     );
+}
+
+#[tokio::test]
+async fn the_lifeline_starts_past_more_taken_ports_than_other_server_errors_get_attempts() {
+    let held: Vec<_> = (0..5).map(|_| failed_start::tests::taken_port()).collect();
+    let attempts = AtomicUsize::new(0);
+
+    let container = lifeline::start_listener_container(|| {
+        let request = lifeline::listener_request();
+        match held.get(attempts.fetch_add(1, Ordering::Relaxed)) {
+            Some((_, port)) => request.with_mapped_port(*port, lifeline::PORT.tcp()),
+            None => request,
+        }
+    })
+    .await;
+
+    assert!(attempts.load(Ordering::Relaxed) > held.len());
+    drop(container);
+}
+
+#[tokio::test]
+async fn a_tied_container_starts_past_taken_ports() {
+    let held: Vec<_> = (0..5).map(|_| failed_start::tests::taken_port()).collect();
+    let attempts = AtomicUsize::new(0);
+
+    let _container = start_tied(|| {
+        let request = image(&NatsServerCmd::default());
+        match held.get(attempts.fetch_add(1, Ordering::Relaxed)) {
+            Some((_, port)) => request.with_mapped_port(*port, NATS_CLIENT_PORT.tcp()),
+            None => request,
+        }
+    })
+    .await
+    .expect("start past the taken ports");
+
+    assert!(attempts.load(Ordering::Relaxed) > held.len());
 }
 
 #[test]
@@ -209,11 +303,15 @@ async fn startup_failure_child() {
 async fn assert_removed(id: &str) {
     assert!(id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()));
     let docker = docker_client_instance().await.unwrap();
-    let result = docker.inspect_container(id, None).await;
-    assert!(matches!(
-        result,
+    assert!(is_removed(&docker, id).await);
+}
+
+/// Only a 404 counts: Podman's reply about a container that is stopping is an error too, as bollard cannot decode it.
+async fn is_removed(docker: &Docker, id: &str) -> bool {
+    matches!(
+        docker.inspect_container(id, None).await,
         Err(DockerError::DockerResponseServerError { status_code: 404, .. })
-    ));
+    )
 }
 
 #[test]
@@ -244,7 +342,7 @@ fn container_goes_when_its_test_process_ends(how: &str) {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         let docker = docker_client_instance().await.unwrap();
-        while docker.inspect_container(&id, None).await.is_ok() {
+        while !is_removed(&docker, &id).await {
             assert!(
                 tokio::time::Instant::now() < deadline,
                 "the container {id} outlived its test process ({how})"
@@ -305,26 +403,20 @@ async fn a_publish_from_another_connection_reaches_a_subscription_that_was_confi
     );
 }
 
-/// What a killed test process leaves behind: containers labelled with a lifeline that no longer runs, and, on
-/// rootless Podman, the exited lifeline itself. The reclaim removes those and keeps a live lifeline's containers.
+/// What a killed test process leaves behind: containers labelled with a lifeline that no longer runs. The reclaim
+/// removes those and keeps a live lifeline's containers.
 #[tokio::test]
 async fn the_reclaim_removes_the_containers_of_ended_lifelines_only() {
     let docker = docker_client_instance().await.expect("connect to the engine");
     let live = process_lifeline().await;
     let ended = uuid::Uuid::new_v4().to_string();
-    let orphan = reclaim_test_container(&docker, LIFELINE_LABEL, &ended, "sleep").await;
-    let kept = reclaim_test_container(&docker, LIFELINE_LABEL, live, "sleep").await;
-    let exited_lifeline = reclaim_test_container(&docker, lifeline::LISTENER_LABEL, "true", "true").await;
-    let _ = futures::StreamExt::next(&mut docker.wait_container(&exited_lifeline, None)).await;
+    let orphan = reclaim_test_container(&docker, TEST_LIFELINE_LABEL, &ended, "sleep").await;
+    let kept = reclaim_test_container(&docker, TEST_LIFELINE_LABEL, live, "sleep").await;
 
     lifeline::reclaim().await.expect("reclaim");
 
     let exists = async |id: &str| docker.inspect_container(id, None).await.is_ok();
-    let (orphan_left, exited_lifeline_left, kept_left) = (
-        exists(&orphan).await,
-        exists(&exited_lifeline).await,
-        exists(&kept).await,
-    );
+    let (orphan_left, kept_left) = (exists(&orphan).await, exists(&kept).await);
     let _ = docker
         .remove_container(
             &kept,
@@ -332,8 +424,78 @@ async fn the_reclaim_removes_the_containers_of_ended_lifelines_only() {
         )
         .await;
     assert!(!orphan_left, "the container of an ended lifeline is still there");
-    assert!(!exited_lifeline_left, "the exited lifeline is still there");
     assert!(kept_left, "the reclaim removed a container of a live lifeline");
+}
+
+/// On rootless Podman a lifeline that ended before the containers tied to it stays behind. The value of its label
+/// is this test's own, so the prune without an age touches no other process's lifeline.
+#[tokio::test]
+async fn an_ended_lifeline_is_pruned_once_it_is_old_enough() {
+    let docker = docker_client_instance().await.expect("connect to the engine");
+    let value = uuid::Uuid::new_v4().to_string();
+    let label = format!("{}={value}", lifeline::LISTENER_LABEL);
+    let ended = reclaim_test_container(&docker, lifeline::LISTENER_LABEL, &value, "true").await;
+    let _ = futures::StreamExt::next(&mut docker.wait_container(&ended, None)).await;
+
+    lifeline::prune_lifelines(&docker, &label, Some(lifeline::RECLAIMED_LIFELINE_AGE))
+        .await
+        .expect("prune old lifelines");
+    let young_left = !is_removed(&docker, &ended).await;
+    lifeline::prune_lifelines(&docker, &label, None)
+        .await
+        .expect("prune lifelines of any age");
+
+    assert_removed(&ended).await;
+    assert!(young_left, "the prune removed a lifeline younger than its age limit");
+}
+
+fn undecodable(state: &str) -> DockerError {
+    DockerError::JsonDataError {
+        message: format!("unknown variant `{state}`, expected one of `running`, `exited` at line 1 column 1234"),
+        column: 1234,
+    }
+}
+
+#[test]
+fn only_the_states_podman_reports_for_a_stopped_container_count_as_stopped() {
+    assert!(lifeline::stopped(&undecodable("stopping")));
+    assert!(lifeline::stopped(&undecodable("stopped")));
+    assert!(!lifeline::stopped(&undecodable("initialized")));
+    assert!(!lifeline::stopped(&DockerError::RequestTimeoutError));
+}
+
+#[test]
+fn only_an_answer_about_the_container_itself_counts_it_as_gone() {
+    let answered = |message: &str| DockerError::DockerResponseServerError {
+        status_code: 500,
+        message: message.to_owned(),
+    };
+    let missing = "no container with ID 4f0c found in database: no such container";
+    assert!(lifeline::gone(&answered(missing), "4f0c"));
+    assert!(!lifeline::gone(&answered(missing), "9a2b"));
+    assert!(lifeline::gone(&answered("container not known"), "4f0c"));
+    assert!(!lifeline::gone(&answered("database is locked"), "4f0c"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_is_asked_again_until_a_stopping_container_settled() {
+    let asked = std::cell::Cell::new(0);
+    let reply = lifeline::settled(|| {
+        asked.set(asked.get() + 1);
+        std::future::ready(match asked.get() {
+            1 => Err(undecodable("stopped")),
+            2 => Err(DockerError::DockerResponseServerError {
+                status_code: 409,
+                message: "a prune operation is already running".to_owned(),
+            }),
+            _ => Ok("exited"),
+        })
+    })
+    .await;
+    assert_eq!((reply.unwrap(), asked.get()), ("exited", 3));
+
+    let stuck = lifeline::settled(|| std::future::ready(Err::<(), _>(undecodable("stopped")))).await;
+    assert!(matches!(stuck, Err(DockerError::JsonDataError { .. })), "{stuck:?}");
 }
 
 /// Starts a container carrying `key=value` that runs `entrypoint` (`sleep 300` or `true`).

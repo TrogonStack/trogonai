@@ -15,7 +15,7 @@ use testcontainers::{
     ContainerAsync, GenericImage, ImageExt,
 };
 use tokio::sync::watch;
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::start_tied;
 
 const SKEW_MILLIS: i64 = 60_000;
 
@@ -41,12 +41,13 @@ async fn broker() -> anyhow::Result<(Option<ContainerAsync<GenericImage>>, Strin
         return Ok((None, address));
     }
 
-    let container = GenericImage::new("nats", "2.14.6")
-        .with_exposed_port(4222.tcp())
-        .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
-        .with_cmd(["-js"])
-        .start_tied()
-        .await?;
+    let container = start_tied(|| {
+        GenericImage::new("nats", "2.14.6")
+            .with_exposed_port(4222.tcp())
+            .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+            .with_cmd(["-js"])
+    })
+    .await?;
     let port = container.get_host_port_ipv4(4222).await?;
     Ok((Some(container), format!("nats://127.0.0.1:{port}")))
 }

@@ -1554,12 +1554,7 @@ async fn run_step_loop(
                 }
             }
 
-            let verdict = AnswerVerdict::of(
-                &answer,
-                suffix.messages(),
-                request.vision_mode,
-                opened.opening.last_word,
-            );
+            let verdict = AnswerVerdict::of(&answer, request.vision_mode, opened.opening.last_word);
             if let AnswerVerdict::Unusable(unusable) = verdict {
                 if let Some(diagnostic) = unusable.diagnostic() {
                     let line = if request.is_recovery_continuation() {
@@ -1829,6 +1824,7 @@ async fn run_step_loop(
                     .await;
                 break 'step StepFlow::Again;
             }
+            suffix.settle_provider_attempts();
             emit_provider_length_notice(seams.notices, disposition).await;
 
             if disposition == Disposition::LengthLimited && !answer.tool_calls.is_empty() {

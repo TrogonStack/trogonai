@@ -469,9 +469,9 @@ dependencies = [
 
 [[package]]
 name = "agent-client-protocol"
-version = "5.6.1"
+version = "5.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2889673b9bc92e57857cb780f5431b684840c78a95a8edaa4afc00293d10dda"
+checksum = "850c00c4b4b8c11da040463d1ccffa079e2714e19179c3d859a4fdb9c662e186"
 dependencies = [
  "agent-client-protocol-derive",
  "agent-client-protocol-schema",
@@ -487,14 +487,14 @@ dependencies = [
  "shell-words",
  "tracing",
  "uuid",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "agent-client-protocol-derive"
-version = "5.6.1"
+version = "5.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28022fad62329e9d350c3ddf818b6966b91196ef948e772d9a4d27f441f955f3"
+checksum = "4449c5848f8e9145d027ec92f4bd88dd37c4861dce46c873cb693a9acdfa1669"
 dependencies = [
  "quote",
  "syn 3.0.6",
@@ -502,9 +502,9 @@ dependencies = [
 
 [[package]]
 name = "agent-client-protocol-http"
-version = "5.6.1"
+version = "5.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "887435469649c7a1e596c6a82589b2157c60152af5c72bfa0c0ba306b982a969"
+checksum = "2373310e827a581576a24f84db268ca22896368acf3d02f7665ef804a837f12c"
 dependencies = [
  "agent-client-protocol",
  "async-stream",
@@ -519,9 +519,9 @@ dependencies = [
 
 [[package]]
 name = "agent-client-protocol-schema"
-version = "1.22.0"
+version = "1.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "650e76dae0c8d3e772acb35184e6dd4defa0e15e130c96bf4c4586597f1f2d91"
+checksum = "8da5b5b7c498fc876f75aa003443fb4b54874685079833a92917e99815ffafb7"
 dependencies = [
  "anyhow",
  "derive_more 2.1.1",
@@ -1549,6 +1549,7 @@ dependencies = [
  "http",
  "humantime",
  "nix 0.32.0",
+ "rustls",
  "rustls-native-certs",
  "serde",
  "serde_json",
@@ -1643,6 +1644,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "board-domain",
+ "board-runtime",
  "buffa",
  "buffa-types",
  "chrono",
@@ -14442,6 +14444,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
+ "futures-util",
  "hex",
  "http-auth",
  "oci-client",
@@ -15372,6 +15375,7 @@ name = "trogon-std"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bollard",
  "bytesize",
  "clap",
  "log",
@@ -15400,6 +15404,7 @@ dependencies = [
  "opentelemetry-appender-tracing",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
+ "rustls",
  "thiserror 2.0.21",
  "tracing",
  "tracing-opentelemetry",
@@ -16632,6 +16637,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+ "trogon-std",
  "trogonai-harness-contracts",
  "trogonai-harness-host",
  "trogonai-harness-host-native",

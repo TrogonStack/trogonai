@@ -29,10 +29,11 @@ use worker_process_support::{Nats, signed};
 
 const EFFECTS: &str = "production-restart-count";
 
-/// Waits until the command under test has run once, which only becomes visible after its custody is Running.
+/// Waits until the command under test has written its line, which only becomes visible after its custody is Running.
+/// The shell creates the file before `echo` writes to it, so the file existing is not enough.
 async fn first_effect(guest: &Guest) -> Result<(), Boxed> {
     tokio::time::timeout(Duration::from_secs(5), async {
-        while guest.effect(EFFECTS)?.is_none() {
+        while !guest.effect(EFFECTS)?.is_some_and(|bytes| bytes.ends_with(b"\n")) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         Ok::<_, Boxed>(())
@@ -151,7 +152,9 @@ async fn a_lost_start_reply_retains_native_authority_and_capacity_after_actual_w
         }).await.context("the actual strong producer did not establish Running custody with its reply suppressed")??;
         first_effect(&guest).await?;
         let native_target = guest.last_binding()?;
-        assert!(native_target.pid != sentinel.pid && !guest.group_members(native_target)?.is_empty() && effects(&guest)? == 1, "the blind producer must establish exactly one real user effect and native group");
+        assert_ne!(native_target.pid, sentinel.pid, "the blind producer must establish a native group of its own");
+        assert!(!guest.group_members(native_target)?.is_empty(), "the blind producer's native group must be live: {native_target:?}");
+        assert_eq!(effects(&guest)?, 1, "the blind producer must establish exactly one real user effect");
         let original_execution_id = before["execution_id"].as_str().context("missing retained host execution identity")?.to_owned();
         let original_deadline = before["execution"]["deadline"].clone();
         assert!(!original_deadline.is_null(), "the producer must retain the original native deadline");

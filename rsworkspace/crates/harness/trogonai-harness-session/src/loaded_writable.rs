@@ -478,15 +478,12 @@ impl LoadedWritableSession {
                     unreachable!("commit_context_compaction only ever builds an assistant turn")
                 }
             };
-            crate::conversation_storage::ensure_conversation_format_requirement(
-                self.log.store(),
-                crate::format_requirement::FormatRequirement::turn(&turn),
-            )
-            .await?;
+            let language = self.state.conversation_language.clone();
+            self.publish_turn_metadata(&turn, false, &language, timestamp_ms, tracer)
+                .await?;
             self.conversation_writer
                 .append_context_compaction(timestamp_ms, summary, Some(spilled_prefix), retained_from)
                 .await?;
-            self.write_first_conversation_title(&turn, tracer).await;
         } else {
             self.conversation_writer
                 .append_context_compaction(timestamp_ms, summary, None, retained_from)
@@ -579,18 +576,14 @@ impl LoadedWritableSession {
                 input_tokens: payload.total_input_tokens,
                 output_tokens: payload.total_output_tokens,
             });
-        let titled = self
-            .publish_turn_metadata(
-                &payload.turn,
-                compatibility_totals.is_some(),
-                &payload.conversation_language,
-                timestamp_ms,
-                tracer,
-            )
-            .await?;
-        if let Some(derived) = titled {
-            self.write_title_sidecar(&derived, tracer).await;
-        }
+        self.publish_turn_metadata(
+            &payload.turn,
+            compatibility_totals.is_some(),
+            &payload.conversation_language,
+            timestamp_ms,
+            tracer,
+        )
+        .await?;
         self.conversation_writer
             .append_history_turn_with_usage_totals(timestamp_ms, &payload.turn, compatibility_totals)
             .await?;
@@ -608,13 +601,14 @@ impl LoadedWritableSession {
         Ok(self.finish_conversation_commit(timestamp_ms))
     }
 
-    /// The one manifest replace a history turn makes, ahead of its events.
+    /// The one manifest replace a history turn or a compaction's spilled prefix
+    /// makes, ahead of its events.
     ///
     /// The reader requirement must be durable before the events that need it.
     /// The first title and a changed language ride on the same replace, so a
-    /// crash before the events land leaves them describing the turn recovery
-    /// restores. A title alone never fails the turn. Returns the derived
-    /// display metadata when this call titled the session.
+    /// crash before the events land leaves them describing the turn being
+    /// committed. A title alone never fails the commit. The display sidecar is
+    /// written when this call titled the session.
     async fn publish_turn_metadata(
         &mut self,
         turn: &HistoryTurn,
@@ -622,7 +616,7 @@ impl LoadedWritableSession {
         language: &ConversationLanguage,
         timestamp_ms: i64,
         tracer: &Tracer,
-    ) -> Result<Option<DisplayMetadata>, LoadedWritableError> {
+    ) -> Result<(), LoadedWritableError> {
         let store = self.log.store();
         let existing = crate::conversation_storage::read_conversation_metadata(store)
             .await?
@@ -657,9 +651,12 @@ impl LoadedWritableSession {
                 "derived session title not persisted session={} err={error}",
                 self.active_id.as_str()
             );
-            return Ok(None);
+            return Ok(());
         }
-        Ok(derived)
+        if let Some(derived) = &derived {
+            self.write_title_sidecar(derived, tracer).await;
+        }
+        Ok(())
     }
 
     /// The display metadata `turn` gives a session that has no title yet.
@@ -693,39 +690,6 @@ impl LoadedWritableSession {
                 "derived session title sidecar not persisted session={} err={error}",
                 self.active_id.as_str()
             );
-        }
-    }
-
-    async fn write_first_conversation_title(&mut self, turn: &HistoryTurn, tracer: &Tracer) {
-        let persisted = match self.conversation_title_metadata().await {
-            Ok(title) => title,
-            Err(error) => {
-                trace_log!(
-                    tracer,
-                    TRACE_SCOPE,
-                    "derived session title check failed session={} err={error}",
-                    self.active_id.as_str()
-                );
-                return;
-            }
-        };
-        let Some(derived) = self.first_title(turn, persisted.0.as_deref(), persisted.1) else {
-            return;
-        };
-        match self
-            .write_conversation_title(derived.title(), TitleOrigin::Derived)
-            .await
-        {
-            Ok(true) => self.write_title_sidecar(&derived, tracer).await,
-            Ok(false) => {}
-            Err(error) => {
-                trace_log!(
-                    tracer,
-                    TRACE_SCOPE,
-                    "derived session title not persisted session={} err={error}",
-                    self.active_id.as_str()
-                );
-            }
         }
     }
 

@@ -128,12 +128,15 @@ use trogonai_harness_upgrade::{AutoUpgrade, CurrentBuild};
 use std::future::Future;
 use std::io::{Read as _, Write as _};
 use std::num::{NonZeroU64, NonZeroUsize};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::task::{Context, Poll};
 use trogonai_harness_contracts::Tool as _;
 use trogonai_harness_contracts::hook::{
     HandlerError, HandlerName, Hook, SessionEndHandler, SessionEndInput, SessionStartHandler, SessionStartInput,
 };
 use trogonai_harness_core::app_submission_composition::SubmissionCompositionApplication as _;
+use trogonai_harness_render::transcript_blocks::{TranscriptEntryClass, entry_class_for_entry};
 use trogonai_harness_session::interrupted_observation::InterruptedObservation;
 use trogonai_harness_tooling::command_artifact::CommandArtifacts as _;
 use trogonai_harness_tooling::command_replay::ReplaySpoolStore as _;
@@ -347,6 +350,20 @@ fn wait_for_processed_prompts(runtime: &NativeAppRuntimeComposition<'_>, count: 
         std::thread::sleep(Duration::from_millis(5));
     }
     ready(runtime)
+}
+
+/// Draws worker events, as the UI loop does, until `reached` holds. A turn
+/// starts only once its prompt card is drawn.
+fn draw_until(runtime: &NativeAppRuntimeComposition<'_>, what: &str, mut reached: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        native_worker::collect(runtime, &NoopNotifications).expect("the worker events are drawn");
+        if reached() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting until {what}");
+        std::thread::yield_now();
+    }
 }
 
 fn worker_drain_debug(runtime: &NativeAppRuntimeComposition<'_>) -> String {
@@ -981,10 +998,96 @@ fn act_on_pending_batch_in_background(
     })
 }
 
-/// `run_native_interactive` itself blocks on real terminal input/output
-/// until the session ends, so nothing in this file calls it directly
-/// even to build a `NativeAppRuntimeComposition` for a test. What is
-/// tested here is `register_ask_user_question_interactive`, the free
+/// Ending the TUI with two presses of Ctrl-C writes the line that says when
+/// the exit was requested, through the tracer the machine's environment
+/// selects. This runs the whole native composition over a scripted terminal,
+/// since the tracer is chosen where the application is composed.
+#[test]
+fn a_ctrl_c_exit_writes_its_shutdown_line_to_the_configured_trace_log() {
+    let home = std::env::temp_dir().join(format!(
+        "trogonai-tui-shutdown-trace-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("the clock is after the epoch")
+            .as_nanos()
+    ));
+    let workspace = home.join("workspace");
+    std::fs::create_dir_all(&workspace).expect("a fresh temp HOME directory can be created");
+    let home = home.canonicalize().expect("the scratch HOME was just created");
+    let workspace = home.join("workspace");
+    let trace = home.join("trace.log");
+    // A provider on this machine, so startup asks no outside service for models.
+    let profile = home.join(Profile::DIR_NAME);
+    let settings = profile.join("settings.json");
+    std::fs::create_dir(&profile).expect("the profile directory can be created");
+    std::fs::write(
+        &settings,
+        serde_json::json!({
+            "context": false,
+            "session_titles": false,
+            "provider": "local",
+            "models": {"local": "local/model"},
+            "providers": {"local": {
+                "protocol": "openai-chat-completions",
+                "base_url": "http://127.0.0.1:9/v1",
+                "auth": {"type": "none"},
+                "tool_choice_mode": "send"
+            }}
+        })
+        .to_string(),
+    )
+    .expect("the settings can be written");
+    // The profile is refused when its group can write to it, as a umask of 002 allows.
+    #[cfg(unix)]
+    for (path, mode) in [(&profile, 0o700), (&settings, 0o600)] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("the profile can be made private");
+    }
+    let machine = Machine::over(
+        Arc::new(environment(&[
+            ("HOME", home.to_str().expect("a temp path is utf8")),
+            ("PATH", "/usr/bin:/bin"),
+            ("SHELL", "/bin/sh"),
+            ("TERM", "xterm-256color"),
+            // Detecting the theme reads the terminal's reply from the input,
+            // which would take the scripted presses for that reply.
+            ("TROGONAI_AGENT_THEME", "dark"),
+            ("TROGONAI_AGENT_DISABLE_KEYCHAIN", "1"),
+            ("TROGONAI_AGENT_AUTO_UPGRADE", "0"),
+            ("TROGONAI_AGENT_TRACE_LOG", trace.to_str().expect("a temp path is utf8")),
+            ("TROGONAI_AGENT_TRACE_SCOPES", "shutdown"),
+        ])),
+        workspace,
+        SystemEntropy::open().expect("entropy opens"),
+        Arc::new(RecordingAcpStreams::default()),
+    );
+    // Hangs up once both presses are read, so a missed exit fails the test
+    // instead of leaving it waiting for input.
+    let input = trogonai_harness_host::terminal_input::ScriptedTerminalInput::closing(b"\x03\x03");
+
+    let code = run_native_interactive(
+        InteractiveLaunch::default(),
+        &machine,
+        &trogonai_harness_host::terminal_mode::AlwaysRawTerminalMode,
+        &input,
+        &trogonai_harness_host::terminal_output::CapturingTerminalOutput::new(),
+        &trogonai_harness_host::terminal_window::FixedTerminalWindow::new(
+            trogonai_harness_types::WindowSize::new(24, 80).expect("valid terminal size"),
+        ),
+        &trogonai_harness_host::NoTerminalTitle,
+    );
+
+    let traced = std::fs::read_to_string(&trace).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(code, 0, "the session ends without an error");
+    assert_eq!(
+        traced.matches("event=ctrl_c_exit_activated active_turn=false").count(),
+        1,
+        "the exit request is traced once: {traced:?}"
+    );
+}
+
+/// Tests `register_ask_user_question_interactive`, the free
 /// function `run_native_interactive` itself calls to register the tool
 /// with a real asker: the same production call, not a copy of its body,
 /// driven through a real `call()` that blocks on the same
@@ -2807,6 +2910,7 @@ fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
         runtime
             .collect_loop_facts()
             .expect("the UI collector admits the pending prompt");
+        native_worker::collect(&runtime, &NoopNotifications).expect("the prompt card is drawn");
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(
@@ -2887,6 +2991,14 @@ fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
             drop(panel);
             AppRuntimeComposition::close_info_panel(&runtime);
             assert!(!AppRuntimeComposition::info_panel_active(&runtime));
+        }
+        if command == "/undo" {
+            let transcript = runtime.transcript.lock().unwrap();
+            let entries = format!("{:?}", transcript.entries().last());
+            assert!(
+                entries.contains("isn't supported yet") && !entries.contains("Nothing to undo"),
+                "/undo must not claim there was nothing to take back: {entries}"
+            );
         }
     }
     assert_eq!(
@@ -3116,6 +3228,7 @@ fn native_runtime_composition_owns_a_worker_and_forwards_queued_prompts() {
         runtime
             .collect_loop_facts()
             .expect("the UI collector admits the holding prompt");
+        native_worker::collect(&runtime, &NoopNotifications).expect("the prompt card is drawn");
         std::thread::sleep(Duration::from_millis(1));
     }
 
@@ -5805,14 +5918,9 @@ fn exercise_blocking_worker_fixture(unwind: bool) {
         started.elapsed() < Duration::from_millis(200),
         "enqueue must not wait for the blocking turn runner"
     );
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < deadline && !turn_entered.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(
-        turn_entered.load(Ordering::SeqCst),
-        "the worker thread must enter the turn runner"
-    );
+    draw_until(&runtime, "the worker thread entered the turn runner", || {
+        turn_entered.load(Ordering::SeqCst)
+    });
     assert!(
         runtime.processed_prompts.lock().unwrap().is_empty(),
         "the blocking turn has not finished yet"

@@ -237,6 +237,41 @@ test('the Cargo-only matrix runs every shard of the manual tests task and no oth
   assert.deepEqual([...jobs['manual-tests'].strategy.matrix.shard].sort(), [...shards, 'rest'].sort());
 });
 
+test('each Cargo-only job keeps its rust-cache key and save rule through setup-cargo-only', () => {
+  const action = load('.github/actions/setup-cargo-only/action.yml');
+  assert.deepEqual(Object.fromEntries(Object.entries(action.inputs).map(([name, input]) => [name, input.default])), {
+    key: undefined, 'add-job-id-key': 'true', save: 'true',
+  });
+  const cache = action.runs.steps.find((step) => step.uses?.startsWith('Swatinem/rust-cache@'));
+  assert.deepEqual(cache.with, {
+    'prefix-key': 'v1-cargo',
+    key: '${{ inputs.key }}',
+    'add-job-id-key': '${{ inputs.add-job-id-key }}',
+    workspaces: 'rsworkspace -> target',
+    'save-if': "${{ inputs.save == 'true' && steps.cache-writer.outputs.save == 'true' }}",
+  });
+  const writer = action.runs.steps.find((step) => step.id === 'cache-writer');
+  assert.equal(writer.if, "inputs.save == 'true'");
+  assert.deepEqual(writer.env, {
+    CI_REF: '${{ github.ref }}',
+    CI_EVENT_NAME: '${{ github.event_name }}',
+    CI_RUNNER_ENVIRONMENT: '${{ runner.environment }}',
+  });
+  const { jobs } = load('.github/workflows/ci-cargo.yml');
+  const expected = {
+    'wasm-components': { key: 'wasm-components' },
+    'component-tests': { key: 'component-tests', 'add-job-id-key': false },
+    'manual-tests': { key: 'manual-tests-${{ matrix.shard }}' },
+    demo: { key: 'component-tests', 'add-job-id-key': false, save: false },
+  };
+  for (const [id, inputs] of Object.entries(expected)) {
+    const setup = jobs[id].steps.filter((step) => step.uses === './.github/actions/setup-cargo-only');
+    assert.equal(setup.length, 1, id);
+    assert.deepEqual(setup[0].with, inputs, id);
+    assert.equal(jobs[id].steps.some((step) => step.uses?.startsWith('Swatinem/rust-cache@')), false, id);
+  }
+});
+
 test('every Cargo-only job that loads the Wasm components verifies their provenance first', () => {
   const { jobs } = load('.github/workflows/ci-cargo.yml');
   for (const id of ['component-tests', 'manual-tests', 'demo']) {

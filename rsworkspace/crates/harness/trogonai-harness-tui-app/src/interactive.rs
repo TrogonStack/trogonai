@@ -2645,7 +2645,7 @@ impl<'runtime, 'host> NativeCommandHandlers<'runtime, 'host> {
         self.publish_notice(SemanticNotice::new(
             "undo",
             trogonai_harness_types::NoticeTone::Neutral,
-            "Nothing to undo.",
+            "Undoing file changes isn't supported yet.",
         ))
     }
 
@@ -11939,7 +11939,6 @@ pub fn run_native(launch: InteractiveLaunch, machine: &Machine) -> u8 {
         &trogonai_harness_host_native::terminal_output::NativeTerminalOutput::new(),
         &trogonai_harness_host_native::terminal_window::NativeTerminalWindow::new(),
         &trogonai_harness_host_native::terminal_title::NativeTerminalTitle::new(),
-        &Tracer::disabled(),
     )
 }
 
@@ -11956,10 +11955,6 @@ fn record_starting_route(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the native composition root keeps each terminal capability explicit"
-)]
 fn run_native_interactive(
     launch: InteractiveLaunch,
     machine: &Machine,
@@ -11968,7 +11963,6 @@ fn run_native_interactive(
     output: &dyn trogonai_harness_host::terminal_output::TerminalOutput,
     window: &dyn trogonai_harness_host::terminal_window::TerminalWindow,
     title: &dyn trogonai_harness_host::TerminalTitle,
-    tracer: &Tracer,
 ) -> u8 {
     let profile = match ProfileSeams::open(machine) {
         Ok(profile) => profile,
@@ -12607,6 +12601,7 @@ fn run_native_interactive(
         trogonai_version: env!("CARGO_PKG_VERSION"),
         record_requested: applied_launch.record_requested,
     };
+    let tracer = runtime.tracer.as_ref();
     let deps = InteractiveDeps {
         start_worker: Rc::new(|app: &mut InteractiveApp| {
             app.start_worker_loop()

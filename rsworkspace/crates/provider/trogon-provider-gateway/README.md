@@ -90,8 +90,9 @@ mise exec -- bazel test --test_output=errors --test_arg=standalone_binary \
 
 ### Check Console recovery on this computer
 
-Start Docker and install the web dependencies, OpenBao (`bao`) and
-`mkcert` with a trusted local CA. Run this from the repository root.
+Start Docker and install the web dependencies. The task brings its own OpenBao
+(`bao`) and `mkcert`, and creates a CA for `mkcert` if you have none. CI runs it
+in the `Docker execution tests` job. Run this from the repository root.
 
 ```sh
 mise run check:provider-console
