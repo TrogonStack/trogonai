@@ -307,6 +307,10 @@ pub(super) async fn matches(
     headers: HeaderMap,
     query: Result<Query<MatchQuery>, QueryRejection>,
 ) -> Result<Json<Value>, ReadError> {
+    // This GET advances the watcher cursor and leases matches. It needs an explicit workload credential.
+    if reads.gateway.auth.trusted_proxy().is_some() {
+        return Err(FORBIDDEN);
+    }
     let caller = own(&reads, headers.clone()).await?;
     let Query(query) = query.map_err(|_| INVALID)?;
     let limit = query.limit.unwrap_or(10);

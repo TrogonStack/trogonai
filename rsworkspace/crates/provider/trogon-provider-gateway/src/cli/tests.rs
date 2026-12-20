@@ -101,7 +101,7 @@ fn provider_connection_mutations_require_command_identity_and_positive_revision(
 }
 
 #[test]
-fn console_requires_a_dedicated_origin_issuer_client_and_tenant() {
+fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode() {
     let args = [
         "trogon-provider-gateway",
         "serve-provider-console",
@@ -109,18 +109,23 @@ fn console_requires_a_dedicated_origin_issuer_client_and_tenant() {
         "https://console.example",
         "--issuer",
         "https://login.example",
-        "--client-id",
-        "console",
         "--port",
         "8081",
         "--tenant",
         "account",
     ];
-    assert!(Cli::try_parse_from(&args[..10]).is_err());
-    let cli = Cli::try_parse_from(args).unwrap();
+    let direct = ["--client-id", "console"];
+    let proxy = ["--proxy-audience", "console-api"];
+    assert!(Cli::try_parse_from(args[..8].iter().copied().chain(direct)).is_err());
+    assert!(Cli::try_parse_from(args).is_err());
+    assert!(Cli::try_parse_from(args.into_iter().chain(direct).chain(proxy)).is_err());
     assert!(matches!(
-        cli.command,
-        Some(super::Command::ServeProviderConsole { port: 8081, .. })
+        Cli::try_parse_from(args.into_iter().chain(direct)).unwrap().command,
+        Some(super::Command::ServeProviderConsole { port: 8081, client_id: Some(id), proxy_audience: None, .. }) if id == "console"
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(args.into_iter().chain(proxy)).unwrap().command,
+        Some(super::Command::ServeProviderConsole { client_id: None, proxy_audience: Some(aud), .. }) if aud == "console-api"
     ));
 }
 

@@ -67,6 +67,13 @@ through the team editor. Each change would go through the service API.
 | Worker pool | The next eligible tester takes the job. If nobody qualifies, the request waits. |
 | Hybrid | Quinn delegates privately, the panel reviews together and one tester returns the result. |
 
+## Which Agent is on the team?
+
+In the [proposed membership model](../adr/0116-team-membership-and-agent-identity.md),
+Checkout refers to Sol by Agent ID. Each Session pins the Agent revision it
+runs. The team can keep Sol as a member across revisions and reconnects.
+The label `r17` identifies the checkout change under review.
+
 ## What survives a restart?
 
 Suppose Kit loses connectivity after starting the test. A missing heartbeat
