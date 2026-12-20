@@ -2,7 +2,7 @@ use testcontainers_modules::testcontainers::{
     GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
 };
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 use super::*;
 use trogon_key_management::test_support::check_wrapping_conformance;
@@ -20,7 +20,7 @@ async fn real_openbao_conformance() -> Result<(), Box<dyn std::error::Error>> {
     let address = format!(
         "http://{}:{}",
         container.get_host().await?,
-        container.get_host_port_ipv4(8200).await?
+        published_port(&container, 8200).await
     );
     let token = Zeroizing::new("test-token".to_owned());
     let client = no_redirect_client()?;

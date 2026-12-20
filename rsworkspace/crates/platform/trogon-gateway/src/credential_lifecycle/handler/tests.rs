@@ -15,7 +15,7 @@ use trogon_decider_runtime::{
     ReadSnapshotResponse, ReadStreamResponse, Snapshot, SnapshotRead, SnapshotWrite, StreamEvent, StreamPosition,
     StreamWritePrecondition, WriteSnapshotRequest, WriteSnapshotResponse,
 };
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 use super::*;
 use crate::credential_runtime_projection::{
@@ -385,10 +385,7 @@ impl OpenBaoServer {
         .await
         .expect("start OpenBao testcontainer");
         let host = container.get_host().await.expect("get OpenBao testcontainer host");
-        let port = container
-            .get_host_port_ipv4(OPENBAO_PORT)
-            .await
-            .expect("get OpenBao testcontainer port");
+        let port = published_port(&container, OPENBAO_PORT).await;
         Self {
             _container: container,
             address: format!("http://{host}:{port}"),

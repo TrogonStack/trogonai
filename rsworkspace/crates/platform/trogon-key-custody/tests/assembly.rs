@@ -30,7 +30,7 @@ use trogon_key_management::{
 };
 use trogon_key_management_openbao::{AdapterError, ClientIdentity, no_redirect_client};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 use trogonai_proto::platform::key_custody::v1alpha1 as pb;
 use zeroize::Zeroizing;
 
@@ -139,7 +139,7 @@ async fn assembled_custody_fixture() -> Result<(), Box<dyn std::error::Error>> {
     let endpoint = format!(
         "http://{}:{}",
         container.get_host().await?,
-        container.get_host_port_ipv4(8200).await?
+        published_port(&container, 8200).await
     );
     let client = no_redirect_client()?;
     client

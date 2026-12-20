@@ -1,7 +1,7 @@
 use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::testcontainers::core::Mount;
 use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt};
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 use trogon_std::env::InMemoryEnv;
 
 use super::{PostgresSchedulesProjection, PostgresUrl};
@@ -16,7 +16,7 @@ pub async fn start_server() -> (ContainerAsync<Postgres>, String) {
     .await
     .expect("start postgres container");
     let host = container.get_host().await.expect("container host");
-    let port = container.get_host_port_ipv4(5432).await.expect("container port");
+    let port = published_port(&container, 5432).await;
     let address = format!("postgres://postgres:postgres@{host}:{port}/postgres");
     (container, address)
 }

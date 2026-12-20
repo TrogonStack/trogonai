@@ -19,7 +19,7 @@ use trogon_key_management::{
     TenantId, UnwrapDek, WrapDek,
 };
 use trogon_key_management_openbao::OpenBaoTransit;
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 use trogon_secret_store::{
     OpenBaoAppRole, OpenBaoChildTokens, OpenBaoMount, OpenBaoPolicyName, OpenBaoTokenRole, OpenBaoTokenSetMaterial,
     OpenBaoTransport, SecretDestroyReason, SecretStoreCorrelatedStageDestroy, SecretStoreCreateTokenSet,
@@ -171,7 +171,7 @@ impl OpenBaoProvisioning {
                 ])
         })
         .await?;
-        let port = container.get_host_port_ipv4(OPENBAO_PORT).await?;
+        let port = published_port(&container, OPENBAO_PORT).await;
         let address = Url::parse(&format!("http://127.0.0.1:{port}"))?;
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))

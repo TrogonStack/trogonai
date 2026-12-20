@@ -17,7 +17,7 @@ use testcontainers_modules::{
         core::client::docker_client_instance,
     },
 };
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 const ABORTING_CHILD: &str = "MCP_POSTGRES_ABORTING_CHILD";
@@ -53,7 +53,7 @@ fn final_result_budget_includes_column_labels_and_json_escaping() {
 async fn cursor_metadata_and_decoder_reject_incompatible_server_shapes() {
     let container = start_postgres().await;
     let host = container.get_host().await.unwrap();
-    let port = container.get_host_port_ipv4(5432).await.unwrap();
+    let port = published_port(&container, 5432).await;
     let mut db = PgConnection::connect(&format!("postgres://postgres:postgres@{host}:{port}/postgres"))
         .await
         .unwrap();

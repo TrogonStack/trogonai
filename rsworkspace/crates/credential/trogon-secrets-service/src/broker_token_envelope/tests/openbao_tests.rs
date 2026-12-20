@@ -9,7 +9,7 @@ use trogon_key_management::{
     KeyAdmission, KeyAdmissionView, KeyBackendLifecycle, KeyBinding, KeyCapability, KeyOperationError, KeyState,
 };
 use trogon_key_management_openbao::{ExecuteHttp, OpenBaoTransit, no_redirect_client};
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 use super::*;
 
@@ -70,7 +70,7 @@ async fn live_openbao_envelope_refuses_a_pause_during_unwrap() -> Result<(), Box
     let address = format!(
         "http://{}:{}",
         container.get_host().await?,
-        container.get_host_port_ipv4(8200).await?
+        published_port(&container, 8200).await
     );
     let client = no_redirect_client()?;
     let token = Zeroizing::new("fixture-token".to_owned());
