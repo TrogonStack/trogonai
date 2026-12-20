@@ -940,11 +940,9 @@ fn switching_to_a_configured_provider_with_no_key_leaves_the_session_where_it_wa
         .iter()
         .find(|message| message["id"] == 3)
         .expect("an answer to the switch");
-    assert!(
-        refused["error"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("No credential")),
-        "{refused}"
+    assert_eq!(
+        refused["error"]["message"],
+        "Provider anthropic has no key. Set ANTHROPIC_API_KEY, or save a key with trogonai-agent setup anthropic."
     );
     let still = messages
         .iter()
