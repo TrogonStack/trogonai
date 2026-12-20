@@ -33,6 +33,15 @@ and `TROGON_SANDBOX_DOCKER_SANDBOXES_BOOT_TIMEOUT_SECONDS` to bound how long
 the worker waits for a new microVM to reach the running state. A Docker
 account's compute quota and sandbox TTL limits still apply.
 
+By default Docker chooses the CPU architecture of a sandbox, so the worker
+does not advertise one, and refuses a lease that names a guest platform
+(`spec.platform.guest`). Set
+`TROGON_SANDBOX_DOCKER_SANDBOXES_GUEST_ARCHITECTURE` (chart value
+`guestArchitecture`) to `arm64` or `amd64` to create every sandbox with that
+platform and advertise it. Docker refuses the create if your account or the
+image does not support it. To offer both, run one worker per architecture.
+[Docker Sandboxes API](https://docs.docker.com/reference/api/sandboxes/legacy/)
+
 ## Deploy with Helm
 
 Enable the `trogon-sandbox-docker-sandboxes-worker` subchart and set

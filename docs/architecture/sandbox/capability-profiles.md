@@ -121,8 +121,9 @@ Provider-wide profile fallback is limited to genuinely unassigned legacy records
   - Firecracker advertises `linux` with the architecture of its host, because KVM runs guests natively.
   - ACA, Fly, Modal and Vercel advertise `linux`/`amd64`. ACA and Fly run nothing else, Modal defaults to it, and the Vercel worker asks for it when it creates a sandbox from an image.
   - E2B advertises `linux`/`amd64` when it uses E2B's hosted API. A self-hosted E2B API does not say what its nodes are, so the worker leaves the guest out.
-
-  Daytona, Docker Sandboxes and Substrate do not advertise one, so a lease that names a guest is never placed on them. Daytona runs both architectures and picks one per snapshot or region, Docker does not document the architecture of its cloud sandboxes, and Substrate does not report the architecture of a worker pool.
+  - Docker Sandboxes advertises `linux` with the architecture set in `TROGON_SANDBOX_DOCKER_SANDBOXES_GUEST_ARCHITECTURE`, and creates its sandboxes with that `platform`. Unset, Docker chooses, so the worker leaves the guest out.
+  - Daytona advertises `linux` with the architecture set in `SANDBOX_DAYTONA_GUEST_ARCHITECTURE`. The API the worker calls neither takes nor reports an architecture, so this is the operator's statement about the snapshots and regions in use. Unset, the worker leaves the guest out.
+  - Substrate advertises `linux` with the architecture set in `SANDBOX_SUBSTRATE_GUEST_ARCHITECTURE`. An actor selects its worker pool by label only, so the operator pins each pool to nodes of that architecture. Unset, the worker leaves the guest out.
 - `image_kinds` lists the kinds of registry image the worker boots:
   - `container`, an OCI image the worker pulls: the ACA, Daytona, Docker, Docker Sandboxes, E2B, Firecracker, Fly, Kubernetes, KubeVirt, Modal, Substrate and Vercel workers.
   - `wasm_component`, a Wasm component the worker pulls: the V8, Hyperlight and wasmCloud workers.

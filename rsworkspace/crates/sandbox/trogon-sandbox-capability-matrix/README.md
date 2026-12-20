@@ -14,8 +14,8 @@ becomes a dotted row, so a field added to the profile structs shows up here with
   host, so they differ between Linux and macOS.
 - `placement.guest.architecture` is `platform-dependent` for both firecracker columns: the guest has the
   architecture the worker was built for.
-- docker, k8s, kubevirt, and e2b learn their guest platform at startup, from the engine, an operator setting, or
-  the API they are pointed at, so `placement.guest` is empty in their columns.
+- docker, docker-sandboxes, k8s, kubevirt, daytona, substrate, and e2b learn their guest platform at startup, from
+  the engine, an operator setting, or the API they are pointed at, so `placement.guest` is empty in their columns.
 - fly, proxmox, and space are built from their config alone, so no provider, credential, or state directory
   is created. fly has no default region and is rendered in `iad`; that is the only operator value in its
   column.

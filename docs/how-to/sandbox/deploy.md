@@ -169,6 +169,8 @@ In a cluster with both, install one worker release per architecture. They can sh
 
 The KubeVirt worker has the same setting, `guestArchitecture` (`SANDBOX_KUBEVIRT_GUEST_ARCHITECTURE`). It creates every VM with that `architecture`, and KubeVirt schedules the VM on a matching node. Leave it unset if the cluster enables KubeVirt's `CrossArchitectureVirtualization` feature gate: KubeVirt may then emulate the architecture on another node, and the worker advertises native execution.
 
+The Docker Sandboxes and Daytona workers have a `guestArchitecture` value too. Docker Sandboxes creates every sandbox with it. Daytona only advertises it, because its API takes no architecture. See [Run the Docker Sandboxes worker](./docker-sandboxes-worker.md) and [Run the Daytona worker](./daytona-worker.md).
+
 The broker sends guest leases only to workers with targeted dispatch, so enable `dispatchStorage` and `global.dispatchAuth.verify` as described above.
 
 ### Verify cross-node recovery before rollout
