@@ -20,6 +20,14 @@ pub(crate) struct ToolContext {
 }
 
 impl ToolContext {
+    pub(crate) fn terminal_context(&self) -> crate::terminal_directory::TerminalContext<'_> {
+        crate::terminal_directory::TerminalContext {
+            session: &self.session,
+            backend: &self.backend,
+            events: &self.events,
+        }
+    }
+
     pub(crate) fn tenant(&self) -> TenantId {
         self.session.tenant.clone()
     }
