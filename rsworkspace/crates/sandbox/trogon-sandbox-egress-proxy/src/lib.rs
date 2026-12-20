@@ -92,6 +92,7 @@ mod response_strip;
 mod response_strip_tests;
 #[cfg(test)]
 mod revalidate_tests;
+pub mod runtime_binding;
 pub mod secret_substitution;
 pub mod server;
 pub mod sigv4_resign;
@@ -118,6 +119,8 @@ pub mod tunnel_gate;
 mod tunnel_stays_open_tests;
 pub(crate) mod upstream_leg;
 mod upstream_stream;
+#[cfg(feature = "vault-binding")]
+pub mod vault_binding;
 pub mod violation;
 pub mod violation_store;
 
@@ -167,6 +170,7 @@ pub use resolve::{
     AllowRanges, InvalidAddressError, LocalInterfaces, NameLookup, ResolveError, SsrfFloor, SystemInterfaces,
     SystemLookup, VettedAddr, VettedEndpoint, VettingResolver, parse_address,
 };
+pub use runtime_binding::{RuntimeBindError, RuntimeBinding, RuntimeBindings};
 pub use secret_substitution::{
     CompressedResponsePolicy, SecretSubstitution, SentinelMisdirectionObserver, SubstitutionScope,
 };

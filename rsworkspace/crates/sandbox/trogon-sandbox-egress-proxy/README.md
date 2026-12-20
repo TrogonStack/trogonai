@@ -42,6 +42,23 @@ presigned URLs signed elsewhere, which stay allowed so downloads keep working; a
 placeholder is substituted without a transform rule, since the proxy cannot tell which value there is a credential.
 Allow only the hosts a task needs, and use a `Decider` to judge uploads on hosts that accept arbitrary accounts.
 
+## Bindings added while a lease runs
+
+A lease's secrets normally come from its spec when the proxy starts. `RuntimeBindings` adds a masked binding to the
+registry of a proxy that is already running, which is how the Agent Vault attaches a secret to a live sandbox:
+
+- The registry sits behind a swappable snapshot. A connection or request keeps the snapshot it started with, so a
+  binding applies to connections opened and requests made after it, not to ones in flight.
+- A binding is named `vault.<variable>` and masked: the sandbox sees a sentinel and the proxy substitutes the real value
+  only at the inject hosts the lease owner configured. A name the lease spec declared is never overwritten.
+- It is idempotent on a caller key. A repeat with the same key, variable and secret returns the same binding without
+  reading the secret again; the same key for another variable or secret is refused. A new key for a bound variable
+  keeps the sentinel and takes the new value. At most 256 runtime bindings are held.
+- With the `vault-binding` feature, `vault_binding::VaultBindingResponder` answers the Agent Vault's request on
+  `agent_vault.processor.sandbox_binding.Bind`. It reads the value through a `SecretValueSource`
+  (`CredentialStoreSource` reads the vault's secrets from the secret store), replies with the lease id and stays
+  silent for a session another proxy serves. The value is held in zeroizing types and never logged.
+
 ## Records of allowed traffic
 
 Violations say what a sandbox tried and was refused. An `EgressRecorder`

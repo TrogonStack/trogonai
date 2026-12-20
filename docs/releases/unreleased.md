@@ -86,3 +86,10 @@ using the old storage namespace. It deletes Board data.
   a replacement stream can skip new events. No old `board.v1` subjects or
   grants are retained, and no migration is provided for data written under
   them.
+
+## An Agent Vault secret can be added to a running sandbox
+
+The egress proxy can add a masked binding to a lease that is already running. With the `vault-binding` feature, it
+answers the Agent Vault's `agent_vault.processor.sandbox_binding.Bind` request for its own session: it reads the secret
+through the secret store, registers a sentinel for it once per idempotency key, and replies with its lease id. The
+sandbox never sees the value. The binding applies to connections and requests opened after it.
