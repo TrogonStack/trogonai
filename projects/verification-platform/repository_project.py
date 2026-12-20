@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 HERE = Path(__file__).resolve().parent
 TOOL = HERE.parents[1]
 CONFIG = Path(".config/trogon/verify.json")
+GITHUB_WORKFLOW = Path(".github/workflows/trogon-verify.yml")
 PROJECT = re.compile(r"[a-z][a-z0-9-]{0,43}")
 HEX = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -103,6 +104,15 @@ def validate_project(project):
     )
 
 
+def _github_template() -> tuple[str, bytes]:
+    revision = git(TOOL, "rev-parse", "HEAD").decode().strip()
+    require(COMMIT.fullmatch(revision), "Expected a pinned TrogonAI commit")
+    path = (HERE / "examples/repository/verify.yml").relative_to(TOOL)
+    template = git(TOOL, "show", f"{revision}:{path}")
+    require(template.count(b"__TROGON_REVISION__") == 1, "Expected a single TrogonAI workflow pin")
+    return revision, template.replace(b"__TROGON_REVISION__", revision.encode())
+
+
 def initialize(root, project, profile, example, github=False, *, requirements=False):
     validate_project(project)
     config = root / CONFIG
@@ -129,12 +139,7 @@ def initialize(root, project, profile, example, github=False, *, requirements=Fa
     if github:
         require("hydro" not in examples, "Hydro is local only. Omit --github")
         require(profile == "checks", "GitHub Actions supports the checks profile")
-        revision = git(TOOL, "rev-parse", "HEAD").strip()
-        require(COMMIT.fullmatch(revision.decode()), "Expected a pinned TrogonAI commit")
-        template = read(HERE / "examples/repository/verify.yml")
-        files[root / ".github/workflows/trogon-verify.yml"] = template.replace(
-            b"__TROGON_REVISION__", revision
-        )
+        _, files[root / GITHUB_WORKFLOW] = _github_template()
     if examples:
         import repository_hydro
         import repository_starter
@@ -366,3 +371,51 @@ class Project:
             repository_checks.validate_packet(spec, packet, row)
             packets[spec["id"]] = packet
         return report, packets
+
+
+def github_workflow(repo: Project, *, check=False) -> dict:
+    require(repo.profile == "checks", "GitHub Actions supports the checks profile")
+    require(repo.checks, "Define at least one check before enabling GitHub Actions")
+    require(all(spec["method"] != "hydro" for spec in repo.checks), "Hydro is local only")
+    repo.clean()
+    revision, expected = _github_template()
+    path = repo.root / GITHUB_WORKFLOW
+    for parent in (GITHUB_WORKFLOW.parent.parent, GITHUB_WORKFLOW.parent):
+        folder = repo.root / parent
+        entry = git(repo.root, "ls-tree", "-z", repo.commit, "--", str(parent))
+        require(
+            not folder.is_symlink()
+            and (not folder.exists() or folder.is_dir())
+            and (not entry or entry.startswith(b"040000 tree ")),
+            "Use original GitHub workflow directories without links or submodules",
+        )
+    require(not path.is_symlink(), "Refusing to follow a linked workflow")
+    entry = git(repo.root, "ls-tree", "-z", repo.commit, "--", str(GITHUB_WORKFLOW))
+    if entry:
+        require(
+            entry.startswith(b"100644 blob ")
+            and path.is_file()
+            and path.stat().st_nlink == 1
+            and read(path) == expected
+            and git(repo.root, "show", f"{repo.commit}:{GITHUB_WORKFLOW}") == expected,
+            "Workflow differs from the pinned template. Review the committed workflow and tool revision",
+        )
+        repo.clean()
+        files = []
+        advice = "The committed workflow matches this TrogonAI revision"
+    else:
+        require(not check, f"Missing committed {GITHUB_WORKFLOW}")
+        require(not path.exists(), "Refusing to replace an existing workflow")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as output:
+            output.write(expected)
+        files = [str(GITHUB_WORKFLOW)]
+        advice = "Review and commit the workflow, then run trogon verify github --check"
+    return {
+        "stage": "github",
+        "project": repo.name,
+        "commit": repo.commit,
+        "revision": revision,
+        "files": files,
+        "next": advice,
+    }

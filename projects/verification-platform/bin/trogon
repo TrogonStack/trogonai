@@ -14,7 +14,7 @@ inspection_action() {
         shift 2
         ;;
       --r=*|--re=*|--rep=*|--repo=*) shift ;;
-      preflight|requirements|plan|atlas-origin|atlas-native-origin) return 0 ;;
+      preflight|requirements|plan|atlas-origin|atlas-native-origin|github) return 0 ;;
       *) return 1 ;;
     esac
   done
