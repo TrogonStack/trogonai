@@ -8559,10 +8559,12 @@ fn a_second_prompt_sent_while_the_key_is_loading_stays_in_the_composer() {
 }
 
 const SIGN_IN_TO_CONTINUE: &str = "sign in to let the interrupted response continue automatically";
+const COULD_NOT_CONTINUE: &str =
+    "the interrupted response could not continue automatically; it will try again on the next resume";
 
-/// How often the transcript asks for a sign-in. Counts entries, not drawn
+/// How often the transcript shows a notice. Counts entries, not drawn
 /// text: until a frame is committed, a resumed transcript draws its replay alone.
-fn sign_in_requests(runtime: &NativeAppRuntimeComposition<'_>) -> usize {
+fn notices(runtime: &NativeAppRuntimeComposition<'_>, notice: &str) -> usize {
     runtime
         .transcript
         .lock()
@@ -8573,7 +8575,7 @@ fn sign_in_requests(runtime: &NativeAppRuntimeComposition<'_>) -> usize {
             matches!(
                 entry,
                 trogonai_harness_render::transcript_blocks::TranscriptEntry::SemanticNotice { body, .. }
-                    if body == SIGN_IN_TO_CONTINUE
+                    if body == notice
             )
         })
         .count()
@@ -8608,7 +8610,7 @@ fn resume_a_paused_session_while_the_key_is_loading(runtime: &NativeAppRuntimeCo
 
     assert_eq!(runtime.worker.lock().unwrap().queued_prompt_count(), 0);
     assert_eq!(
-        sign_in_requests(runtime),
+        notices(runtime, SIGN_IN_TO_CONTINUE),
         0,
         "nothing to sign in to while the key is still being read"
     );
@@ -8646,7 +8648,7 @@ fn a_response_resumed_while_the_key_is_loading_continues_with_the_loaded_key() {
         assert_eq!(queued.prompt, "finish the migration");
         assert!(queued.recovery.is_some());
         assert_eq!(queued.route.authorization, token.into());
-        assert_eq!(sign_in_requests(runtime), 0);
+        assert_eq!(notices(runtime, SIGN_IN_TO_CONTINUE), 0);
     });
 }
 
@@ -8661,7 +8663,7 @@ fn a_response_resumed_while_the_key_is_loading_asks_for_sign_in_once_none_is_fou
         });
 
         assert_eq!(runtime.worker.lock().unwrap().queued_prompt_count(), 0);
-        assert_eq!(sign_in_requests(runtime), 1);
+        assert_eq!(notices(runtime, SIGN_IN_TO_CONTINUE), 1);
     });
 }
 
@@ -8694,6 +8696,24 @@ fn a_response_waiting_for_the_key_does_not_continue_in_the_session_that_replaces
         });
 
         assert_eq!(runtime.worker.lock().unwrap().queued_prompt_count(), 0);
+    });
+}
+
+#[test]
+fn a_response_continues_once_when_a_later_resume_brings_its_own_key() {
+    with_freshly_bootstrapped_native_runtime(CredentialRead::Held, |runtime, _holds| {
+        resume_a_paused_session_while_the_key_is_loading(runtime);
+
+        // What restoring the saved route does when the session's provider has its own key.
+        let mut startup = StartupState::clone(&runtime.startup().expect("the runtime started"));
+        startup.credential = late_key().credential;
+        *runtime.startup.lock().unwrap() = Some(Arc::new(startup));
+        block_on(AppRuntimeComposition::finish_live_session_resume(runtime)).expect("the session resumes");
+        runtime.collect_loop_facts().expect("the loop facts collect");
+
+        assert!(runtime.credential_resolution_pending(), "the first read still runs");
+        assert_eq!(runtime.worker.lock().unwrap().queued_prompt_count(), 1);
+        assert_eq!(notices(runtime, COULD_NOT_CONTINUE), 0);
     });
 }
 

@@ -6712,8 +6712,10 @@ impl NativeAppRuntimeComposition<'_> {
         if checkpoint.cause == trogonai_harness_types::ModelRecoveryCause::CompactionPrepared {
             return;
         }
-        if self.awaiting_prompt_credential() {
-            self.set_recovery_waits(true);
+        // Set either way: a wait left by the session this one replaced would continue it twice.
+        let waits = self.awaiting_prompt_credential();
+        self.set_recovery_waits(waits);
+        if waits {
             return;
         }
         match self.has_interrupted_durable_input() {
