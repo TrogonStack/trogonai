@@ -12,11 +12,9 @@
 use std::time::Duration;
 
 use bollard::Docker;
-use bollard::errors::Error;
 use bollard::models::ContainerInspectResponse;
 use tracing::warn;
-use trogon_sandbox_providers::BoundedDocker;
-use trogon_sandbox_providers::is_missing_container;
+use trogon_sandbox_providers::{BoundedDocker, in_unknown_state, is_missing_container};
 
 use super::{DEFERRED_REMOVAL_POLL, STOP_POLL};
 
@@ -40,15 +38,6 @@ pub(super) fn stopped(container_id: &str, inspected: &ContainerInspectResponse) 
         return Ok(false);
     };
     Ok(state.running == Some(false) && state.restarting != Some(true))
-}
-
-/// Whether an inspection failed only because the engine described the container with a value bollard does not know.
-///
-/// Podman reports `"Status":"stopping"` while it stops a container, and bollard then rejects the whole reply. Such a
-/// container is still there and must not count as stopped: Podman already says `"Running":false` while its process is
-/// alive.
-pub(super) fn in_unknown_state(error: &Error) -> bool {
-    matches!(error, Error::JsonDataError { message, .. } if message.starts_with("unknown variant"))
 }
 
 /// Whether the engine no longer knows `container_id`.

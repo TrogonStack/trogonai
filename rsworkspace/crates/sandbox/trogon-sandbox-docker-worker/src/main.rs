@@ -103,6 +103,15 @@ struct Args {
     #[arg(long, env = trogon_sandbox_providers::TEST_LIFELINE_CONTAINER_ENV, hide = true)]
     test_lifeline_container: Option<String>,
 
+    /// Test harness only: label the containers with the lifeline and leave them PID namespaces of their own.
+    #[arg(
+        long,
+        env = trogon_sandbox_providers::TEST_LIFELINE_LABEL_ONLY_ENV,
+        requires = "test_lifeline_container",
+        hide = true
+    )]
+    test_lifeline_label_only: bool,
+
     #[arg(
         long,
         env = "SANDBOX_DOCKER_COMMAND_SUPERVISOR",
@@ -304,7 +313,7 @@ async fn main() -> anyhow::Result<()> {
     let mut engine =
         trogon_sandbox_providers::BollardEngine::connect()?.with_checkpoint_mount_root(checkpoint_mount_root.clone());
     if let Some(lifeline) = args.test_lifeline_container.clone() {
-        let tie = if args.warm_pool_enabled {
+        let tie = if args.warm_pool_enabled || args.test_lifeline_label_only {
             trogon_sandbox_providers::LifelineTie::LabelOnly
         } else {
             trogon_sandbox_providers::LifelineTie::SharedPidNamespace
