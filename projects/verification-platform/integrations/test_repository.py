@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 from pathlib import Path
@@ -24,7 +25,7 @@ CLI = ROOT / "projects/verification-platform/bin/trogon"
 class Checkout(unittest.TestCase):
     submit_timeout = 240
 
-    def cmd(self, args, role=None, fail=False):
+    def cmd(self, args, role=None, fail=False, *, cwd=None):
         env = {
             k: v
             for k, v in os.environ.items()
@@ -40,7 +41,7 @@ class Checkout(unittest.TestCase):
                 timeout = 3300
         p = subprocess.run(
             args,
-            cwd=self.repo,
+            cwd=cwd or self.repo,
             env=env,
             capture_output=True,
             check=False,
@@ -74,7 +75,7 @@ class Checkout(unittest.TestCase):
 
     def clone_examples(self, *examples):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        original = self.home / "source"
+        original = self.home / "project"
         original.mkdir()
         self.repo = original
         self.cmd(["git", "init", "--quiet"])
@@ -243,10 +244,45 @@ class RepositoryTest(Checkout):
         self.invoke("release", fail=True)
         self.invoke("confirm", output, fail=True)
 
+    def github_check(self):
+        project = self.home / "project"
+        checked = self.invoke("github", "--check", cwd=project)
+        revision = self.cmd(["git", "-C", ROOT, "rev-parse", "HEAD"]).decode().strip()
+        self.assertEqual(checked["revision"], revision)
+        template = self.cmd(
+            ["git", "-C", ROOT, "show", f"{revision}:projects/verification-platform/examples/repository/verify.yml"]
+        )
+        workflow = template.replace(b"__TROGON_REVISION__", revision.encode())
+        self.assertEqual((project / ".github/workflows/trogon-verify.yml").read_bytes(), workflow)
+        step = textwrap.dedent(workflow.decode().rsplit("        run: |\n", 1)[1])
+        self.assertIn("check --markdown", step)
+        (self.home / "tools").symlink_to(ROOT, target_is_directory=True)
+        summary = self.home / "summary.md"
+        ci = ["env", "CI=true", "GITHUB_ACTIONS=true", "MISE_AUTO_INSTALL=false", f"GITHUB_STEP_SUMMARY={summary}"]
+        self.cmd([*ci, "bash", "-eu", "-c", step], cwd=self.home)
+        state = project / ".git/trogon-verification"
+        self.assertFalse((state / checked["commit"]).exists())
+        report = (state / "checks" / checked["commit"] / "report.json").read_bytes()
+        return summary.read_text(), report
+
     def test_proposal_only(self):
+        summary, report = self.github_check()
         result = self.invoke("submit", "--port", self.number)
         self.assertEqual(result["stage"], "submitted")
         self.assertFalse(result["trusted"])
+        plan = self.invoke("plan", "--submission")
+        work = self.view()["repository_work"]
+        self.assertEqual(plan["commit"], result["commit"])
+        self.assertEqual(work["project"], result["project"])
+        self.assertEqual(work["report"], digest(report))
+        self.assertEqual(work["manifest"], plan["manifest"]["sha256"])
+        self.assertEqual(work["requirements"], len(plan["requirements"]))
+        self.assertEqual(work["questions"], len(plan["human_questions"]))
+        self.assertEqual(work["proposals"], len(plan["engineering_work"]))
+        self.assertIn(f"Commit `{plan['commit']}`", summary)
+        self.assertIn(f"Manifest `{work['manifest']}`", summary)
+        self.assertIn(f"| {work['requirements']} | {work['questions']} | {work['proposals']} |", summary)
+        self.assertIn(json.loads(report)["checks"][0]["digest"], summary)
         self.assertIn(b"independent review", self.invoke("confirm", self.home / "receipt.json", fail=True))
         self.invoke("submit", "--trust", self.trust, fail=True)
         self.invoke("approve", "0" * 64, role="reviewer", fail=True)
