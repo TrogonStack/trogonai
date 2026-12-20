@@ -5,7 +5,7 @@ defmodule DurableNats.StopExit do
   # that only says "already gone or going away" is a successful stop.
 
   @doc """
-  Return `:ok` for an exit reason that means the target already stopped, is
+  Return `true` for an exit reason that means the target already stopped, is
   stopping, or stopped concurrently. Any other reason is not expected.
   """
   @spec expected?(term()) :: boolean()
