@@ -56,7 +56,7 @@ use crate::store::owner_identity::{OwnerIdentity, OwnerInstanceId};
 use crate::constants::{
     ACCEPT_POLL, CLIENT_WRITE_TIMEOUT, DEFAULT_IDLE_GRACE_MS, DESIRED_FILE_DESCRIPTOR_LIMIT, HOST_DIR_NAME,
     HOST_READ_WAIT, IDENTITY_MAX_BYTES, IDENTITY_NAME, MAX_CONNECTION_REQUESTS, OWNER_POLL, SOCKET_PERMISSIONS,
-    TRANSPORT_HASH_BYTES, TRANSPORT_HASH_CONTEXT,
+    TEST_FAILURE_HOLD_LIMIT, TRANSPORT_HASH_BYTES, TRANSPORT_HASH_CONTEXT,
 };
 pub use crate::constants::{ENDPOINT_NAME, INTERNAL_MODE, LOCK_NAME};
 
@@ -991,6 +991,28 @@ pub(crate) fn test_request_failure_requested(
     }
     test_correlation_from_environment("TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_CORRELATION", environment)
         == Some(correlation_id.value())
+}
+
+/// Holds an injected `response_write` failure until the file
+/// `TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_RELEASE_PATH` names exists or
+/// `stopping` is cancelled, so a test can observe what a request started before
+/// its reply is lost. Gives up after [`TEST_FAILURE_HOLD_LIMIT`], so a test that
+/// fails before it creates the file does not leave this host running. Does
+/// nothing when that variable is unset.
+pub(crate) async fn await_test_failure_release(
+    stopping: &CancelToken,
+    environment: &dyn Environment,
+    files: &dyn FileSystem,
+    timer: &dyn Timer,
+) {
+    let Some(path) = environment.var("TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_RELEASE_PATH") else {
+        return;
+    };
+    let mut held = Duration::ZERO;
+    while held < TEST_FAILURE_HOLD_LIMIT && !stopping.is_cancelled() && !files.exists(Path::new(&path)).await {
+        timer.sleep(CANCELLATION_POLL).await;
+        held += CANCELLATION_POLL;
+    }
 }
 
 /// Sleeps for however many milliseconds `name` names, capped at five
@@ -2261,6 +2283,13 @@ impl<'c, 'host, R: Registry + TerminalBackend> Connection<'c, 'host, R> {
             &MessagePayload::Response(Box::new(compatible)),
         )?;
         if test_request_failure_requested("response_write", correlation_id, self.runtime.environment) {
+            await_test_failure_release(
+                self.state.stopping(),
+                self.runtime.environment,
+                self.runtime.files,
+                self.runtime.timer,
+            )
+            .await;
             return Err(SendError::Injected);
         }
         self.io.respond(&frame).await?;

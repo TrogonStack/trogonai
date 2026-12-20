@@ -20,7 +20,10 @@ pub fn schedule_to_checkpoint(value: v1::Schedule) -> checkpoints_v1::Schedule {
                 CheckpointScheduleKind::At(Box::new(checkpoints_v1::schedule::At { at: at.at }))
             }
             EventScheduleKind::Every(every) => {
-                CheckpointScheduleKind::Every(Box::new(checkpoints_v1::schedule::Every { every: every.every }))
+                CheckpointScheduleKind::Every(Box::new(checkpoints_v1::schedule::Every {
+                    every: every.every,
+                    starts_at: every.starts_at,
+                }))
             }
             EventScheduleKind::Cron(cron) => CheckpointScheduleKind::Cron(Box::new(checkpoints_v1::schedule::Cron {
                 expr: cron.expr,
@@ -44,9 +47,10 @@ pub fn schedule_from_checkpoint(value: checkpoints_v1::Schedule) -> v1::Schedule
         catchup_window: Default::default(),
         kind: value.kind.map(|kind| match kind {
             CheckpointScheduleKind::At(at) => EventScheduleKind::At(Box::new(v1::schedule::At { at: at.at })),
-            CheckpointScheduleKind::Every(every) => {
-                EventScheduleKind::Every(Box::new(v1::schedule::Every { every: every.every }))
-            }
+            CheckpointScheduleKind::Every(every) => EventScheduleKind::Every(Box::new(v1::schedule::Every {
+                every: every.every,
+                starts_at: every.starts_at,
+            })),
             CheckpointScheduleKind::Cron(cron) => EventScheduleKind::Cron(Box::new(v1::schedule::Cron {
                 expr: cron.expr,
                 timezone: cron.timezone,

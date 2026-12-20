@@ -631,3 +631,22 @@ async fn launch_includes_image_pull_secrets_when_configured() -> TestResult {
     assert!(secrets.iter().any(|s| s.name == "registry-creds"));
     Ok(())
 }
+
+#[tokio::test]
+async fn a_sandbox_pod_is_pinned_to_the_configured_architecture() -> TestResult {
+    let mock = MockK8sOps::new(vec![MockResponse::Ok]);
+    let config = K8sMicroVmConfig::new("default").with_guest_architecture(GuestArchitecture::Arm64);
+    K8sMicroVmProvider::new(Arc::clone(&mock) as Arc<dyn K8sOps>, config)
+        .launch(sample_spec(EgressPolicy::DenyAll)?)
+        .await?;
+
+    let jobs = mock.created_jobs();
+    assert_eq!(
+        pod_spec(&jobs[0])?.node_selector,
+        Some(BTreeMap::from([
+            ("kubernetes.io/arch".to_string(), "arm64".to_string()),
+            ("kubernetes.io/os".to_string(), "linux".to_string()),
+        ]))
+    );
+    Ok(())
+}

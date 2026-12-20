@@ -110,8 +110,8 @@ impl Transport {
 
     pub(super) fn open(endpoint: &str, origin: Option<&str>) -> Result<(Self, u32), RelayError> {
         let req = request(endpoint, origin)?;
-        if req.uri().scheme_str() == Some("wss") && rustls::crypto::CryptoProvider::get_default().is_none() {
-            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        if req.uri().scheme_str() == Some("wss") {
+            trogon_std::install_default_crypto_provider();
         }
         let rt = runtime::Builder::new_current_thread()
             .enable_io()

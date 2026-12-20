@@ -8,7 +8,14 @@ import {
   retainCommandLaunchAuthority,
 } from './command-launch.ts';
 import type { CancelCommandLaunchResponse } from './command-launch.ts';
-import { errorFromCode, LeaseDeniedError, SandboxWsError, TimeoutError, TransportError } from './errors.ts';
+import {
+  errorFromCode,
+  LeaseDeniedError,
+  SandboxWsError,
+  TerminalCleanupError,
+  TimeoutError,
+  TransportError,
+} from './errors.ts';
 import {
   base64ToBytes,
   bytesToBase64,
@@ -134,6 +141,7 @@ import type {
   WireFileWatchEvent,
   WireSearchMatch,
   WireSkippedFile,
+  TerminalAttachRequest,
   TerminalOpenRequest,
   TerminalOutputEvent,
 } from './wire.ts';
@@ -339,7 +347,7 @@ interface PendingRequest {
 }
 
 interface EventQueue {
-  push: (event: unknown) => void;
+  push(event: unknown): void;
   end: () => void;
 }
 
@@ -348,6 +356,8 @@ const MAX_UNCLAIMED_TERMINAL_EVENTS = 256;
 
 /** A terminal the gateway opened: its id and the stream of its output. */
 export interface OpenedTerminal {
+  readOnly?: boolean;
+  persistent?: boolean;
   terminalId: string;
   events: AsyncIterable<TerminalOutputEvent>;
 }
@@ -386,6 +396,7 @@ export class SandboxWsClient {
    * id (the gateway subscribes before it opens, so the first prompt can beat
    * the reply). Bounded so unclaimed streams cannot grow without limit.
    */
+  private pendingTerminalOpens = 0;
   private readonly unclaimedTerminalEvents = new Map<string, unknown[]>();
   private closed = false;
   private readonly retryPolicy: ResolvedRetryPolicy;
@@ -494,7 +505,7 @@ export class SandboxWsClient {
         queue.push(frame.event);
         return;
       }
-      this.stashUnclaimedTerminalEvent(frame.stream_id, frame.event);
+      if (this.pendingTerminalOpens > 0) this.stashUnclaimedTerminalEvent(frame.stream_id, frame.event);
     }
   }
 
@@ -793,17 +804,100 @@ export class SandboxWsClient {
    * no PTY support (`unsupported`) or the terminal cannot start.
    */
   async openTerminal(request: TerminalOpenRequest): Promise<OpenedTerminal> {
-    const result = await this.dispatch<{ outcome: 'opened'; terminal_id: string }>('sandbox_terminal_open', {
-      ...request,
-    });
+    const sent = { ...request };
+    let result: { outcome: 'opened'; terminal_id: string; persistent?: boolean };
+    let held: unknown[] | undefined;
+    this.pendingTerminalOpens++;
+    try {
+      result = await this.dispatch('sandbox_terminal_open', sent);
+      if (result?.outcome !== 'opened' || typeof result.terminal_id !== 'string' || !result.terminal_id) {
+        throw new SandboxWsError('invalid_response', 'invalid terminal receipt', { outcomeUnknown: true });
+      }
+      held = this.unclaimedTerminalEvents.get(result.terminal_id);
+      this.unclaimedTerminalEvents.delete(result.terminal_id);
+    } finally {
+      this.pendingTerminalOpens--;
+      if (this.pendingTerminalOpens === 0) this.unclaimedTerminalEvents.clear();
+    }
     const terminalId = result.terminal_id;
+    if (sent.persistent && result.persistent !== true) {
+      try {
+        await this.terminalClose(terminalId);
+      } catch (cause) {
+        throw new TerminalCleanupError(sent.lease_id, terminalId, cause);
+      } finally {
+        this.unclaimedTerminalEvents.delete(terminalId);
+      }
+      throw new SandboxWsError('unsupported', 'the gateway did not acknowledge terminal persistence');
+    }
     const queue = this.createQueue<TerminalOutputEvent>(terminalId);
-    const held = this.unclaimedTerminalEvents.get(terminalId);
-    this.unclaimedTerminalEvents.delete(terminalId);
     for (const event of held ?? []) {
       queue.push(event as TerminalOutputEvent);
     }
-    return { terminalId, events: this.iterateTerminal(terminalId, queue) };
+    return {
+      terminalId,
+      persistent: result.persistent === true,
+      readOnly: false,
+      events: this.iterateTerminal(terminalId, queue),
+    };
+  }
+
+  /** Resume a persistent terminal on the same lease, without starting another shell. */
+  async attachTerminal(request: TerminalAttachRequest): Promise<OpenedTerminal> {
+    const { terminal_id: terminalId, resume_from: offset, read_only: readOnly = false } = request;
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(terminalId)) {
+      throw new SandboxWsError('invalid_request', 'invalid terminal ID');
+    }
+    if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) {
+      throw new SandboxWsError('invalid_request', 'resume_from must be a non-negative safe integer');
+    }
+    if (this.eventQueues.has(terminalId)) {
+      throw new SandboxWsError('invalid_request', 'this stream already has a reader on this socket');
+    }
+    // Register before dispatch: a replay can arrive before the receipt and exceed the early prompt buffer.
+    this.unclaimedTerminalEvents.delete(terminalId);
+    const queue = this.createQueue<TerminalOutputEvent>(terminalId);
+    try {
+      const result = await this.dispatch<{
+        outcome: 'opened';
+        terminal_id: string;
+        persistent: boolean;
+        read_only?: boolean;
+      }>('sandbox_terminal_attach', { ...request });
+      if (result?.outcome !== 'opened' || result.terminal_id !== terminalId || result.persistent !== true) {
+        throw new SandboxWsError('invalid_response', 'invalid terminal attachment receipt', { outcomeUnknown: true });
+      }
+      if ((result.read_only ?? false) !== readOnly) {
+        // Older gateways may silently grant the writer slot to an intended observer.
+        try {
+          await this.terminalDetach(terminalId);
+        } catch (cause) {
+          throw new SandboxWsError('unsupported', 'terminal access and detach were not confirmed', {
+            outcomeUnknown: true,
+            hint: 'Retry terminalDetach(terminalId) on the same connection.',
+            cause,
+          });
+        }
+        throw new SandboxWsError('unsupported', 'the gateway did not confirm the requested terminal access');
+      }
+      return { terminalId, persistent: true, readOnly, events: this.iterateTerminal(terminalId, queue) };
+    } catch (error) {
+      queue.end();
+      if (this.eventQueues.get(terminalId) === queue) this.eventQueues.delete(terminalId);
+      throw error;
+    }
+  }
+
+  /** Stop receiving output while leaving the shell running. */
+  async terminalDetach(terminalId: string): Promise<void> {
+    const queue = this.eventQueues.get(terminalId);
+    const result = await this.dispatch<{ outcome: 'done' }>('sandbox_terminal_detach', { terminal_id: terminalId });
+    if (result?.outcome !== 'done') {
+      throw new SandboxWsError('invalid_response', 'invalid terminal detach receipt', { outcomeUnknown: true });
+    }
+    queue?.end();
+    if (this.eventQueues.get(terminalId) === queue) this.eventQueues.delete(terminalId);
+    this.unclaimedTerminalEvents.delete(terminalId);
   }
 
   private async *iterateTerminal(
@@ -818,7 +912,7 @@ export class SandboxWsClient {
         }
       }
     } finally {
-      this.eventQueues.delete(terminalId);
+      if (this.eventQueues.get(terminalId) === queue) this.eventQueues.delete(terminalId);
     }
   }
 
@@ -2127,10 +2221,7 @@ export class SandboxWsClient {
 
   private createQueue<T>(streamId: string): AsyncQueue<T> {
     const queue = new AsyncQueue<T>();
-    this.eventQueues.set(streamId, {
-      push: (event) => queue.push(event as T),
-      end: () => queue.end(),
-    });
+    this.eventQueues.set(streamId, queue);
     return queue;
   }
 

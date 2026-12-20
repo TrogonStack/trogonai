@@ -24,6 +24,9 @@ data:
   TROGON_SANDBOX_DOCKER_SANDBOXES_STATE_DIR: {{ clean .Values.stateDir | quote }}
   TROGON_SANDBOX_DOCKER_SANDBOXES_MAX_LEASES: {{ .Values.maxLeases | quote }}
   TROGON_SANDBOX_DOCKER_SANDBOXES_BOOT_TIMEOUT_SECONDS: {{ .Values.bootTimeoutSeconds | quote }}
+  {{- with .Values.guestArchitecture }}
+  TROGON_SANDBOX_DOCKER_SANDBOXES_GUEST_ARCHITECTURE: {{ . | quote }}
+  {{- end }}
   {{- with .Values.workerId }}
   TROGON_SANDBOX_WORKER_ID: {{ . | quote }}
   {{- end }}

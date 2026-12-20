@@ -673,4 +673,35 @@ defmodule DurableNats.ActorTest do
     assert {:ok, promise} = ActorClient.start_workflow(actor, "workflow-from-actor", "workflow")
     assert promise.id == "workflow-from-actor"
   end
+
+  describe "ActorWorker.stop/1" do
+    test "returns :ok for a worker that already exited", %{client: client} do
+      {:ok, pid} = ActorWorker.start_link(worker(client))
+      monitor = Process.monitor(pid)
+      GenServer.stop(pid)
+      assert_receive {:DOWN, ^monitor, :process, ^pid, _}
+
+      assert :ok = ActorWorker.stop(pid)
+      assert :ok = ActorWorker.stop(pid)
+    end
+
+    test "returns :ok for a worker that exits with its linked owner", %{client: client} do
+      parent = self()
+
+      {owner, owner_monitor} =
+        spawn_monitor(fn ->
+          {:ok, pid} = ActorWorker.start_link(worker(client))
+          send(parent, {:started, pid})
+          receive do: (:exit -> exit(:shutdown))
+        end)
+
+      assert_receive {:started, pid}
+      monitor = Process.monitor(pid)
+      send(owner, :exit)
+      assert_receive {:DOWN, ^owner_monitor, :process, ^owner, :shutdown}
+      assert_receive {:DOWN, ^monitor, :process, ^pid, _}
+
+      assert :ok = ActorWorker.stop(pid)
+    end
+  end
 end

@@ -127,7 +127,7 @@ proptest! {
         let duration = Duration::from_secs(n);
         let schedule = Schedule::every(duration).unwrap();
         match schedule {
-            Schedule::Every { every } => prop_assert_eq!(every.as_duration(), duration),
+            Schedule::Every { every, .. } => prop_assert_eq!(every.as_duration(), duration),
             other => prop_assert!(false, "expected Every, got {other:?}"),
         }
     }

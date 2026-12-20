@@ -3,17 +3,17 @@ mod fake_cluster;
 mod provider_support;
 mod support;
 
-use provider_support::{Harness, lease, registry_request};
+use provider_support::{Harness, guest_request, lease, registry_request};
 use std::cell::Cell;
 use std::path::Path;
 use support::{Boxed, TestResult};
 use tempfile::tempdir;
 use trogon_sandbox_contract::{
-    CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, ProviderCleanupRequest,
-    ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, TenantId,
+    CancelIntent, DispatchAttemptId, DispatchTarget, GuestArchitecture, LeaseAttemptIdentity, LeaseEpoch,
+    ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, TenantId,
 };
 use trogon_sandbox_kubevirt_worker::{KubeVirtDispatch, WorkerProvider};
-use trogon_sandbox_protocol::{NoopLifecycleEmitter, Provider};
+use trogon_sandbox_protocol::{NoopLifecycleEmitter, Provider, ProviderError};
 
 fn open(mut h: Harness, dir: &Path) -> Boxed<Harness> {
     h.provider = h.provider.with_dispatch_ledger(&dir.join("dispatch.sqlite"))?;
@@ -103,6 +103,24 @@ async fn ready_replays_after_restart_and_failed_deletion_keeps_capacity_until_cl
     assert!(h.cluster.names("datavolumes").is_empty());
     assert_eq!(h.provider.current_leases().await, 0);
     assert!(endpoint(&h)?.lease(&payload, &NoopLifecycleEmitter).await.is_err());
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dispatch_for_another_guest_platform_is_refused_before_a_vm_is_created() -> TestResult {
+    for guest in [None, Some(GuestArchitecture::Amd64)] {
+        let dir = tempdir()?;
+        let h = open(Harness::running(guest)?, dir.path())?;
+        let mut payload = dispatch(&h, "attempt-1")?;
+        payload.request = guest_request(GuestArchitecture::Arm64)?;
+        let refused = endpoint(&h)?.lease(&payload, &NoopLifecycleEmitter).await;
+        let error = refused.err().ok_or("leased")?;
+        assert!(matches!(error, ProviderError::GuestUnsupported(_)), "{error}");
+        for resource in ["virtualmachines", "datavolumes"] {
+            assert_eq!(h.cluster.count_requests(fake_cluster::Verb::Create, resource), 0);
+        }
+        assert_eq!(h.provider.current_leases().await, 0);
+    }
     Ok(())
 }
 

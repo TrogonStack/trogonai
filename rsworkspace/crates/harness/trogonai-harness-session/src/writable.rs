@@ -20,12 +20,11 @@ use crate::durable_state::DurableSessionState;
 use crate::event_log::{Envelope, Event, EventIdentifier, SessionStarted, encode_frame};
 use crate::layout;
 use crate::log::{
-    AuthorityResolutionError, Boundary, CommitLifecycle, CommitLifecycleError, CommitPreparation, FailedTail,
-    InterruptedError, LockKind, MarkerError, Options, PublicationResolutionError, SessionLockError, SessionOpenError,
-    WritableSessionDir, commit_lock_name, create_managed_file, entry_exists, event_stat,
-    load_current_position_reference, load_open_state, managed_leaf, open_managed_file, open_session_dir,
-    resolve_authority_intent, resolve_publication_intent, session_leaf, session_lock_name, sync_dir,
-    verify_private_dir,
+    AuthorityResolutionError, Boundary, CommitLifecycleError, FailedTail, InterruptedError, LockKind, MarkerError,
+    Options, PublicationResolutionError, SessionLockError, SessionOpenError, WritableSessionDir, commit_lock_name,
+    create_managed_file, entry_exists, event_stat, load_current_position_reference, load_open_state, managed_leaf,
+    open_managed_file, open_session_dir, resolve_authority_intent, resolve_publication_intent, session_leaf,
+    session_lock_name, sync_dir, verify_private_dir,
 };
 use crate::log_markers::{
     AUTHORITY_FILE, AuthorityMarker, AuthoritySource, DecodedWatermark, EVENTS_FILE, MANIFEST_FILE, OpenMode,
@@ -134,21 +133,13 @@ pub enum SessionStartError {
     /// One of the directory's locks could not be taken.
     #[error(transparent)]
     Lock(#[from] SessionLockError),
-    /// Something riding along with the first commit refused to be readied.
+    /// The latest pointer could not be readied for the start.
     #[error(transparent)]
     Lifecycle(#[from] CommitLifecycleError),
     /// Something watching the run stopped it.
     #[error(transparent)]
     Interrupted(#[from] InterruptedError),
 }
-
-/// A commit lifecycle was installed on a session that already had one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("this session already carries a commit lifecycle")]
-pub struct LifecycleAlreadyInstalledError;
-
-/// The former name of [`LifecycleAlreadyInstalledError`].
-pub type LifecycleAlreadyInstalled = LifecycleAlreadyInstalledError;
 
 /// A session this run holds open and writes to.
 ///
@@ -164,13 +155,9 @@ pub struct WritableSession {
     generation_base_seq: NonZeroU64,
     generation_base_bytes: NonZeroU64,
     checkpoint: Option<ManifestCheckpoint>,
-    commit_lifecycle: Option<Box<dyn CommitLifecycle>>,
     child_capability: Option<SessionChildCapability>,
     freshly_started: bool,
     state_replacement_pending: bool,
-    /// Whether bookkeeping commits have moved the session past what the index
-    /// and the latest pointer last said about it.
-    listing_behind: bool,
     projection_status: ProjectionStatus,
     namespace_confirmation_required: bool,
     degraded_tail: Option<FailedTail>,
@@ -398,54 +385,15 @@ impl WritableSession {
             Path::new(capability.display_session_path()) == layout::session_dir(sessions_dir, &self.active_id)
         })
     }
-
-    /// Whatever rides along with this session's commits, to be readied.
-    pub(crate) fn commit_lifecycle_mut(&mut self) -> Option<&mut Box<dyn CommitLifecycle>> {
-        self.commit_lifecycle.as_mut()
-    }
-
-    /// Puts something in step with this session's commits.
-    ///
-    /// # Errors
-    ///
-    /// [`LifecycleAlreadyInstalledError`] when one is already installed, because two
-    /// would each believe they were the one preparing a commit.
-    pub fn install_commit_lifecycle(
-        &mut self,
-        lifecycle: Box<dyn CommitLifecycle>,
-    ) -> Result<(), LifecycleAlreadyInstalledError> {
-        if self.commit_lifecycle.is_some() {
-            return Err(LifecycleAlreadyInstalledError);
-        }
-        self.commit_lifecycle = Some(lifecycle);
-        Ok(())
-    }
-
-    /// Carries a landed commit through to whatever rides along with it.
-    ///
-    /// The commit has already happened, so a refusal is recorded rather than
-    /// raised: `false` says the caller has to write the session down whole
-    /// before it closes.
-    pub async fn publish_commit_lifecycle(&mut self, tracer: &Tracer) -> bool {
-        let Some(lifecycle) = self.commit_lifecycle.as_mut() else {
-            return true;
-        };
-        match lifecycle.publish(&self.state).await {
-            Ok(()) => {
-                self.listing_behind = false;
-                true
-            }
-            Err(error) => {
-                let error = error.name();
-                trace_log!(tracer, TRACE_SCOPE, "event=latest_cache_publish_failed err={error}");
-                false
-            }
-        }
-    }
 }
 
 impl SessionsRoot {
-    /// Brings a session into being and holds it open to be written to.
+    /// Brings a session into being in the event-log format and holds it open
+    /// to be written to.
+    ///
+    /// New sessions start in the conversation format. This stays for staging a
+    /// recovered copy and for fixtures that stand in for a session an older
+    /// runtime left behind.
     ///
     /// # Errors
     ///
@@ -456,26 +404,6 @@ impl SessionsRoot {
         options: &Options,
         host: &SessionHost<'_>,
     ) -> Result<WritableSession, SessionStartError> {
-        self.start_writable_session_with_lifecycle(initial_state, options, None, host)
-            .await
-    }
-
-    /// Brings a session into being with something kept in step with its commits.
-    ///
-    /// What rides along is readied before any directory exists for this
-    /// session, so a lifecycle that refuses leaves nothing on disk to take
-    /// back.
-    ///
-    /// # Errors
-    ///
-    /// See [`SessionStartError`].
-    pub async fn start_writable_session_with_lifecycle(
-        &self,
-        initial_state: DurableSessionState,
-        options: &Options,
-        lifecycle: Option<Box<dyn CommitLifecycle>>,
-        host: &SessionHost<'_>,
-    ) -> Result<WritableSession, SessionStartError> {
         let sessions = self
             .require_writable()
             .map_err(|_| SessionStartError::StoreUnavailable)?;
@@ -483,33 +411,7 @@ impl SessionsRoot {
 
         let leaf = session_leaf(initial_state.id.as_str()).map_err(|_| SessionStartError::Failed)?;
 
-        let mut lifecycle = lifecycle;
-        if let Some(lifecycle) = lifecycle.as_mut()
-            && let Err(error) = lifecycle
-                .prepare_with_cancel(
-                    &CommitPreparation {
-                        session_id: initial_state.id.clone(),
-                        previous_workspace_root: initial_state.workspace_root.clone(),
-                        next_workspace_root: initial_state.workspace_root.clone(),
-                        commit_lock_deadline: options.commit_lock_deadline,
-                    },
-                    host.cancel,
-                )
-                .await
-        {
-            return Err(error.into());
-        }
-
-        let mut created = stage_and_publish_native_session(sessions, &leaf, initial_state, options, host).await?;
-        if let Some(lifecycle) = lifecycle {
-            created
-                .install_commit_lifecycle(lifecycle)
-                .map_err(|_| SessionStartError::Failed)?;
-            if !created.publish_commit_lifecycle(host.tracer).await {
-                created.state_replacement_pending = true;
-            }
-        }
-        Ok(created)
+        stage_and_publish_native_session(sessions, &leaf, initial_state, options, host).await
     }
 
     /// Brings a conversation-format session into being.
@@ -839,11 +741,9 @@ async fn create_native_session(
         generation_base_seq: position.through_seq,
         generation_base_bytes: position.through_event_log_bytes,
         checkpoint: None,
-        commit_lifecycle: None,
         child_capability: None,
         freshly_started: true,
         state_replacement_pending: false,
-        listing_behind: false,
         projection_status: ProjectionStatus::Current,
         namespace_confirmation_required: false,
         degraded_tail: None,
@@ -1262,11 +1162,9 @@ pub(crate) async fn open_writable_session(
         generation_base_seq: open_state.generation_base_seq,
         generation_base_bytes: open_state.generation_base_bytes,
         checkpoint: open_state.checkpoint,
-        commit_lifecycle: None,
         child_capability: None,
         freshly_started: false,
         state_replacement_pending: false,
-        listing_behind: false,
         projection_status: open_state.projection_status,
         namespace_confirmation_required: false,
         degraded_tail: None,

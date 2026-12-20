@@ -42,6 +42,7 @@ fn an_explicit_shell_path_is_used_for_tty_runs() {
             reload: false,
             session_id: None,
             chars: None,
+            keys: Vec::new(),
             force: false,
         },
         Some(Path::new("/bin/bash")),
@@ -66,6 +67,7 @@ fn a_profile_resolves_through_the_permission_shell() {
             reload: false,
             session_id: None,
             chars: None,
+            keys: Vec::new(),
             force: false,
         },
         Some(Path::new("/bin/bash")),
@@ -220,6 +222,7 @@ fn a_tty_run_with_wiring_reaches_the_terminal_host_instead_of_answering_unavaila
             reload: false,
             session_id: None,
             chars: None,
+            keys: Vec::new(),
             force: false,
         };
         let login_shell = Path::new("/bin/bash");
@@ -294,6 +297,7 @@ fn ended_terminal_input(action: Action, chars: Option<&str>) -> Input {
         reload: false,
         session_id: Some(ENDED_TERMINAL.to_owned()),
         chars: chars.map(str::to_owned),
+        keys: Vec::new(),
         force: false,
     }
 }

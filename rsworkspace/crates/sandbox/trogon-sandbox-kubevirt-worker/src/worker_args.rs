@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use trogon_sandbox_contract::{S3BucketName, WorkerId};
+use trogon_sandbox_contract::{GuestArchitecture, S3BucketName, WorkerId};
 use trogon_sandbox_cosign::{CosignError, CosignVerifier};
 use trogon_sandbox_observability::ObservabilityArgs;
 use trogon_sandbox_oci::{OciClientConfig, RegistryHost};
@@ -45,6 +45,12 @@ pub struct WorkerArgs {
 
     #[arg(long, env = "SANDBOX_KUBEVIRT_IMAGE")]
     pub image: String,
+
+    /// Creates every VM for this architecture, `arm64` or `amd64`, and advertises that guest platform, so leases
+    /// that name it are placed here. Unset uses the cluster's default architecture and advertises none. A cluster
+    /// with both runs one worker for each.
+    #[arg(long, env = "SANDBOX_KUBEVIRT_GUEST_ARCHITECTURE")]
+    pub guest_architecture: Option<GuestArchitecture>,
 
     #[arg(long, env = "SANDBOX_KUBEVIRT_STORAGE_CLASS")]
     pub storage_class: Option<String>,
@@ -200,6 +206,7 @@ impl WorkerArgs {
                 ..Default::default()
             },
             cosign_verifier,
+            guest_architecture: self.guest_architecture,
             volume: self.volume_config(),
             warm_pool: self.warm_pool_config(),
         })

@@ -70,7 +70,7 @@ pub mod web;
 pub use artifact_handle::{ArtifactHandle, ArtifactHandleError};
 pub use channel::Channel;
 pub use chat::{
-    ArgumentDiagnostic, ArgumentFailure, ArgumentIntegrity, ImageAttachment, Message, Provenance,
+    ArgumentDiagnostic, ArgumentFailure, ArgumentIntegrity, ImageAttachment, IssuedCallId, Message, Provenance,
     ProviderPromptProjection, ProviderReplay, ResolvedDisplayTarget, Role, ToolCall, ToolStatus,
     project_provider_replay,
 };

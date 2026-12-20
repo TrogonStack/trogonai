@@ -45,6 +45,7 @@ fn schedule_projection(id: &str) -> projections_v1::ScheduleProjection {
             kind: Some(
                 projections_v1::schedule::Every {
                     every: MessageField::none(),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),
@@ -305,6 +306,7 @@ async fn replacing_schedule_variants_preserves_the_complete_projection() {
                         seconds: 30,
                         ..Default::default()
                     }),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),

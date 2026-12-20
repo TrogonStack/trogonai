@@ -23,6 +23,9 @@ natsEgress:
 workerId: ""
 maxLeases: 4
 bootTimeoutSeconds: 90
+# Creates every sandbox for one architecture, arm64 or amd64, and advertises that guest platform to the broker.
+# Leave it unset to let Docker choose and advertise none. Sets TROGON_SANDBOX_DOCKER_SANDBOXES_GUEST_ARCHITECTURE.
+guestArchitecture: null
 stateDir: /var/lib/trogon-sandbox-docker-sandboxes/state
 persistence:
   existingClaim: ""

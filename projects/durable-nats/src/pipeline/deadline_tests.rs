@@ -11,6 +11,7 @@ const DEADLINE: i64 = 100_000;
 
 struct Fixture {
     state: Mutex<OriginState>,
+    cache_hits: Mutex<Vec<bool>>,
     clock: ServerClock,
     conflict: AtomicBool,
 }
@@ -19,6 +20,7 @@ impl Fixture {
     fn new(host: i64) -> Self {
         Self {
             state: Mutex::new(OriginState::new(ORIGIN)),
+            cache_hits: Mutex::new(Vec::new()),
             clock: ServerClock::with_local_source(move || host),
             conflict: AtomicBool::new(false),
         }
@@ -40,6 +42,24 @@ impl Fixture {
         data: Value,
         request_time: i64,
     ) -> Result<Value, ExecuteError> {
+        self.call_with_executor(
+            &RequestExecutor::default(),
+            transport,
+            kind,
+            data,
+            request_time,
+        )
+        .await
+    }
+
+    async fn call_with_executor(
+        &self,
+        executor: &RequestExecutor,
+        transport: Transport,
+        kind: &str,
+        data: Value,
+        request_time: i64,
+    ) -> Result<Value, ExecuteError> {
         let req = RawRequest {
             kind: kind.into(),
             head: RequestHead {
@@ -50,27 +70,27 @@ impl Fixture {
             },
             data: to_raw_value(&data).unwrap(),
         };
-        let bytes = execute_request_with_io_and_limit_on_transport(
-            self,
-            None,
-            &mut Cache::new(),
-            ORIGIN,
-            &req,
-            ExecuteOptions {
-                now: request_time,
-                headers: None,
-                debug: false,
-                publish_outbox: false,
-                server_url: "",
-                retry_ttl: TASK_RETRY_TTL,
-                clock: &self.clock,
-                recovery: &OutboxRecovery::new(),
-            },
-            None,
-            transport,
-        )
-        .await?
-        .unwrap();
+        let bytes = executor
+            .execute_with_io(
+                self,
+                None,
+                ORIGIN,
+                &req,
+                ExecuteOptions {
+                    now: request_time,
+                    headers: None,
+                    debug: false,
+                    publish_outbox: false,
+                    server_url: "",
+                    retry_ttl: TASK_RETRY_TTL,
+                    clock: &self.clock,
+                    recovery: &OutboxRecovery::new(),
+                },
+                None,
+                transport,
+            )
+            .await?
+            .unwrap();
         let reply: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(reply["head"]["status"], 200, "{kind}: {reply}");
         Ok(reply["data"].clone())
@@ -79,6 +99,11 @@ impl Fixture {
 
 impl PipelineIo for Fixture {
     async fn load(&self, cache: &mut Cache, origin: &str) -> Result<(), StoreError> {
+        let hit = cache.contains_key(origin);
+        self.cache_hits.lock().unwrap().push(hit);
+        if hit {
+            return Ok(());
+        }
         let state = self.state.lock().unwrap().clone();
         cache.insert(origin.into(), CacheEntry { state, revision: 1 });
         Ok(())
@@ -104,6 +129,57 @@ impl PipelineIo for Fixture {
     }
     async fn publish_timeouts(&self, _: &[OutgoingTimeout]) -> anyhow::Result<()> {
         unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn promise_get_loads_fresh_once_on_both_transports() {
+    for transport in [Transport::Nats, Transport::ConnectRpc] {
+        let now = DEADLINE - 1;
+        let f = Fixture::new(now);
+        f.probe(now);
+        let reader = RequestExecutor::default();
+        for id in ["p", "sibling"] {
+            f.call_with_executor(
+                &reader,
+                transport,
+                "promise.create",
+                json!({"id":id,"timeoutAt":DEADLINE}),
+                now,
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(*f.cache_hits.lock().unwrap(), [false, true]);
+
+        f.call(
+            transport,
+            "promise.settle",
+            json!({"id":"p","state":"resolved"}),
+            now,
+        )
+        .await
+        .unwrap();
+        assert!(reader.idle.lock().unwrap()[ORIGIN].state.promises["p"].is_pending());
+        f.cache_hits.lock().unwrap().clear();
+        let reply = f
+            .call_with_executor(&reader, transport, "promise.get", json!({"id":"p"}), now)
+            .await
+            .unwrap();
+        assert_eq!(reply["promise"]["state"], "resolved");
+        assert_eq!(*f.cache_hits.lock().unwrap(), [false]);
+
+        // A get can still settle an expired sibling and must retry a conflicting save.
+        f.probe(DEADLINE);
+        f.conflict.store(true, Ordering::SeqCst);
+        f.cache_hits.lock().unwrap().clear();
+        f.call_with_executor(&reader, transport, "promise.get", json!({"id":"p"}), now)
+            .await
+            .unwrap();
+        assert_eq!(*f.cache_hits.lock().unwrap(), [false, false]);
+        let state = f.state.lock().unwrap();
+        assert_eq!(state.promises["sibling"].state, "rejected_timedout");
+        assert_eq!(state.promises["sibling"].settled_at, Some(DEADLINE));
     }
 }
 
@@ -315,4 +391,19 @@ async fn workflow_deadline_stops_on_staleness_or_leader_change_until_reprobed() 
         assert_eq!(p["settledAt"], DEADLINE);
         assert_eq!(p["settlementSeq"], 1);
     }
+}
+
+#[test]
+fn late_completion_cannot_replace_a_newer_cached_revision() {
+    let executor = RequestExecutor::default();
+    for revision in [1, 3, 2] {
+        executor.retain(
+            ORIGIN.to_owned(),
+            CacheEntry {
+                state: OriginState::new(ORIGIN),
+                revision,
+            },
+        );
+    }
+    assert_eq!(executor.idle.lock().unwrap()[ORIGIN].revision, 3);
 }

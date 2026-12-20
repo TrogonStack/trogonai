@@ -1,0 +1,36 @@
+name: Setup Cargo-only Rust
+description: Install the Rust toolchain and the Wasm build tools every Cargo-only job in ci-cargo.yml needs, and restore its Rust cache
+
+inputs:
+  key:
+    description: The rust-cache key for this job
+    required: true
+  add-job-id-key:
+    description: Whether rust-cache adds the job id to the key
+    required: false
+    default: 'true'
+  save:
+    description: Whether a push to main saves this job's cache; no other run ever saves. Off while the repository's cache budget is full (#3726)
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    # One list for every job that builds or loads the Wasm components, so a
+    # toolchain change edits one place.
+    - uses: ./.github/actions/setup-rust
+      with:
+        install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:bytecodealliance/wac github:WebAssembly/wasi-sdk
+
+    - name: Cache dependencies
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        prefix-key: v1-cargo
+        key: ${{ inputs.key }}
+        add-job-id-key: ${{ inputs.add-job-id-key }}
+        workspaces: rsworkspace -> target
+        # A pull request or merge group only restores. Any runner may save: every
+        # self-hosted slot has the same home and workspace paths, which rust-cache
+        # puts into the cache version, so each slot restores what another saved.
+        save-if: ${{ inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}

@@ -1,5 +1,10 @@
 //! Authentication forwards kept on the interactive application root.
 
+use std::borrow::Cow;
+
+use trogonai_harness_auth::configured_credentials::{
+    ConfiguredProviderCredentials, credential_remedy, missing_credential_help,
+};
 use trogonai_harness_auth::{
     AuthMode, AuthRuntime, CredentialDirectory, MISSING_CHATGPT_INTERACTIVE_CREDENTIAL_MESSAGE,
     MISSING_GROK_INTERACTIVE_CREDENTIAL_MESSAGE, MISSING_INTERACTIVE_CREDENTIAL_MESSAGE, PickerRuntime,
@@ -296,6 +301,47 @@ impl Runtime {
         }
         app.begin_provider_picker_inventory_refresh().await
     }
+}
+
+/// What the interactive app says when a prompt for `provider` finds no
+/// credential.
+///
+/// A configured provider that reads a key names that key and how to give it,
+/// the same text `trogonai-agent ask` and `doctor` print, because signing in
+/// to the gateway would leave it no better off. Every other route keeps its
+/// interactive sign-in text.
+#[must_use]
+pub fn missing_prompt_credential_message(
+    provider: ProviderId,
+    configured: &dyn ConfiguredProviderCredentials,
+) -> Cow<'static, str> {
+    if credential_remedy(provider, configured).is_some() {
+        return missing_credential_help(provider, configured);
+    }
+    Cow::Borrowed(missing_credential_message(provider))
+}
+
+/// The notice that refuses a prompt before it is shown as started, when
+/// `provider` reads a key and none resolved.
+///
+/// Returns `None` when the prompt may go ahead: a credential is in hand, or
+/// the route is not a configured provider that reads one (the gateway and
+/// subscription routes run their own sign-in flow, and a configured provider
+/// that sends no key needs none).
+#[must_use]
+pub fn missing_prompt_credential_refusal(
+    provider: ProviderId,
+    has_credential: bool,
+    configured: &dyn ConfiguredProviderCredentials,
+) -> Option<SemanticNotice> {
+    if has_credential || credential_remedy(provider, configured).is_none() {
+        return None;
+    }
+    Some(SemanticNotice::new(
+        "auth",
+        NoticeTone::Warning,
+        missing_prompt_credential_message(provider, configured),
+    ))
 }
 
 fn missing_credential_message(provider: ProviderId) -> &'static str {
