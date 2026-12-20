@@ -146,18 +146,21 @@ impl Guest {
                     kill(&member.to_string())?;
                 }
             }
+            let mut launchers = 0;
             for process in processes()? {
                 let command = std::fs::read(format!("/proc/{}/cmdline", process.pid)).unwrap_or_default();
                 let command = String::from_utf8_lossy(&command);
                 if process.state != 'Z' && directories.iter().any(|directory| command.contains(directory.as_str())) {
                     kill(&process.pid.to_string())?;
+                    launchers += 1;
                 }
             }
             let remaining = bindings
                 .iter()
                 .map(|binding| self.group_members(*binding).map(|members| members.len()))
                 .sum::<Result<usize, _>>()?;
-            if remaining == 0 {
+            // A launcher process still running could write into its directory while it is removed.
+            if remaining == 0 && launchers == 0 {
                 break;
             }
             if Instant::now() >= deadline {
@@ -166,8 +169,21 @@ impl Guest {
             std::thread::sleep(Duration::from_millis(20));
         }
         for directory in &directories {
-            let _ = std::fs::remove_dir_all(directory);
+            // The worker removes the directory itself once a foreground command settles.
+            match std::fs::remove_dir_all(directory) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+                _ => {}
+            }
         }
+        Ok(())
+    }
+
+    /// Records the execution directories a process request names, so [`Guest::cleanup`] removes them.
+    pub fn record_execution_directories(&self, args: &[String]) -> Result<(), Boxed> {
+        self.execution_directories
+            .lock()
+            .map_err(|_| "the directory record is poisoned")?
+            .extend(args.iter().filter(|arg| arg.starts_with(EXEC_PREFIX)).cloned());
         Ok(())
     }
 
@@ -181,16 +197,7 @@ impl Guest {
         {
             self.bootstrap_calls.fetch_add(1, Ordering::SeqCst);
         }
-        let mut directories = self
-            .execution_directories
-            .lock()
-            .map_err(|_| "the directory record is poisoned")?;
-        directories.extend(
-            args.iter()
-                .filter(|arg| arg.starts_with(EXEC_PREFIX))
-                .map(|arg| arg.to_owned()),
-        );
-        drop(directories);
+        self.record_execution_directories(&args)?;
         let mut command = Command::new(process["cmd"].as_str().ok_or("process has no command")?);
         command.args(&args).env_clear();
         if let Some(path) = SystemEnv.var_os("PATH") {

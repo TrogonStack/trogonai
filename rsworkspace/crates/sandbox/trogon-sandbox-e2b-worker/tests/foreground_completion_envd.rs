@@ -4,6 +4,7 @@ mod launch_scope_support;
 mod native_command_support;
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -32,6 +33,7 @@ identity() {
   group=$3; session=$4; shift 19
   printf '%s %s %s %s\n' "$p" "$1" "$group" "$session"
 }
+readlink "/proc/$$/fd/1" >"$d/stdout"
 identity $$ >"$d/target.tmp"; mv "$d/target.tmp" "$d/target"
 printf 'native stdout\n'
 printf 'native stderr\n' >&2
@@ -217,6 +219,8 @@ impl Fixture {
 
     /// Starts the requested process in its own session and process group, as the sandbox would.
     fn invoke(&self, request: &Request, dir: &str) -> Result<(), Boxed> {
+        let args = request.args();
+        self.guest.record_execution_directories(&args)?;
         let frame = request.frame();
         let process = &frame["process"];
         let mut command = Command::new("bash");
@@ -227,7 +231,7 @@ impl Fixture {
             dir,
             process["cmd"].as_str().ok_or("process has no command")?,
         ]);
-        command.args(request.args()).env_clear();
+        command.args(args).env_clear();
         if let Some(path) = SystemEnv.var_os("PATH") {
             command.env("PATH", path);
         }
@@ -342,6 +346,13 @@ fn adopt(guest: &Guest, root: &str) -> TestResult {
     Ok(())
 }
 
+/// The worker's execution directory, read from where the target's own stdout went.
+fn execution_directory(root: &str) -> Result<PathBuf, Boxed> {
+    let stdout = String::from_utf8(read(&format!("{root}/stdout")).ok_or("the target recorded no stdout")?)?;
+    let directory = Path::new(stdout.trim_end()).parent();
+    Ok(directory.ok_or("the target's stdout is not a file")?.to_owned())
+}
+
 async fn foreground(scenario: Scenario) -> TestResult {
     let guest = plain(Guest::create())?;
     let root = guest.path("native-completion").to_string_lossy().into_owned();
@@ -393,7 +404,12 @@ async fn foreground(scenario: Scenario) -> TestResult {
     server.shutdown().await;
     adopt(&guest, &root)?;
     plain(guest.cleanup())?;
-    plain(observed)
+    plain(observed)?;
+    let directory = plain(execution_directory(&root))?;
+    plain(require(
+        !directory.exists(),
+        format!("{} outlived the test", directory.display()),
+    ))
 }
 
 async fn detached_signal(signal: UnixSignal) -> TestResult {
