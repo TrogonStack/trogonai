@@ -264,8 +264,7 @@ mod enabled {
         let mut fixture = Fixture::new()?;
         fixture.manifests = fixture
             .manifests
-            .split("---\n")
-            .rev()
+            .rsplit("---\n")
             .collect::<Vec<_>>()
             .join("---\n");
         let result = report(&fixture.invoke(false)?)?;
