@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use trogon_sandbox_contract::{
-    CancelCommandLaunchRequest, CancelCommandLaunchResponse, ExecutionId, LeaseError, ProcessState, ProviderKind,
-    RunCommandRequest, SandboxUserName,
+    CancelCommandLaunchRequest, CancelCommandLaunchResponse, ExecutionId, LaunchKey, LeaseError, ProcessState,
+    ProviderKind, RunCommandRequest, SandboxUserName,
 };
 use trogon_sandbox_protocol::{VerifiedVerbScope, subjects};
 
@@ -17,6 +17,7 @@ use super::failure::{custody_unavailable, invalid_spec};
 use super::launch_failure::LaunchFailure;
 use super::launch_fingerprint::LaunchFingerprint;
 use super::launch_release::LaunchRelease;
+use super::lost_launch::Launcher;
 use super::stored_command::StoredCommand;
 use crate::LeaseSandbox;
 use crate::snapshots::CapturedExecution;
@@ -111,8 +112,18 @@ impl E2bExec {
             }
             Err(error) => Err(LaunchFailure::NothingLeft(error)),
         };
-        let execution = match prepared {
-            Ok(execution) => execution,
+        let launched = match prepared {
+            Ok(execution) => match self
+                .bind_launch(&owner, key, &execution_id, &fingerprint, &execution)
+                .await
+            {
+                Ok(bound) => Ok((execution, bound)),
+                Err(error) => Err(self.withdraw_launch(sandbox, &execution_id, &execution, error).await),
+            },
+            Err(failure) => Err(failure),
+        };
+        let (execution, bound) = match launched {
+            Ok(launched) => launched,
             Err(failure) => {
                 // A record that cannot be written stays preparing, so cancellation keeps answering that it is pending.
                 if matches!(failure, LaunchFailure::NothingLeft(_))
@@ -123,16 +134,6 @@ impl E2bExec {
                 return Err(failure.into());
             }
         };
-        let captured = CapturedExecution {
-            execution_id: execution_id.to_string(),
-            user: SandboxUserName::new(execution.user.clone()).map_err(|_| custody_unavailable())?,
-            identity: execution.identity,
-            max_output_bytes: execution.max_output_bytes as u64,
-            deadline: Some(execution.deadline.capture().await?),
-        };
-        let bound = self
-            .bind_launch(&owner, request, &execution_id, &fingerprint, &captured)
-            .await?;
         if bound.record.cancel_requested {
             let _ = self.cancel_controlled_record(sandbox, bound).await;
             return Err(invalid_spec("the command launch was canceled"));
@@ -163,10 +164,32 @@ impl E2bExec {
         Ok(execution_id)
     }
 
+    /// Stops and removes the runner of a launch that could not be bound, which nothing will ever release.
+    async fn withdraw_launch(
+        &self,
+        sandbox: &LeaseSandbox,
+        execution_id: &ExecutionId,
+        execution: &Execution,
+        failure: LeaseError,
+    ) -> LaunchFailure {
+        match self
+            .settle_lost_launch(sandbox, &execution.user, &execution.dir, Launcher::Ended)
+            .await
+        {
+            Ok(None) => LaunchFailure::NothingLeft(failure),
+            Ok(Some(_)) => LaunchFailure::Unproven(failure),
+            Err(error) => {
+                tracing::warn!(%execution_id, %error, "could not withdraw a command launch that was not bound");
+                LaunchFailure::Unproven(failure)
+            }
+        }
+    }
+
     /// Ends the record of a launch that left nothing behind, as canceled when a cancellation came first.
     async fn settle_failed_launch(&self, mut stored: StoredCommand) -> Result<(), LeaseError> {
         for _ in 0..MAX_CUSTODY_ATTEMPTS {
             let mut next = stored.record.clone();
+            next.execution = None;
             next.phase = if next.cancel_requested {
                 CommandPhase::Canceled
             } else {
@@ -179,7 +202,8 @@ impl E2bExec {
                 .command_custody
                 .load(&stored.record.owner, &stored.record.launch_key)
                 .await?
-                .filter(|current| current.record.phase == CommandPhase::Preparing)
+                // A failed bind may still have been stored, when only its reply was lost.
+                .filter(|current| matches!(current.record.phase, CommandPhase::Preparing | CommandPhase::Bound))
                 .ok_or_else(custody_unavailable)?;
         }
         Err(custody_unavailable())
@@ -189,12 +213,18 @@ impl E2bExec {
     async fn bind_launch(
         &self,
         owner: &CommandOwner,
-        request: &RunCommandRequest,
+        key: &LaunchKey,
         execution_id: &ExecutionId,
         fingerprint: &LaunchFingerprint,
-        captured: &CapturedExecution,
+        execution: &Execution,
     ) -> Result<StoredCommand, LeaseError> {
-        let key = request.launch_key.as_ref().ok_or_else(custody_unavailable)?;
+        let captured = CapturedExecution {
+            execution_id: execution_id.to_string(),
+            user: SandboxUserName::new(execution.user.clone()).map_err(|_| custody_unavailable())?,
+            identity: execution.identity,
+            max_output_bytes: execution.max_output_bytes as u64,
+            deadline: Some(execution.deadline.capture().await?),
+        };
         for _ in 0..MAX_CUSTODY_ATTEMPTS {
             let current = self
                 .command_custody
