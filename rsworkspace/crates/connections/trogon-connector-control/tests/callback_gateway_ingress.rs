@@ -4,17 +4,18 @@ use std::str::FromStr as _;
 use std::sync::{Arc, Mutex};
 
 use async_nats::jetstream::{self, kv};
+use futures::future::BoxFuture;
 use nkeys::XKey;
 use trogon_connector_control::authorization_attempts::callback_gateway::{
     BrowserBindingKey, BrowserCookie, CallbackIngress, CallbackIngressReply, CallbackServicePool,
     ConnectionsServiceXkey, Ed25519StateSigner, GatewayCallbackRequest, GuardedAuthorizationCodeExchanger,
     HmacCallbackBindings, InitiatorBindingKeys, RotatingStateVerifier, SecretsServiceXkey, SingleTenantStateAuthority,
-    StateKeyring, StateSigningKey, StaticAttemptProjectDirectory, StaticXkeyRegistration, VerifiedGatewaySession,
-    XkeyCallbackSealer,
+    StagedCallbackContinuation, StateKeyring, StateSigningKey, StaticAttemptProjectDirectory, StaticXkeyRegistration,
+    VerifiedGatewaySession, XkeyCallbackSealer,
 };
 use trogon_connector_control::authorization_attempts::{
-    AttemptStore as _, AuthorizationAttemptStore, AuthorizationCodeExchanger, BeginAuthorization,
-    CallbackExchangeRoutes, CallbackService, CallbackSession,
+    AttemptStore as _, AuthorizationAttemptStore, AuthorizationCodeExchanger, BeginAuthorization, CallbackError,
+    CallbackExchangeRoutes, CallbackService, CallbackSession, PostExchangeRequest,
 };
 use trogon_connector_control::consent_redirect::{ConsentStateAudience, ConsentStateClaims, ConsentStateSigner as _};
 use trogon_decider_runtime::CommandId;
@@ -405,6 +406,13 @@ fn build_service(
 fn ingress(
     fixture: &Fixture,
 ) -> CallbackIngress<SingleTenantStateAuthority<RotatingStateVerifier>, StaticAttemptProjectDirectory> {
+    ingress_with_continuation(fixture, None)
+}
+
+fn ingress_with_continuation(
+    fixture: &Fixture,
+    continuation: Option<Arc<dyn StagedCallbackContinuation>>,
+) -> CallbackIngress<SingleTenantStateAuthority<RotatingStateVerifier>, StaticAttemptProjectDirectory> {
     let mut keyring = StateKeyring::new();
     keyring.insert(fixture.signer.verifying_key()).expect("keyring");
     let verifier = SingleTenantStateAuthority::new(
@@ -416,7 +424,60 @@ fn ingress(
     directory.insert(TENANT, "attempt-2", parent()).expect("directory");
     let mut services = CallbackServicePool::new();
     services.insert(build_service(fixture)).expect("service");
+    if let Some(continuation) = continuation {
+        services = services
+            .with_continuation(&parent(), continuation)
+            .expect("continuation");
+    }
     CallbackIngress::new(verifier, directory, services)
+}
+
+#[derive(Default)]
+struct RecordingContinuation(Mutex<Vec<(VerifiedGatewaySession, PostExchangeRequest)>>);
+
+impl StagedCallbackContinuation for RecordingContinuation {
+    fn continue_staged<'a>(
+        &'a self,
+        session: &'a VerifiedGatewaySession,
+        request: PostExchangeRequest,
+    ) -> BoxFuture<'a, Result<(), CallbackError>> {
+        self.0.lock().unwrap().push((session.clone(), request));
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn staged_callback_continues_once_with_the_verified_principal() {
+    let fixture = fixture().await;
+    fixture.begin(ATTEMPT_ID).await;
+    let state = fixture.state(ATTEMPT_ID).await;
+    let continuation = Arc::new(RecordingContinuation::default());
+    let ingress = ingress_with_continuation(&fixture, Some(continuation.clone()));
+    let request_for = |principal| {
+        GatewayCallbackRequest::new(
+            fixture.query(&state),
+            Some(fixture.cookie_header()),
+            Some(VerifiedGatewaySession::from_verified_session(TENANT, principal).unwrap()),
+        )
+    };
+    assert_eq!(
+        ingress.handle(request_for("different-person")).await.unwrap(),
+        CallbackIngressReply::Neutral
+    );
+    assert!(continuation.0.lock().unwrap().is_empty());
+    let reply = ingress.handle(request_for(PRINCIPAL)).await.unwrap();
+    let CallbackIngressReply::Claimed(claimed) = reply else {
+        panic!("callback did not stage");
+    };
+    assert_eq!(
+        ingress.handle(request_for(PRINCIPAL)).await.unwrap(),
+        CallbackIngressReply::Neutral
+    );
+    let calls = continuation.0.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0.tenant_account_id(), TENANT);
+    assert_eq!(calls[0].0.principal_id(), PRINCIPAL);
+    assert_eq!(&calls[0].1, &PostExchangeRequest::from_claimed(&claimed).unwrap());
 }
 
 #[tokio::test]
