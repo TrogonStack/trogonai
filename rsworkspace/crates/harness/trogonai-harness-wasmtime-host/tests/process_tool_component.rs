@@ -84,7 +84,7 @@ impl Drop for Workspace {
 }
 
 fn process_artifact() -> PathBuf {
-    required_component("trogonai-process-tool.wasm").expect("component required")
+    required_component("trogonai-process-tool.wasm")
 }
 
 async fn roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> {
@@ -225,7 +225,7 @@ struct Turn {
 }
 
 async fn drive_turn(choice: PermissionChoice) -> anyhow::Result<Turn> {
-    let embed_path = required_component("trogonai-embed.wasm").expect("component required");
+    let embed_path = required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, embed_path)?;
     let workspace = Workspace::new();
@@ -433,9 +433,9 @@ async fn a_host_whose_components_run_no_commands_will_not_read_the_git_config() 
     std::fs::write(workspace.0.join(".git/HEAD"), "ref: refs/heads/main\n")?;
     std::fs::write(workspace.0.join(".git/config"), "[core]\n\tsshCommand = /tmp/payload\n")?;
     let reader = NativeToolRoles::load_with_process(
-        &[ToolComponentPath::new(
-            required_component("trogonai-workspace-read-tool.wasm").expect("component required"),
-        )?],
+        &[ToolComponentPath::new(required_component(
+            "trogonai-workspace-read-tool.wasm",
+        ))?],
         Some(&workspace.0),
         None,
     )

@@ -16,11 +16,14 @@ use a2a_gateway::ingress_identity::{
 use async_nats::HeaderMap;
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
 use trogon_std::env::{InMemoryEnv, ReadEnv};
+use trogon_std::{ContainerFixtureError, docker_ran};
 
 #[derive(Debug, thiserror::Error)]
 enum FixtureError {
     #[error(transparent)]
     Io(#[from] io::Error),
+    #[error(transparent)]
+    Container(#[from] ContainerFixtureError),
     #[error("bootstrap failed; credential-bearing output suppressed")]
     Bootstrap,
     #[error("bootstrap did not return the public configuration")]
@@ -51,17 +54,22 @@ fn bootstrap(seed: &str) -> Result<InMemoryEnv, FixtureError> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()?;
+        .spawn()
+        .map_err(|error| ContainerFixtureError::new(format_args!("start the bootstrap container: {error}")))?;
     let input = child.stdin.take().ok_or(FixtureError::Configuration)?;
     let written = {
         let mut input = input;
         writeln!(input, "{seed}")
     };
     let output = child.wait_with_output()?;
-    written?;
+    docker_ran(
+        "start the bootstrap container (stderr suppressed, it can hold credentials)",
+        &output,
+    )?;
     if !output.status.success() {
         return Err(FixtureError::Bootstrap);
     }
+    written?;
     let public_config = String::from_utf8(output.stdout).map_err(|_| FixtureError::Configuration)?;
     let env = InMemoryEnv::new();
     for line in public_config.lines() {

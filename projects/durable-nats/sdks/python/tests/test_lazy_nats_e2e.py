@@ -15,6 +15,7 @@ import warnings
 
 import pytest
 
+from tests._timeouts import HANG_DEADLINE
 from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
 pytestmark = pytest.mark.asyncio
@@ -47,7 +48,7 @@ async def test_bogus_nats_url_promise_operations_succeed_via_http(live_engine):
 
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            result = await asyncio.wait_for(handle.result(), timeout=30.0)
+            result = await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE)
 
         assert result == {"result": 42}
 

@@ -131,18 +131,21 @@ fn assert_cancelled_with_no_hits(result: &DispatchOutcome) {
     }
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn cancelling_during_a_context_read_answers_cancelled_with_no_hits() {
     let (result, _) = grep_cancelled(At::Context, Then::Returns, 1);
     assert_cancelled_with_no_hits(&result);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn cancelling_between_the_scan_windows_of_one_file_answers_cancelled_with_no_hits() {
     let (result, _) = grep_cancelled(At::Scan, Then::Returns, 0);
     assert_cancelled_with_no_hits(&result);
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_pending_data_read_is_dropped_on_cancel() {
     let (result, hook) = grep_cancelled(At::Scan, Then::Waits, 0);
@@ -150,6 +153,7 @@ fn a_pending_data_read_is_dropped_on_cancel() {
     assert!(abandoned_soon(&hook), "the held read was never dropped");
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_pending_context_read_is_dropped_on_cancel() {
     let (result, hook) = grep_cancelled(At::Context, Then::Waits, 1);
@@ -157,6 +161,7 @@ fn a_pending_context_read_is_dropped_on_cancel() {
     assert!(abandoned_soon(&hook), "the held read was never dropped");
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn a_pending_root_open_is_dropped_on_cancel() {
     let (result, hook) = grep_cancelled(At::Root, Then::Waits, 0);

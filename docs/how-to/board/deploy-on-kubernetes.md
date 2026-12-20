@@ -25,7 +25,7 @@ your secret manager before installing the chart:
 | `board-nats-tls` | `ca.crt`, `tls.crt`, `tls.key` | NATS CA bundle, client certificate and key, when NATS authenticates with mutual TLS |
 | `board-spicedb-ca` | `ca.crt` | PEM bundle for a SpiceDB certificate from a private CA, when needed |
 | `board-spicedb-token` | `token` | SpiceDB service credential |
-| `board-oidc-client` | `client-secret` | OIDC client secret, when browser sign-in is enabled |
+| `board-oidc-client` | `client-secret` | OIDC client secret for Board-managed sign-in |
 | `board-tls` | `tls.crt`, `tls.key` | Ingress certificate and key, when ingress is enabled |
 
 The names and keys are configurable. The chart references Secrets and does not
@@ -140,6 +140,26 @@ board:
 
 ### Enable browser sign-in
 
+If the ingress already handles OIDC, configure
+[ingress login](/how-to/board/run-for-a-tenant#let-the-ingress-handle-login)
+and keep the Board Service private. Set the issuer and audience to match
+the access token forwarded by the ingress.
+
+```yaml
+board:
+  oidc:
+    issuer: https://issuer.example.invalid/realms/dashboard
+    audience: board
+  signIn:
+    mode: trusted-proxy
+    publicUrl: https://board.example.invalid
+```
+
+The chart leaves the OIDC client Secret unmounted in this mode. Remove
+any previous client settings and session lifetime override when switching.
+
+#### Direct login
+
 To let people sign in to the issue UI and inspector from a browser, register
 a confidential client at the issuer as described in
 [Sign in from a browser](/how-to/board/run-for-a-tenant#sign-in-from-a-browser).
@@ -244,7 +264,7 @@ Exported metrics always use `service.name=trogonai-board` and default to
 ## Verify access
 
 The chart's startup, liveness and readiness probes request `/board`. The
-listener starts after bearer OIDC discovery and NATS initialization. Browser
+listener starts after bearer OIDC discovery and NATS initialization. Direct
 sign-in does not hold it back: the gateway reaches the issuer for sign-in in the
 background and answers `503` on `/auth/` routes until it can. A successful
 probe confirms that the gateway serves HTTP; it does not continuously verify

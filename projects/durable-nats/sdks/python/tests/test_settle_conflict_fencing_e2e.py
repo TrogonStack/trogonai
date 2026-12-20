@@ -19,6 +19,7 @@ from typing import AsyncIterator
 import pytest
 
 from durable_nats_sdk.durable import _make_envelope
+from tests._timeouts import HANG_DEADLINE
 from tests.test_child_suspend_e2e import _start
 from tests.live_harness import _E2E_ENABLED, _SKIP_MSG
 
@@ -114,7 +115,7 @@ class _ChildWorker:
         stderr = self.process.stderr.read()
         return AssertionError(f"worker exited before reporting: {stderr}")
 
-    async def wait_for(self, expected: str, timeout: float = 30.0) -> list[str]:
+    async def wait_for(self, expected: str, timeout: float = HANG_DEADLINE) -> list[str]:
         seen: list[str] = []
         async with asyncio.timeout(timeout):
             while True:
@@ -219,14 +220,14 @@ async def test_late_settlement_is_fenced_and_replacement_result_wins_once(
             )
             await second.wait_for("READY")
 
-            before_end = await first.wait_for("A_HANDLER_END", timeout=10.0)
+            before_end = await first.wait_for("A_HANDLER_END", timeout=HANG_DEADLINE)
             before_conflict = before_end + await first.wait_for(
-                "FULFILL_CONFLICT", timeout=10.0
+                "FULFILL_CONFLICT", timeout=HANG_DEADLINE
             )
-            await second.wait_for("B_HANDLER", timeout=15.0)
+            await second.wait_for("B_HANDLER", timeout=HANG_DEADLINE)
 
             handle = client.promises.handle(task_id, reregister_interval=1.0)
-            assert await asyncio.wait_for(handle.result(), 20.0) == "B"
+            assert await asyncio.wait_for(handle.result(), HANG_DEADLINE) == "B"
             task = (
                 await client._network.send(
                     _make_envelope("task.get", {"id": task_id})

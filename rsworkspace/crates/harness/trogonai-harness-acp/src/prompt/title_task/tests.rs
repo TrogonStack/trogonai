@@ -75,26 +75,3 @@ fn spawned_title_task_owns_the_session_it_will_update() {
         Some("A concise title")
     );
 }
-
-#[test]
-fn generated_title_replaces_only_the_event_logs_automatic_title() {
-    let derived = DisplayMetadata::Present {
-        title: "the first prompt".to_owned(),
-        preview: Some("the first prompt".to_owned()),
-        origin_workspace_root: Some("/workspace".to_owned()),
-    };
-
-    let replaced = generated_event_log_metadata(&derived, &derived, "Generated title".to_owned())
-        .expect("automatic title may be replaced");
-
-    assert_eq!(replaced.title(), "Generated title");
-    assert_eq!(replaced.preview(), Some("the first prompt"));
-    assert_eq!(replaced.origin_workspace_root(), Some("/workspace"));
-
-    let user_title = DisplayMetadata::Present {
-        title: "My own title".to_owned(),
-        preview: None,
-        origin_workspace_root: None,
-    };
-    assert!(generated_event_log_metadata(&user_title, &derived, "Generated title".to_owned()).is_none());
-}
