@@ -47,7 +47,7 @@ use futures::StreamExt;
 use testcontainers_modules::testcontainers::bollard::{
     Docker,
     errors::Error as DockerError,
-    models::{ContainerStateStatusEnum, ContainerSummary},
+    models::{ContainerState, ContainerStateStatusEnum, ContainerSummary},
     query_parameters::{ListContainersOptionsBuilder, PruneContainersOptionsBuilder},
 };
 use testcontainers_modules::testcontainers::{
@@ -66,6 +66,9 @@ use super::{
     start_retries::start_with_retries,
 };
 
+#[cfg(test)]
+mod tests;
+
 /// Marks a lifeline container itself.
 pub(super) const LISTENER_LABEL: &str = "org.trogonai.test-lifeline.listener";
 /// At most one reclaim per user on a host in this interval, so a run of many short test processes lists the engine
@@ -78,6 +81,8 @@ const RECLAIM_REMOVALS_AT_ONCE: usize = 8;
 const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 /// Keeps the reclaim from a lifeline another process has created and not started yet.
 pub(super) const RECLAIMED_LIFELINE_AGE: &str = "10m";
+/// The start time both engines report for a container that never started.
+const NEVER: &str = "0001-01-01T00:00:00Z";
 pub(super) const PORT: u16 = 9999;
 /// Seconds the lifeline waits for its process to connect; well past the readiness budget below.
 const ACCEPT_TIMEOUT_SECS: &str = "60";
@@ -261,24 +266,27 @@ fn claim_reclaim() -> Option<std::fs::File> {
 /// runs as long as its test process, and nothing is labelled with it before it runs, so this never touches a live
 /// process's containers, whatever version of this code started them.
 pub(super) async fn reclaim() -> Result<(), Box<dyn std::error::Error>> {
-    let docker = docker_client_instance().await?;
-    let labelled = labelled_with(&docker, TEST_LIFELINE_LABEL).await?;
+    Ok(reclaim_from(&docker_client_instance().await?).await?)
+}
+
+async fn reclaim_from(docker: &Docker) -> Result<(), DockerError> {
+    let labelled = labelled_with(docker, TEST_LIFELINE_LABEL).await?;
     let mut ended = HashSet::new();
     for owner in labelled
         .iter()
         .filter_map(|container| label(container, TEST_LIFELINE_LABEL))
         .collect::<HashSet<_>>()
     {
-        if lifeline_ended(&docker, owner).await? {
+        if lifeline_ended(docker, owner).await? {
             ended.insert(owner);
         }
     }
     let owned = labelled
         .iter()
         .filter(|container| label(container, TEST_LIFELINE_LABEL).is_some_and(|owner| ended.contains(owner)));
-    remove_all(&docker, owned).await;
+    remove_all(docker, owned).await;
     // After the containers tied to them: Podman refuses to remove a container whose PID namespace another one shares.
-    prune_lifelines(&docker, LISTENER_LABEL, Some(RECLAIMED_LIFELINE_AGE)).await?;
+    prune_lifelines(docker, LISTENER_LABEL, Some(RECLAIMED_LIFELINE_AGE)).await?;
     Ok(())
 }
 
@@ -333,14 +341,24 @@ fn label<'a>(container: &'a ContainerSummary, key: &str) -> Option<&'a str> {
 
 async fn lifeline_ended(docker: &Docker, id: &str) -> Result<bool, DockerError> {
     match docker.inspect_container(id, None).await {
-        Ok(inspected) => Ok(matches!(
-            inspected.state.and_then(|state| state.status),
-            Some(
-                ContainerStateStatusEnum::EXITED | ContainerStateStatusEnum::DEAD | ContainerStateStatusEnum::REMOVING
-            )
-        )),
+        Ok(inspected) => Ok(inspected.state.as_ref().is_some_and(ended)),
         Err(error) if gone(&error, id) || stopped(&error) => Ok(true),
         Err(error) => Err(error),
+    }
+}
+
+/// A container that is `created` has ended if it ever started: a reboot makes Podman 4.9 report every container it had
+/// not seen exit as `created` again, with its start time kept. One that is about to start has no start time.
+fn ended(state: &ContainerState) -> bool {
+    match state.status {
+        Some(
+            ContainerStateStatusEnum::EXITED | ContainerStateStatusEnum::DEAD | ContainerStateStatusEnum::REMOVING,
+        ) => true,
+        Some(ContainerStateStatusEnum::CREATED) => state
+            .started_at
+            .as_deref()
+            .is_some_and(|started| !started.is_empty() && started != NEVER),
+        _ => false,
     }
 }
 
