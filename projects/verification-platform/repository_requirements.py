@@ -14,6 +14,8 @@ SCOPE = (
     "prove implementation correspondence or authorize approval, publication or release."
 )
 CORRESPONDENCE = "unproved"
+IDENTIFIER = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+DECISION_SCOPE = "Domain answers are recorded declarations, not authenticated approval, waivers or proof."
 
 
 def _text(value, limit=4096):
@@ -63,26 +65,59 @@ def _blob(repo, name, limit):
     return git(repo.root, "cat-file", "blob", oid.decode())
 
 
+def _decision_records(records):
+    require(isinstance(records, list) and len(records) <= 64, "Define at most 64 decision records")
+    decisions = {}
+    for record in records:
+        require(isinstance(record, dict), "Expected a decision record")
+        state = record.get("state")
+        require(state in ("open", "answered"), "Expected an open or answered decision")
+        fields = {"id", "question", "state", "responsible"}
+        if state == "answered":
+            fields |= {"answer", "rationale"}
+        require(record.keys() == fields, "Invalid decision record fields")
+        name = record["id"]
+        require(
+            isinstance(name, str) and IDENTIFIER.fullmatch(name) and name not in decisions,
+            "Invalid or repeated decision id",
+        )
+        require(_text(record["question"]), f"{name}: supply a one-line decision question")
+        responsible = record["responsible"]
+        require(
+            _text(responsible, 256) or state == "open" and responsible is None,
+            f"{name}: supply a responsible role or name; only an open decision may be unassigned",
+        )
+        if state == "answered":
+            for key in ("answer", "rationale"):
+                require(_text(record[key]), f"{name}: supply a one-line {key}")
+        decisions[name] = {**record, "authority": "declared-only"}
+    return decisions
+
+
 def _requirements(repo, raw):
     manifest = json.loads(raw, object_pairs_hook=unique)
     require(
         isinstance(manifest, dict)
-        and manifest.keys() == {"version", "requirements"}
-        and type(manifest["version"]) is int
-        and manifest["version"] == 1,
-        "Expected requirements manifest version 1 with exact fields",
+        and type(manifest.get("version")) is int
+        and manifest["version"] in (1, 2),
+        "Expected requirements manifest version 1 or 2",
     )
+    version = manifest["version"]
+    fields = {"version", "requirements"} | ({"decisions"} if version == 2 else set())
+    require(manifest.keys() == fields, f"Expected exact fields for requirements manifest version {version}")
+    decisions = _decision_records(manifest["decisions"]) if version == 2 else {}
     rows = manifest["requirements"]
     require(isinstance(rows, list) and 1 <= len(rows) <= 64, "Define 1 to 64 requirements")
     ids = set()
     sources = {}
     facts = []
     for row in rows:
-        require(isinstance(row, dict) and row.keys() == FIELDS, "Invalid requirement fields")
+        expected = FIELDS | ({"decisions"} if version == 2 else set())
+        require(isinstance(row, dict) and row.keys() == expected, "Invalid requirement fields")
         name = row["id"]
         require(
             isinstance(name, str)
-            and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name)
+            and IDENTIFIER.fullmatch(name)
             and name not in ids,
             "Invalid or repeated requirement id",
         )
@@ -95,6 +130,12 @@ def _requirements(repo, raw):
             all(check in repo.graph.checks for check in row["checks"]),
             f"{name}: reference configured check IDs",
         )
+        if version == 2:
+            _list(row["decisions"], f"{name}.decisions", empty=True)
+            require(
+                all(decision in decisions for decision in row["decisions"]),
+                f"{name}: reference declared decision IDs",
+            )
         links = row["implementation"]
         require(isinstance(links, list) and len(links) <= 64, f"{name}: link implementation sources")
         seen = set()
@@ -115,8 +156,11 @@ def _requirements(repo, raw):
             implementation.append(
                 {**link, "sha256": sources[link["path"]], "correspondence": CORRESPONDENCE}
             )
-        facts.append({**row, "implementation": implementation})
-    return facts
+        fact = {**row, "implementation": implementation}
+        if version == 2:
+            fact["decisions"] = [decisions[key] for key in row["decisions"]]
+        facts.append(fact)
+    return version, facts, list(decisions.values())
 
 
 def describe(repo: Project, only: str | None) -> dict:
@@ -132,7 +176,7 @@ def describe(repo: Project, only: str | None) -> dict:
         raw == _blob(repo, str(MANIFEST), 128 << 10),
         "Commit the requirements manifest first",
     )
-    facts = _requirements(repo, raw)
+    version, facts, decisions = _requirements(repo, raw)
     require(only is None or any(row["id"] == only for row in facts), "Select an existing requirement ID")
     folder = repo.state / "checks" / repo.commit
     report = folder / "report.json"
@@ -177,15 +221,19 @@ def describe(repo: Project, only: str | None) -> dict:
                     gap
                     for key, gap in (("checks", "missing-checks"), ("implementation", "missing-implementation"))
                     if not fact[key]
-                ],
+                ] + (
+                    ["open-decisions"]
+                    if version == 2 and any(record["state"] == "open" for record in fact["decisions"])
+                    else []
+                ),
                 "status": "unproved",
                 "mathematical_verification": False,
                 "source_correspondence": CORRESPONDENCE,
             }
         )
     repo.clean()
-    return {
-        "schema": 1,
+    result = {
+        "schema": version,
         "stage": "requirements",
         "project": repo.name,
         "commit": repo.commit,
@@ -198,12 +246,33 @@ def describe(repo: Project, only: str | None) -> dict:
         "source_correspondence": CORRESPONDENCE,
         "scope": SCOPE,
     }
+    if version == 2:
+        result.update(
+            {
+                "decision_records": decisions,
+                "decision_authority": "declared-only",
+                "decision_scope": DECISION_SCOPE,
+            }
+        )
+    return result
 
 
 def show(report: dict):
     print("Tree", report["tree"])
     print("Configuration", report["config"])
     print("Manifest", report["manifest"]["path"], report["manifest"]["sha256"])
+    if report["schema"] == 2:
+        print("Decision authority", report["decision_authority"])
+        print(report["decision_scope"])
+        for record in report["decision_records"]:
+            print("Decision", record["id"], record["state"])
+            print("  Question", record["question"])
+            print("  Responsible", record["responsible"] if record["responsible"] is not None else "unassigned")
+            if record["state"] == "open":
+                print("  We don’t know:", record["question"])
+            else:
+                print("  Answer", record["answer"])
+                print("  Rationale", record["rationale"])
     for row in report["requirements"]:
         print("Requirement", row["id"], row["status"])
         for key in ("given", "when", "then"):
@@ -221,6 +290,9 @@ def show(report: dict):
         for source in row["implementation"]:
             print("  Implementation", source["path"], source["symbol"], source["sha256"])
             print("    Source correspondence", source["correspondence"])
+        if report["schema"] == 2:
+            for decision in row["decisions"]:
+                print("  Linked decision", decision["id"], decision["state"])
         for gap in row["gaps"]:
             print("  Gap", gap)
         for assumption in row["assumptions"]:
