@@ -24,7 +24,7 @@ use testcontainers::{
     GenericImage, ImageExt,
 };
 use tokio::sync::watch;
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 // ---- Wire types for the NATS path (same as server_smoke.rs) ---- //
 
@@ -87,10 +87,7 @@ async fn connect_rpc_promise_create_returns_200() -> anyhow::Result<()> {
     .await
     .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
 
-    let host_port = container
-        .get_host_port_ipv4(4222)
-        .await
-        .map_err(|e| anyhow::anyhow!("get host port: {e}"))?;
+    let host_port = published_port(&container, 4222).await;
 
     let nats_url = format!("nats://127.0.0.1:{host_port}");
 

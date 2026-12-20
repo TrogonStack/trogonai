@@ -8,7 +8,7 @@ use testcontainers::{
     GenericImage, ImageExt,
 };
 use tokio::process::{Child, Command};
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 const ORIGIN: &str = "object-live";
 
@@ -115,10 +115,7 @@ async fn object_state_and_receipts_survive_engine_replacement_across_transports(
             .with_cmd(["-js"])
     })
     .await?;
-    let url = format!(
-        "nats://127.0.0.1:{}",
-        broker.get_host_port_ipv4(4222).await?
-    );
+    let url = format!("nats://127.0.0.1:{}", published_port(&broker, 4222).await);
     let nc = async_nats::connect(&url).await?;
     let mut first = Engine::start(&url).await?;
     let lookup = json!({"origin":ORIGIN,"name":"account","key":"alice","commandId":"deposit"});

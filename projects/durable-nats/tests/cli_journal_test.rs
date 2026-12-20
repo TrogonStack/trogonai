@@ -15,7 +15,7 @@ use testcontainers::{
 };
 
 use tokio::sync::watch;
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_durable-nats");
 
@@ -39,10 +39,7 @@ async fn start_server() -> anyhow::Result<TestServer> {
     .await
     .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
 
-    let host_port = container
-        .get_host_port_ipv4(4222)
-        .await
-        .map_err(|e| anyhow::anyhow!("get host port: {e}"))?;
+    let host_port = published_port(&container, 4222).await;
 
     let nats_url = format!("nats://127.0.0.1:{host_port}");
 

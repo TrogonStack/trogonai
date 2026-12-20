@@ -12,7 +12,7 @@ use durable_nats_sdk::connect_network::ConnectNetwork;
 use durable_nats_sdk::network::{NatsNetwork, Network, Transport};
 use testcontainers::core::{IntoContainerPort, WaitFor};
 use testcontainers::{ContainerAsync, GenericImage, ImageExt};
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -87,12 +87,9 @@ impl LiveServer {
             })
             .await
             .expect("start NATS container");
-            let nats_port = nats.get_host_port_ipv4(4222).await.expect("NATS port");
+            let nats_port = published_port(&nats, 4222).await;
             let nats_url = format!("nats://127.0.0.1:{nats_port}");
-            let monitor_port = nats
-                .get_host_port_ipv4(8222)
-                .await
-                .expect("NATS monitor port");
+            let monitor_port = published_port(&nats, 8222).await;
             let monitor_url = format!("http://127.0.0.1:{monitor_port}");
             (Some(nats), nats_url, monitor_url)
         };

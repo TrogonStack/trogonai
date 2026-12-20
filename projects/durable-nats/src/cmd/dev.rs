@@ -53,10 +53,24 @@ pub async fn run(a: Args) -> anyhow::Result<()> {
     let _remover = remove_container_when_process_ends(&container_name)?;
 
     let container = GenericImage::new("nats", "2.14.6")
-        .with_exposed_port(4222.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
         .with_cmd(["-js"])
         .with_container_name(&container_name)
+        .with_mapped_port(0, 4222.tcp())
+        // Only this host reaches the broker, which has no authentication. Podman 4.9 reports a port published
+        // without an address with an empty one, and testcontainers finds no port in that.
+        .with_host_config_modifier(|host| {
+            host.publish_all_ports = Some(false);
+            for binding in host
+                .port_bindings
+                .iter_mut()
+                .flat_map(|ports| ports.values_mut())
+                .flatten()
+                .flatten()
+            {
+                binding.host_ip = Some("127.0.0.1".to_owned());
+            }
+        })
         .start()
         .await
         .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;

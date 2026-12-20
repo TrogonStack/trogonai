@@ -3,11 +3,10 @@ use std::future::pending;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures::FutureExt;
-use testcontainers_modules::testcontainers::bollard::{API_DEFAULT_VERSION, Docker, models::NetworkSettings};
-use tokio::io::AsyncReadExt;
-use tokio::net::TcpListener;
+use testcontainers_modules::testcontainers::bollard::models::NetworkSettings;
 
 use super::*;
+use crate::test_support::stalled_engine::stalled_engine;
 
 fn binding(host_ip: Option<&str>, host_port: &str) -> PortBinding {
     PortBinding {
@@ -67,19 +66,7 @@ fn a_missing_port_blames_load_only_when_the_engine_reported_no_binding() {
 
 #[tokio::test]
 async fn an_engine_that_never_answers_ends_the_lookup_at_its_budget() {
-    let engine = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let address = engine.local_addr().unwrap();
-    // A client as testcontainers builds it: two minutes for a reply.
-    let docker = Docker::connect_with_http(&format!("tcp://{address}"), 120, API_DEFAULT_VERSION).unwrap();
-    tokio::spawn(async move {
-        let (mut connection, _) = engine.accept().await.unwrap();
-        let mut request = [0; 1024];
-        assert_ne!(connection.read(&mut request).await.unwrap(), 0);
-        // The request arrived; nothing is left but waiting, which a paused clock skips.
-        tokio::time::pause();
-        let _held = (engine, connection);
-        pending::<()>().await;
-    });
+    let docker = stalled_engine().await;
 
     let started = Instant::now();
     let panic = std::panic::AssertUnwindSafe(find_port(9999, || docker.inspect_container("stalled", None)))

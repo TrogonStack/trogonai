@@ -13,7 +13,7 @@ use testcontainers::{
     GenericImage, ImageExt,
 };
 use tokio::sync::{oneshot, watch};
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 fn new_corr_id() -> String {
     use rand::RngCore;
@@ -59,7 +59,7 @@ async fn engine_info_matches_over_nats_and_connect_for_one_responding_instance(
             .with_cmd(["-js"])
     })
     .await?;
-    let port = container.get_host_port_ipv4(4222).await?;
+    let port = published_port(&container, 4222).await;
     let nats_url = format!("nats://127.0.0.1:{port}");
     let nc = async_nats::connect(&nats_url).await?;
     let js = async_nats::jetstream::new(nc.clone());

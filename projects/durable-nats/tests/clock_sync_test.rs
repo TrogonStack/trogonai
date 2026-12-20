@@ -15,7 +15,7 @@ use testcontainers::{
     ContainerAsync, GenericImage, ImageExt,
 };
 use tokio::sync::watch;
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 const SKEW_MILLIS: i64 = 60_000;
 
@@ -48,7 +48,7 @@ async fn broker() -> anyhow::Result<(Option<ContainerAsync<GenericImage>>, Strin
             .with_cmd(["-js"])
     })
     .await?;
-    let port = container.get_host_port_ipv4(4222).await?;
+    let port = published_port(&container, 4222).await;
     Ok((Some(container), format!("nats://127.0.0.1:{port}")))
 }
 
