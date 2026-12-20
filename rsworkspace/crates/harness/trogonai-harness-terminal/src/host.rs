@@ -56,7 +56,7 @@ use crate::store::owner_identity::{OwnerIdentity, OwnerInstanceId};
 use crate::constants::{
     ACCEPT_POLL, CLIENT_WRITE_TIMEOUT, DEFAULT_IDLE_GRACE_MS, DESIRED_FILE_DESCRIPTOR_LIMIT, HOST_DIR_NAME,
     HOST_READ_WAIT, IDENTITY_MAX_BYTES, IDENTITY_NAME, MAX_CONNECTION_REQUESTS, OWNER_POLL, SOCKET_PERMISSIONS,
-    TRANSPORT_HASH_BYTES, TRANSPORT_HASH_CONTEXT,
+    TEST_FAILURE_HOLD_LIMIT, TRANSPORT_HASH_BYTES, TRANSPORT_HASH_CONTEXT,
 };
 pub use crate::constants::{ENDPOINT_NAME, INTERNAL_MODE, LOCK_NAME};
 
@@ -992,10 +992,6 @@ pub(crate) fn test_request_failure_requested(
     test_correlation_from_environment("TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_CORRELATION", environment)
         == Some(correlation_id.value())
 }
-
-/// The longest [`await_test_failure_release`] holds an injected failure. Longer
-/// than any test waits before it creates the release file.
-pub(crate) const TEST_FAILURE_HOLD_LIMIT: Duration = Duration::from_secs(30);
 
 /// Holds an injected `response_write` failure until the file
 /// `TROGONAI_AGENT_TERMINAL_TEST_HOST_FAILURE_RELEASE_PATH` names exists or
