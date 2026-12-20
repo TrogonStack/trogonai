@@ -452,3 +452,119 @@ async fn a_cancel_while_a_lost_launch_is_being_settled_is_answered_once_it_is() 
     );
     Ok(())
 }
+
+/// The worker refuses to use a record store that could expire its records, so this makes custody unavailable.
+async fn expire_custody(context: &async_nats::jetstream::Context, max_age: Duration) -> Result<(), Boxed> {
+    let mut config = context
+        .get_stream("KV_sandbox-e2b-command-custody")
+        .await?
+        .cached_info()
+        .config
+        .clone();
+    config.max_age = max_age;
+    context.update_stream(config).await?;
+    Ok(())
+}
+
+/// What is left of a cancellable launch whose custody was lost between the launcher's reply and the bound record.
+struct Unbound {
+    launched: RunCommandResponse,
+    members: Vec<u32>,
+    paths: Vec<std::path::PathBuf>,
+    retried: RunCommandResponse,
+    canceled: CancelCommandLaunchResponse,
+}
+
+/// Custody comes back when the worker settles the launch, or only once the launch has failed.
+async fn launch_unbound(recovers: bool) -> TestResult<Unbound> {
+    let broker = test_support::LocalNats::start().await;
+    let context = async_nats::jetstream::new(broker.client.clone());
+    let guest = plain(Guest::create())?;
+    let custody = context.clone();
+    let envd = plain(
+        NativeEnvd::start_with(guest.clone(), move |guest, request| {
+            let expire = |max_age| {
+                tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(expire_custody(&custody, max_age))
+                })
+            };
+            if is_launch(request) {
+                let reply = start(guest, request)?;
+                expire(Duration::from_secs(3600))?;
+                return Ok(Some(reply));
+            }
+            if recovers {
+                expire(Duration::ZERO)?;
+            }
+            Ok(None)
+        })
+        .await,
+    )?;
+    let observed = async {
+        let launch = Cancellable::new(&broker, &envd, &guest)?;
+        let launched = launch.launch().await?;
+        let members = plain(guest.group_members(plain(guest.last_binding())?))?;
+        let paths = plain(guest.execution_paths())?;
+        plain(expire_custody(&context, Duration::ZERO).await)?;
+        let (retried, canceled) = (launch.launch().await?, launch.cancel().await?);
+        assert_eq!(plain(written(&guest))?, 0, "the command ran without durable custody");
+        Ok::<_, Box<dyn std::error::Error>>(Unbound {
+            launched,
+            members,
+            paths,
+            retried,
+            canceled,
+        })
+    }
+    .await;
+    envd.shutdown().await;
+    plain(guest.cleanup())?;
+    let unbound = observed?;
+    assert!(
+        matches!(unbound.launched, RunCommandResponse::Denied(_)),
+        "{:?}",
+        unbound.launched
+    );
+    assert!(
+        unbound.members.is_empty(),
+        "the idle runner survived: {:?}",
+        unbound.members
+    );
+    assert!(unbound.paths.is_empty(), "the launch left {:?}", unbound.paths);
+    Ok(unbound)
+}
+
+fn failed_with(response: &RunCommandResponse, fragment: &str) -> bool {
+    matches!(response, RunCommandResponse::Denied(LeaseError::Backend { message }) if message.contains(fragment))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_launch_that_fails_before_it_is_bound_leaves_nothing_and_ends_its_record() -> TestResult {
+    let unbound = launch_unbound(true).await?;
+    assert!(
+        failed_with(&unbound.retried, "failed before its command started"),
+        "{:?}",
+        unbound.retried
+    );
+    assert_eq!(
+        unbound.canceled,
+        CancelCommandLaunchResponse::Canceled { execution_id: None }
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unbound_launch_whose_end_cannot_be_recorded_leaves_nothing_but_stays_pending() -> TestResult {
+    let unbound = launch_unbound(false).await?;
+    assert!(
+        failed_with(&unbound.retried, "pending its original native bootstrap"),
+        "{:?}",
+        unbound.retried
+    );
+    assert!(
+        matches!(unbound.canceled, CancelCommandLaunchResponse::Pending { .. }),
+        "{:?}",
+        unbound.canceled
+    );
+    Ok(())
+}

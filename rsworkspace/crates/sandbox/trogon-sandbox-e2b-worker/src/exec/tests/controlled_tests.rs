@@ -632,3 +632,79 @@ async fn a_failed_launch_that_cannot_be_recorded_stays_pending() -> TestResult {
     }
     Ok(())
 }
+
+impl Controlled {
+    /// A launcher whose runner waits for its release, and a settling script that answers with `settled`.
+    async fn unbound_guest(&self, settled: Vec<u8>) -> TestResult {
+        mount_script(&self.server, LAUNCH_SCRIPT, pid_and_exit()?).await;
+        mount_script(&self.server, SETTLE_LOST_LAUNCH_SCRIPT, settled).await;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_launch_that_could_not_be_bound_is_withdrawn_and_ends_as_failed() -> TestResult {
+    let mut contended = vec![Fault::Pass];
+    contended.extend((0..MAX_CUSTODY_ATTEMPTS).map(|_| Fault::Conflict));
+    // The bind was stored, and only its reply was lost.
+    let stored = Fault::Rewrite(|record| {
+        record.phase = CommandPhase::Bound;
+        record.execution = captured(record).ok();
+    });
+    // The faults of the store's writes, then those of its reads.
+    for (replaces, loads) in [
+        (vec![], vec![Fault::Pass, Fault::Fail]),
+        (vec![Fault::Pass, Fault::Fail], vec![]),
+        (contended, vec![]),
+        (vec![Fault::Pass, stored], vec![]),
+    ] {
+        let c = controlled().await?;
+        c.unbound_guest(exited(0)?).await?;
+        c.store.script(Op::Replace, replaces);
+        c.store.script(Op::Load, loads);
+        c.launch_failed().await?;
+        assert_eq!(c.failed_phase()?, CommandPhase::Failed);
+        assert!(says(&c.launch_failed().await?, "failed before its command started"));
+        assert_eq!(c.launches().await?, 1);
+        assert_eq!(
+            c.cancel_failed().await?,
+            CancelCommandLaunchResponse::Canceled { execution_id: None }
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancel_before_an_unbound_launch_ends_is_kept() -> TestResult {
+    let c = controlled().await?;
+    c.unbound_guest(exited(0)?).await?;
+    c.store.script(
+        Op::Replace,
+        [
+            Fault::Pass,
+            Fault::Fail,
+            Fault::Rewrite(|record| record.cancel_requested = true),
+        ],
+    );
+    c.launch_failed().await?;
+    assert_eq!(c.failed_phase()?, CommandPhase::Canceled);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unbound_launch_that_is_not_proven_gone_or_recorded_stays_pending() -> TestResult {
+    // The process is still there, the settling script could not finish, or the record cannot be written.
+    for (settled, replaces) in [
+        (pid_and_exit()?, vec![Fault::Pass, Fault::Fail]),
+        (exited(1)?, vec![Fault::Pass, Fault::Fail]),
+        (exited(0)?, vec![Fault::Pass, Fault::Fail, Fault::Fail]),
+    ] {
+        let c = controlled().await?;
+        c.unbound_guest(settled).await?;
+        c.store.script(Op::Replace, replaces);
+        c.launch_failed().await?;
+        assert_eq!(c.failed_phase()?, CommandPhase::Preparing);
+        assert!(pending(&c.cancel_failed().await?, "bootstrap"));
+    }
+    Ok(())
+}
