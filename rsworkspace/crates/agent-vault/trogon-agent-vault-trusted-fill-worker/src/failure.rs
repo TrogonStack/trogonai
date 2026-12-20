@@ -33,6 +33,10 @@ pub enum FillFailure {
     /// Submitting led to a browser error page.
     #[error("the site could not be reached")]
     SiteUnreachable,
+    /// The idempotency ledger could not be reached, so nothing was typed: a
+    /// fill that cannot be recorded is not started.
+    #[error("the idempotency ledger is unavailable")]
+    LedgerUnavailable,
     /// The form was filled but its outcome could not be told.
     #[error("sign-in incomplete: {0}")]
     Incomplete(String),
@@ -52,6 +56,7 @@ impl FillFailure {
             | Self::BrowserUnavailable(_)
             | Self::OriginMismatch { .. }
             | Self::FieldNotFound(_)
+            | Self::LedgerUnavailable
             | Self::Incomplete(_) => UseFailureReason::FillIncomplete,
         }
     }
@@ -65,5 +70,18 @@ impl FillFailure {
             self,
             Self::CredentialsRejected | Self::SiteUnreachable | Self::Incomplete(_)
         )
+    }
+
+    /// The failure as it must be recorded once something was typed: a refusal
+    /// that would have been retryable before typing is no longer, because a
+    /// retry would type again. The text carries only what [`FillFailure`]
+    /// already allows in a log.
+    #[must_use]
+    pub fn after_typing(self) -> Self {
+        if self.is_final() {
+            self
+        } else {
+            Self::Incomplete(self.to_string())
+        }
     }
 }

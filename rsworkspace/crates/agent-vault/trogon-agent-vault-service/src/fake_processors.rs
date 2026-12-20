@@ -213,7 +213,12 @@ impl TrustedFillProcessor for FakeTrustedFill {
         .boxed()
     }
 
-    fn fill_contact<'a>(&'a self, _profile: &'a Profile) -> BoxFuture<'a, Result<(), UseFailureReason>> {
+    fn fill_contact<'a>(
+        &'a self,
+        _profile: &'a Profile,
+        _session_id: &'a SessionId,
+        _key: &'a IdempotencyKey,
+    ) -> BoxFuture<'a, Result<(), UseFailureReason>> {
         async move {
             self.inner.fill_calls.fetch_add(1, Ordering::SeqCst);
             lock(&self.inner.failure).map_or(Ok(()), Err)

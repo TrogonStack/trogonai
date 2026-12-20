@@ -99,7 +99,12 @@ impl<C: RequestClient> TrustedFillProcessor for NatsTrustedFill<C> {
         .boxed()
     }
 
-    fn fill_contact<'a>(&'a self, profile: &'a Profile) -> BoxFuture<'a, Result<(), UseFailureReason>> {
+    fn fill_contact<'a>(
+        &'a self,
+        profile: &'a Profile,
+        session_id: &'a SessionId,
+        key: &'a IdempotencyKey,
+    ) -> BoxFuture<'a, Result<(), UseFailureReason>> {
         async move {
             let Profile::Contact {
                 full_name,
@@ -116,6 +121,10 @@ impl<C: RequestClient> TrustedFillProcessor for NatsTrustedFill<C> {
                 email: email.clone(),
                 phone: phone.clone(),
                 address: address.clone(),
+                session_id: session_id.as_str().to_owned(),
+                idempotency_key: key.as_str().to_owned(),
+                allowed_origin: None,
+                submit: None,
             }));
             self.run(action, UseKind::ContactFill).await
         }

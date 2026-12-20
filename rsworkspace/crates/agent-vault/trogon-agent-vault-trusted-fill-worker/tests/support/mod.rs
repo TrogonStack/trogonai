@@ -14,14 +14,20 @@ use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 use trogon_agent_vault_domain::domain::{SecretRef, SecretVersion};
 use trogon_agent_vault_trusted_fill_worker::driver::FillConfig;
+use trogon_agent_vault_trusted_fill_worker::ledger::MemoryLedger;
 use trogon_agent_vault_trusted_fill_worker::passwords::{PasswordError, PasswordStore};
+use trogon_std::SecretString;
 use trogonai_proto::agent_vault::TrustedFillRequestCase;
 use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
-use zeroize::Zeroizing;
 
 /// The password every test uses. It is test data, not a credential.
 pub const PASSWORD: &str = "correct-horse-battery-staple-4711";
 pub const USERNAME: &str = "alice@example.com";
+/// Contact values every test uses. They are test data, not a real person.
+pub const FULL_NAME: &str = "Alice Example";
+pub const EMAIL: &str = "alice@example.com";
+pub const PHONE: &str = "+1 555 0100";
+pub const ADDRESS: &str = "1 Example Street, Testville";
 
 /// One command the fake browser received.
 #[derive(Debug, Clone)]
@@ -52,6 +58,14 @@ struct Page {
     /// Moves the page here as soon as the username has been typed.
     navigate_after_username: Option<String>,
     on_submit: OnSubmit,
+    /// How many fields on the page carry each autocomplete token.
+    contact_fields: std::collections::BTreeMap<String, usize>,
+    /// The token of the field the last focus script selected.
+    focused: Option<String>,
+    /// What went into which contact field, in order.
+    contact_typed: Vec<(String, String)>,
+    /// Moves the page here as soon as the first contact value has been typed.
+    navigate_after_contact: Option<String>,
 }
 
 /// A fake page's DevTools endpoint that records every command.
@@ -75,6 +89,10 @@ impl FakeBrowser {
             submitted: 0,
             navigate_after_username: None,
             on_submit,
+            contact_fields: Default::default(),
+            focused: None,
+            contact_typed: Vec::new(),
+            navigate_after_contact: None,
         }));
         let commands = Arc::new(Mutex::new(Vec::new()));
         let browser = Self {
@@ -117,6 +135,29 @@ impl FakeBrowser {
         self
     }
 
+    /// The page has `count` fields marked with the autocomplete `token`.
+    pub fn with_contact_field(self, token: &str, count: usize) -> Self {
+        self.page.lock().unwrap().contact_fields.insert(token.to_owned(), count);
+        self
+    }
+
+    /// A page with one field for each of name, email, tel and street-address.
+    pub fn with_contact_form(self) -> Self {
+        ["name", "email", "tel", "street-address"]
+            .into_iter()
+            .fold(self, |browser, token| browser.with_contact_field(token, 1))
+    }
+
+    pub fn navigating_after_contact(self, url: &str) -> Self {
+        self.page.lock().unwrap().navigate_after_contact = Some(url.to_owned());
+        self
+    }
+
+    /// The `(autocomplete token, text)` pairs typed into contact fields.
+    pub fn contact_typed(&self) -> Vec<(String, String)> {
+        self.page.lock().unwrap().contact_typed.clone()
+    }
+
     pub fn commands(&self) -> Vec<Command> {
         self.commands.lock().unwrap().clone()
     }
@@ -156,6 +197,12 @@ impl FakeBrowser {
     }
 }
 
+/// The token after `prefix` in a script's leading `/*marker*/` comment.
+fn marker<'a>(expression: &'a str, prefix: &str) -> Option<&'a str> {
+    let rest = expression.strip_prefix("/*")?.strip_prefix(prefix)?;
+    rest.split("*/").next()
+}
+
 fn answer(page: &Mutex<Page>, commands: &Mutex<Vec<Command>>, request: &Value) -> Value {
     let id = request["id"].clone();
     let method = request["method"].as_str().unwrap().to_owned();
@@ -178,6 +225,12 @@ fn answer(page: &Mutex<Page>, commands: &Mutex<Vec<Command>>, request: &Value) -
                 json!({ "ok": page.has_password })
             } else if expression.starts_with("/*probe*/") {
                 json!({ "hasPassword": page.has_password })
+            } else if let Some(token) = marker(expression, "contact:probe:") {
+                json!({ "count": page.contact_fields.get(token).copied().unwrap_or(0) })
+            } else if let Some(token) = marker(expression, "contact:focus:") {
+                let ok = page.contact_fields.get(token) == Some(&1);
+                page.focused = ok.then(|| token.to_owned());
+                json!({ "ok": ok })
             } else {
                 panic!("an unexpected script: {expression}");
             };
@@ -186,6 +239,13 @@ fn answer(page: &Mutex<Page>, commands: &Mutex<Vec<Command>>, request: &Value) -
         "Input.insertText" => {
             let text = params["text"].as_str().unwrap().to_owned();
             let was_username = text == USERNAME;
+            if let Some(token) = page.focused.take() {
+                page.contact_typed.push((token, text.clone()));
+                if let Some(url) = page.navigate_after_contact.take() {
+                    page.url = url;
+                    page.entry_id += 1;
+                }
+            }
             page.typed.push(text);
             if was_username && let Some(url) = page.navigate_after_username.take() {
                 page.url = url;
@@ -245,11 +305,11 @@ impl PasswordStore for FakePasswords {
         &'a self,
         _secret_ref: &'a SecretRef,
         _version: SecretVersion,
-    ) -> BoxFuture<'a, Result<Zeroizing<String>, PasswordError>> {
+    ) -> BoxFuture<'a, Result<SecretString, PasswordError>> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         let result = self
             .password
-            .map(|password| Zeroizing::new(password.to_owned()))
+            .map(|password| SecretString::new(password).unwrap())
             .ok_or(PasswordError::NotFound);
         async move { result }.boxed()
     }
@@ -276,6 +336,28 @@ pub fn sign_in_request(key: &str, session: &str) -> proto::TrustedFillRequest {
                 idempotency_key: key.into(),
                 secret_version: 1,
                 allowed_origin: None,
+            },
+        ))),
+    }
+}
+
+/// A ledger private to one worker.
+pub fn memory_ledger() -> Arc<MemoryLedger> {
+    Arc::new(MemoryLedger::new(Duration::from_secs(900)))
+}
+
+pub fn contact_request(key: &str, session: &str, origin: &str, submit: bool) -> proto::TrustedFillRequest {
+    proto::TrustedFillRequest {
+        action: Some(TrustedFillRequestCase::FillContact(Box::new(
+            proto::TrustedFillContactRequest {
+                full_name: Some(FULL_NAME.into()),
+                email: Some(EMAIL.into()),
+                phone: Some(PHONE.into()),
+                address: Some(ADDRESS.into()),
+                session_id: session.into(),
+                idempotency_key: key.into(),
+                allowed_origin: Some(origin.into()),
+                submit: Some(submit),
             },
         ))),
     }

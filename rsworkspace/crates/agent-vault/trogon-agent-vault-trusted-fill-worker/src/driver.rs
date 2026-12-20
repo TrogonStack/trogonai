@@ -1,19 +1,23 @@
-//! Drives one login form: reads the page's origin from the browser, fills the
-//! username and password, submits and decides whether the login was accepted.
+//! Drives one form: reads the page's origin from the browser, then either
+//! fills a login (username and password, submit, decide whether it was
+//! accepted) or fills contact fields.
 //!
-//! Every script here is a constant. The username and the password are typed
-//! with `Input.insertText` into whichever field the script focused.
+//! Every script here is a constant: the contact scripts differ only by one
+//! autocomplete token from a closed set, never by a value. Usernames,
+//! passwords and contact values are typed with `Input.insertText` into
+//! whichever field a script focused.
 
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
+use trogon_std::SecretString;
 use url::Url;
-use zeroize::Zeroizing;
 
 use crate::cdp::{CdpClient, CdpError};
 use crate::failure::FillFailure;
 use crate::origin::Origin;
+use crate::request::ContactField;
 
 /// Shared helpers of the page scripts. The marker comment on each script lets
 /// a test double tell them apart; it has no effect in a browser.
@@ -63,6 +67,38 @@ passwordField.select();
 return { ok: document.activeElement === passwordField };
 "#,
     )
+}
+
+/// The script body that finds the contact fields marked with the autocomplete
+/// token `TOKEN`: visible, enabled, writable text-like inputs and textareas.
+fn contact_matches(token: &str) -> String {
+    format!(
+        r#"
+const TOKEN = '{token}';
+const kinds = ['text', 'email', 'tel', 'search', 'url'];
+const matches = Array.from(document.querySelectorAll('input, textarea')).filter((e) => {{
+  if (e.tagName === 'INPUT' && !kinds.includes((e.getAttribute('type') || 'text').toLowerCase())) return false;
+  if (e.readOnly || !visible(e)) return false;
+  return (e.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).includes(TOKEN);
+}});
+"#
+    )
+}
+
+/// Counts the visible fields marked `field`'s autocomplete token.
+pub fn contact_probe_script(field: ContactField) -> String {
+    let body = format!("{}return {{ count: matches.length }};", contact_matches(field.token()));
+    script(&format!("contact:probe:{}", field.token()), &body)
+}
+
+/// Focuses and selects the one visible field marked `field`'s autocomplete
+/// token. Two matches are ambiguous and focus nothing.
+pub fn contact_focus_script(field: ContactField) -> String {
+    let body = format!(
+        "{}if (matches.length !== 1) return {{ ok: false }};\nmatches[0].focus();\nmatches[0].select();\nreturn {{ ok: document.activeElement === matches[0] }};",
+        contact_matches(field.token())
+    );
+    script(&format!("contact:focus:{}", field.token()), &body)
 }
 
 /// Reports whether a visible password field is on the page.
@@ -213,11 +249,19 @@ impl<'a> SignInDriver<'a> {
     /// Types the username and the password, submits, and waits for the page to
     /// show whether the login was accepted. Re-checks the origin before the
     /// password is typed.
-    pub async fn fill_and_submit(&mut self, username: &str, password: &Zeroizing<String>) -> Result<(), FillFailure> {
+    pub async fn fill_and_submit(&mut self, username: &str, password: &SecretString) -> Result<(), FillFailure> {
         if !self.focus(focus_username_script()).await.map_err(browser_error)? {
             return Err(FillFailure::FieldNotFound("username"));
         }
         self.cdp.insert_text(username).await.map_err(incomplete)?;
+        // The username is typed: whatever stops the fill now is final, because
+        // a retry would type it again.
+        self.type_password_and_submit(password)
+            .await
+            .map_err(FillFailure::after_typing)
+    }
+
+    async fn type_password_and_submit(&mut self, password: &SecretString) -> Result<(), FillFailure> {
         // The page may have moved while the username was typed.
         self.verify_origin().await?;
         if !self.focus(focus_password_script()).await.map_err(incomplete)? {
@@ -227,9 +271,56 @@ impl<'a> SignInDriver<'a> {
         }
         let before = self.location().await.map_err(incomplete)?;
         self.verify_origin().await?;
-        self.cdp.insert_text(password).await.map_err(incomplete)?;
+        self.cdp.insert_text(password.as_str()).await.map_err(incomplete)?;
         self.press_enter().await.map_err(incomplete)?;
         self.await_outcome(before.entry_id).await
+    }
+
+    /// Fills the contact `fields` into the fields the page marks with the
+    /// matching autocomplete tokens, and presses Enter only when `submit`.
+    ///
+    /// Every field must be on the page, exactly once, before anything is
+    /// typed. The origin is checked before each value is typed. The values are
+    /// personal data and go only through `Input.insertText`.
+    pub async fn fill_contact(&mut self, fields: &[(ContactField, String)], submit: bool) -> Result<(), FillFailure> {
+        for (field, _) in fields {
+            let count = self
+                .evaluate(contact_probe_script(*field))
+                .await
+                .map_err(browser_error)?
+                .get("count")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            if count != 1 {
+                return Err(FillFailure::FieldNotFound(field.label()));
+            }
+        }
+        for (index, (field, value)) in fields.iter().enumerate() {
+            let step = self.type_contact_field(*field, value);
+            if index == 0 {
+                step.await?;
+            } else {
+                step.await.map_err(FillFailure::after_typing)?;
+            }
+        }
+        if submit {
+            let enter = async {
+                self.verify_origin().await?;
+                self.press_enter().await.map_err(incomplete)
+            };
+            enter.await.map_err(FillFailure::after_typing)?;
+        }
+        Ok(())
+    }
+
+    async fn type_contact_field(&mut self, field: ContactField, value: &str) -> Result<(), FillFailure> {
+        if !self.focus(contact_focus_script(field)).await.map_err(browser_error)? {
+            return Err(FillFailure::FieldNotFound(field.label()));
+        }
+        // The page may have moved since the last check; the value is typed only
+        // while the focused page is on the allowed origin.
+        self.verify_origin().await?;
+        self.cdp.insert_text(value).await.map_err(incomplete)
     }
 
     fn on_success_path(&self, url: &str) -> bool {

@@ -155,7 +155,15 @@ pub trait TrustedFillProcessor: Send + Sync {
         session_id: &'a SessionId,
         key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<(), UseFailureReason>>;
-    fn fill_contact<'a>(&'a self, profile: &'a Profile) -> BoxFuture<'a, Result<(), UseFailureReason>>;
+    /// Fills `session_id`'s page with the contact, once per `key`. The
+    /// contact item names no website, so the worker needs an allowed origin
+    /// the request does not carry yet and refuses until one does.
+    fn fill_contact<'a>(
+        &'a self,
+        profile: &'a Profile,
+        session_id: &'a SessionId,
+        key: &'a IdempotencyKey,
+    ) -> BoxFuture<'a, Result<(), UseFailureReason>>;
 }
 
 /// Binds a secret into a sandbox lease as a masked environment variable.

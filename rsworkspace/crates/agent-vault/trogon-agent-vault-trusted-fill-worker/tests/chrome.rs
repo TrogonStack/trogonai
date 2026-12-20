@@ -32,12 +32,24 @@ const LOGIN_PAGE: &str = r#"<!doctype html><html><body>
 <button type="submit">Sign in</button>
 </form></body></html>"#;
 
+const CONTACT_PAGE: &str = r#"<!doctype html><html><body>
+<form method="post" action="/contact">
+<input type="text" name="n" autocomplete="name">
+<input type="email" name="e" autocomplete="email">
+<input type="tel" name="t" autocomplete="tel">
+<input type="text" name="a" autocomplete="street-address">
+<input type="text" name="other" autocomplete="off">
+<button type="submit">Send</button>
+</form></body></html>"#;
+
 const ACCOUNT_PAGE: &str = "<!doctype html><html><body><h1>Welcome</h1></body></html>";
 
 /// What the login page's server saw.
 #[derive(Default)]
 struct Seen {
     logins: Vec<(String, String)>,
+    /// The `(name, email, tel, street-address, other)` of each contact post.
+    contacts: Vec<[String; 5]>,
 }
 
 fn chrome_binary() -> Option<PathBuf> {
@@ -116,6 +128,13 @@ async fn serve_connection(mut stream: TcpStream, seen: Arc<Mutex<Seen>>) {
         } else {
             page(LOGIN_PAGE)
         }
+    } else if request_line.starts_with("POST /contact") {
+        let body = String::from_utf8_lossy(&body).into_owned();
+        let fields = ["n", "e", "t", "a", "other"].map(|name| form_value(&body, name));
+        seen.lock().unwrap().contacts.push(fields);
+        page(ACCOUNT_PAGE)
+    } else if request_line.starts_with("GET /contact") {
+        page(CONTACT_PAGE)
     } else if request_line.starts_with("GET /account") {
         page(ACCOUNT_PAGE)
     } else if request_line.starts_with("GET /login") {
@@ -285,6 +304,7 @@ async fn a_real_chrome_is_filled_and_signed_in() {
         Arc::new(directory),
         Arc::new(FakePasswords::holding(PASSWORD)),
         config.clone(),
+        support::memory_ledger(),
     );
 
     // The page is on the allowed origin: the form is filled and submitted.
@@ -329,6 +349,7 @@ async fn a_real_chrome_is_filled_and_signed_in() {
             settle_timeout: Duration::from_secs(3),
             ..config
         },
+        support::memory_ledger(),
     );
     open(chrome.port, &page, &format!("{origin}/login")).await;
     let rejected = rejecting.execute(request(&origin, "real-3", &page)).await;
@@ -340,4 +361,50 @@ async fn a_real_chrome_is_filled_and_signed_in() {
         Some(VaultUseFailureReason::VAULT_USE_FAILURE_REASON_CREDENTIALS_REJECTED)
     );
     assert_eq!(seen.lock().unwrap().logins.len(), 2);
+
+    // A contact form: each value lands in the field marked for it, and the
+    // form is posted only when asked.
+    let contact_url = format!("{origin}/contact");
+    open(chrome.port, &page, &contact_url).await;
+    let reply = worker
+        .execute(support::contact_request("real-c1", &page, &origin, false))
+        .await;
+    assert!(
+        matches!(reply.outcome, Some(TrustedFillReplyCase::Done(_))),
+        "{reply:?}"
+    );
+    assert!(seen.lock().unwrap().contacts.is_empty(), "no submit unless asked");
+    open(chrome.port, &page, &contact_url).await;
+    let reply = worker
+        .execute(support::contact_request("real-c2", &page, &origin, true))
+        .await;
+    assert!(
+        matches!(reply.outcome, Some(TrustedFillReplyCase::Done(_))),
+        "{reply:?}"
+    );
+    // Enter is not waited on: the post reaches the site a moment later.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while seen.lock().unwrap().contacts.is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let contacts = seen.lock().unwrap().contacts.clone();
+    assert_eq!(
+        contacts,
+        [[
+            support::FULL_NAME.to_owned(),
+            support::EMAIL.to_owned(),
+            support::PHONE.to_owned(),
+            support::ADDRESS.to_owned(),
+            String::new(),
+        ]],
+        "the site received each value in its own field and nothing else"
+    );
+
+    // The same form on the wrong origin is refused and nothing is typed.
+    open(chrome.port, &page, &contact_url).await;
+    let wrong = worker
+        .execute(support::contact_request("real-c3", &page, "http://127.0.0.1:1", true))
+        .await;
+    assert!(matches!(wrong.outcome, Some(TrustedFillReplyCase::Failed(_))));
+    assert_eq!(seen.lock().unwrap().contacts.len(), 1);
 }

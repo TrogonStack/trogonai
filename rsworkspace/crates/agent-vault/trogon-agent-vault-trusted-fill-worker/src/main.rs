@@ -14,6 +14,7 @@ use clap::Parser;
 use trogon_agent_vault_trusted_fill_worker::TRUSTED_FILL_SUBJECT;
 use trogon_agent_vault_trusted_fill_worker::directory::TemplateDirectory;
 use trogon_agent_vault_trusted_fill_worker::driver::{FillConfig, SuccessCondition};
+use trogon_agent_vault_trusted_fill_worker::kv_ledger::{DEFAULT_IN_PROGRESS_GRACE, DEFAULT_LEDGER_TTL, KvLedger};
 use trogon_agent_vault_trusted_fill_worker::passwords::CredentialPasswords;
 use trogon_agent_vault_trusted_fill_worker::serve::Server;
 use trogon_agent_vault_trusted_fill_worker::worker::TrustedFillWorker;
@@ -47,6 +48,13 @@ struct Cli {
     /// Seconds to wait for the site's answer after submitting.
     #[arg(long, env = "AGENT_VAULT_SETTLE_SECONDS", default_value_t = 10)]
     settle_seconds: u64,
+    /// Seconds a recorded outcome answers a repeat of its idempotency key.
+    #[arg(long, env = "AGENT_VAULT_TRUSTED_FILL_LEDGER_TTL_SECONDS", default_value_t = DEFAULT_LEDGER_TTL.as_secs())]
+    ledger_ttl_seconds: u64,
+    /// Seconds after which another worker's unfinished claim on a key is
+    /// treated as a worker that died mid-fill.
+    #[arg(long, env = "AGENT_VAULT_TRUSTED_FILL_IN_PROGRESS_SECONDS", default_value_t = DEFAULT_IN_PROGRESS_GRACE.as_secs())]
+    in_progress_seconds: u64,
 }
 
 const OPENBAO_ADDR: &str = "OPENBAO_ADDR";
@@ -98,7 +106,6 @@ async fn run(cli: Cli) -> Result<()> {
         config.success = SuccessCondition::PathPrefix(prefix);
     }
     let passwords = CredentialPasswords::new(openbao_from_env()?);
-    let worker = Arc::new(TrustedFillWorker::new(Arc::new(directory), Arc::new(passwords), config));
     let options = match &cli.nats_creds {
         Some(path) => async_nats::ConnectOptions::with_credentials_file(path.clone())
             .await
@@ -109,6 +116,19 @@ async fn run(cli: Cli) -> Result<()> {
         .connect(&cli.nats_url)
         .await
         .context("failed to connect to NATS")?;
+    let ledger = KvLedger::open(
+        &async_nats::jetstream::new(nats.clone()),
+        Duration::from_secs(cli.ledger_ttl_seconds),
+    )
+    .await
+    .context("failed to open the trusted-fill ledger bucket")?
+    .with_in_progress_grace(Duration::from_secs(cli.in_progress_seconds));
+    let worker = Arc::new(TrustedFillWorker::new(
+        Arc::new(directory),
+        Arc::new(passwords),
+        config,
+        Arc::new(ledger),
+    ));
     let server = Server::bind(nats, &cli.subject, worker).await?;
     tracing::info!(subject = %cli.subject, "trusted-fill worker ready");
     server

@@ -1,21 +1,21 @@
 //! Remembers outcomes by idempotency key, so a repeated request types once.
 //!
-//! The ledger is in process: a worker restart forgets it, and a second worker
-//! instance does not share it. Within one process a repeat of a key whose
-//! outcome is final returns it, and a repeat that arrives while the first is
-//! still running waits for it. An outcome that is not final (a refusal before
-//! anything was typed) is not kept, so the same key may be tried again. Entries
-//! expire after the TTL.
+//! [`FillLedger`] is what the worker asks. [`MemoryLedger`] keeps outcomes in
+//! process, for tests and single-process use; the worker binary uses
+//! [`crate::kv_ledger::KvLedger`], which is shared by every worker and survives
+//! a restart.
 //!
-//! The service claims an attempt before it asks, so a restart between the
-//! claim and the reply is the only way a key reaches a worker twice; durable
-//! recording across workers needs a NATS KV bucket and is a follow-up.
+//! In both, a repeat of a key whose outcome is final returns it, and a repeat
+//! that arrives while the first is still running waits for it. An outcome that
+//! is not final (a refusal before anything was typed) is not kept, so the same
+//! key may be tried again. Entries expire after the TTL.
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use futures::future::BoxFuture;
 use tokio::sync::OnceCell;
 
 use crate::failure::FillFailure;
@@ -23,7 +23,16 @@ use crate::failure::FillFailure;
 /// The most keys the ledger holds before it drops the oldest.
 const MAX_ENTRIES: usize = 4096;
 
-type Outcome = Result<(), FillFailure>;
+/// What one fill came to.
+pub type Outcome = Result<(), FillFailure>;
+
+/// Runs a fill at most once per idempotency key.
+pub trait FillLedger: Send + Sync {
+    /// Runs `work` unless the key already has an outcome or another worker is
+    /// running it, and returns the outcome. `work` is not polled when the key
+    /// is not this caller's to run.
+    fn once<'a>(&'a self, key: &'a str, work: BoxFuture<'a, Outcome>) -> BoxFuture<'a, Outcome>;
+}
 
 struct Entry {
     cell: Arc<OnceCell<Outcome>>,
@@ -31,12 +40,12 @@ struct Entry {
 }
 
 /// An in-process, expiring record of outcomes by key.
-pub struct Ledger {
+pub struct MemoryLedger {
     ttl: Duration,
     entries: Mutex<HashMap<String, Entry>>,
 }
 
-impl Ledger {
+impl MemoryLedger {
     pub fn new(ttl: Duration) -> Self {
         Self {
             ttl,
@@ -50,7 +59,7 @@ impl Ledger {
 
     /// Runs `work` once per key. A repeat returns the first outcome, or waits
     /// for it when the first is still running.
-    pub async fn once<F>(&self, key: &str, work: F) -> Outcome
+    pub async fn run_once<F>(&self, key: &str, work: F) -> Outcome
     where
         F: Future<Output = Outcome>,
     {
@@ -88,6 +97,12 @@ impl Ledger {
     }
 }
 
+impl FillLedger for MemoryLedger {
+    fn once<'a>(&'a self, key: &'a str, work: BoxFuture<'a, Outcome>) -> BoxFuture<'a, Outcome> {
+        Box::pin(self.run_once(key, work))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -96,11 +111,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_final_outcome_is_returned_to_a_repeat_without_running_again() {
-        let ledger = Ledger::new(Duration::from_secs(60));
+        let ledger = MemoryLedger::new(Duration::from_secs(60));
         let runs = AtomicUsize::new(0);
         for _ in 0..3 {
             let outcome = ledger
-                .once("k", async {
+                .run_once("k", async {
                     runs.fetch_add(1, Ordering::SeqCst);
                     Err(FillFailure::CredentialsRejected)
                 })
@@ -112,17 +127,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_refusal_before_typing_may_be_tried_again() {
-        let ledger = Ledger::new(Duration::from_secs(60));
+        let ledger = MemoryLedger::new(Duration::from_secs(60));
         let runs = AtomicUsize::new(0);
         let first = ledger
-            .once("k", async {
+            .run_once("k", async {
                 runs.fetch_add(1, Ordering::SeqCst);
                 Err(FillFailure::UnknownSession)
             })
             .await;
         assert_eq!(first, Err(FillFailure::UnknownSession));
         let second = ledger
-            .once("k", async {
+            .run_once("k", async {
                 runs.fetch_add(1, Ordering::SeqCst);
                 Ok(())
             })
@@ -133,14 +148,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_concurrent_repeat_waits_for_the_first() {
-        let ledger = Arc::new(Ledger::new(Duration::from_secs(60)));
+        let ledger = Arc::new(MemoryLedger::new(Duration::from_secs(60)));
         let runs = Arc::new(AtomicUsize::new(0));
         let mut tasks = Vec::new();
         for _ in 0..4 {
             let (ledger, runs) = (ledger.clone(), runs.clone());
             tasks.push(tokio::spawn(async move {
                 ledger
-                    .once("k", async {
+                    .run_once("k", async {
                         runs.fetch_add(1, Ordering::SeqCst);
                         tokio::time::sleep(Duration::from_millis(50)).await;
                         Ok(())
@@ -156,11 +171,11 @@ mod tests {
 
     #[tokio::test]
     async fn an_entry_expires_after_the_ttl() {
-        let ledger = Ledger::new(Duration::from_millis(20));
+        let ledger = MemoryLedger::new(Duration::from_millis(20));
         let runs = AtomicUsize::new(0);
         for _ in 0..2 {
             let _ = ledger
-                .once("k", async {
+                .run_once("k", async {
                     runs.fetch_add(1, Ordering::SeqCst);
                     Ok(())
                 })

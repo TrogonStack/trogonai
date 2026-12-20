@@ -7,7 +7,10 @@ mod support;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use support::{FakeBrowser, FakePasswords, OnSubmit, PASSWORD, fast, sign_in_request};
+use support::{
+    ADDRESS, EMAIL, FULL_NAME, FakeBrowser, FakePasswords, OnSubmit, PASSWORD, PHONE, contact_request, fast,
+    memory_ledger, sign_in_request,
+};
 use trogon_agent_vault_trusted_fill_worker::TrustedFillWorker;
 use trogon_agent_vault_trusted_fill_worker::directory::TemplateDirectory;
 use trogonai_proto::agent_vault::TrustedFillReplyCase;
@@ -19,7 +22,12 @@ const LOGIN: &str = "https://example.com/login";
 
 fn worker(browser: &FakeBrowser, passwords: &FakePasswords) -> TrustedFillWorker {
     let directory = TemplateDirectory::new(browser.directory_template()).unwrap();
-    TrustedFillWorker::new(Arc::new(directory), Arc::new(passwords.clone()), fast())
+    TrustedFillWorker::new(
+        Arc::new(directory),
+        Arc::new(passwords.clone()),
+        fast(),
+        memory_ledger(),
+    )
 }
 
 fn failure(reply: &proto::TrustedFillReply) -> VaultUseFailureReason {
@@ -219,7 +227,7 @@ async fn an_unknown_session_and_a_missing_browser_are_incomplete() {
         VaultUseFailureReason::VAULT_USE_FAILURE_REASON_FILL_INCOMPLETE
     );
     let directory = TemplateDirectory::new("ws://127.0.0.1:1/devtools/page/{session}").unwrap();
-    let dead = TrustedFillWorker::new(Arc::new(directory), Arc::new(passwords), fast());
+    let dead = TrustedFillWorker::new(Arc::new(directory), Arc::new(passwords), fast(), memory_ledger());
     let reply = dead.execute(sign_in_request("k2", "page-1")).await;
     assert_eq!(
         failure(&reply),
@@ -228,10 +236,160 @@ async fn an_unknown_session_and_a_missing_browser_are_incomplete() {
 }
 
 #[tokio::test]
-async fn a_request_without_an_action_or_with_contact_fill_is_refused() {
+async fn a_request_without_an_action_is_refused() {
     let browser = FakeBrowser::start(LOGIN, signed_in()).await;
     let worker = worker(&browser, &FakePasswords::holding(PASSWORD));
     let reply = worker.execute(proto::TrustedFillRequest { action: None }).await;
+    assert_eq!(
+        failure(&reply),
+        VaultUseFailureReason::VAULT_USE_FAILURE_REASON_FILL_INCOMPLETE
+    );
+    assert!(browser.commands().is_empty());
+}
+
+const ORIGIN: &str = "https://example.com";
+
+async fn contact_page() -> FakeBrowser {
+    FakeBrowser::start("https://example.com/checkout", signed_in())
+        .await
+        .with_contact_form()
+}
+
+fn tokens(browser: &FakeBrowser) -> Vec<(String, String)> {
+    browser.contact_typed()
+}
+
+#[tokio::test]
+async fn a_contact_fill_types_each_value_into_its_field_and_does_not_submit() {
+    let browser = contact_page().await;
+    let reply = worker(&browser, &FakePasswords::empty())
+        .execute(contact_request("c1", "page-1", ORIGIN, false))
+        .await;
+    assert!(is_done(&reply), "{reply:?}");
+    let expected = [
+        ("name", FULL_NAME),
+        ("email", EMAIL),
+        ("tel", PHONE),
+        ("street-address", ADDRESS),
+    ]
+    .map(|(token, value)| (token.to_owned(), value.to_owned()));
+    assert_eq!(tokens(&browser), expected);
+    assert_eq!(browser.submissions(), 0, "the form is not submitted unless asked");
+}
+
+#[tokio::test]
+async fn a_contact_fill_submits_only_when_the_request_says_so() {
+    let browser = contact_page().await;
+    let reply = worker(&browser, &FakePasswords::empty())
+        .execute(contact_request("c1", "page-1", ORIGIN, true))
+        .await;
+    assert!(is_done(&reply), "{reply:?}");
+    assert_eq!(browser.submissions(), 1);
+}
+
+#[tokio::test]
+async fn contact_values_are_only_ever_in_input_insert_text() {
+    let browser = contact_page().await;
+    worker(&browser, &FakePasswords::empty())
+        .execute(contact_request("c1", "page-1", ORIGIN, false))
+        .await;
+    for command in browser.commands().iter().filter(|c| c.method != "Input.insertText") {
+        let text = command.params.to_string();
+        for value in [FULL_NAME, EMAIL, PHONE, ADDRESS] {
+            assert!(!text.contains(value), "a contact value leaked into {}", command.method);
+        }
+    }
+    let typed: Vec<String> = browser
+        .commands()
+        .iter()
+        .filter(|c| c.method == "Input.insertText")
+        .map(|c| c.params["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(typed, [FULL_NAME, EMAIL, PHONE, ADDRESS]);
+}
+
+#[tokio::test]
+async fn a_contact_fill_on_another_origin_types_nothing() {
+    for url in [
+        "http://example.com/checkout",
+        "https://evil.example/checkout",
+        "about:blank",
+    ] {
+        let browser = FakeBrowser::start(url, signed_in()).await.with_contact_form();
+        let reply = worker(&browser, &FakePasswords::empty())
+            .execute(contact_request("c1", "page-1", ORIGIN, true))
+            .await;
+        assert_eq!(
+            failure(&reply),
+            VaultUseFailureReason::VAULT_USE_FAILURE_REASON_FILL_INCOMPLETE,
+            "{url}"
+        );
+        assert!(browser.typed().is_empty(), "{url}");
+        assert_eq!(browser.submissions(), 0, "{url}");
+    }
+}
+
+#[tokio::test]
+async fn a_missing_or_ambiguous_contact_field_types_nothing() {
+    for (token, count) in [("tel", 0), ("email", 2)] {
+        let browser = contact_page().await.with_contact_field(token, count);
+        let reply = worker(&browser, &FakePasswords::empty())
+            .execute(contact_request("c1", "page-1", ORIGIN, false))
+            .await;
+        assert_eq!(
+            failure(&reply),
+            VaultUseFailureReason::VAULT_USE_FAILURE_REASON_FILL_INCOMPLETE,
+            "{token} x{count}"
+        );
+        assert!(browser.typed().is_empty(), "{token} x{count}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_that_moves_during_a_contact_fill_stops_it_and_is_not_retyped() {
+    let browser = contact_page()
+        .await
+        .navigating_after_contact("https://evil.example/checkout");
+    let worker = worker(&browser, &FakePasswords::empty());
+    let first = worker.execute(contact_request("c1", "page-1", ORIGIN, true)).await;
+    assert_eq!(
+        failure(&first),
+        VaultUseFailureReason::VAULT_USE_FAILURE_REASON_FILL_INCOMPLETE
+    );
+    assert_eq!(
+        browser.typed().len(),
+        1,
+        "only the first value went in before the page moved"
+    );
+    assert_eq!(browser.submissions(), 0);
+    // The failure is recorded: the same key does not type into the form again.
+    let second = worker.execute(contact_request("c1", "page-1", ORIGIN, true)).await;
+    assert_eq!(failure(&second), failure(&first));
+    assert_eq!(browser.typed().len(), 1);
+}
+
+#[tokio::test]
+async fn a_contact_repeat_with_the_same_key_does_not_type_twice() {
+    let browser = contact_page().await;
+    let worker = worker(&browser, &FakePasswords::empty());
+    assert!(is_done(
+        &worker.execute(contact_request("c1", "page-1", ORIGIN, false)).await
+    ));
+    assert!(is_done(
+        &worker.execute(contact_request("c1", "page-1", ORIGIN, false)).await
+    ));
+    assert_eq!(browser.typed().len(), 4);
+}
+
+#[tokio::test]
+async fn a_contact_request_without_an_origin_or_any_field_is_refused() {
+    let browser = contact_page().await;
+    let worker = worker(&browser, &FakePasswords::empty());
+    let mut request = contact_request("c1", "page-1", ORIGIN, false);
+    if let Some(trogonai_proto::agent_vault::TrustedFillRequestCase::FillContact(contact)) = &mut request.action {
+        contact.allowed_origin = None;
+    }
+    let reply = worker.execute(request).await;
     assert_eq!(
         failure(&reply),
         VaultUseFailureReason::VAULT_USE_FAILURE_REASON_FILL_INCOMPLETE

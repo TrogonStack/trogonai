@@ -384,7 +384,10 @@ impl<S: VaultStore> AgentVaultService<S> {
                 let Some(profile) = profile.await? else {
                     return Ok(Outcome::Failed(UseFailureReason::ItemUnavailable));
                 };
-                match processors.trusted_fill.fill_contact(&profile).await {
+                let Some(session) = attempt.session_id() else {
+                    return Ok(Outcome::Failed(UseFailureReason::FillIncomplete));
+                };
+                match processors.trusted_fill.fill_contact(&profile, &session, &key).await {
                     Ok(()) => Outcome::ContactFilled,
                     Err(reason) => Outcome::Failed(reason),
                 }

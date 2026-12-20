@@ -12,6 +12,7 @@ pub mod cdp;
 pub mod directory;
 pub mod driver;
 pub mod failure;
+pub mod kv_ledger;
 pub mod ledger;
 pub mod origin;
 pub mod passwords;

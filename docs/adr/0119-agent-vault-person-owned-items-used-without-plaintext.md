@@ -123,8 +123,8 @@ The login sign-in effect is answered by `trogon-agent-vault-trusted-fill-worker`
 on the trusted-fill subject. The request names the secret by `SecretRef` and
 `SecretVersion`, the attempt's browser session (the page's DevTools target id),
 the idempotency key and, optionally, the allowed origin. It never carries a
-password. The worker reads the password from the Secret Store into a zeroizing
-buffer and drives the page over the Chrome DevTools Protocol:
+password. The worker reads the password from the Secret Store into a
+`SecretString`, which zeroizes its buffer on drop, and drives the page over the Chrome DevTools Protocol:
 
 - The origin (scheme, host, port) is read from the browser's navigation history
   and compared with the item's allowed origin, `https://<website>` unless the
@@ -134,9 +134,24 @@ buffer and drives the page over the Chrome DevTools Protocol:
   failure stays in the worker's logs and library API.
 - The password reaches the page only through `Input.insertText`. It is never
   placed in a script sent with `Runtime.evaluate`, and never logged or returned.
-- A repeat with the same idempotency key does not type twice. The ledger of
-  final outcomes is in process with a time limit, so a worker restart or a
-  second worker forgets it; a shared ledger is a follow-up.
+- A repeat with the same idempotency key does not type twice, across workers
+  and restarts. The ledger is a NATS KV bucket
+  (`AGENT_VAULT_TRUSTED_FILL_LEDGER`, with a time limit, created by the worker
+  when missing). A worker claims the key with a KV create, which fails when the
+  key exists, before it types, and replaces the claim with the final outcome.
+  A repeat returns the recorded outcome. A claim whose worker died is a typed
+  failure (`fill_incomplete`) once it is older than the grace period and is
+  never retyped automatically, because the form may be half filled. A refusal
+  before anything was typed frees the key and stays retryable. If the ledger is
+  unreachable nothing is typed.
+- Contact fill uses the same checks. The contact's name, email, phone and
+  address are typed into the fields the page marks with the `name`, `email`,
+  `tel` and `street-address` autocomplete tokens, located by constant scripts
+  that carry no value, each exactly once on the page or nothing is typed. The
+  values go only through `Input.insertText`, are never logged, and Enter is
+  pressed only when the request says `submit`. The request must carry the
+  allowed origin, which a contact item cannot supply, so the service sends none
+  yet and a contact use through it ends `fill_incomplete`.
 - Success means the login form is gone (or a configured path is reached);
   a form that stays is `credentials_rejected`.
 
@@ -235,10 +250,11 @@ with a reason.
     would let a removed administrator act, so a removal or demotion is seen by
     the next request. The adapter fails closed: a missing bucket or an
     unreachable store is an error that refuses the command, never an empty
-    membership, and the service never creates the bucket. The repository does
-    not yet contain the policy-plane writer of this projection (ADR 0066 places
-    membership in the policy plane and no membership events exist), so until it
-    ships the bucket is empty or seeded by an operator.
+    membership, and the service never creates the bucket. The policy-plane
+    writer of this projection is the project membership service of
+    [ADR 0117](./0117-project-membership-is-an-event-sourced-policy-plane-capability.md),
+    which creates the bucket and keeps it from membership events. A project
+    whose first administrator has not been established has no administrators.
   - A static `--project-admin project=principal` list is an explicit local-dev
     fallback behind `--static-project-admins`. It is off by default and the
     service refuses `--project-admin` without the flag.
@@ -277,8 +293,18 @@ and the vault records `LeaseUnavailable`. A secret that cannot be read is
 reads no secret and registers nothing more. The inject hosts come from the lease
 owner's configuration, never from the request, so a requester cannot widen where
 the real value is sent. The binding applies to connections opened and requests
-made after it; the sentinel reaches the sandbox through the proxy's runtime
-bindings for processes started afterwards.
+made after it. The sentinel reaches a process by its environment: the proxy
+answers `sandbox.egress.runtime_env.{lease_id}` with the sentinels of its runtime
+bindings, and the subprocess worker layers them into the environment of every
+terminal it opens afterwards, over the lease's start environment and under the
+command's own. A process that is already running keeps the environment it
+started with and never sees the binding. That channel carries sentinels only:
+its type is built from sentinels and decoding refuses any value that is not
+sentinel-shaped, so the real value cannot travel on it. The proxy daemon serves
+the responder only when configured with `EGRESS_PROXY_VAULT_BINDING_*`, and a
+failure to start then is an error. It needs the `vault-binding` cargo feature,
+off by default so that sidecars that do not serve the vault do not link the
+contract and the secret store client.
 
 ### 10. A claim event makes each external effect idempotent
 

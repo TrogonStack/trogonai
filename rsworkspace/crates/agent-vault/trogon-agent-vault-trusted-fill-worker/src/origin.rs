@@ -80,6 +80,12 @@ impl Origin {
         Ok(origin)
     }
 
+    /// The origin `raw` names, which must be a bare http(s) origin. Used where
+    /// the request names the origin and there is no website to derive it from.
+    pub fn exact(raw: &str) -> Result<Self, OriginError> {
+        Self::parse_origin(raw)
+    }
+
     /// A bare origin: no user-info, path, query or fragment.
     fn parse_origin(raw: &str) -> Result<Self, OriginError> {
         let bad = || OriginError::NotAnOrigin(raw.to_owned());

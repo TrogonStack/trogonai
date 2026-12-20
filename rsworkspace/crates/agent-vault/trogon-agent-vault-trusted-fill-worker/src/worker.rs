@@ -2,9 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use trogonai_proto::agent_vault::TrustedFillReplyCase;
 use trogonai_proto::agent_vault::TrustedFillRequestCase;
 use trogonai_proto::agent_vault::processor_v1alpha1 as proto;
@@ -13,44 +11,43 @@ use crate::cdp::CdpClient;
 use crate::directory::BrowserDirectory;
 use crate::driver::{FillConfig, SignInDriver};
 use crate::failure::FillFailure;
-use crate::ledger::Ledger;
+use crate::ledger::FillLedger;
 use crate::passwords::{PasswordError, PasswordStore};
-use crate::request::SignIn;
-
-/// How long a recorded outcome answers a repeat of its key.
-pub const DEFAULT_LEDGER_TTL: Duration = Duration::from_secs(15 * 60);
+use crate::request::{ContactFill, SignIn};
 
 /// Answers trusted-fill requests. Cheap to share behind an `Arc`.
 pub struct TrustedFillWorker {
     directory: Arc<dyn BrowserDirectory>,
     passwords: Arc<dyn PasswordStore>,
     config: FillConfig,
-    ledger: Ledger,
+    ledger: Arc<dyn FillLedger>,
     sessions: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
 }
 
 impl TrustedFillWorker {
-    pub fn new(directory: Arc<dyn BrowserDirectory>, passwords: Arc<dyn PasswordStore>, config: FillConfig) -> Self {
+    /// `ledger` decides which worker types for an idempotency key: use
+    /// [`crate::kv_ledger::KvLedger`] wherever more than one worker, or a
+    /// restart, can see the same key.
+    pub fn new(
+        directory: Arc<dyn BrowserDirectory>,
+        passwords: Arc<dyn PasswordStore>,
+        config: FillConfig,
+        ledger: Arc<dyn FillLedger>,
+    ) -> Self {
         Self {
             directory,
             passwords,
             config,
-            ledger: Ledger::new(DEFAULT_LEDGER_TTL),
+            ledger,
             sessions: Mutex::new(HashMap::new()),
         }
-    }
-
-    pub fn with_ledger_ttl(mut self, ttl: Duration) -> Self {
-        self.ledger = Ledger::new(ttl);
-        self
     }
 
     /// Answers one request. It never fails: a failure is the reply.
     pub async fn execute(&self, request: proto::TrustedFillRequest) -> proto::TrustedFillReply {
         let result = match request.action {
             Some(TrustedFillRequestCase::SignIn(sign_in)) => self.sign_in_request(&sign_in).await,
-            // The worker fills logins only; a contact form needs no secret and no origin rule yet.
-            Some(TrustedFillRequestCase::FillContact(_)) => Err(FillFailure::InvalidRequest("fill_contact".to_owned())),
+            Some(TrustedFillRequestCase::FillContact(contact)) => self.contact_request(&contact).await,
             None => Err(FillFailure::InvalidRequest("action".to_owned())),
         };
         let outcome = match result {
@@ -70,9 +67,23 @@ impl TrustedFillWorker {
         self.sign_in(&sign_in).await
     }
 
+    async fn contact_request(&self, request: &proto::TrustedFillContactRequest) -> Result<(), FillFailure> {
+        let contact = ContactFill::parse(request)?;
+        self.fill_contact(&contact).await
+    }
+
     /// Signs in once per idempotency key.
     pub async fn sign_in(&self, sign_in: &SignIn) -> Result<(), FillFailure> {
-        self.ledger.once(&sign_in.idempotency_key, self.drive(sign_in)).await
+        self.ledger
+            .once(&sign_in.idempotency_key, Box::pin(self.drive_sign_in(sign_in)))
+            .await
+    }
+
+    /// Fills a contact form once per idempotency key.
+    pub async fn fill_contact(&self, contact: &ContactFill) -> Result<(), FillFailure> {
+        self.ledger
+            .once(&contact.idempotency_key, Box::pin(self.drive_contact(contact)))
+            .await
     }
 
     fn session_lock(&self, session: &str) -> Arc<AsyncMutex<()>> {
@@ -83,20 +94,38 @@ impl TrustedFillWorker {
         sessions.entry(session.to_owned()).or_default().clone()
     }
 
-    async fn drive(&self, sign_in: &SignIn) -> Result<(), FillFailure> {
-        let url = self.directory.locate(&sign_in.session_id)?;
-        // One form at a time per page: two fills would type into each other.
-        let lock = self.session_lock(&sign_in.session_id);
-        let _guard = lock.lock().await;
-        let mut cdp = CdpClient::connect(&url, self.config.command_timeout)
+    /// Connects to the session's page. One form at a time per page: two fills
+    /// would type into each other, so the guard is held until the fill ends.
+    async fn open(&self, session: &str) -> Result<(CdpClient, OwnedMutexGuard<()>), FillFailure> {
+        let url = self.directory.locate(session)?;
+        let guard = self.session_lock(session).lock_owned().await;
+        let cdp = CdpClient::connect(&url, self.config.command_timeout)
             .await
             .map_err(|error| FillFailure::BrowserUnavailable(error.to_string()))?;
-        let result = self.fill(&mut cdp, sign_in).await;
+        Ok((cdp, guard))
+    }
+
+    async fn drive_sign_in(&self, sign_in: &SignIn) -> Result<(), FillFailure> {
+        let (mut cdp, _guard) = self.open(&sign_in.session_id).await?;
+        let result = self.fill_login(&mut cdp, sign_in).await;
         cdp.close().await;
         result
     }
 
-    async fn fill(&self, cdp: &mut CdpClient, sign_in: &SignIn) -> Result<(), FillFailure> {
+    async fn drive_contact(&self, contact: &ContactFill) -> Result<(), FillFailure> {
+        let (mut cdp, _guard) = self.open(&contact.session_id).await?;
+        let result = self.fill_contact_form(&mut cdp, contact).await;
+        cdp.close().await;
+        result
+    }
+
+    async fn fill_contact_form(&self, cdp: &mut CdpClient, contact: &ContactFill) -> Result<(), FillFailure> {
+        let mut driver = SignInDriver::new(cdp, &contact.allowed_origin, &self.config);
+        driver.verify_origin().await?;
+        driver.fill_contact(&contact.fields, contact.submit).await
+    }
+
+    async fn fill_login(&self, cdp: &mut CdpClient, sign_in: &SignIn) -> Result<(), FillFailure> {
         let mut driver = SignInDriver::new(cdp, &sign_in.allowed_origin, &self.config);
         // The origin is checked before the secret is read, so a page on the
         // wrong origin never causes a read.

@@ -63,12 +63,40 @@ message TrustedFillSignInRequest {
 }
 
 // Asks a trusted-fill worker to fill a contact form with the item profile's
-// contact fields. Contact fields are personal data but not secrets.
+// contact fields. Contact fields are personal data but not secrets. The
+// request names the fields to fill by carrying them: a field that is absent or
+// empty is left alone, and at least one must be present. The worker types each
+// value only after the page is on `allowed_origin`, and presses Enter only when
+// `submit` is true.
 message TrustedFillContactRequest {
   string full_name = 1;
   string email = 2;
   string phone = 3;
   string address = 4;
+  // Names the agent's browser session, as in the sign-in request.
+  string session_id = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 128
+    }
+  ];
+  // Names this fill. The worker types once per key and answers a repeat with
+  // the recorded outcome.
+  string idempotency_key = 6 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  // The origin (scheme, host and port, such as `https://shop.example.com`) the
+  // page must be on before anything is typed. A contact item names no website,
+  // so there is no default: a request without one is refused.
+  string allowed_origin = 7 [(buf.validate.field).string = {max_len: 2048}];
+  // Presses Enter in the last field after filling. Absent or false leaves the
+  // form unsubmitted.
+  bool submit = 8;
 }
 
 // One request to the trusted-fill worker subject. It never carries a password,

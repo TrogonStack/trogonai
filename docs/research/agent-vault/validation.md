@@ -10,7 +10,7 @@
 | Project Administrator | yes | revoke grant, close vault | VaultUseGrantList, AgentVaultSummary | yes |
 | Agent Session | yes | RequestVaultItemUse | VaultUseAttemptView | yes |
 | Secret Store | todo | store, abort, destroy material | VaultUseTodo | yes |
-| Trusted Fill Processor | todo | complete login and contact use | VaultUseTodo | yes |
+| Trusted Fill Processor | worker built, contact origin pending | complete login and contact use | VaultUseTodo | yes |
 | Sandbox Binding Processor | todo | complete env bind | VaultUseTodo | yes |
 | Card Capture Processor | todo | tokenize | VaultUseTodo | yes |
 | Payment Processor | todo | verify and charge | VaultUseTodo | yes |
@@ -80,9 +80,13 @@ profile. Secret inputs are remembered only as store or processor refs.
 2. `variable_name` uniqueness is enforced from the
    `LiveEnvironmentSecretNames` projection at command time. Two concurrent
    adds of the same name need a uniqueness reservation in implementation.
-3. Trusted fill sign-in is implemented by `trogon-agent-vault-trusted-fill-worker`
-   (Chrome DevTools Protocol, origin checked before typing). Contact fill and
-   sandbox bind are specified, not implemented.
+3. Trusted fill sign-in and contact fill are implemented by
+   `trogon-agent-vault-trusted-fill-worker` (Chrome DevTools Protocol, origin
+   checked before typing, a shared NATS KV ledger so a key types once across
+   workers and restarts). The service does not yet supply an origin for a
+   contact use, because a contact item names no website, so a contact use
+   through the service ends `fill_incomplete` until it does. Sandbox bind is
+   specified, not implemented.
 4. Payment processor integration is specified, not implemented.
 5. Conway team ownership was skipped; system boundaries are recorded instead.
 
@@ -96,9 +100,12 @@ holes. Warning 2 must be designed before concurrent env-secret adds ship.
 
 Delivery notes on identity and administration:
 
-- Project administrator membership has no authoritative writer in the
-  repository yet. The service reads the `PROJECT_MEMBERSHIPS` projection live
-  and fails closed; the policy-plane writer of that projection is open work.
+- Project administrator membership is written by the project membership
+  service (ADR 0117), which keeps the `PROJECT_MEMBERSHIPS` projection the
+  service reads live and fails closed on. A project's first administrator is
+  established by a service principal; the process that applies
+  `ProjectCreated` and calls it does not exist yet, because the projects domain
+  records no creator (ADR 0069 would carry the actor in the event envelope).
 - The Console takes the person from the relay session, not from configuration.
   A fixed principal is a local-dev override only.
 

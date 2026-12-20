@@ -106,7 +106,7 @@ async fn sign_in_sends_only_references_and_maps_the_reply() {
         phone: None,
         address: None,
     };
-    fill.fill_contact(&contact).await.unwrap();
+    fill.fill_contact(&contact, &session(), &fill_key()).await.unwrap();
 }
 
 #[tokio::test]
