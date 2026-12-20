@@ -4,8 +4,7 @@ use async_trait::async_trait;
 use trogonai_harness_contracts::failure::{
     Detail, ExecutionFailure, execution_error_message, execution_error_suggestion,
 };
-use trogonai_harness_output::compaction_activity::{CompactionError, ErrorProvenance, OperationId};
-use trogonai_harness_types::{NoticeTone, SemanticNotice, ToolName, TurnId};
+use trogonai_harness_types::{NoticeTone, SemanticNotice, ToolName};
 
 use crate::parallel_execution::ToolRunError;
 use crate::prompt_queue::QueuedPrompt;
@@ -23,41 +22,6 @@ pub trait WorkerSurfaceTick {
     ///
     /// Returns the surface failure that prevents this prompt from starting.
     fn tick_worker_surface(&mut self) -> Result<(), Self::Error>;
-}
-
-/// One item the cooperative process driver may run.
-#[derive(Debug, Clone, Copy)]
-pub enum CooperativeWork<'prompt> {
-    /// A queued prompt.
-    Prompt(&'prompt QueuedPrompt),
-    /// Context compaction waiting behind the queue.
-    CompactContext {
-        /// The turn it belongs to.
-        turn_id: TurnId,
-        /// Which compaction operation it is.
-        operation_id: Option<OperationId>,
-    },
-}
-
-/// Whether a compaction failure was already routed to the activity row.
-#[must_use]
-pub fn compaction_error_handled(
-    work: CooperativeWork<'_>,
-    provenance: Option<&ErrorProvenance>,
-    err: CompactionError,
-) -> bool {
-    let Some(failure) = provenance else {
-        return false;
-    };
-    if failure.err != err {
-        return false;
-    }
-    match work {
-        CooperativeWork::Prompt(prompt) => failure.turn_id == Some(prompt.turn_id.get()),
-        CooperativeWork::CompactContext { turn_id, operation_id } => {
-            failure.turn_id == Some(turn_id.get()) && operation_id == Some(failure.operation_id)
-        }
-    }
 }
 
 /// What the process driver needs from its application.

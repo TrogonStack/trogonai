@@ -35,6 +35,7 @@ from durable_nats_sdk.network import (
     _ConnectionTracker,
 )
 from durable_nats_sdk.worker import Worker, _ObservedNetwork
+from tests._timeouts import HANG_DEADLINE
 
 pytestmark = pytest.mark.asyncio
 
@@ -56,7 +57,7 @@ def _snapshot(network: Any, worker: Any | None = None) -> dict[str, Any]:
     }
 
 
-async def _wait_until(predicate: Any, timeout: float = 5.0) -> None:
+async def _wait_until(predicate: Any, timeout: float = HANG_DEADLINE) -> None:
     async def poll() -> None:
         while not predicate():
             await asyncio.sleep(0.001)
@@ -132,7 +133,7 @@ async def _measure_suspend_resume(
 
     for index in range(cycles):
         handle = await client.workflows.start(f"{label}-{index}", "root", [index])
-        assert await handle.result(timeout=5.0) == (index + 1) * 2
+        assert await handle.result(timeout=HANG_DEADLINE) == (index + 1) * 2
 
     await _quiesce(
         process=ProcessResources(**baseline["process"]),
@@ -215,7 +216,7 @@ async def _measure_worker_stop() -> dict[str, Any]:
             param={"func": "slow", "args": [], "kwargs": {}},
             tags={"workflow:target": client.worker_address},
         )
-    await asyncio.wait_for(first_entered.wait(), 2.0)
+    await asyncio.wait_for(first_entered.wait(), HANG_DEADLINE)
     await _wait_until(lambda: worker_resources(worker).queued_tasks == 2)
     during = _snapshot(network, worker)
     assert during["worker"]["active_tasks"] == WORKER_DELIVERIES
@@ -360,7 +361,7 @@ async def test_client_close_releases_network_and_process_resources() -> None:
     start_task = asyncio.create_task(worker.start())
     await _wait_for_worker_subscription(network, "resource-bounds-close")
     handle = await client.workflows.start("close-run", "root", [1])
-    assert await handle.result(timeout=5.0) == 2
+    assert await handle.result(timeout=HANG_DEADLINE) == 2
     pending = await client.promises.create(
         "close-abandoned",
         param={"func": "root", "args": [1], "kwargs": {}},

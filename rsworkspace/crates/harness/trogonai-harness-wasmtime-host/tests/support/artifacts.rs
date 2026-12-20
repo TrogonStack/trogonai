@@ -5,8 +5,9 @@
 //! reports a pass for something nobody ran, which is the one outcome this
 //! suite must not produce. So a missing artifact is a failure that names the
 //! command that builds it. The only way past it is [`SKIP_ENV`], set
-//! deliberately, and even then the test prints why it did nothing. When set,
-//! it skips even if artifacts are present.
+//! deliberately at build time: the build script turns it into the
+//! `trogonai_skip_component_tests` cfg, which marks these tests ignored even
+//! if artifacts are present.
 //!
 //! An artifact that is there is only evidence if it is the artifact
 //! `mise run harness:components` built from the `wit/` this test binary's bindings
@@ -34,7 +35,7 @@ use std::path::{Path, PathBuf};
 
 use trogonai_harness_types::ContentHash;
 
-/// Set to `1` to skip the tests that need a built artifact, with a printed note.
+/// Set to `1` at build time to mark the tests that need a built artifact ignored.
 pub const SKIP_ENV: &str = "TROGONAI_AGENT_SKIP_COMPONENT_TESTS";
 
 /// Set to `1` to run against an artifact built from a different `wit/` tree,
@@ -76,33 +77,29 @@ pub fn component_artifact(named: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// The built artifact named `named`, or `None` when [`SKIP_ENV`] is set,
-/// failing the test when it is not there or is not the artifact its
-/// provenance describes.
+/// The built artifact named `named`, failing the test when it is not there or
+/// is not the artifact its provenance describes.
 ///
 /// # Panics
 ///
-/// Unless [`SKIP_ENV`] is set: panics when the artifact is missing, when it
-/// has no provenance record or does not match the one it has, or when the
-/// `wit/` tree has changed since it was built and [`ALLOW_STALE_ENV`] is not
-/// set. Every message names the task that puts things right.
+/// When the artifact is missing, when it has no provenance record or does not
+/// match the one it has, or when the `wit/` tree has changed since it was built
+/// and [`ALLOW_STALE_ENV`] is not set. Every message names the task that puts things right.
 #[must_use]
-pub fn required_component(named: &str) -> Option<PathBuf> {
-    let path = built_unless_skipping(named, named)?;
+pub fn required_component(named: &str) -> PathBuf {
+    let path = built(named, named);
     verify_provenance(&path, named);
-    Some(path)
+    path
 }
 
-/// Every artifact `mise run harness:components` recorded in its provenance, by name,
-/// or `None` when [`SKIP_ENV`] is set.
+/// Every artifact `mise run harness:components` recorded in its provenance, by name.
 ///
 /// # Panics
 ///
-/// Unless [`SKIP_ENV`] is set: panics when there is no provenance record, or
-/// when the record lists no artifacts.
+/// When there is no provenance record, or when the record lists no artifacts.
 #[must_use]
-pub fn recorded_components() -> Option<Vec<String>> {
-    let record_path = built_unless_skipping(PROVENANCE_FILE, "the component provenance record")?;
+pub fn recorded_components() -> Vec<String> {
+    let record_path = built(PROVENANCE_FILE, "the component provenance record");
     let record: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&record_path).expect("provenance.json is readable"))
             .expect("provenance.json is the JSON the task writes");
@@ -115,7 +112,7 @@ pub fn recorded_components() -> Option<Vec<String>> {
         "{} records no artifacts; run `mise run harness:components`",
         record_path.display()
     );
-    Some(names)
+    names
 }
 
 /// Load a test-only component with its separate provenance record.
@@ -126,24 +123,15 @@ pub fn required_test_component(named: &str) -> PathBuf {
     path
 }
 
-/// `named` from the components directory, `None` with a printed note when
-/// [`SKIP_ENV`] is set, or a failure naming the task that builds `what`.
-fn built_unless_skipping(named: &str, what: &str) -> Option<PathBuf> {
-    if skipping() {
-        eprintln!("SKIPPED: {what} is needed and {SKIP_ENV} is set");
-        return None;
-    }
-    Some(component_artifact(named).unwrap_or_else(|| {
+/// `named` from the components directory, or a failure naming the task that
+/// builds `what`.
+fn built(named: &str, what: &str) -> PathBuf {
+    component_artifact(named).unwrap_or_else(|| {
         panic!(
-            "{what} is not built. Run `mise run harness:components` first, or set \
-             {SKIP_ENV}=1 to skip the tests that need it."
+            "{what} is not built. Run `mise run harness:components` first, or build \
+             with {SKIP_ENV}=1 to ignore the tests that need it."
         )
-    }))
-}
-
-/// Whether the caller asked for the tests that need artifacts to skip.
-fn skipping() -> bool {
-    std::env::var(SKIP_ENV).is_ok_and(|value| value == "1")
+    })
 }
 
 /// Whether the caller accepts an artifact built from an older `wit/` tree.

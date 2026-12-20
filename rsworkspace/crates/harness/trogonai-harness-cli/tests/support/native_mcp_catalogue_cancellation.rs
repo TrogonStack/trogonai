@@ -446,7 +446,7 @@ fn retained_refresh(transport: Transport) {
     drop(dispatcher);
     drop(handles);
     drop(retained_mcp);
-    drive(Box::pin(state.close_active_session()).as_mut(), "native session close").unwrap();
+    drive(Box::pin(state.close_active_session()).as_mut(), "native session close");
 }
 
 #[test]
@@ -678,8 +678,7 @@ fn native_refresh_failure(transport: Transport, failure: NativeRefreshFailure) {
     drive(
         Box::pin(state.close_active_session()).as_mut(),
         "native failure session close",
-    )
-    .unwrap();
+    );
 }
 
 #[test]
@@ -985,8 +984,7 @@ fn native_wire_cancel_recovery(transport: Transport) {
     drive(
         Box::pin(state.close_active_session()).as_mut(),
         "wire native session close",
-    )
-    .unwrap();
+    );
 }
 
 #[test]
