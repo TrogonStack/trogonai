@@ -34,7 +34,7 @@ pub struct IdentityProbeExecutor<A, U, R, P, C, Q> {
     provider: P,
     custody: C,
     receipts: Q,
-    clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    clock: Arc<dyn Fn() -> SystemTime + Send + Sync>,
 }
 
 impl<A, U, R, P, C, Q> IdentityProbeExecutor<A, U, R, P, C, Q>
@@ -63,13 +63,13 @@ where
             provider,
             custody,
             receipts,
-            clock: Arc::new(system_epoch_seconds),
+            clock: Arc::new(SystemTime::now),
         }
     }
 
     #[must_use]
     pub fn with_clock(mut self, clock: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
-        self.clock = Arc::new(clock);
+        self.clock = Arc::new(move || UNIX_EPOCH + Duration::from_secs(clock().max(0) as u64));
         self
     }
 
@@ -78,7 +78,7 @@ where
     }
 
     fn now(&self) -> SystemTime {
-        UNIX_EPOCH + Duration::from_secs((self.clock)().max(0) as u64)
+        (self.clock)()
     }
 
     fn validate_authorization(
@@ -366,12 +366,6 @@ where
         };
         parse_identity(&response, opened.bearer(), profile)
     }
-}
-
-fn system_epoch_seconds() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs().min(i64::MAX as u64) as i64)
 }
 
 fn invalid(message: &'static str) -> IdentityError {

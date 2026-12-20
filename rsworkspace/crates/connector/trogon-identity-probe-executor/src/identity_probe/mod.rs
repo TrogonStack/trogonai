@@ -11,6 +11,7 @@ mod composition;
 mod executor;
 mod http;
 mod nats;
+mod onboarding;
 mod ports;
 mod profile;
 mod response;
@@ -25,6 +26,7 @@ pub use http::{
     ReqwestIdentityTransport as ReqwestLinearIdentityTransport,
 };
 pub use nats::{NatsIdentityProbeConnectError, NatsIdentityProbeExchange, NatsIdentityProbeRoute};
+pub use onboarding::{NatsOnboardingContinuation, OnboardingProject};
 pub use ports::{
     AuditAcceptanceState, AuthorizedIdentityProbe, IdentityCustody, IdentityProbeAudit, IdentityProbeAuditAcceptance,
     IdentityProbeAuditContext, IdentityProbeAuditRequest, IdentityProbeAuthority, IdentityProviderTransport,

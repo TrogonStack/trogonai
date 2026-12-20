@@ -17,6 +17,7 @@ struct GraphqlRequest {
     query: &'static str,
 }
 
+#[derive(Clone)]
 pub struct ReqwestIdentityTransport {
     client: reqwest::Client,
 }

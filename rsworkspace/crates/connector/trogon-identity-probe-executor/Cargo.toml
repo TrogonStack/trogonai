@@ -15,6 +15,7 @@ base64 = { workspace = true }
 buffa = { workspace = true }
 buffa-types = { workspace = true }
 grpc-nats-micro = { workspace = true }
+futures = { workspace = true }
 nkeys = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
@@ -30,6 +31,5 @@ trogonai-proto = { workspace = true, features = ["credential-broker", "grpc-nats
 zeroize = { workspace = true }
 
 [dev-dependencies]
-futures = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
