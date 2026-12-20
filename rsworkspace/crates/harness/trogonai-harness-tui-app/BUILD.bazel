@@ -1,21 +1,24 @@
 load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
+# The file-tool components and the Herdr hook.
+_TEST_COMPONENTS = "//rsworkspace/crates/harness:release_terminal_test_components"
+
 cargo_build_script(
     name = "trogonai-harness-tui-app_bs",
-    # The build script reads the file-tool components from this directory, and
-    # marks the tests that launch trogonai-tui ignored when it has none. Only a
-    # `-c opt` build puts the components in the binary, and without them it exits
-    # at start-up, so only that build names the directory.
+    # The build script reads the components from this directory, and marks the
+    # tests that need a missing one ignored. Only a `-c opt` build puts the
+    # file tools in the binary, and without them it exits at start-up, so only
+    # that build names the directory.
     build_script_env = select({
         "//rsworkspace/crates/harness/trogonai-harness-cli:release_build": {
-            "TROGONAI_HARNESS_COMPONENTS_DIR": "$(execpath //rsworkspace/crates/harness:release_tool_components)",
+            "TROGONAI_HARNESS_COMPONENTS_DIR": "$(execpath {})".format(_TEST_COMPONENTS),
         },
         "//conditions:default": {},
     }),
     crate_root = "build.rs",
     data = select({
-        "//rsworkspace/crates/harness/trogonai-harness-cli:release_build": ["//rsworkspace/crates/harness:release_tool_components"],
+        "//rsworkspace/crates/harness/trogonai-harness-cli:release_build": [_TEST_COMPONENTS],
         "//conditions:default": [],
     }),
     srcs = [
@@ -60,7 +63,12 @@ workspace_crate(
         "native_recovery_hardness": {"tags": ["manual"]},
         "native_terminal_environment": {"tags": ["manual"]},
         "native_worker_hardness": {"tags": ["manual"]},
-        "release_binary_pty": {"tags": ["manual"]},
+        # One of its tests loads the Herdr hook from the component directory.
+        "release_binary_pty": {
+            "data": [_TEST_COMPONENTS],
+            "rustc_env": {"TROGONAI_HARNESS_COMPONENTS_DIR": "{package}/../release_terminal_test_components"},
+            "tags": ["manual"],
+        },
         # These also drive it in tmux, which the Bazel sandbox does not have: even
         # with `-c opt` they pass there without running.
         "effort_menu_pty": {"tags": ["manual"]},
