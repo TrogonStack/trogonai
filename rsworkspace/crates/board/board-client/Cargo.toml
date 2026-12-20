@@ -23,7 +23,7 @@ humantime = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "process", "signal", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "process", "signal", "sync", "time"] }
 
 rustls-native-certs = { workspace = true }
 ulid = { workspace = true }

@@ -71,7 +71,8 @@ pub mod watchers;
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{self, kv};
 use board_domain::board::{Board, BoardCommand, BoardEvent};
-use board_domain::thread::{ThreadCommand, ThreadEvent, ThreadState};
+use board_domain::task::TaskCommand;
+use board_domain::thread::{ThreadAction, ThreadCommand, ThreadEvent, ThreadState};
 use futures_util::StreamExt;
 use trogon_decider::{Evolve, StateSnapshot};
 use trogon_decider_nats::{
@@ -79,8 +80,8 @@ use trogon_decider_nats::{
     ensure_stream, subject_current_position,
 };
 use trogon_decider_runtime::{
-    EventDecode, EventDecodeOutcome, ExecutionResult, ReadFrom, ReadStreamRequest, SnapshotPayloadDecode,
-    SnapshotPayloadEncode, SnapshotType, StreamRead,
+    ConflictRetryLimit, EventDecode, EventDecodeOutcome, ExecutionResult, ReadFrom, ReadStreamRequest,
+    SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, StreamRead,
 };
 
 fn valid_id(value: &str, prefix: &str) -> bool {
@@ -96,6 +97,10 @@ fn valid_id(value: &str, prefix: &str) -> bool {
 #[error("{0}")]
 pub struct InvalidRequestError(pub &'static str);
 pub use InvalidRequestError as InvalidRequest;
+
+#[derive(Debug, thiserror::Error)]
+#[error("supervision writes require a Board deployment with compatible readers")]
+pub struct SupervisionWritesDisabledError;
 
 pub fn board_id(value: &str) -> Result<()> {
     ensure!(valid_id(value, "brd-"), InvalidRequest(constants::INVALID_BOARD_ID));
@@ -254,10 +259,14 @@ impl StreamSubjectResolver<str> for Resolver {
 #[derive(Clone)]
 pub struct Store {
     tenant_id: String,
+    supervision_writes: bool,
+    live_run_details: bool,
     #[cfg(feature = "test-support")]
     skip_link_reconcile: bool,
     #[cfg(feature = "test-support")]
     fail_deletion_catch_up: bool,
+    #[cfg(feature = "test-support")]
+    fail_permission_reads: bool,
     #[cfg(feature = "test-support")]
     fail_inbox_source: bool,
     #[cfg(feature = "test-support")]
@@ -406,10 +415,14 @@ impl Store {
         };
         Ok(Self {
             tenant_id: "default".to_owned(),
+            supervision_writes: false,
+            live_run_details: false,
             #[cfg(feature = "test-support")]
             skip_link_reconcile: false,
             #[cfg(feature = "test-support")]
             fail_deletion_catch_up: false,
+            #[cfg(feature = "test-support")]
+            fail_permission_reads: false,
             #[cfg(feature = "test-support")]
             fail_inbox_source: false,
             #[cfg(feature = "test-support")]
@@ -425,6 +438,18 @@ impl Store {
     /// deployment supplies the same account id to the Files service.
     pub fn with_tenant_id(mut self, tenant_id: impl Into<String>) -> Self {
         self.tenant_id = tenant_id.into();
+        self
+    }
+
+    /// Enable only after every reader of the shared event stream understands supervision events.
+    pub fn with_supervision_writes(mut self, enabled: bool) -> Self {
+        self.supervision_writes = enabled;
+        self
+    }
+
+    /// Detailed run references remain in the event stream after a claim ends.
+    pub fn with_live_run_details(mut self, enabled: bool) -> Self {
+        self.live_run_details = enabled;
         self
     }
 
@@ -585,9 +610,38 @@ impl Store {
         recorded_actor: Option<&str>,
         ids: connector_write::ConnectorWriteIds,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+        if !self.supervision_writes
+            && matches!(
+                &cmd.action,
+                ThreadAction::Task {
+                    command: TaskCommand::RequestPermission { .. }
+                        | TaskCommand::AnswerPermission { .. }
+                        | TaskCommand::ClearPermission { .. }
+                        | TaskCommand::RecordLiveRun { .. }
+                        | TaskCommand::ClearLiveRun { .. },
+                    ..
+                }
+            )
+        {
+            return Err(SupervisionWritesDisabledError.into());
+        }
+        let write = board_domain::thread::ThreadWrite {
+            command: cmd,
+            live_run_details: self.live_run_details,
+        };
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
-        let mut execution = snapshots.command(&adapter, cmd).with_expected_revision(expected);
+        let mut execution = snapshots.command(&adapter, &write).with_expected_revision(expected);
+        // Live reports, renewal, cancellation and decisions can race on the same
+        // thread. Re-decide against the winner so the lease and call fences
+        // still apply. Never relax an explicit revision supplied by a caller.
+        if expected.is_none()
+            && let ThreadAction::Task { command, .. } = &cmd.action
+            && (command.lease_epoch().is_some()
+                || matches!(command, TaskCommand::AnswerPermission { .. } | TaskCommand::Cancel))
+        {
+            execution = execution.with_conflict_retry(ConflictRetryLimit::try_new(3)?);
+        }
         if let Some(command_id) = ids.command_id {
             execution = execution.with_command_id(command_id);
         }

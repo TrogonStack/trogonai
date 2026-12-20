@@ -1513,6 +1513,7 @@ dependencies = [
  "board-domain",
  "board-runtime",
  "board-server",
+ "buffa",
  "clap",
  "connectrpc",
  "hex",

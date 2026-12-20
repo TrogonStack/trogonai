@@ -123,13 +123,21 @@ pub enum TaskError {
     InvalidReason,
     #[error("session must be 1 to 255 bytes without control characters")]
     InvalidSession,
+    #[error("permission request identity is invalid")]
+    InvalidPermission,
+    #[error("permission request is already waiting for a response")]
+    PermissionPending,
+    #[error("permission response does not match the pending request")]
+    PermissionMismatch,
+    #[error("permission option is not offered by the pending request")]
+    PermissionOption,
     #[error("invalid task dependencies")]
     InvalidDependencies,
     #[error("task attempt counter exhausted")]
     TooManyAttempts,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum TaskCommand {
     Claim {
@@ -164,6 +172,39 @@ pub enum TaskCommand {
         epoch: u64,
         session: String,
     },
+    RequestPermission {
+        request_id: String,
+        expires_at_ms: u64,
+        epoch: u64,
+        session: String,
+        tool_call: String,
+        options: Vec<v1::TaskPermissionOption>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        operation: Option<String>,
+    },
+    AnswerPermission {
+        request_id: String,
+        epoch: u64,
+        session: String,
+        tool_call: String,
+        option_id: String,
+        cancelled: bool,
+    },
+    ClearPermission {
+        request_id: String,
+        epoch: u64,
+        session: String,
+        tool_call: String,
+    },
+    RecordLiveRun {
+        epoch: u64,
+        session: String,
+        live_run: v1::TaskLiveRun,
+    },
+    ClearLiveRun {
+        epoch: u64,
+        session: String,
+    },
     Block {
         epoch: Option<u64>,
         reason: String,
@@ -189,11 +230,11 @@ pub enum TaskCommand {
     },
 }
 
+impl Eq for TaskCommand {}
+
 impl TaskCommand {
-    /// The claim epoch this command must prove a live lease for, or `None`
-    /// when it needs no live claim. Every command that `decide` checks with
-    /// `require_lease` answers `Some`, so callers that gate on the claim
-    /// (workload-only tasks, the lease holder's actor kind) stay in step.
+    /// The epoch for commands that require the caller to hold the lease.
+    /// A reviewer proves the request still belongs to a live lease separately.
     pub fn lease_epoch(&self) -> Option<u64> {
         match self {
             TaskCommand::Renew { epoch, .. }
@@ -202,10 +243,15 @@ impl TaskCommand {
             | TaskCommand::CompleteWithReply { epoch, .. }
             | TaskCommand::FinishReview { epoch, .. }
             | TaskCommand::Fail { epoch, .. }
-            | TaskCommand::RecordSession { epoch, .. } => Some(*epoch),
+            | TaskCommand::RecordSession { epoch, .. }
+            | TaskCommand::RequestPermission { epoch, .. }
+            | TaskCommand::ClearPermission { epoch, .. }
+            | TaskCommand::RecordLiveRun { epoch, .. }
+            | TaskCommand::ClearLiveRun { epoch, .. } => Some(*epoch),
             TaskCommand::Block { epoch, .. } => *epoch,
             // Expire fences on the epoch but is the timer's, not the holder's.
             TaskCommand::Claim { .. }
+            | TaskCommand::AnswerPermission { .. }
             | TaskCommand::Unblock
             | TaskCommand::Cancel
             | TaskCommand::Reopen
@@ -237,6 +283,8 @@ pub trait TaskExt {
     fn reason(&self) -> Option<&str>;
     /// The session the task's work runs in, as a claim holder last recorded it.
     fn session(&self) -> Option<&str>;
+    fn permission(&self) -> Option<&v1::TaskPermission>;
+    fn live_run(&self) -> Option<&v1::TaskLiveRun>;
     fn redact_claim_token_hash(&mut self);
     fn vercel_claim(&self, token_hash: &ClaimTokenHash, now_ms: u64) -> Option<&Lease>;
     fn decide(&self, command: &TaskCommand, actor: &str, now_ms: u64) -> Result<Vec<TaskEvent>, TaskError>;
@@ -300,6 +348,9 @@ impl TaskExt for Task {
             cancel_reason: None,
             block_kind: None,
             session: None,
+            permission_request_ids: Vec::new(),
+            permission: Default::default(),
+            live_run: Default::default(),
             status: status.into(),
             attempts: 0,
             workload_only: false,
@@ -401,6 +452,14 @@ impl TaskExt for Task {
 
     fn session(&self) -> Option<&str> {
         self.session.as_deref()
+    }
+
+    fn permission(&self) -> Option<&v1::TaskPermission> {
+        self.permission.as_option()
+    }
+
+    fn live_run(&self) -> Option<&v1::TaskLiveRun> {
+        self.live_run.as_option()
     }
 
     fn redact_claim_token_hash(&mut self) {
@@ -682,6 +741,7 @@ impl TaskExt for Task {
             Some(TaskEventCase::Claimed(claimed)) => {
                 self.claim_token_hash = None;
                 if let Some(lease) = claimed.lease.as_option() {
+                    self.permission_request_ids.clear();
                     self.attempts = lease.epoch;
                     self.status = claimed_status(lease.clone()).into();
                 }
@@ -700,6 +760,8 @@ impl TaskExt for Task {
             | Some(TaskEventCase::Reopened(_)) => {
                 self.result = None;
                 self.cancel_reason = None;
+                self.permission = Default::default();
+                self.live_run = Default::default();
                 // Only a lost claim leaves a turn to resume. A worker
                 // cancels its turn before it releases the claim, and the agent
                 // keeps that cancel as the turn's end, so resuming the session
@@ -719,16 +781,63 @@ impl TaskExt for Task {
                 }
                 .into();
             }
-            Some(TaskEventCase::Completed(_)) => self.status = completed_status().into(),
+            Some(TaskEventCase::Completed(_)) => {
+                self.permission = Default::default();
+                self.live_run = Default::default();
+                self.status = completed_status().into();
+            }
             Some(TaskEventCase::Failed(failed)) => {
+                self.permission = Default::default();
+                self.live_run = Default::default();
                 self.status = failed_status(failed.reason.clone()).into();
             }
             Some(TaskEventCase::Blocked(blocked)) => {
                 self.block_kind = None;
+                self.permission = Default::default();
+                self.live_run = Default::default();
                 self.status = blocked_status(blocked.reason.clone()).into();
             }
-            Some(TaskEventCase::Canceled(_)) => self.status = canceled_status().into(),
-            Some(TaskEventCase::SessionRecorded(recorded)) => self.session = Some(recorded.session.clone()),
+            Some(TaskEventCase::Canceled(_)) => {
+                self.permission = Default::default();
+                self.live_run = Default::default();
+                self.status = canceled_status().into();
+            }
+            Some(TaskEventCase::SessionRecorded(recorded)) => {
+                if self.session() != Some(recorded.session.as_str()) {
+                    self.permission = Default::default();
+                    self.live_run = Default::default();
+                    self.session = Some(recorded.session.clone());
+                }
+            }
+            Some(TaskEventCase::PermissionRequested(requested)) => {
+                self.permission = requested.permission.clone();
+                if let Some(id) = self.permission.as_option().and_then(|p| p.request_id.as_ref()) {
+                    self.permission_request_ids.push(id.clone());
+                }
+            }
+            Some(TaskEventCase::PermissionAnswered(answered)) => {
+                if let Some(permission) = self.permission.as_option_mut()
+                    && permission.request_id == answered.request_id
+                    && permission.epoch == answered.epoch
+                    && permission.session == answered.session
+                    && permission.tool_call == answered.tool_call
+                {
+                    permission.response_option_id.clone_from(&answered.option_id);
+                    permission.response_cancelled = answered.cancelled;
+                }
+            }
+            Some(TaskEventCase::PermissionCleared(cleared)) => {
+                if self
+                    .permission()
+                    .is_some_and(|pending| pending.request_id == cleared.request_id)
+                {
+                    self.permission = Default::default();
+                }
+            }
+            Some(TaskEventCase::LiveRunRecorded(recorded)) => {
+                self.live_run = recorded.live_run.clone();
+            }
+            Some(TaskEventCase::LiveRunCleared(_)) => self.live_run = Default::default(),
             Some(TaskEventCase::Assigned(assigned)) => {
                 self.workload_only = false;
                 self.assignee.clone_from(&assigned.assignee);
@@ -822,6 +931,145 @@ impl TaskExt for Task {
                 // Recording the session again is recorded again, not
                 // skipped: a write that decides no events fails as no change.
                 session_recorded_event(checked_session(session)?.to_owned())
+            }
+            TaskCommand::RequestPermission {
+                request_id,
+                expires_at_ms,
+                epoch,
+                session,
+                tool_call,
+                options,
+                operation,
+            } => {
+                require_lease(self, actor, *epoch, now_ms, token_hash)?;
+                let session = checked_session(session)?.to_owned();
+                if self.session() != Some(&session) {
+                    return Err(TaskError::PermissionMismatch);
+                }
+                if request_id.is_empty()
+                    || request_id.len() > 128
+                    || request_id.chars().any(|c| c.is_whitespace() || c.is_control())
+                    || tool_call.trim().is_empty()
+                    || options.is_empty()
+                    || *expires_at_ms <= now_ms
+                {
+                    return Err(TaskError::InvalidPermission);
+                }
+                checked_permission_options(options)?;
+                if let Some(pending) = self.permission()
+                    && pending.expires_at_ms.is_some_and(|expiry| expiry > now_ms)
+                {
+                    return if pending.request_id.as_ref() == Some(request_id)
+                        && pending.expires_at_ms == Some(*expires_at_ms)
+                        && pending.epoch == *epoch
+                        && pending.session == session
+                        && pending.tool_call == *tool_call
+                        && pending.options == *options
+                        && pending.operation == *operation
+                    {
+                        Ok(vec![])
+                    } else {
+                        Err(TaskError::PermissionPending)
+                    };
+                }
+                if self.permission_request_ids.contains(request_id) {
+                    return Err(TaskError::PermissionMismatch);
+                }
+                permission_requested_event(v1::TaskPermission {
+                    request_id: Some(request_id.clone()),
+                    expires_at_ms: Some(*expires_at_ms),
+                    epoch: *epoch,
+                    session,
+                    tool_call: tool_call.clone(),
+                    options: options.clone(),
+                    operation: operation.clone(),
+                    response_option_id: Some(String::new()),
+                    response_cancelled: Some(false),
+                })
+            }
+            TaskCommand::AnswerPermission {
+                request_id,
+                epoch,
+                session,
+                tool_call,
+                option_id,
+                cancelled,
+            } => {
+                require_permission_lease(self, *epoch, now_ms)?;
+                let pending = self.permission().ok_or(TaskError::PermissionMismatch)?;
+                if pending.request_id.as_ref() != Some(request_id)
+                    || pending.epoch != *epoch
+                    || pending.session != *session
+                    || pending.tool_call != *tool_call
+                {
+                    return Err(TaskError::PermissionMismatch);
+                }
+                if pending.expires_at_ms.is_none_or(|deadline| now_ms >= deadline) {
+                    return Err(TaskError::PermissionMismatch);
+                }
+                if (*cancelled && !option_id.is_empty())
+                    || (!*cancelled && !pending.options.iter().any(|option| option.option_id == *option_id))
+                {
+                    return Err(TaskError::PermissionOption);
+                }
+                if !pending.response_option_id.as_deref().unwrap_or_default().is_empty()
+                    || pending.response_cancelled.unwrap_or(false)
+                {
+                    return Err(TaskError::PermissionPending);
+                }
+                permission_answered_event(request_id, *epoch, session, tool_call, option_id, *cancelled)
+            }
+            TaskCommand::ClearPermission {
+                request_id,
+                epoch,
+                session,
+                tool_call,
+            } => {
+                require_lease(self, actor, *epoch, now_ms, token_hash)?;
+                let pending = self.permission().ok_or(TaskError::PermissionMismatch)?;
+                if pending.request_id.as_ref() != Some(request_id)
+                    || pending.epoch != *epoch
+                    || pending.session != *session
+                    || pending.tool_call != *tool_call
+                {
+                    return Err(TaskError::PermissionMismatch);
+                }
+                permission_cleared_event(request_id)
+            }
+            TaskCommand::RecordLiveRun {
+                epoch,
+                session,
+                live_run,
+            } => {
+                require_lease(self, actor, *epoch, now_ms, token_hash)?;
+                checked_session(session)?;
+                if self.session() != Some(session) {
+                    return Err(TaskError::PermissionMismatch);
+                }
+                if live_run
+                    .checkout
+                    .as_deref()
+                    .is_some_and(|value| value.trim().is_empty())
+                    || !live_run.agent.as_deref().is_some_and(|value| !value.trim().is_empty())
+                    || !live_run
+                        .liveness
+                        .as_deref()
+                        .is_some_and(|value| !value.trim().is_empty())
+                {
+                    return Err(TaskError::InvalidPermission);
+                }
+                // Even an unchanged snapshot needs a durable receipt. A delayed
+                // copy must not overwrite an intervening record or clear.
+                live_run_recorded_event(live_run.clone())
+            }
+            TaskCommand::ClearLiveRun { epoch, session } => {
+                require_lease(self, actor, *epoch, now_ms, token_hash)?;
+                checked_session(session)?;
+                if self.session() != Some(session) {
+                    return Err(TaskError::PermissionMismatch);
+                }
+                // Bind the key even if the projection is already empty.
+                live_run_cleared_event()
             }
             TaskCommand::Block { epoch, reason: text }
                 if matches!(
@@ -1077,6 +1325,52 @@ fn session_recorded_event(session: String) -> TaskEvent {
     })))
 }
 
+fn permission_requested_event(permission: v1::TaskPermission) -> TaskEvent {
+    task_event(TaskEventCase::PermissionRequested(Box::new(
+        v1::TaskPermissionRequestedEvent {
+            permission: permission.into(),
+        },
+    )))
+}
+
+fn permission_answered_event(
+    request_id: &str,
+    epoch: u64,
+    session: &str,
+    tool_call: &str,
+    option_id: &str,
+    cancelled: bool,
+) -> TaskEvent {
+    task_event(TaskEventCase::PermissionAnswered(Box::new(
+        v1::TaskPermissionAnsweredEvent {
+            request_id: Some(request_id.to_owned()),
+            epoch,
+            session: session.to_owned(),
+            tool_call: tool_call.to_owned(),
+            option_id: Some(option_id.to_owned()),
+            cancelled: Some(cancelled),
+        },
+    )))
+}
+
+fn permission_cleared_event(request_id: &str) -> TaskEvent {
+    task_event(TaskEventCase::PermissionCleared(Box::new(
+        v1::TaskPermissionClearedEvent {
+            request_id: Some(request_id.to_owned()),
+        },
+    )))
+}
+
+fn live_run_recorded_event(live_run: v1::TaskLiveRun) -> TaskEvent {
+    task_event(TaskEventCase::LiveRunRecorded(Box::new(v1::TaskLiveRunRecordedEvent {
+        live_run: live_run.into(),
+    })))
+}
+
+fn live_run_cleared_event() -> TaskEvent {
+    task_event(TaskEventCase::LiveRunCleared(Box::default()))
+}
+
 fn expired_event() -> TaskEvent {
     task_event(TaskEventCase::Expired(Box::default()))
 }
@@ -1123,6 +1417,34 @@ fn checked_session(session: &str) -> Result<&str, TaskError> {
         return Err(TaskError::InvalidSession);
     }
     Ok(session)
+}
+
+fn checked_permission_options(options: &[v1::TaskPermissionOption]) -> Result<(), TaskError> {
+    if options
+        .iter()
+        .any(|option| option.option_id.trim().is_empty() || option.label.trim().is_empty())
+    {
+        return Err(TaskError::InvalidPermission);
+    }
+    let mut ids = BTreeSet::new();
+    if options.iter().any(|option| !ids.insert(option.option_id.as_str())) {
+        return Err(TaskError::InvalidPermission);
+    }
+    Ok(())
+}
+
+fn require_permission_lease(task: &Task, epoch: u64, now_ms: u64) -> Result<(), TaskError> {
+    match task.status().case() {
+        Some(TaskStatusCase::Claimed(claimed))
+            if claimed
+                .lease
+                .as_option()
+                .is_some_and(|lease| lease.epoch == epoch && lease.expires_at_ms > now_ms) =>
+        {
+            Ok(())
+        }
+        _ => Err(TaskError::StaleLease),
+    }
 }
 
 pub fn valid_vercel_assignee(owner: &str, assignee: &str) -> bool {
