@@ -2,7 +2,7 @@ import { create } from '@bufbuild/protobuf';
 import { useForm } from '@tanstack/react-form';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { board } from '@trogonai/proto';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { FaultAlert } from '@/components/fault-alert';
 import { NativeSelect, TextField } from '@/components/field';
@@ -234,7 +234,26 @@ function EditForm({ boardId, issue }: { boardId: string; issue: board.Issue }) {
   );
 }
 
-function Comments({ boardId, issue }: { boardId: string; issue: board.Issue }) {
+function CommentItem({ message, highlighted }: { message: board.Message; highlighted: boolean }) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (highlighted) ref.current?.scrollIntoView?.({ block: 'center' });
+  }, [highlighted]);
+  return (
+    <article
+      ref={ref}
+      id={`comment-${message.id}`}
+      data-highlighted={highlighted ? 'true' : undefined}
+      aria-current={highlighted ? 'true' : undefined}
+      className="border-border data-[highlighted=true]:border-primary data-[highlighted=true]:ring-primary/30 rounded-md border p-3 data-[highlighted=true]:ring-2"
+    >
+      <p className="text-muted-foreground mb-1 text-xs">{message.author}</p>
+      <Markdown source={message.content?.markdown ?? ''} />
+    </article>
+  );
+}
+
+function Comments({ boardId, issue, commentId }: { boardId: string; issue: board.Issue; commentId?: string }) {
   const client = useBoardClient();
   const queryClient = useQueryClient();
   const comments = useCommentsQuery(boardId, issue.threadId);
@@ -257,10 +276,7 @@ function Comments({ boardId, issue }: { boardId: string; issue: board.Issue }) {
       <h2 className="text-sm font-semibold">Discussion</h2>
       {comments.error ? <FaultAlert error={comments.error} /> : null}
       {(comments.data ?? []).map((message) => (
-        <article key={message.id} className="border-border rounded-md border p-3">
-          <p className="text-muted-foreground mb-1 text-xs">{message.author}</p>
-          <Markdown source={message.content?.markdown ?? ''} />
-        </article>
+        <CommentItem key={message.id} message={message} highlighted={message.id === commentId} />
       ))}
       {comments.data?.length === 0 ? <p className="text-muted-foreground text-sm">No comments yet.</p> : null}
       <form
@@ -345,15 +361,57 @@ function Worker({ boardId, issue }: { boardId: string; issue: board.Issue }) {
   );
 }
 
+export type RelatedSlice = 'projects' | 'workflow' | 'automation' | 'insights' | 'inbox' | 'artifacts';
+
+const relatedLinks: readonly { slice: RelatedSlice; label: string }[] = [
+  { slice: 'projects', label: 'Projects' },
+  { slice: 'workflow', label: 'Workflow' },
+  { slice: 'automation', label: 'GitHub automation' },
+  { slice: 'insights', label: 'Insights' },
+  { slice: 'inbox', label: 'Inbox' },
+  { slice: 'artifacts', label: 'Artifacts' },
+];
+
+function RelatedLinks({
+  issueId,
+  onOpenSlice,
+}: {
+  issueId: string;
+  onOpenSlice: (slice: RelatedSlice, issueId: string) => void;
+}) {
+  return (
+    <section aria-label="Related" className="flex flex-col gap-1.5">
+      <h2 className="text-sm font-semibold">Related</h2>
+      <div className="flex flex-wrap gap-1.5">
+        {relatedLinks.map((link) => (
+          <Button
+            key={link.slice}
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onOpenSlice(link.slice, issueId)}
+          >
+            {link.label}
+          </Button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function IssueDetail({
   boardId,
   issueId,
+  commentId,
   onOpenIssue,
+  onOpenSlice,
   onBack,
 }: {
   boardId: string;
   issueId: string;
+  commentId?: string;
   onOpenIssue: (boardId: string, issueId: string) => void;
+  onOpenSlice?: (slice: RelatedSlice, issueId: string) => void;
   onBack: () => void;
 }) {
   const issue = useIssueQuery(boardId, issueId);
@@ -393,9 +451,10 @@ export function IssueDetail({
             <p className="text-muted-foreground text-sm">No description.</p>
           )}
           <EditForm key={`${data.id}:${data.revision}`} boardId={boardId} issue={data} />
-          <Comments boardId={boardId} issue={data} />
+          <Comments boardId={boardId} issue={data} commentId={commentId} />
         </div>
         <aside className="flex min-w-0 flex-col gap-6">
+          {onOpenSlice ? <RelatedLinks issueId={data.id} onOpenSlice={onOpenSlice} /> : null}
           {steps.length > 0 ? (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="issue-status">Status</Label>
