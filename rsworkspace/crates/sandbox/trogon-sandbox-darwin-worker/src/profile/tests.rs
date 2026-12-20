@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::json;
-use trogon_sandbox_contract::{GuestArchitecture, GuestOs};
+use trogon_sandbox_contract::{GuestArchitecture, GuestOs, ImageKind};
 
 #[test]
 fn guest_modes_advertise_distinct_isolation_and_only_verified_wasm_cpu_enforcement() -> anyhow::Result<()> {
@@ -40,6 +40,7 @@ fn guest_modes_advertise_distinct_isolation_and_only_verified_wasm_cpu_enforceme
                 CapabilitySupport::from(cpu_time_limit && mode == GuestExecutionMode::Wasm)
             );
             assert_eq!(beat.capacity.current_leases, 1);
+            assert_eq!(beat.profile.placement.image_kinds, [ImageKind::ProviderImage]);
             assert_eq!(
                 beat.profile
                     .resources

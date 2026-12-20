@@ -6,6 +6,12 @@ interface workflow {
     sleep: func(millis: s64);
     version: func(change-id: string, latest: u32) -> u32;
 
+    /// Restore application-owned state before the workflow loop. The guest
+    /// chooses how to skip work represented by the returned value.
+    restore-checkpoint: func() -> option<s64>;
+    /// Persist application-owned state at the current journal position.
+    checkpoint: func(state: s64);
+
     call: func(name: string, arg: s64) -> s64;
     try-call: func(name: string, arg: s64) -> result<s64, string>;
 

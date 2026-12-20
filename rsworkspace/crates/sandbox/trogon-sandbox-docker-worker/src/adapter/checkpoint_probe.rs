@@ -1,6 +1,7 @@
 use super::*;
 use tokio::task::JoinHandle;
 use trogon_sandbox_contract::SnapshotExportError;
+use trogon_sandbox_providers::BoundedDocker;
 use trogon_sandbox_providers::{DockerEngine, DockerError};
 
 /// Podman's forced removal waits out the 10 s stop timeout for a PID 1 that ignores SIGTERM, as the
@@ -11,13 +12,29 @@ async fn remove_probe_container(engine: &dyn DockerEngine, id: &str) -> Result<(
     engine.remove(id).await
 }
 
+/// What a live checkpoint probe result advertises.
+pub(crate) fn capability_support(passed: bool) -> CapabilitySupport {
+    if passed {
+        CapabilitySupport::Supported
+    } else {
+        CapabilitySupport::Unsupported
+    }
+}
+
 impl DockerWorkerProvider {
     pub fn live_checkpoint_support(&self) -> CapabilitySupport {
-        if self.live_checkpoint.load(Ordering::Acquire) {
-            CapabilitySupport::Supported
-        } else {
-            CapabilitySupport::Unsupported
-        }
+        capability_support(*self.live_checkpoint.borrow())
+    }
+
+    /// Follows the live checkpoint probe result, so a heartbeat can advertise a change as soon as it happens.
+    pub fn watch_live_checkpoint(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.live_checkpoint.subscribe()
+    }
+
+    /// Records the probe result, waking watchers only when it changes.
+    fn set_live_checkpoint(&self, passed: bool) {
+        self.live_checkpoint
+            .send_if_modified(|current| std::mem::replace(current, passed) != passed);
     }
 
     pub(super) fn require_live_checkpoint(&self) -> anyhow::Result<()> {
@@ -49,8 +66,8 @@ impl DockerWorkerProvider {
 
     /// Exercise the configured runtime and hardening before offering live forks.
     pub async fn probe_live_checkpoint(&self) -> anyhow::Result<()> {
-        self.live_checkpoint.store(false, Ordering::Release);
-        if self.docker.info().await?.experimental_build != Some(true) {
+        self.set_live_checkpoint(false);
+        if self.docker.bounded_info().await?.experimental_build != Some(true) {
             return Ok(());
         }
 
@@ -108,7 +125,7 @@ impl DockerWorkerProvider {
         .await;
         remove_probe_container(engine.as_ref(), &source).await?;
         result?;
-        self.live_checkpoint.store(true, Ordering::Release);
+        self.set_live_checkpoint(true);
         Ok(())
     }
 

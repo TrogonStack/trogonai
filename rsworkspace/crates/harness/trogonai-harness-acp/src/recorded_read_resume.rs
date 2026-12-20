@@ -175,7 +175,7 @@ impl RecordedReadReadmission {
         generation: u64,
     ) -> Result<Self, JournalError> {
         let profile = Profile::capture(handles)?;
-        let state = handles.session.journal.state().await.ok_or(JournalError::Invalid)?;
+        let state = handles.session.journal.confirmed_state().await?;
         validate_state(handles, &state, &profile)?;
         if generation == u64::MAX {
             return Err(JournalError::Invalid);

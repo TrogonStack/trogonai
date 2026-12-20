@@ -10,6 +10,7 @@ use std::time::Duration;
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 use futures_executor::block_on;
+use futures_util::FutureExt as _;
 use std::io::BufRead;
 use std::io::Write;
 use std::os::unix::fs::DirBuilderExt;
@@ -611,6 +612,39 @@ fn an_observed_expiry_cannot_revive_after_clock_rollback_and_reopen() {
             Err(HandoffError::Deadline),
             "a failed expiry check must retain its clock high-water across reopen"
         );
+    });
+}
+
+#[test]
+fn a_waiter_for_revocation_also_wakes_at_the_claim_deadline() {
+    block_on(async {
+        let directory = NativeDirectory::new();
+        let clock = Arc::new(ControlledClock {
+            millis: AtomicU64::new(1_000),
+            started: std::time::Instant::now(),
+        });
+        let store = DurableJournalStore::new(
+            PrivateStore::new(open_private_dir(&directory.path).expect("admitted native directory")),
+            clock.clone(),
+            Arc::new(BlockingTimer),
+            CancelToken::new(),
+            DurableJournalLimits::default(),
+        )
+        .expect("native authority store");
+        let claim = store
+            .claim(ClaimRequest {
+                journal_id: JournalId::new("deadline").expect("journal identity"),
+                worker: WorkerId::new("first").expect("worker identity"),
+                predecessor: None,
+                deadline: UnixMillis::new(1_500),
+                recovery_limit: RecoveryLimit::new(3).expect("recovery bound"),
+            })
+            .await
+            .expect("current claim");
+        assert_eq!(store.revoked(&claim).now_or_never(), None, "the claim is still current");
+        clock.millis.store(1_500, Ordering::SeqCst);
+        assert_eq!(store.revoked(&claim).now_or_never(), Some(()));
+        assert_eq!(store.check(&claim), Err(HandoffError::Deadline));
     });
 }
 

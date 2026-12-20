@@ -31,6 +31,11 @@ use trogonai_harness_types::{SessionId, ToolCallId, ToolName};
 
 use selected_profile_provider_tests::private_modes;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
+
 /// A limit a test asserts, or a budget it hands to the product (not a hang guard; those use `HANG_GUARD`).
 const WAIT: Duration = Duration::from_secs(5);
 /// Hang guard for every wait on a reply or event that will come. Frame waits on a peer fail at once
@@ -318,7 +323,7 @@ fn wait_until(what: &str, peers: &[Watch], mut ready: impl FnMut() -> bool) {
 }
 
 fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_wire_server.py")
+    fixture::path("mcp_wire_server.py")
 }
 
 #[derive(Clone, Copy)]
@@ -981,7 +986,7 @@ fn native_legacy_sse_cancels_a_received_post_before_its_acknowledgement() {
 }
 
 fn acp_command(scratch: &Scratch) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .args(["acp", "--model", "openai/gpt-5.6-luna"])
         .current_dir(&scratch.0)
@@ -1381,7 +1386,7 @@ impl Drop for ProtocolModel {
     )
 )]
 fn controlled_acp_command(scratch: &Scratch) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .args(["acp", "--model", "wire/model"])
         .env_clear()
@@ -1965,6 +1970,10 @@ fn approved_live_acp_permission_approves_exact_echo_and_preserves_reload() {
 enum ShellApprovalAcpInput {
     Exact(Value),
     Input(String),
+    Keys {
+        chars: Option<&'static str>,
+        keys: &'static [&'static str],
+    },
     Stop,
 }
 
@@ -1981,7 +1990,7 @@ impl ShellApprovalAcpCall {
     fn tool_name(&self, request: &Value) -> &'static str {
         let arguments = self.arguments(request);
         let interactive = arguments.as_object().is_some_and(|object| {
-            ["tty", "chars", "shell", "reload", "profile"]
+            ["tty", "chars", "keys", "shell", "reload", "profile"]
                 .iter()
                 .any(|field| object.contains_key(*field))
         });
@@ -2004,6 +2013,13 @@ impl ShellApprovalAcpCall {
         match &self.input {
             ShellApprovalAcpInput::Input(chars) => {
                 json!({"action":"interact","session_id":session,"chars":chars,"yield_time_ms":1000})
+            }
+            ShellApprovalAcpInput::Keys { chars, keys } => {
+                let mut arguments = json!({"action":"interact","session_id":session,"keys":keys,"yield_time_ms":1000});
+                if let Some(chars) = chars {
+                    arguments["chars"] = json!(chars);
+                }
+                arguments
             }
             ShellApprovalAcpInput::Stop => {
                 json!({"action":"stop","session_id":session,"force":true})
@@ -2511,6 +2527,81 @@ fn persistent_shell_approval_acp_tty_state_survives_refusal_dismissal_and_prompt
 
 #[test]
 #[cfg(unix)]
+fn persistent_shell_approval_acp_named_keys_reach_the_program_and_ctrl_c_interrupts_it() {
+    let home = ShellApprovalAcp::home("named-keys");
+    let file = |name: &str| home.0.join(format!("{name}.internal.trogonai.md"));
+    let (received, running, status) = (file("received"), file("running"), file("status"));
+    // Reports the bytes it reads in application cursor-key mode, then runs a child until Ctrl-C.
+    let start = r#"file() { printf '%s/%s.internal.trogonai.md' "$HOME" "$1"; }
+trap : INT
+stty raw -echo
+printf '%s\n' "$$" > "$(file tty.pid)"
+printf '\033[?1hTROGONAI_ACP_TTY_READY\r\n'
+head -c 11 | od -An -v -tx1 > "$(file received.part)"
+stty sane
+mv "$(file received.part)" "$(file received)"
+RUNNING="$(file running)" bash -c 'trap "exit 130" INT; : > "$RUNNING"; while :; do sleep 0.1; done'
+printf '%s' "$?" > "$(file status.part)"
+mv "$(file status.part)" "$(file status)"
+while :; do sleep 1; done"#;
+    let mut journey = ShellApprovalAcp::new(
+        home,
+        vec![
+            ShellApprovalAcpCall {
+                id: "acp-keys-start",
+                input: ShellApprovalAcpInput::Exact(
+                    json!({"action":"run","tty":true,"shell":{"kind":"executable","path":"/bin/bash","clean_start":true},"yield_time_ms":1000,"command":start}),
+                ),
+            },
+            ShellApprovalAcpCall {
+                id: "acp-keys-press",
+                input: ShellApprovalAcpInput::Keys {
+                    chars: Some("go"),
+                    keys: &["down", "up", "tab", "enter", "esc"],
+                },
+            },
+            ShellApprovalAcpCall {
+                id: "acp-keys-interrupt",
+                input: ShellApprovalAcpInput::Keys {
+                    chars: None,
+                    keys: &["ctrl-c"],
+                },
+            },
+            ShellApprovalAcpCall {
+                id: "acp-keys-stop",
+                input: ShellApprovalAcpInput::Stop,
+            },
+        ],
+    );
+    let started = journey.approved(3, "acp-keys-start");
+    assert_eq!(started["state"], "running", "{started}");
+    journey.retain_tty_processes();
+
+    journey.approved(4, "acp-keys-press");
+    wait_until("the program to report the keys", &[journey.peer.watch()], || {
+        received.exists()
+    });
+    let bytes = std::fs::read_to_string(&received).unwrap();
+    assert_eq!(
+        bytes.split_whitespace().collect::<Vec<_>>().join(" "),
+        "67 6f 1b 4f 42 1b 4f 41 09 0d 1b"
+    );
+
+    wait_until("the child to run", &[journey.peer.watch()], || running.exists());
+    assert!(!status.exists());
+    // `approved` waits for a permission request, so a key press with no chars is asked about too.
+    journey.approved(5, "acp-keys-interrupt");
+    wait_until("Ctrl-C to end the child", &[journey.peer.watch()], || status.exists());
+    assert_eq!(std::fs::read_to_string(&status).unwrap(), "130");
+    journey.shell_still_live();
+
+    let stopped = journey.approved(6, "acp-keys-stop");
+    assert_eq!(stopped["state"], "stopped", "{stopped}");
+    journey.close();
+}
+
+#[test]
+#[cfg(unix)]
 fn persistent_shell_approval_acp_captured_user_startup_baseline_survives_denial() {
     let home = ShellApprovalAcp::home("captured-user");
     let first_effect = home.0.join("first.internal.trogonai.md");
@@ -2595,23 +2686,12 @@ fn persistent_shell_approval_acp_captured_user_startup_baseline_survives_denial(
 mod selected_profile_provider_tests;
 
 #[cfg(unix)]
+#[path = "support/tool_components.rs"]
+mod tool_components;
+
+#[cfg(unix)]
 fn selected_profile_acp_tool_home(with_home: bool) {
     selected_profile_acp_read_home(with_home, None);
-}
-
-/// The read tool components `mise run harness:components` builds, when it has.
-#[cfg(unix)]
-fn built_tool_components() -> Option<PathBuf> {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components");
-    [
-        "trogonai-workspace-read-tool.wasm",
-        "trogonai-list-files-tool.wasm",
-        "trogonai-grep-tool.wasm",
-        "trogonai-glob-tool.wasm",
-    ]
-    .iter()
-    .all(|name| directory.join(name).is_file())
-    .then_some(directory)
 }
 
 /// Reads `~/...` and an absolute workspace path through ACP, from the native
@@ -2658,7 +2738,7 @@ fn selected_profile_acp_read_home(with_home: bool, components: Option<&Path>) {
         "context_window":65536,"max_output_tokens":4096,"supports_tool_use":true
     }});
     private_json(&selected.join("settings.json"), &settings);
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .args(["acp", "--model", "pty/model"])
         .env_clear()
@@ -2772,22 +2852,16 @@ fn selected_profile_acp_tool_context_has_no_home_when_home_is_absent() {
 
 #[test]
 #[cfg(unix)]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_selected_read_component_reads_from_the_actual_home() {
-    let Some(components) = built_tool_components() else {
-        eprintln!("skipping: needs the tool components; run mise run harness:components");
-        return;
-    };
-    selected_profile_acp_read_home(true, Some(&components));
+    selected_profile_acp_read_home(true, Some(&tool_components::directory()));
 }
 
 #[test]
 #[cfg(unix)]
+#[cfg_attr(trogonai_missing_tool_components, ignore = "needs the tool components")]
 fn a_selected_read_component_reads_no_home_when_home_is_absent() {
-    let Some(components) = built_tool_components() else {
-        eprintln!("skipping: needs the tool components; run mise run harness:components");
-        return;
-    };
-    selected_profile_acp_read_home(false, Some(&components));
+    selected_profile_acp_read_home(false, Some(&tool_components::directory()));
 }
 
 #[test]
@@ -2813,7 +2887,7 @@ fn selected_profile_acp_spends_no_title_call_on_a_configured_provider_whatever_t
             json!({"pty/model":{"context_window":65536,"max_output_tokens":4096,"supports_tool_use":true}});
         std::fs::remove_file(fixture.home().join(".trogonai-agent/settings.json")).unwrap();
         private_json(&fixture.home().join(".trogonai-agent/settings.json"), &settings);
-        let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+        let mut command = Command::new(agent_binary::path());
         command.args(["acp", "--model", "pty/model"]);
         if let Some(value) = run {
             command.args(["--config", &format!("session_titles={value}")]);

@@ -1,3 +1,9 @@
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a device tree that cannot be parsed must fail the test"
+)]
+
 use crate::{Fault, Machine};
 
 fn kernel() -> Vec<u8> {

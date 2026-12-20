@@ -165,8 +165,7 @@ pub use history_messages::{
 };
 pub use history_report::{history_turn_report_json, write_history_turn_text};
 pub use latest_publish::{
-    HeldCommitWait, InstallLifecycleError, LatestPointerLifecycle, latest_cache_lifecycle, publish_latest_pointer,
-    publish_recovered_latest_pointer, repair_latest_pointer,
+    HeldCommitWait, publish_latest_pointer, publish_recovered_latest_pointer, repair_latest_pointer,
 };
 pub use layout::{
     SESSION_JSON_FILE, SESSION_SUMMARY_FILE, WorkspaceRoot, generate_session_id, generate_terminal_session_id,

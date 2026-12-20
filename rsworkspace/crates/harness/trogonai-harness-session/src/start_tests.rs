@@ -344,16 +344,16 @@ impl crate::log::CrashPoints for StopAt {
 }
 
 /// The first step of a start: the latest pointer for this project is marked
-/// pending on the new session. The lifecycle handed back is what a run that
+/// pending on the new session. The pointer handed back is what a run that
 /// dies here drops without publishing.
 fn prepared(
     store: &SessionStore,
     harness: &Harness,
     state: &DurableSessionState,
-) -> crate::latest_publish::LatestPointerLifecycle {
-    let mut lifecycle = latest_cache_lifecycle(store, initial_index_effect(state), harness.wait())
+) -> crate::latest_publish::StartLatestPointer {
+    let mut pointer = start_latest_pointer(store, initial_index_effect(state), harness.wait())
         .expect("a store with somewhere to keep pointers");
-    block_on(lifecycle.prepare_with_cancel(
+    block_on(pointer.prepare(
         &CommitPreparation {
             session_id: state.id.clone(),
             previous_workspace_root: state.workspace_root.clone(),
@@ -363,7 +363,7 @@ fn prepared(
         &harness.cancel,
     ))
     .expect("the pointer marked pending");
-    lifecycle
+    pointer
 }
 
 #[test]

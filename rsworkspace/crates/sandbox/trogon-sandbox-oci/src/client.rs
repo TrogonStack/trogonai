@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use oci_client::Reference;
-use oci_client::client::{Client, ClientConfig, ClientProtocol};
+use oci_client::client::{Client, ClientProtocol};
 use oci_client::secrets::RegistryAuth;
 use tokio::time::Instant;
 use trogon_std::env::SystemEnv;
@@ -11,20 +11,16 @@ use crate::constants::{METADATA_DEADLINE, REGISTRY_IDLE_TIMEOUT};
 use crate::loopback::is_loopback_registry;
 use crate::registry_route::RegistryRoute;
 use crate::transport::BoundedRegistry;
-use crate::{OciClientConfig, OciError, OciMetrics, RegistryHost};
+use crate::{OciClientConfig, OciError, OciMetrics, RegistryClient, RegistryHost};
 
-/// The `oci-client` handle behind pushes and unbounded pulls, failing a request that makes no progress for `idle`.
-fn registry_client(insecure_registries: &[RegistryHost], idle: Duration) -> Client {
+/// The handle behind pushes and unbounded pulls, failing a request that makes no progress for `idle`.
+fn registry_client(insecure_registries: &[RegistryHost], idle: Duration) -> RegistryClient {
     let protocol = if insecure_registries.is_empty() {
         ClientProtocol::Https
     } else {
         ClientProtocol::HttpsExcept(insecure_registries.iter().map(ToString::to_string).collect())
     };
-    Client::new(ClientConfig {
-        protocol,
-        read_timeout: Some(idle),
-        ..Default::default()
-    })
+    RegistryClient::new(protocol, idle)
 }
 
 /// A digest-verifying client for OCI registries.
@@ -33,7 +29,7 @@ fn registry_client(insecure_registries: &[RegistryHost], idle: Duration) -> Clie
 /// separate modules and share this handle. Cloning is cheap: the HTTP clients share their pools.
 #[derive(Clone)]
 pub struct OciClient {
-    inner: Client,
+    inner: RegistryClient,
     auth: AuthResolver,
     pub(crate) metrics: Option<OciMetrics>,
     pub(crate) http: reqwest::Client,
@@ -106,6 +102,11 @@ impl OciClient {
     }
 
     pub(crate) fn inner(&self) -> &Client {
+        self.inner.requests()
+    }
+
+    /// The handle that pushes images. Everything else goes through [`Self::inner`].
+    pub(crate) fn pusher(&self) -> &RegistryClient {
         &self.inner
     }
 

@@ -21,6 +21,8 @@ mod constants;
 pub(crate) use constants::MAX_FORWARDS_PER_LEASE;
 use constants::{ACCEPT_RETRY_DELAY, BRIDGE_SCRIPT, RELAY_BUFFER_BYTES};
 
+use trogon_sandbox_providers::BoundedDocker;
+
 /// The command a bridge exec runs for `port`.
 pub(crate) fn bridge_command(port: u16) -> Vec<String> {
     vec![
@@ -89,7 +91,7 @@ impl PortForward {
 
 async fn bridge(docker: &Docker, container_id: &str, port: u16, stream: TcpStream) -> anyhow::Result<()> {
     let exec = docker
-        .create_exec(
+        .bounded_create_exec(
             container_id,
             CreateExecOptions {
                 attach_stdin: Some(true),
@@ -102,7 +104,7 @@ async fn bridge(docker: &Docker, container_id: &str, port: u16, stream: TcpStrea
         )
         .await?;
     let (mut output, mut input) = match docker
-        .start_exec(
+        .bounded_start_exec(
             &exec.id,
             Some(StartExecOptions {
                 detach: false,

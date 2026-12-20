@@ -55,6 +55,7 @@ otlp-reqwest = { workspace = true }
 trogon-nats.workspace = true
 trogon-semconv.workspace = true
 trogon-std = { workspace = true, features = ["signal"] }
+trogon-dashboard-auth.workspace = true
 sfv = { workspace = true }
 
 [dev-dependencies]
