@@ -64,7 +64,7 @@ impl Drop for Workspace {
 }
 
 fn pty_artifact() -> PathBuf {
-    required_component("trogonai-pty-tool.wasm").expect("component required")
+    required_component("trogonai-pty-tool.wasm")
 }
 
 async fn roles(workspace: &Workspace) -> anyhow::Result<NativeToolRoles> {

@@ -38,7 +38,7 @@ jobs and devices.
 | --- | --- | --- | --- | --- |
 | P0 | Live agent supervision | Is the agent on this task still running? | **Partial.** The [task API][task-api] returns the recorded session ID and live-run metadata when present. The [inspector][inspector] shows the lease, session, agent and run status. Detailed reporting adds the checkout, worker host and any terminal, diff and result references. [Console teams][preview] uses sample data. | [Open the run](#find-the-running-agent) from its task. Verify process identity before attaching an interactive terminal. |
 | P0 | Live approvals through Board Inbox | Can I approve this tool call before the request expires? | **Available in supervised mode.** The Board task stores the request identity, available operation details and options. The Inbox directs an authorized reviewer to the task. Board records one decision. Delivery depends on a live ACP callback. | Verify the complete route in production. Keep the task action as the source of truth and reject stale, replaced, timed-out or canceled replies. |
-| P1 | Cross-device terminal handoff | Can I switch devices while the tests keep running? | **Partial.** [Workers reattach][worker] on the same lease. The [browser gateway][disconnect] requests closure when the socket drops. | Let an authorized viewer [rejoin the same shell](#return-to-the-same-terminal). Show replay gaps and define who may type. |
+| P1 | Cross-device terminal handoff | Can I switch devices while the tests keep running? | **Available for persistent terminals on one gateway instance.** Authorized viewers can [rejoin the same shell](#return-to-the-same-terminal). One socket can write. The inspector warns about replay gaps. | Verify handoff across devices behind the deployed proxy. Gateway restart loses the attachment record. |
 | P1 | Machine and checkout discovery | Which machine holds my active checkout? | **Fragmented.** Sandbox offers [SSH to a lease][ssh] and a [worker dashboard][dashboard]. | Show which machines are reachable, which checkouts are active and where to continue a run. |
 | P1 | Checkout, diff and result navigation | Which change produced this test result? | **Fragmented.** Harness isolates [child worktrees][children]. Sandbox reserves [Git slots][slots]. Board shows [artifacts][artifacts]. | Link each task to its checkout, branch, diff and results. Separate hiding a view, detaching, stopping work and discarding it. |
 | P1 | Peer handoff and job visibility | Who picked up the work and what is blocking it? | **Fragmented.** [Peer delivery][peers], [worker limits][scheduler], task claims and results live in separate services. | Show the owner, queue, blocking resource, pending questions and last result. Distinguish receipt from completion. |
@@ -78,7 +78,9 @@ With `BOARD_LIVE_RUN_DETAILS=true`, Board also records the checkout,
 worker hostname and the latest terminal ID, changed file path and result
 URI supplied through Agent Client Protocol (ACP). Channel readers can
 see those details in event history after the lease ends.
-The inspector opens HTTPS links and displays other references as text.
+The inspector opens HTTPS links and recognizes [explicit sandbox terminal
+references](../../../rsworkspace/crates/board/board-server/TERMINAL.md)
+on claimed tasks with a live lease. Other references appear as text.
 A file path identifies the change. Viewing the patch or rejoining a shell
 requires access to the corresponding checkout or terminal. When the task
 ends, the live details disappear and the worker's posted answer stays in
@@ -168,7 +170,14 @@ shell it opened. The distinction comes from who owns each resource.
 | Harness worker | An embedded [SessionHost](../../reference/harness/session-host.md) owns active work. If the application keeps driving the host, a worker can finish after the client detaches. A later client can read the result. |
 | Sandbox lease | The TypeScript client can [connect by lease ID][lease]. The lease identifies the sandbox, while a terminal ID selects a particular shell. |
 | Live sandbox terminal | A [worker][worker] can reopen the same terminal ID on the same live lease without starting another process. A direct client can request output after its last sequence number. The [Sandbox MCP tool][mcp-terminal] accepts an existing ID and requests the retained output without an offset. |
-| Browser terminal | The [open request][open] has no terminal ID or replay position. The [gateway][gateway] generates a new ID, restricts controls to the opening socket and [requests closure on disconnect][disconnect]. Cleanup is [best effort][cleanup]. |
+| Browser terminal | The [gateway][gateway] closes ordinary terminals on disconnect. A [persistent terminal][open] keeps its original output subscription. An authorized socket can attach under the same tenant, service account and lease. |
+
+The gateway allows one writer and concurrent read-only viewers. Detach to
+release input control. After five minutes without a writer the gateway
+requests closure. A reconnect cannot start a replacement shell. Keep both
+devices on the same gateway instance and use the [handoff guide][open]
+to handle lost output. The gateway keeps up to 64 frames and 8 KiB of
+encoded output, retaining at least the latest frame.
 
 The [terminal protocol](../../how-to/sandbox/open-an-interactive-terminal.md)
 retains 8 KiB of output in memory by default. If a requested offset is older
@@ -264,10 +273,8 @@ or a handoff between physical devices.
 [lease]: https://github.com/TrogonStack/trogonai/blob/590caf8c7a05576fde9f9815cda8cd508b8da188/tsworkspace/packages/sandbox-ws-client/tests/connect-by-id.test.ts#L9
 [worker]: https://github.com/TrogonStack/trogonai/blob/590caf8c7a05576fde9f9815cda8cd508b8da188/rsworkspace/crates/sandbox/trogon-sandbox-subprocess-worker/src/terminal.rs#L319
 [mcp-terminal]: https://github.com/TrogonStack/trogonai/blob/590caf8c7a05576fde9f9815cda8cd508b8da188/rsworkspace/crates/sandbox/trogon-sandbox-mcp/src/server/terminal_tools.rs#L66
-[open]: https://github.com/TrogonStack/trogonai/blob/590caf8c7a05576fde9f9815cda8cd508b8da188/tsworkspace/packages/sandbox-ws-client/src/wire.ts#L1472
-[gateway]: https://github.com/TrogonStack/trogonai/blob/590caf8c7a05576fde9f9815cda8cd508b8da188/rsworkspace/crates/sandbox/trogon-sandbox-ws-gateway/src/terminal_tools.rs#L117
-[disconnect]: https://github.com/TrogonStack/trogonai/blob/590caf8c7a05576fde9f9815cda8cd508b8da188/rsworkspace/crates/sandbox/trogon-sandbox-ws-gateway/src/connection.rs#L95
-[cleanup]: https://github.com/TrogonStack/trogonai/blob/590caf8c7a05576fde9f9815cda8cd508b8da188/rsworkspace/crates/sandbox/trogon-sandbox-ws-gateway/src/terminal_sessions.rs#L47
+[open]: ../../how-to/sandbox/open-an-interactive-terminal.md#transfer-a-running-shell-to-another-device
+[gateway]: ../../../rsworkspace/crates/sandbox/trogon-sandbox-ws-gateway/src/terminal_tools.rs
 [resync]: https://github.com/TrogonStack/trogonai/blob/590caf8c7a05576fde9f9815cda8cd508b8da188/tsworkspace/packages/sandbox-ws-client/tests/terminal.test.ts#L82
 [board-mcp]: https://github.com/TrogonStack/trogonai/blob/590caf8c7a05576fde9f9815cda8cd508b8da188/rsworkspace/crates/board/board-mcp/src/main.rs#L165
 [wait]: https://github.com/TrogonStack/trogonai/blob/590caf8c7a05576fde9f9815cda8cd508b8da188/proto/trogonai/board/v1/board.proto#L764

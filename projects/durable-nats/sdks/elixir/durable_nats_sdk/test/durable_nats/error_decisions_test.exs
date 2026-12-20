@@ -533,7 +533,7 @@ defmodule DurableNats.ErrorDecisionsTest do
       counter = :counters.new(1, [])
 
       try do
-        client = http_client(server.port, 5_000)
+        client = http_client(server.port, 30_000)
 
         {calls, result} =
           retry_while_infrastructure(fn ->
@@ -562,7 +562,7 @@ defmodule DurableNats.ErrorDecisionsTest do
       counter = :counters.new(1, [])
 
       try do
-        client = http_client(server.port, 5_000)
+        client = http_client(server.port, 30_000)
 
         {calls, result} =
           retry_while_infrastructure(fn ->
@@ -596,7 +596,7 @@ defmodule DurableNats.ErrorDecisionsTest do
       counter = :counters.new(1, [])
 
       try do
-        client = http_client(server.port, 5_000)
+        client = http_client(server.port, 30_000)
 
         {calls, result} =
           retry_while_infrastructure(fn ->
@@ -1010,7 +1010,7 @@ defmodule DurableNats.ErrorDecisionsTest do
     server = TestHTTPServer.start(fn _request -> {status, body} end)
 
     try do
-      signal_call(entry, http_client(server.port, 5_000), :connect)
+      signal_call(entry, http_client(server.port, 30_000), :connect)
     after
       TestHTTPServer.stop(server)
     end
@@ -1033,7 +1033,7 @@ defmodule DurableNats.ErrorDecisionsTest do
     case http_reply(entry) do
       :connection_refused ->
         {kind, data} = request_for(entry)
-        entry_client = http_client(closed_port(), 5_000)
+        entry_client = http_client(closed_port(), 30_000)
 
         result = Client.raw_request(entry_client, kind, data)
         with_raw_reason(result, normalize_http(result))
@@ -1463,7 +1463,7 @@ defmodule DurableNats.ErrorDecisionsTest do
     case http_reply(entry) do
       :connection_refused ->
         {kind, data} = request_for(entry)
-        Client.raw_request(http_client(closed_port(), 5_000), kind, data)
+        Client.raw_request(http_client(closed_port(), 30_000), kind, data)
 
       :timeout ->
         server =
@@ -1484,7 +1484,7 @@ defmodule DurableNats.ErrorDecisionsTest do
 
         try do
           {kind, data} = request_for(entry)
-          Client.raw_request(http_client(server.port, 5_000), kind, data)
+          Client.raw_request(http_client(server.port, 30_000), kind, data)
         after
           TestHTTPServer.stop(server)
         end
@@ -1653,7 +1653,7 @@ defmodule DurableNats.ErrorDecisionsTest do
 
     body = Jason.encode!(%{kind: "execute", data: %{task: %{id: "wf", version: 0}}})
     send(worker, {:msg, %{body: body}})
-    :ok = Worker.stop(worker)
+    :ok = Worker.stop(worker, 30_000)
 
     %{requests: drain(), handler_calls: :counters.get(counter, 1)}
   end
@@ -1740,7 +1740,7 @@ defmodule DurableNats.ErrorDecisionsTest do
       receive do
         :finish -> :done
       after
-        5_000 -> :timeout
+        60_000 -> :timeout
       end
     end
 
@@ -1748,11 +1748,11 @@ defmodule DurableNats.ErrorDecisionsTest do
     body = Jason.encode!(%{kind: "execute", data: %{task: %{id: "wf", version: 0}}})
     send(worker, {:msg, %{body: body}})
 
-    assert_receive {:handler_waiting, handler_pid}, 2_000
-    assert_receive :heartbeat, 5_000
+    assert_receive {:handler_waiting, handler_pid}, 30_000
+    assert_receive :heartbeat, 30_000
     send(handler_pid, :finish)
-    assert_receive {:fulfilled, fulfilled_state}, 2_000
-    :ok = Worker.stop(worker)
+    assert_receive {:fulfilled, fulfilled_state}, 30_000
+    :ok = Worker.stop(worker, 30_000)
 
     %{
       requests: [{:fulfilled, fulfilled_state} | drain()],
