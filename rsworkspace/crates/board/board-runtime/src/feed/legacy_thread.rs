@@ -396,6 +396,9 @@ fn task(task: &v1::Task) -> Value {
     if let Some(session) = &task.session {
         value.insert("session".into(), Value::String(session.clone()));
     }
+    if !task.permission_request_ids.is_empty() {
+        value.insert("permission_request_ids".into(), json!(task.permission_request_ids));
+    }
     if let Some(permission) = task.permission.as_option() {
         value.insert(
             "permission".into(),
@@ -500,6 +503,7 @@ fn task_event(event: &v1::TaskEvent) -> Value {
         }
         Some(TaskEventCase::PermissionAnswered(answered)) => {
             value.insert("event".into(), Value::String("permission_answered".into()));
+            value.insert("request_id".into(), json!(answered.request_id));
             value.insert("epoch".into(), json!(answered.epoch));
             value.insert("session".into(), Value::String(answered.session.clone()));
             value.insert("tool_call".into(), Value::String(answered.tool_call.clone()));
@@ -512,7 +516,8 @@ fn task_event(event: &v1::TaskEvent) -> Value {
             );
             value.insert("cancelled".into(), json!(answered.cancelled));
         }
-        Some(TaskEventCase::PermissionCleared(_)) => {
+        Some(TaskEventCase::PermissionCleared(cleared)) => {
+            value.insert("request_id".into(), json!(cleared.request_id));
             value.insert("event".into(), Value::String("permission_cleared".into()));
         }
         Some(TaskEventCase::LiveRunRecorded(recorded)) => {

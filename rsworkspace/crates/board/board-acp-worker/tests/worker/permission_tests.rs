@@ -1,5 +1,5 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::v1::schema::{PermissionOption, PermissionOptionKind};
 use axum::{extract::Request, middleware::Next, response::IntoResponse};
@@ -16,24 +16,41 @@ use super::{WAIT, approve, pending_permission};
 enum Fault {
     None,
     StallSubmission,
+    HoldFirstSubmission,
     StallRead,
+    HoldClear,
     RejectFirstClear,
     LoseSubmissionReplyAndRejectFirstClear,
+}
+
+#[derive(Default)]
+struct Gate {
+    stalled: Notify,
+    resume: Notify,
+    delayed: Mutex<Option<ChangeTaskRequest>>,
 }
 
 async fn intercept(
     request: Request,
     next: Next,
     fault: Fault,
-    stalled: &Notify,
+    gate: &Gate,
     armed: &AtomicBool,
 ) -> axum::response::Response {
     let unavailable = axum::http::StatusCode::SERVICE_UNAVAILABLE;
     let (request, action) = if request.uri().path().ends_with("/ChangeTask") {
         let (parts, body) = request.into_parts();
         let bytes = axum::body::to_bytes(body, 1024 * 1024).await.unwrap();
-        let action = ChangeTaskRequest::decode(&mut bytes.as_ref()).unwrap().action;
-        (Request::from_parts(parts, bytes.into()), action)
+        let command = ChangeTaskRequest::decode(&mut bytes.as_ref()).unwrap();
+        if matches!(fault, Fault::HoldFirstSubmission)
+            && matches!(&command.action, Some(Action::RequestPermission(_)))
+            && armed.swap(false, Ordering::SeqCst)
+        {
+            *gate.delayed.lock().unwrap() = Some(command);
+            gate.stalled.notify_one();
+            return std::future::pending().await;
+        }
+        (Request::from_parts(parts, bytes.into()), command.action)
     } else {
         (request, None)
     };
@@ -50,6 +67,10 @@ async fn intercept(
     if submission && matches!(fault, Fault::StallRead) {
         armed.store(true, Ordering::SeqCst);
     }
+    if matches!(fault, Fault::HoldClear) && matches!(action, Some(Action::ClearPermission(_))) {
+        gate.stalled.notify_one();
+        gate.resume.notified().await;
+    }
     let response = next.run(request).await;
     if submission && matches!(fault, Fault::LoseSubmissionReplyAndRejectFirstClear) {
         return unavailable.into_response();
@@ -57,18 +78,18 @@ async fn intercept(
     if (submission && matches!(fault, Fault::StallSubmission))
         || (read && matches!(fault, Fault::StallRead) && armed.swap(false, Ordering::SeqCst))
     {
-        stalled.notify_one();
+        gate.stalled.notify_one();
         std::future::pending::<()>().await;
     }
     response
 }
 
-async fn fixture(fault: Fault) -> (BoardFixture, String, u64, Arc<Notify>) {
-    let stalled = Arc::new(Notify::new());
-    let signal = stalled.clone();
+async fn fixture(fault: Fault) -> (BoardFixture, String, u64, Arc<Gate>) {
+    let gate = Arc::new(Gate::default());
+    let signal = gate.clone();
     let armed = Arc::new(AtomicBool::new(matches!(
         fault,
-        Fault::RejectFirstClear | Fault::LoseSubmissionReplyAndRejectFirstClear
+        Fault::HoldFirstSubmission | Fault::RejectFirstClear | Fault::LoseSubmissionReplyAndRejectFirstClear
     )));
     let board = Box::pin(board_with_router(|router| {
         router.layer(axum::middleware::from_fn(move |request: Request, next: Next| {
@@ -93,7 +114,7 @@ async fn fixture(fault: Fault) -> (BoardFixture, String, u64, Arc<Notify>) {
     tasks::record_session(&board.client, &board.board, &task, "session")
         .await
         .unwrap();
-    (board, id, task.epoch(), stalled)
+    (board, id, task.epoch(), gate)
 }
 
 fn responder(board: &BoardFixture, id: &str) -> BoardPermissionResponder {
@@ -125,10 +146,10 @@ async fn approve_pending(board: &BoardFixture, id: &str, call: &str) {
 }
 
 async fn cancel_stalled(fault: Fault) {
-    let (board, id, epoch, stalled) = fixture(fault).await;
+    let (board, id, epoch, gate) = fixture(fault).await;
     let worker = responder(&board, &id);
     let cancel = async {
-        stalled.notified().await;
+        gate.stalled.notified().await;
         worker.cancel();
     };
     let result = tokio::time::timeout(WAIT / 2, async {
@@ -156,6 +177,51 @@ async fn permission_worker_cancels_during_submission() {
 #[tokio::test]
 async fn permission_worker_cancels_during_read() {
     cancel_stalled(Fault::StallRead).await;
+}
+
+#[tokio::test]
+async fn permission_worker_fences_a_submission_arriving_after_an_empty_read() {
+    let (board, id, epoch, gate) = fixture(Fault::HoldFirstSubmission).await;
+    let worker = responder(&board, &id);
+    let cancel = async {
+        gate.stalled.notified().await;
+        worker.cancel();
+    };
+    let first = worker.request(identity(epoch, "first"), options("Allow"));
+    let (result, ()) = tokio::time::timeout(WAIT, async { tokio::join!(first, cancel) })
+        .await
+        .unwrap();
+    assert_eq!(result, Err(PermissionError::Cancelled));
+
+    // Deliver the original write after cancellation and the worker's reconciliation.
+    let delayed = gate.delayed.lock().unwrap().take().unwrap();
+    board.client.change_task(delayed).await.unwrap();
+    assert!(thread(&board, &id).await.task.permission.as_option().is_none());
+    let next = worker.request(identity(epoch, "second"), options("Allow"));
+    let (answer, ()) = tokio::time::timeout(WAIT, async {
+        tokio::join!(next, approve_pending(&board, &id, "second"))
+    })
+    .await
+    .unwrap();
+    assert_eq!(answer.unwrap().option_id, "yes");
+}
+
+#[tokio::test]
+async fn permission_worker_fences_a_selection_cancelled_during_cleanup() {
+    let (board, id, epoch, gate) = fixture(Fault::HoldClear).await;
+    let worker = responder(&board, &id);
+    let first = worker.request(identity(epoch, "first"), options("Allow"));
+    let review_then_cancel = async {
+        approve_pending(&board, &id, "first").await;
+        gate.stalled.notified().await;
+        worker.cancel();
+        gate.resume.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(WAIT, async { tokio::join!(first, review_then_cancel) })
+        .await
+        .unwrap();
+    assert_eq!(result, Err(PermissionError::Cancelled));
+    assert!(thread(&board, &id).await.task.permission.as_option().is_none());
 }
 
 async fn recover_clear(fault: Fault) {

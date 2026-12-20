@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -5,7 +6,9 @@ use axum::{extract::Request, http::StatusCode, middleware::Next, response::IntoR
 use board_acp_worker::{PermissionPolicy, Turn, run_one};
 use board_client::tasks::{self, HeldTask, RunTarget};
 use board_client::trogonai::board::v1 as api;
+use board_client::trogonai::board::v1::change_task_request::Action;
 use buffa::Message;
+use connectrpc::{ConnectError, ErrorCode};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
@@ -69,12 +72,21 @@ async fn a_rejected_report_does_not_block_a_corrected_snapshot() {
     assert_eq!(thread(&fixture, &task.id).await.task.live_run.terminal, "corrected");
 }
 
-async fn intercept_first_report(stall: bool) -> (BoardFixture, oneshot::Receiver<api::ChangeTaskRequest>) {
+#[derive(Clone, Copy)]
+enum WriteFault {
+    Unavailable,
+    Stall,
+    StallThenDeny,
+}
+
+async fn intercept_first_write(fault: WriteFault) -> (BoardFixture, oneshot::Receiver<api::ChangeTaskRequest>) {
     let (sender, first) = oneshot::channel();
     let sender = Arc::new(Mutex::new(Some(sender)));
+    let deny_retry = Arc::new(AtomicBool::new(matches!(fault, WriteFault::StallThenDeny)));
     let fixture = Box::pin(board_with_router(|router| {
         router.layer(axum::middleware::from_fn(move |request: Request, next: Next| {
             let sender = sender.clone();
+            let deny_retry = deny_retry.clone();
             async move {
                 if !request.uri().path().ends_with("/ChangeTask") {
                     return next.run(request).await;
@@ -84,15 +96,18 @@ async fn intercept_first_report(stall: bool) -> (BoardFixture, oneshot::Receiver
                 let command = api::ChangeTaskRequest::decode(&mut bytes.as_ref()).unwrap();
                 if matches!(
                     &command.action,
-                    Some(api::change_task_request::Action::RecordLiveRun(_))
+                    Some(Action::RecordLiveRun(_) | Action::ClearLiveRun(_))
                 ) {
                     let held = sender.lock().unwrap().take();
                     if let Some(held) = held {
                         held.send(command).unwrap();
-                        if stall {
+                        if !matches!(fault, WriteFault::Unavailable) {
                             std::future::pending::<()>().await;
                         }
                         return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
+                    if deny_retry.swap(false, Ordering::SeqCst) {
+                        return StatusCode::FORBIDDEN.into_response();
                     }
                 }
                 next.run(Request::from_parts(parts, bytes.into())).await
@@ -103,20 +118,64 @@ async fn intercept_first_report(stall: bool) -> (BoardFixture, oneshot::Receiver
     (fixture, first)
 }
 
+async fn time_out_write(
+    first: impl Future<Output = anyhow::Result<()>>,
+    held: oneshot::Receiver<api::ChangeTaskRequest>,
+) -> api::ChangeTaskRequest {
+    tokio::pin!(first);
+    let held = tokio::select! {
+        result = &mut first => panic!("write was not held: {result:?}"),
+        request = tokio::time::timeout(WAIT, held) => request.unwrap().unwrap(),
+    };
+    assert!(tokio::time::timeout(Duration::from_millis(20), first).await.is_err());
+    held
+}
+
 #[tokio::test]
 async fn delayed_report_after_timeout_cannot_replace_a_newer_snapshot() {
-    let (fixture, held) = intercept_first_report(true).await;
+    let (fixture, held) = intercept_first_write(WriteFault::Stall).await;
     let task = claim(&fixture).await;
-    let old = {
-        let first = report(&fixture, &task, "first");
-        tokio::pin!(first);
-        let held = tokio::select! {
-            result = &mut first => panic!("report was not held: {result:?}"),
-            request = tokio::time::timeout(WAIT, held) => request.unwrap().unwrap(),
-        };
-        assert!(tokio::time::timeout(Duration::from_millis(20), first).await.is_err());
-        held
-    };
+    let old = time_out_write(report(&fixture, &task, "first"), held).await;
+    report(&fixture, &task, "second").await.unwrap();
+    fixture.client.change_task(old).await.unwrap();
+    assert_eq!(thread(&fixture, &task.id).await.task.live_run.terminal, "second");
+}
+
+#[tokio::test]
+async fn receipt_for_empty_clear_prevents_a_late_clear_from_removing_a_new_report() {
+    let (fixture, held) = intercept_first_write(WriteFault::Stall).await;
+    let task = claim(&fixture).await;
+    let clear = tasks::clear_live_run(&fixture.client, &fixture.board, &task, "session");
+    let old = time_out_write(clear, held).await;
+    report(&fixture, &task, "new").await.unwrap();
+    fixture.client.change_task(old).await.unwrap();
+    assert_eq!(thread(&fixture, &task.id).await.task.live_run.terminal, "new");
+}
+
+#[tokio::test]
+async fn receipt_for_identical_report_prevents_a_late_report_from_replacing_a_newer_one() {
+    let (fixture, held) = intercept_first_write(WriteFault::Stall).await;
+    let task = claim(&fixture).await;
+    let old = time_out_write(report(&fixture, &task, "first"), held).await;
+    let mut duplicate = old.clone();
+    duplicate.idempotency_key = Some("another-report".into());
+    fixture.client.change_task(duplicate).await.unwrap();
+    report(&fixture, &task, "second").await.unwrap();
+    fixture.client.change_task(old).await.unwrap();
+    assert_eq!(thread(&fixture, &task.id).await.task.live_run.terminal, "second");
+}
+
+#[tokio::test]
+async fn receipt_still_required_after_a_denied_retry_of_an_uncertain_report() {
+    let (fixture, held) = intercept_first_write(WriteFault::StallThenDeny).await;
+    let task = claim(&fixture).await;
+    let old = time_out_write(report(&fixture, &task, "first"), held).await;
+    let denied = report(&fixture, &task, "second").await.unwrap_err();
+    assert_eq!(
+        denied.downcast_ref::<ConnectError>().unwrap().code,
+        ErrorCode::PermissionDenied
+    );
+    assert!(thread(&fixture, &task.id).await.task.live_run.as_option().is_none());
     report(&fixture, &task, "second").await.unwrap();
     fixture.client.change_task(old).await.unwrap();
     assert_eq!(thread(&fixture, &task.id).await.task.live_run.terminal, "second");
@@ -124,7 +183,7 @@ async fn delayed_report_after_timeout_cannot_replace_a_newer_snapshot() {
 
 #[tokio::test]
 async fn quiet_turn_retries_a_failed_report_without_another_agent_update() {
-    let (fixture, first) = intercept_first_report(false).await;
+    let (fixture, first) = intercept_first_write(WriteFault::Unavailable).await;
     let id = ready_task(&fixture, "hang forever").await;
     with_agent(Arc::new(Seen::default()), PermissionPolicy::Deny, |bridge, client| {
         Box::pin(async move {

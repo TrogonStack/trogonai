@@ -453,9 +453,13 @@ pub fn retry_live_run_write(error: &anyhow::Error) -> bool {
 
 impl LiveRunWrite {
     async fn send(&mut self, client: &BoardClient, board: &str, task: &HeldTask) -> Result<()> {
-        self.needs_receipt = true;
+        // An access denial on a retry says nothing about the first attempt.
+        // Keep the fence set across dropped futures until Board confirms the key.
+        let unresolved = std::mem::replace(&mut self.needs_receipt, true);
         let result = settle(client, board, task, &self.key, self.action.clone()).await;
-        self.needs_receipt = result.as_ref().is_err_and(retry_live_run_write);
+        self.needs_receipt = result
+            .as_ref()
+            .is_err_and(|error| unresolved || retry_live_run_write(error));
         result
     }
 }
@@ -469,11 +473,8 @@ async fn change_live_run(client: &BoardClient, board: &str, task: &HeldTask, act
         // A timeout drops the client future, but the server may still append.
         // Establish the old key's receipt before allowing a newer snapshot
         // through, so any delayed copy replays that receipt.
-        if previous.needs_receipt
-            && let Err(error) = previous.send(client, board, task).await
-            && previous.needs_receipt
-        {
-            return Err(error);
+        if previous.needs_receipt {
+            previous.send(client, board, task).await?;
         }
     }
     let write = last.insert(LiveRunWrite {

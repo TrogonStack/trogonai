@@ -991,6 +991,8 @@ message TaskPermission {
   bool response_cancelled = 6;
   // Agent-reported operation summary. Absent when the agent gave no description.
   string operation = 7;
+  string request_id = 8;
+  uint64 expires_at_ms = 9;
 }
 message TaskLiveRun {
   string checkout = 1;
@@ -1079,6 +1081,10 @@ message RequestPermission {
   string tool_call = 3;
   repeated TaskPermissionOption options = 4;
   string operation = 5;
+  // A unique identifier for this callback within the task lease.
+  string request_id = 6;
+  // Absolute Unix time in milliseconds. Board rejects decisions at or after this time.
+  uint64 expires_at_ms = 7;
 }
 message AnswerPermission {
   uint64 epoch = 1;
@@ -1086,11 +1092,13 @@ message AnswerPermission {
   string tool_call = 3;
   string option_id = 4;
   bool cancelled = 5;
+  string request_id = 6;
 }
 message ClearPermission {
   uint64 epoch = 1;
   string session = 2;
   string tool_call = 3;
+  string request_id = 4;
 }
 message RecordLiveRun {
   uint64 epoch = 1;

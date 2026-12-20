@@ -37,9 +37,12 @@ use crate::constants::PERMISSION_REVIEW_SOURCE_PREFIX;
 use crate::constants::{INBOX_SCAN_CONFLICT_RETRIES, INBOX_SCAN_PAGE};
 
 fn permission_source_id(thread_id: &str, permission: &TaskPermission) -> String {
+    // The lease holder may reuse session and tool-call IDs. Only the
+    // request ID is unique for the entire lease, including after a clear.
     format!(
-        "{PERMISSION_REVIEW_SOURCE_PREFIX}{thread_id}:{}:{}:{}",
-        permission.epoch, permission.session, permission.tool_call
+        "{PERMISSION_REVIEW_SOURCE_PREFIX}v2:{thread_id}:{}:{}",
+        permission.epoch,
+        URL_SAFE_NO_PAD.encode(permission.request_id.as_deref().unwrap_or_default())
     )
 }
 
@@ -65,6 +68,10 @@ fn permission_reason(reason: &InboxReason) -> bool {
 impl Store {
     pub fn fail_inbox_source_reads(&mut self) {
         self.fail_inbox_source = true;
+    }
+
+    pub fn fail_inbox_permission_reads(&mut self) {
+        self.fail_permission_reads = true;
     }
 
     pub fn fail_inbox_subscription_reads(&mut self) {
@@ -701,6 +708,10 @@ impl Store {
         }
     }
 
+    async fn inbox_permission_candidates(&self, board: &str) -> Result<Vec<String>> {
+        TaskQueue::open(self).await?.permission_candidates(board).await
+    }
+
     // Access can change after the scan cursor passed the request. Recover
     // only previously unseen calls. Acknowledgement and dismissal both keep
     // their review revision, so later renewals cannot wake the item again.
@@ -711,16 +722,25 @@ impl Store {
         recipient: &InboxOwner,
         state: &InboxState,
     ) -> Result<bool> {
-        if matches!(caller.access.principal, Principal::Workload(_)) {
+        if !self.supervision_writes || matches!(caller.access.principal, Principal::Workload(_)) {
             return Ok(false);
         }
-        let queue = TaskQueue::open(self).await?;
+        let candidates = match self.inbox_permission_candidates(board).await {
+            Ok(candidates) => candidates,
+            Err(error) => {
+                tracing::warn!(board, %error, "Inbox permission discovery will retry on the next sync");
+                return Ok(false);
+            }
+        };
         let mut changed = false;
-        for id in queue.permission_candidates(board).await? {
+        for id in candidates {
             let (thread, permissions) = match self.read_thread_with_permissions(board, caller, &id).await {
                 Ok(result) => result,
                 Err(error) if authoritatively_unavailable(&error) => continue,
-                Err(error) => return Err(error),
+                Err(error) => {
+                    tracing::warn!(board, thread = id, %error, "Inbox permission discovery deferred");
+                    continue;
+                }
             };
             let Some(task) = thread.task() else { continue };
             let Some(permission) = task.permission() else { continue };
@@ -757,6 +777,14 @@ impl Store {
         Ok(changed)
     }
 
+    async fn inbox_permission_thread(&self, board: &str, thread: &str) -> Result<ThreadState> {
+        #[cfg(feature = "test-support")]
+        if self.fail_permission_reads {
+            anyhow::bail!("simulated permission thread read failure");
+        }
+        self.thread_state(board, thread).await
+    }
+
     // Capture candidates before reading current tasks. A concurrent scan can add a
     // new request in the meantime, and only the observed review revision may retire.
     async fn retract_stale_permissions(&self, board: &str, recipient: &InboxOwner, state: &InboxState) -> Result<bool> {
@@ -767,7 +795,13 @@ impl Store {
             }
             // The recipient stream is shared by credentials with different
             // capabilities. Only the task itself can retire its request.
-            let thread = self.thread_state(board, &item.issue_id).await?;
+            let thread = match self.inbox_permission_thread(board, &item.issue_id).await {
+                Ok(thread) => thread,
+                Err(error) => {
+                    tracing::warn!(board, thread = item.issue_id, %error, "Inbox permission retraction deferred");
+                    continue;
+                }
+            };
             let now = clock_ms()?;
             let current = thread
                 .root()
@@ -893,6 +927,10 @@ impl Store {
         let (thread, permissions) = match self.read_thread_with_permissions(board, caller, &item.issue_id).await {
             Ok(result) => result,
             Err(error) if authoritatively_unavailable(&error) => return Ok(None),
+            Err(error) if item.reasons.values().any(permission_reason) => {
+                tracing::warn!(board, thread = item.issue_id, %error, "Skipping unavailable permission thread");
+                return Ok(None);
+            }
             Err(error) => return Err(error),
         };
         let issue = self.inbox_issue(board, caller, &item.issue_id).await?;

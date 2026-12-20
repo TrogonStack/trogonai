@@ -36,7 +36,7 @@ jobs and devices.
 
 | Priority | Capability | Reviewer question | TrogonAI today | Gap or reuse |
 | --- | --- | --- | --- | --- |
-| P0 | Live agent supervision | Is the agent on this task still running? | **Partial.** The [task API][task-api] returns the recorded session ID and live-run metadata when present. The [inspector][inspector] shows the lease and session alongside the checkout, worker host, agent and any terminal, diff and result references the agent reports. [Console teams][preview] uses sample data. | [Open the run](#find-the-running-agent) from its task. Verify process identity before attaching an interactive terminal. |
+| P0 | Live agent supervision | Is the agent on this task still running? | **Partial.** The [task API][task-api] returns the recorded session ID and live-run metadata when present. The [inspector][inspector] shows the lease, session, agent and run status. Detailed reporting adds the checkout, worker host and any terminal, diff and result references. [Console teams][preview] uses sample data. | [Open the run](#find-the-running-agent) from its task. Verify process identity before attaching an interactive terminal. |
 | P0 | Live approvals through Board Inbox | Can I approve this tool call before the request expires? | **Available in supervised mode.** The Board task stores the request identity, available operation details and options. The Inbox directs an authorized reviewer to the task. Board records one decision. Delivery depends on a live ACP callback. | Verify the complete route in production. Keep the task action as the source of truth and reject stale, replaced, timed-out or canceled replies. |
 | P1 | Cross-device terminal handoff | Can I switch devices while the tests keep running? | **Partial.** [Workers reattach][worker] on the same lease. The [browser gateway][disconnect] requests closure when the socket drops. | Let an authorized viewer [rejoin the same shell](#return-to-the-same-terminal). Show replay gaps and define who may type. |
 | P1 | Machine and checkout discovery | Which machine holds my active checkout? | **Fragmented.** Sandbox offers [SSH to a lease][ssh] and a [worker dashboard][dashboard]. | Show which machines are reachable, which checkouts are active and where to continue a run. |
@@ -69,13 +69,15 @@ lifetimes. Each client answers a different part of the reviewer's question.
 
 The Board worker [records the session][record-session] and sends run
 updates to the [task API][task-api]. While the lease is current, the
-[inspector][inspector] shows the checkout, worker hostname when available
-and agent name. A pending call changes the displayed state to
+[inspector][inspector] shows the agent and reported status. A pending
+call changes the displayed state to
 **Waiting for permission**. A lease bounds how long a report stays visible.
 It cannot prove that the agent process is still responding.
 
-The worker uses Agent Client Protocol (ACP) updates to show the latest
-terminal ID, changed file path and result resource URI when supplied.
+With `BOARD_LIVE_RUN_DETAILS=true`, Board also records the checkout,
+worker hostname and the latest terminal ID, changed file path and result
+URI supplied through Agent Client Protocol (ACP). Channel readers can
+see those details in event history after the lease ends.
 The inspector opens HTTPS links and displays other references as text.
 A file path identifies the change. Viewing the patch or rejoining a shell
 requires access to the corresponding checkout or terminal. When the task
@@ -98,7 +100,9 @@ requests][permission-inbox] to the Inbox. The [Board worker][board-worker]
 claims the task, renews its lease and posts the agent's answer.
 
 - With `--supervised-permissions`, the worker records the lease epoch,
-  ACP session, tool-call ID and offered options on the task. Open the
+  ACP session, tool-call ID, unique request ID, deadline and offered options
+  on the task. A human reviewer needs Read, Post and Manage on the channel.
+  Open the
   Inbox item to inspect the agent's description, tool name, action and
   affected locations when supplied. Board omits raw tool input because it
   can contain sensitive data. If the effect is unclear, verify it with the
@@ -125,12 +129,14 @@ worker [initializes ACP v1][version]. Harness can also report
 against the [pending question][identity]. These paths already support
 interactive clients. The Board task action provides the route from an
 authorized reviewer back to the worker's live request, carrying the lease
-epoch, ACP session and tool-call identity through the response.
+epoch, ACP session, tool call and request ID through the response. Reusing
+a tool-call ID cannot make an old decision apply to a new request.
 
 The worker's `--permission-timeout` defaults to 30 seconds. On the
 NATS path, [the host][host] also limits [permission callbacks][callback]
 with an [operation timeout][operation] that [defaults to 30 seconds][timeout].
-The worker's timer covers submission and waiting for a reviewer. The host
+Board rejects decisions at or after the worker's deadline, even if the lease
+is renewed. The worker includes submission time in that deadline. The host
 starts its timer earlier. Leave time for transport and cleanup by setting a
 shorter worker timeout. The two-hour prompt timeout does not extend the
 review window.

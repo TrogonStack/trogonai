@@ -200,8 +200,11 @@ message TaskPermissionAnsweredEvent {
   string tool_call = 3 [features.field_presence = LEGACY_REQUIRED];
   string option_id = 4;
   bool cancelled = 5;
+  string request_id = 6;
 }
-message TaskPermissionClearedEvent {}
+message TaskPermissionClearedEvent {
+  string request_id = 1;
+}
 message TaskLiveRunRecordedEvent {
   TaskLiveRun live_run = 1 [features.field_presence = LEGACY_REQUIRED];
 }

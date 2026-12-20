@@ -5849,6 +5849,13 @@ pub struct TaskPermissionAnsweredEvent {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub cancelled: ::core::option::Option<bool>,
+    /// Field 6: `request_id`
+    #[serde(
+        rename = "requestId",
+        alias = "request_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub request_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for TaskPermissionAnsweredEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -5858,6 +5865,7 @@ impl ::core::fmt::Debug for TaskPermissionAnsweredEvent {
             .field("tool_call", &self.tool_call)
             .field("option_id", &self.option_id)
             .field("cancelled", &self.cancelled)
+            .field("request_id", &self.request_id)
             .finish()
     }
 }
@@ -5884,6 +5892,16 @@ impl TaskPermissionAnsweredEvent {
     ///Sets [`Self::cancelled`] to `Some(value)`, consuming and returning `self`.
     pub fn with_cancelled(mut self, value: bool) -> Self {
         self.cancelled = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::request_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_request_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.request_id = Some(value.into());
         self
     }
 }
@@ -5916,6 +5934,9 @@ impl ::buffa::Message for TaskPermissionAnsweredEvent {
         if self.cancelled.is_some() {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if let Some(ref v) = self.request_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -5933,6 +5954,9 @@ impl ::buffa::Message for TaskPermissionAnsweredEvent {
         }
         if let Some(v) = self.cancelled {
             ::buffa::types::put_bool_field(5u32, v, buf);
+        }
+        if let Some(ref v) = self.request_id {
+            ::buffa::types::put_string_field(6u32, v, buf);
         }
     }
     fn merge_field(
@@ -5988,6 +6012,18 @@ impl ::buffa::Message for TaskPermissionAnsweredEvent {
                     ::buffa::types::decode_bool(buf)?,
                 );
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .request_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -6000,6 +6036,7 @@ impl ::buffa::Message for TaskPermissionAnsweredEvent {
         self.tool_call.clear();
         self.option_id = ::core::option::Option::None;
         self.cancelled = ::core::option::Option::None;
+        self.request_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskPermissionAnsweredEvent {
@@ -6025,10 +6062,20 @@ pub const __TASK_PERMISSION_ANSWERED_EVENT_JSON_ANY: ::buffa::type_registry::Jso
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
-pub struct TaskPermissionClearedEvent {}
+pub struct TaskPermissionClearedEvent {
+    /// Field 1: `request_id`
+    #[serde(
+        rename = "requestId",
+        alias = "request_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub request_id: ::core::option::Option<::buffa::alloc::string::String>,
+}
 impl ::core::fmt::Debug for TaskPermissionClearedEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("TaskPermissionClearedEvent").finish()
+        f.debug_struct("TaskPermissionClearedEvent")
+            .field("request_id", &self.request_id)
+            .finish()
     }
 }
 impl TaskPermissionClearedEvent {
@@ -6037,6 +6084,18 @@ impl TaskPermissionClearedEvent {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskPermissionClearedEvent";
+}
+impl TaskPermissionClearedEvent {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::request_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_request_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.request_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(TaskPermissionClearedEvent);
 impl ::buffa::MessageName for TaskPermissionClearedEvent {
@@ -6057,16 +6116,22 @@ impl ::buffa::Message for TaskPermissionClearedEvent {
     fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        let size = 0u64;
+        let mut size = 0u64;
+        if let Some(ref v) = self.request_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
         &self,
         _cache: &mut ::buffa::SizeCache,
-        _buf: &mut impl ::buffa::EncodeSink,
+        buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
+        if let Some(ref v) = self.request_id {
+            ::buffa::types::put_string_field(1u32, v, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -6079,13 +6144,27 @@ impl ::buffa::Message for TaskPermissionClearedEvent {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .request_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
         }
         ::core::result::Result::Ok(())
     }
-    fn clear(&mut self) {}
+    fn clear(&mut self) {
+        self.request_id = ::core::option::Option::None;
+    }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskPermissionClearedEvent {
     fn serialize_proto_json<S: ::serde::Serializer>(

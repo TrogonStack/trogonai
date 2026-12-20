@@ -40,6 +40,7 @@ Set these variables using the service environment or credential manager.
 | `BOARD_NATS_CERT`, `BOARD_NATS_KEY` | Paths to a PEM client certificate and its private key for mutual TLS; set both, or neither |
 | `BOARD_NATS_CA` | Optional path to a PEM bundle that verifies the NATS server in addition to the system CA bundle |
 | `BOARD_SUPERVISION_WRITES` | Enables permission and live-run events after [upgrading the readers](#enable-agent-supervision). Defaults to `false`. |
+| `BOARD_LIVE_RUN_DETAILS` | Stores checkout paths, machine names, terminal IDs, diff paths and result references in run events. Defaults to `false`. |
 | `BOARD_STORE_PEERS` | Optional JSON array mapping board IDs to independent stores in the same tenant |
 | `BOARD_OIDC_ISSUER`, `BOARD_OIDC_AUDIENCE` | Trusted OIDC issuer and audience |
 | `BOARD_PUBLIC_URL` | Origin browsers use to reach the gateway, such as `https://board.example.com`; enables browser sign-in together with the client settings |
@@ -71,7 +72,22 @@ reports. Upgrade readers before allowing writers to publish either type.
 1. Verify that all replicas can read the new events in a test tenant.
    Check that an Inbox scan can advance past a live-run update and show
    a later mention.
+1. Confirm that human reviewers already have Read, Post and Manage on
+   the task channel. Manage also permits other administrative actions.
+   Keep posting access separate from review authority. A worker can cancel
+   its own pending call while it holds the lease.
+1. Keep `BOARD_LIVE_RUN_DETAILS` unset to record only the agent and
+   liveness in run reports. Enable it on every gateway only if all channel
+   readers may see the checkout path, machine name, terminal ID, changed
+   file path and result URI in event history. This includes unattended runs.
+   Ending a lease or switching the setting off leaves past events intact.
+   Permission requests separately record the operation summary, which may
+   include affected paths. Use a channel appropriate for that information.
 1. Set `BOARD_SUPERVISION_WRITES=true` on all gateways and restart them.
+   Upgrade workers and clients together. Each request needs a fresh
+   `requestId` and a future `expiresAtMs` in Unix milliseconds. Keep worker
+   and gateway clocks synchronized. Answers and clears must echo that ID
+   along with the lease epoch, session and tool call.
    Start the shared ACP worker with `--supervised-permissions` for human
    review. A disabled gateway rejects these writes with `failed_precondition`.
    An unattended worker can continue its task without publishing run details.

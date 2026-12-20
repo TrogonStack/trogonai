@@ -173,6 +173,8 @@ pub enum TaskCommand {
         session: String,
     },
     RequestPermission {
+        request_id: String,
+        expires_at_ms: u64,
         epoch: u64,
         session: String,
         tool_call: String,
@@ -181,6 +183,7 @@ pub enum TaskCommand {
         operation: Option<String>,
     },
     AnswerPermission {
+        request_id: String,
         epoch: u64,
         session: String,
         tool_call: String,
@@ -188,6 +191,7 @@ pub enum TaskCommand {
         cancelled: bool,
     },
     ClearPermission {
+        request_id: String,
         epoch: u64,
         session: String,
         tool_call: String,
@@ -344,6 +348,7 @@ impl TaskExt for Task {
             cancel_reason: None,
             block_kind: None,
             session: None,
+            permission_request_ids: Vec::new(),
             permission: Default::default(),
             live_run: Default::default(),
             status: status.into(),
@@ -736,6 +741,7 @@ impl TaskExt for Task {
             Some(TaskEventCase::Claimed(claimed)) => {
                 self.claim_token_hash = None;
                 if let Some(lease) = claimed.lease.as_option() {
+                    self.permission_request_ids.clear();
                     self.attempts = lease.epoch;
                     self.status = claimed_status(lease.clone()).into();
                 }
@@ -803,9 +809,15 @@ impl TaskExt for Task {
                     self.session = Some(recorded.session.clone());
                 }
             }
-            Some(TaskEventCase::PermissionRequested(requested)) => self.permission = requested.permission.clone(),
+            Some(TaskEventCase::PermissionRequested(requested)) => {
+                self.permission = requested.permission.clone();
+                if let Some(id) = self.permission.as_option().and_then(|p| p.request_id.as_ref()) {
+                    self.permission_request_ids.push(id.clone());
+                }
+            }
             Some(TaskEventCase::PermissionAnswered(answered)) => {
                 if let Some(permission) = self.permission.as_option_mut()
+                    && permission.request_id == answered.request_id
                     && permission.epoch == answered.epoch
                     && permission.session == answered.session
                     && permission.tool_call == answered.tool_call
@@ -814,7 +826,14 @@ impl TaskExt for Task {
                     permission.response_cancelled = answered.cancelled;
                 }
             }
-            Some(TaskEventCase::PermissionCleared(_)) => self.permission = Default::default(),
+            Some(TaskEventCase::PermissionCleared(cleared)) => {
+                if self
+                    .permission()
+                    .is_some_and(|pending| pending.request_id == cleared.request_id)
+                {
+                    self.permission = Default::default();
+                }
+            }
             Some(TaskEventCase::LiveRunRecorded(recorded)) => {
                 self.live_run = recorded.live_run.clone();
             }
@@ -914,6 +933,8 @@ impl TaskExt for Task {
                 session_recorded_event(checked_session(session)?.to_owned())
             }
             TaskCommand::RequestPermission {
+                request_id,
+                expires_at_ms,
                 epoch,
                 session,
                 tool_call,
@@ -925,24 +946,38 @@ impl TaskExt for Task {
                 if self.session() != Some(&session) {
                     return Err(TaskError::PermissionMismatch);
                 }
-                if tool_call.trim().is_empty() || options.is_empty() || self.permission().is_some() {
-                    return if self.permission().is_some()
-                        && self.permission().is_some_and(|pending| {
-                            pending.epoch == *epoch
-                                && pending.session == session
-                                && pending.tool_call == *tool_call
-                                && pending.options == *options
-                                && pending.operation == *operation
-                        }) {
-                        Ok(vec![])
-                    } else if self.permission().is_some() {
-                        Err(TaskError::PermissionPending)
-                    } else {
-                        Err(TaskError::InvalidPermission)
-                    };
+                if request_id.is_empty()
+                    || request_id.len() > 128
+                    || request_id.chars().any(|c| c.is_whitespace() || c.is_control())
+                    || tool_call.trim().is_empty()
+                    || options.is_empty()
+                    || *expires_at_ms <= now_ms
+                {
+                    return Err(TaskError::InvalidPermission);
                 }
                 checked_permission_options(options)?;
+                if let Some(pending) = self.permission()
+                    && pending.expires_at_ms.is_some_and(|expiry| expiry > now_ms)
+                {
+                    return if pending.request_id.as_ref() == Some(request_id)
+                        && pending.expires_at_ms == Some(*expires_at_ms)
+                        && pending.epoch == *epoch
+                        && pending.session == session
+                        && pending.tool_call == *tool_call
+                        && pending.options == *options
+                        && pending.operation == *operation
+                    {
+                        Ok(vec![])
+                    } else {
+                        Err(TaskError::PermissionPending)
+                    };
+                }
+                if self.permission_request_ids.contains(request_id) {
+                    return Err(TaskError::PermissionMismatch);
+                }
                 permission_requested_event(v1::TaskPermission {
+                    request_id: Some(request_id.clone()),
+                    expires_at_ms: Some(*expires_at_ms),
                     epoch: *epoch,
                     session,
                     tool_call: tool_call.clone(),
@@ -953,6 +988,7 @@ impl TaskExt for Task {
                 })
             }
             TaskCommand::AnswerPermission {
+                request_id,
                 epoch,
                 session,
                 tool_call,
@@ -961,7 +997,14 @@ impl TaskExt for Task {
             } => {
                 require_permission_lease(self, *epoch, now_ms)?;
                 let pending = self.permission().ok_or(TaskError::PermissionMismatch)?;
-                if pending.epoch != *epoch || pending.session != *session || pending.tool_call != *tool_call {
+                if pending.request_id.as_ref() != Some(request_id)
+                    || pending.epoch != *epoch
+                    || pending.session != *session
+                    || pending.tool_call != *tool_call
+                {
+                    return Err(TaskError::PermissionMismatch);
+                }
+                if pending.expires_at_ms.is_none_or(|deadline| now_ms >= deadline) {
                     return Err(TaskError::PermissionMismatch);
                 }
                 if (*cancelled && !option_id.is_empty())
@@ -974,19 +1017,24 @@ impl TaskExt for Task {
                 {
                     return Err(TaskError::PermissionPending);
                 }
-                permission_answered_event(*epoch, session, tool_call, option_id, *cancelled)
+                permission_answered_event(request_id, *epoch, session, tool_call, option_id, *cancelled)
             }
             TaskCommand::ClearPermission {
+                request_id,
                 epoch,
                 session,
                 tool_call,
             } => {
                 require_lease(self, actor, *epoch, now_ms, token_hash)?;
                 let pending = self.permission().ok_or(TaskError::PermissionMismatch)?;
-                if pending.epoch != *epoch || pending.session != *session || pending.tool_call != *tool_call {
+                if pending.request_id.as_ref() != Some(request_id)
+                    || pending.epoch != *epoch
+                    || pending.session != *session
+                    || pending.tool_call != *tool_call
+                {
                     return Err(TaskError::PermissionMismatch);
                 }
-                permission_cleared_event()
+                permission_cleared_event(request_id)
             }
             TaskCommand::RecordLiveRun {
                 epoch,
@@ -998,10 +1046,10 @@ impl TaskExt for Task {
                 if self.session() != Some(session) {
                     return Err(TaskError::PermissionMismatch);
                 }
-                if !live_run
+                if live_run
                     .checkout
                     .as_deref()
-                    .is_some_and(|value| !value.trim().is_empty())
+                    .is_some_and(|value| value.trim().is_empty())
                     || !live_run.agent.as_deref().is_some_and(|value| !value.trim().is_empty())
                     || !live_run
                         .liveness
@@ -1010,17 +1058,8 @@ impl TaskExt for Task {
                 {
                     return Err(TaskError::InvalidPermission);
                 }
-                if self.live_run().is_some_and(|run| {
-                    run.checkout == live_run.checkout
-                        && run.machine == live_run.machine
-                        && run.agent == live_run.agent
-                        && run.liveness == live_run.liveness
-                        && run.terminal == live_run.terminal
-                        && run.diff == live_run.diff
-                        && run.result == live_run.result
-                }) {
-                    return Ok(vec![]);
-                }
+                // Even an unchanged snapshot needs a durable receipt. A delayed
+                // copy must not overwrite an intervening record or clear.
                 live_run_recorded_event(live_run.clone())
             }
             TaskCommand::ClearLiveRun { epoch, session } => {
@@ -1029,9 +1068,7 @@ impl TaskExt for Task {
                 if self.session() != Some(session) {
                     return Err(TaskError::PermissionMismatch);
                 }
-                if self.live_run().is_none() {
-                    return Ok(vec![]);
-                }
+                // Bind the key even if the projection is already empty.
                 live_run_cleared_event()
             }
             TaskCommand::Block { epoch, reason: text }
@@ -1297,6 +1334,7 @@ fn permission_requested_event(permission: v1::TaskPermission) -> TaskEvent {
 }
 
 fn permission_answered_event(
+    request_id: &str,
     epoch: u64,
     session: &str,
     tool_call: &str,
@@ -1305,6 +1343,7 @@ fn permission_answered_event(
 ) -> TaskEvent {
     task_event(TaskEventCase::PermissionAnswered(Box::new(
         v1::TaskPermissionAnsweredEvent {
+            request_id: Some(request_id.to_owned()),
             epoch,
             session: session.to_owned(),
             tool_call: tool_call.to_owned(),
@@ -1314,8 +1353,12 @@ fn permission_answered_event(
     )))
 }
 
-fn permission_cleared_event() -> TaskEvent {
-    task_event(TaskEventCase::PermissionCleared(Box::default()))
+fn permission_cleared_event(request_id: &str) -> TaskEvent {
+    task_event(TaskEventCase::PermissionCleared(Box::new(
+        v1::TaskPermissionClearedEvent {
+            request_id: Some(request_id.to_owned()),
+        },
+    )))
 }
 
 fn live_run_recorded_event(live_run: v1::TaskLiveRun) -> TaskEvent {

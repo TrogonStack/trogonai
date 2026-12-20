@@ -257,6 +257,8 @@ fn permission_requests_are_fenced_by_epoch_identity_and_offered_options() {
     apply(
         &mut task,
         TaskCommand::RequestPermission {
+            request_id: "first".into(),
+            expires_at_ms: 150,
             operation: None,
             epoch: 1,
             session: "session-1".into(),
@@ -267,6 +269,8 @@ fn permission_requests_are_fenced_by_epoch_identity_and_offered_options() {
         101,
     );
     let request = |options| TaskCommand::RequestPermission {
+        request_id: "first".into(),
+        expires_at_ms: 150,
         operation: None,
         epoch: 1,
         session: "session-1".into(),
@@ -286,6 +290,7 @@ fn permission_requests_are_fenced_by_epoch_identity_and_offered_options() {
         Err(TaskError::PermissionPending)
     );
     let answer = |cancelled| TaskCommand::AnswerPermission {
+        request_id: "first".into(),
         epoch: 1,
         session: "session-1".into(),
         tool_call: "call-1".into(),
@@ -321,6 +326,7 @@ fn permission_requests_are_fenced_by_epoch_identity_and_offered_options() {
     assert_eq!(
         task.decide(
             &TaskCommand::AnswerPermission {
+                request_id: "first".into(),
                 epoch: 1,
                 session: "session-1".into(),
                 tool_call: "other-call".into(),
@@ -335,6 +341,7 @@ fn permission_requests_are_fenced_by_epoch_identity_and_offered_options() {
     assert_eq!(
         task.decide(
             &TaskCommand::AnswerPermission {
+                request_id: "first".into(),
                 epoch: 1,
                 session: "session-1".into(),
                 tool_call: "call-1".into(),
@@ -349,6 +356,7 @@ fn permission_requests_are_fenced_by_epoch_identity_and_offered_options() {
     apply(
         &mut task,
         TaskCommand::AnswerPermission {
+            request_id: "first".into(),
             epoch: 1,
             session: "session-1".into(),
             tool_call: "call-1".into(),
@@ -366,6 +374,7 @@ fn permission_requests_are_fenced_by_epoch_identity_and_offered_options() {
     assert_eq!(
         task.decide(
             &TaskCommand::AnswerPermission {
+                request_id: "first".into(),
                 epoch: 1,
                 session: "session-1".into(),
                 tool_call: "call-1".into(),
@@ -380,6 +389,7 @@ fn permission_requests_are_fenced_by_epoch_identity_and_offered_options() {
     apply(
         &mut task,
         TaskCommand::ClearPermission {
+            request_id: "first".into(),
             epoch: 1,
             session: "session-1".into(),
             tool_call: "call-1".into(),
@@ -406,6 +416,8 @@ fn permission_answer_after_lease_expiry_is_stale() {
     apply(
         &mut task,
         TaskCommand::RequestPermission {
+            request_id: "first".into(),
+            expires_at_ms: 150,
             operation: None,
             epoch: 1,
             session: "session-1".into(),
@@ -423,6 +435,7 @@ fn permission_answer_after_lease_expiry_is_stale() {
     assert_eq!(
         task.decide(
             &TaskCommand::AnswerPermission {
+                request_id: "first".into(),
                 epoch: 1,
                 session: "session-1".into(),
                 tool_call: "call-1".into(),
@@ -499,4 +512,81 @@ fn lease_epoch_names_exactly_the_commands_decide_fences_on_the_live_claim() {
             assert_eq!(command.lease_epoch(), Some(1), "{command:?}");
         }
     }
+}
+
+#[test]
+fn permission_instance_expires_even_if_the_lease_is_renewed() {
+    let mut task = Task::create(BTreeSet::new());
+    apply(&mut task, TaskCommand::Claim { lease_ms: 1000 }, "worker", 100);
+    apply(
+        &mut task,
+        TaskCommand::RecordSession {
+            epoch: 1,
+            session: "session".into(),
+        },
+        "worker",
+        100,
+    );
+    let request = |id: &str, expires_at_ms| TaskCommand::RequestPermission {
+        request_id: id.into(),
+        expires_at_ms,
+        epoch: 1,
+        session: "session".into(),
+        tool_call: "call".into(),
+        operation: None,
+        options: vec![v1::TaskPermissionOption {
+            option_id: "yes".into(),
+            label: "Allow".into(),
+            kind: "allow_once".into(),
+        }],
+    };
+    let answer = |id: &str| TaskCommand::AnswerPermission {
+        request_id: id.into(),
+        epoch: 1,
+        session: "session".into(),
+        tool_call: "call".into(),
+        option_id: "yes".into(),
+        cancelled: false,
+    };
+    let clear = |id: &str| TaskCommand::ClearPermission {
+        request_id: id.into(),
+        epoch: 1,
+        session: "session".into(),
+        tool_call: "call".into(),
+    };
+    apply(&mut task, request("a", 150), "worker", 101);
+    apply(
+        &mut task,
+        TaskCommand::Renew {
+            epoch: 1,
+            lease_ms: 2000,
+        },
+        "worker",
+        110,
+    );
+    assert!(task.decide(&answer("a"), "reviewer", 149).is_ok());
+    assert_eq!(
+        task.decide(&answer("a"), "reviewer", 150),
+        Err(TaskError::PermissionMismatch)
+    );
+    apply(&mut task, request("b", 180), "worker", 150);
+    assert_eq!(
+        task.decide(&answer("a"), "reviewer", 151),
+        Err(TaskError::PermissionMismatch)
+    );
+    assert_eq!(
+        task.decide(&clear("a"), "worker", 151),
+        Err(TaskError::PermissionMismatch)
+    );
+    apply(&mut task, clear("b"), "worker", 152);
+    assert_eq!(
+        task.decide(&request("a", 200), "worker", 153),
+        Err(TaskError::PermissionMismatch)
+    );
+    apply(&mut task, request("c", 200), "worker", 153);
+    assert_eq!(
+        task.decide(&answer("b"), "reviewer", 154),
+        Err(TaskError::PermissionMismatch)
+    );
+    apply(&mut task, answer("c"), "reviewer", 154);
 }

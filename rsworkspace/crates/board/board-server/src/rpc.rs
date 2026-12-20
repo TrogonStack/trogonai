@@ -51,6 +51,28 @@ use trogonai_proto::board::threads::{ConversationActionCase, TaskStatusCase};
 
 type RpcResult<T> = Result<T, ConnectError>;
 
+fn task_error_code(e: &t::TaskError) -> ErrorCode {
+    match e {
+        t::TaskError::InvalidDuration
+        | t::TaskError::InvalidActor
+        | t::TaskError::InvalidReason
+        | t::TaskError::InvalidSession
+        | t::TaskError::InvalidPermission
+        | t::TaskError::InvalidDependencies => ErrorCode::InvalidArgument,
+        t::TaskError::InvalidState
+        | t::TaskError::StaleLease
+        | t::TaskError::ClaimHeld
+        | t::TaskError::ClaimAssigned
+        | t::TaskError::ClaimWaiting
+        | t::TaskError::ClaimBlocked
+        | t::TaskError::ClaimFinished
+        | t::TaskError::PermissionPending
+        | t::TaskError::PermissionMismatch
+        | t::TaskError::PermissionOption
+        | t::TaskError::TooManyAttempts => ErrorCode::FailedPrecondition,
+    }
+}
+
 fn invalid(message: impl ToString) -> ConnectError {
     ConnectError::new(ErrorCode::InvalidArgument, message.to_string())
 }
@@ -117,25 +139,7 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             return ConnectError::new(code, e.to_string());
         }
         if let Some(e) = cause.downcast_ref::<t::TaskError>() {
-            let code = match e {
-                t::TaskError::InvalidDuration
-                | t::TaskError::InvalidActor
-                | t::TaskError::InvalidReason
-                | t::TaskError::InvalidSession
-                | t::TaskError::InvalidPermission
-                | t::TaskError::InvalidDependencies => ErrorCode::InvalidArgument,
-                t::TaskError::InvalidState
-                | t::TaskError::StaleLease
-                | t::TaskError::ClaimHeld
-                | t::TaskError::ClaimAssigned
-                | t::TaskError::ClaimWaiting
-                | t::TaskError::ClaimBlocked
-                | t::TaskError::ClaimFinished
-                | t::TaskError::PermissionPending
-                | t::TaskError::PermissionMismatch
-                | t::TaskError::PermissionOption
-                | t::TaskError::TooManyAttempts => ErrorCode::FailedPrecondition,
-            };
+            let code = task_error_code(e);
             return ConnectError::new(code, e.to_string());
         }
         if let Some(e) = cause.downcast_ref::<WorkflowError>() {
@@ -239,6 +243,7 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
         }
         if let Some(e) = cause.downcast_ref::<th::ThreadError>() {
             let code = match e {
+                th::ThreadError::Task(error) => task_error_code(error),
                 th::ThreadError::TransferFenced | th::ThreadError::Enrolled => ErrorCode::FailedPrecondition,
                 th::ThreadError::Locked | th::ThreadError::WorkloadRequired => ErrorCode::PermissionDenied,
                 th::ThreadError::NoMessage | th::ThreadError::NoTask | th::ThreadError::NoThread => ErrorCode::NotFound,
@@ -501,6 +506,8 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
             session: c.session,
         },
         ChangeTaskAction::RequestPermission(c) => Cmd::RequestPermission {
+            request_id: c.request_id,
+            expires_at_ms: c.expires_at_ms,
             epoch: c.epoch,
             session: c.session,
             tool_call: c.tool_call,
@@ -516,6 +523,7 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
                 .collect(),
         },
         ChangeTaskAction::AnswerPermission(c) => Cmd::AnswerPermission {
+            request_id: c.request_id,
             epoch: c.epoch,
             session: c.session,
             tool_call: c.tool_call,
@@ -523,6 +531,7 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
             cancelled: c.cancelled,
         },
         ChangeTaskAction::ClearPermission(c) => Cmd::ClearPermission {
+            request_id: c.request_id,
             epoch: c.epoch,
             session: c.session,
             tool_call: c.tool_call,
@@ -752,6 +761,8 @@ fn task_out(task: &t::Task) -> api::Task {
 }
 fn task_permission_out(permission: &t::v1::TaskPermission) -> api::TaskPermission {
     api::TaskPermission {
+        request_id: permission.request_id.clone().unwrap_or_default(),
+        expires_at_ms: permission.expires_at_ms.unwrap_or_default(),
         epoch: permission.epoch,
         session: permission.session.clone(),
         tool_call: permission.tool_call.clone(),

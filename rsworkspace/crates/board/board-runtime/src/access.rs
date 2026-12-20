@@ -364,7 +364,9 @@ pub(crate) fn pending_permission(task: &Task, now_ms: u64) -> Option<&TaskPermis
         return None;
     };
     let lease = claimed.lease.as_option()?;
-    (lease.epoch == permission.epoch
+    (permission.request_id.as_ref().is_some_and(|id| !id.is_empty())
+        && permission.expires_at_ms.is_some_and(|deadline| now_ms < deadline)
+        && lease.epoch == permission.epoch
         && lease.expires_at_ms > now_ms
         && task.session() == Some(permission.session.as_str())
         && permission.response_option_id.as_deref().unwrap_or_default().is_empty()
@@ -476,7 +478,10 @@ impl Store {
             && task.lease_is_workload.is_none_or(|kind| kind == workload)
             && task.can_manage_native_lease(&actor, now_ms);
         let can_configure = native_task_configuration_access(permissions, locked, Some(&root.author), &actor);
-        let can_answer_permission = can_write && !workload && pending_permission(task, now_ms).is_some();
+        let can_answer_permission = can_write
+            && !workload
+            && permissions.contains(&Permission::Manage)
+            && pending_permission(task, now_ms).is_some();
         let can_complete = if let Some(TaskStatusCase::Claimed(claimed)) = task.status().case()
             && can_manage_lease
             && let Some(lease) = claimed.lease.as_option()
@@ -878,8 +883,15 @@ impl Store {
                 command: TaskCommand::AnswerPermission { cancelled, .. },
                 ..
             } => {
-                native_task_write_access(&rights, current.conversation().locked)
-                    && (*cancelled || !matches!(caller.access.principal, Principal::Workload(_)))
+                let workload = matches!(caller.access.principal, Principal::Workload(_));
+                let reviewer = !workload && rights.contains(&Permission::Manage);
+                let now_ms = crate::tasks::clock_ms()?;
+                let holder = *cancelled
+                    && current.task().is_some_and(|task| {
+                        task.lease_is_workload.is_none_or(|kind| kind == workload)
+                            && task.can_manage_native_lease(&actor, now_ms)
+                    });
+                native_task_write_access(&rights, current.conversation().locked) && (reviewer || holder)
             }
             ThreadAction::Task { .. } => native_task_write_access(&rights, current.conversation().locked),
         };

@@ -1,14 +1,15 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use agent_client_protocol::v1::schema::PermissionOptionKind;
 use board_client::BoardClient;
 use board_client::trogonai::board::v1::{self as api, change_task_request::Action};
 use connectrpc::ErrorCode;
 use sha2::{Digest, Sha256};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 use tokio_util::sync::CancellationToken;
+use trogon_std::time::{EpochClock, SystemClock};
 
 use crate::{PermissionChoice, PermissionError, PermissionIdentity, PermissionOption, PermissionResponder};
 
@@ -32,17 +33,25 @@ struct Binding {
 struct Callbacks {
     seen: HashSet<PermissionIdentity>,
     // Install before submitting so dropping the callback cannot lose the cleanup obligation.
-    pending: Option<api::RequestPermission>,
+    pending: Option<Pending>,
+}
+
+struct Pending {
+    request: api::RequestPermission,
+    deadline: Instant,
+    submission: Submission,
 }
 
 enum Submission {
+    NoWrite,
     Uncertain,
-    Rejected,
     Accepted,
 }
 
 fn matches_request(request: &api::RequestPermission, permission: &api::TaskPermission) -> bool {
     permission.epoch == request.epoch
+        && permission.request_id == request.request_id
+        && permission.expires_at_ms == request.expires_at_ms
         && permission.session == request.session
         && permission.tool_call == request.tool_call
         && permission.options == request.options
@@ -93,6 +102,7 @@ impl BoardPermissionResponder {
         digest.update(identity.session.as_bytes());
         digest.update((identity.tool_call.len() as u64).to_be_bytes());
         digest.update(identity.tool_call.as_bytes());
+        digest.update(identity.request_id.as_bytes());
         format!("{prefix}-{}", hex::encode(digest.finalize()))
     }
 
@@ -140,6 +150,7 @@ impl BoardPermissionResponder {
     async fn cleanup(&self, task: &str, request: &api::RequestPermission, cancel: bool) -> bool {
         if cancel {
             let action = Action::AnswerPermission(Box::new(api::AnswerPermission {
+                request_id: request.request_id.clone(),
                 epoch: request.epoch,
                 session: request.session.clone(),
                 tool_call: request.tool_call.clone(),
@@ -154,6 +165,7 @@ impl BoardPermissionResponder {
             }
         }
         let action = Action::ClearPermission(Box::new(api::ClearPermission {
+            request_id: request.request_id.clone(),
             epoch: request.epoch,
             session: request.session.clone(),
             tool_call: request.tool_call.clone(),
@@ -165,15 +177,38 @@ impl BoardPermissionResponder {
         )
     }
 
-    async fn reconcile(&self, task: &str, request: &api::RequestPermission) -> bool {
-        let current = match timeout(self.timeout, self.read(task)).await {
-            Ok(Ok(Some(current))) => current,
-            Ok(Ok(None)) => return true,
-            _ => return false,
+    async fn submit(&self, task: &str, request: &api::RequestPermission) -> Result<(), ErrorCode> {
+        let action = Action::RequestPermission(Box::new(request.clone()));
+        self.change(task, request, "permission-request", action).await
+    }
+
+    async fn reconcile(&self, task: &str, pending: &mut Pending) -> bool {
+        let request = &pending.request;
+        let Ok(Ok(mut current)) = timeout(self.timeout, self.read(task)).await else {
+            return false;
         };
-        if !matches_request(request, &current) {
-            return true;
+        // An empty read can overtake an in-flight append. Establish its receipt
+        // using the original key so a delayed copy cannot reopen the request.
+        if matches!(pending.submission, Submission::Uncertain)
+            && !current.as_ref().is_some_and(|p| matches_request(request, p))
+            && Instant::now() < pending.deadline
+        {
+            if !matches!(
+                timeout_at(pending.deadline, self.submit(task, request)).await,
+                Ok(Ok(()))
+            ) {
+                return false;
+            }
+            pending.submission = Submission::Accepted;
+            let Ok(Ok(after_replay)) = timeout(self.timeout, self.read(task)).await else {
+                return false;
+            };
+            current = after_replay;
         }
+        let Some(current) = current.filter(|p| matches_request(request, p)) else {
+            return true;
+        };
+        pending.submission = Submission::Accepted;
         self.cleanup(
             task,
             request,
@@ -182,14 +217,10 @@ impl BoardPermissionResponder {
         .await
     }
 
-    async fn submit_and_wait(
-        &self,
-        task: &str,
-        request: &api::RequestPermission,
-        submission: &mut Submission,
-    ) -> Result<PermissionChoice, PermissionError> {
-        let action = Action::RequestPermission(Box::new(request.clone()));
-        if let Err(code) = self.change(task, request, "permission-request", action).await {
+    async fn submit_and_wait(&self, task: &str, pending: &mut Pending) -> Result<PermissionChoice, PermissionError> {
+        let request = &pending.request;
+        pending.submission = Submission::Uncertain;
+        if let Err(code) = self.submit(task, request).await {
             // A rejected submission may name another waiter's call. A lost
             // response, on the other hand, may follow a committed write.
             if matches!(
@@ -202,11 +233,11 @@ impl BoardPermissionResponder {
                     | ErrorCode::NotFound
                     | ErrorCode::Aborted
             ) {
-                *submission = Submission::Rejected;
+                pending.submission = Submission::NoWrite;
             }
             return Err(PermissionError::Stale);
         }
-        *submission = Submission::Accepted;
+        pending.submission = Submission::Accepted;
         loop {
             if let Ok(current) = self.read(task).await {
                 let Some(permission) = current.filter(|current| matches_request(request, current)) else {
@@ -256,7 +287,7 @@ impl PermissionResponder for BoardPermissionResponder {
             .ok_or(PermissionError::Stale)?;
         let mut callbacks = binding.callbacks.try_lock().map_err(|_| PermissionError::Replaced)?;
         let task = &binding.task;
-        if let Some(prior) = &callbacks.pending {
+        if let Some(prior) = &mut callbacks.pending {
             tokio::select! {
                 () = binding.cancelled.cancelled() => return Err(PermissionError::Cancelled),
                 cleared = self.reconcile(task, prior) => {
@@ -270,7 +301,19 @@ impl PermissionResponder for BoardPermissionResponder {
         if !callbacks.seen.insert(identity.clone()) {
             return Err(PermissionError::Stale);
         }
+        let deadline = Instant::now()
+            .checked_add(self.timeout)
+            .ok_or(PermissionError::TimedOut)?;
+        let expires_at_ms = SystemClock
+            .system_time()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|now| now.checked_add(self.timeout))
+            .and_then(|expires| u64::try_from(expires.as_millis()).ok())
+            .ok_or(PermissionError::TimedOut)?;
         let request = api::RequestPermission {
+            request_id: ulid::Ulid::generate().to_string().to_lowercase(),
+            expires_at_ms,
             epoch: identity.epoch,
             session: identity.session,
             tool_call: identity.tool_call,
@@ -278,22 +321,31 @@ impl PermissionResponder for BoardPermissionResponder {
             options: options.into_iter().map(board_option).collect(),
             ..Default::default()
         };
-        callbacks.pending = Some(request.clone());
-        let mut submission = Submission::Uncertain;
+        let pending = callbacks.pending.insert(Pending {
+            request,
+            deadline,
+            submission: Submission::NoWrite,
+        });
         let result = tokio::select! {
             biased;
             () = binding.cancelled.cancelled() => Err(PermissionError::Cancelled),
-            answer = timeout(self.timeout, self.submit_and_wait(task, &request, &mut submission)) =>
+            answer = timeout_at(deadline, self.submit_and_wait(task, pending)) =>
                 answer.unwrap_or(Err(PermissionError::TimedOut)),
         };
-        let cleared = match submission {
-            Submission::Rejected => true,
-            Submission::Uncertain => self.reconcile(task, &request).await,
+        let cleared = match pending.submission {
+            Submission::NoWrite => true,
+            Submission::Uncertain => self.reconcile(task, pending).await,
             Submission::Accepted if result == Err(PermissionError::Stale) => true,
-            Submission::Accepted => self.cleanup(task, &request, result.is_err()).await,
+            Submission::Accepted => self.cleanup(task, &pending.request, result.is_err()).await,
         };
         if cleared {
             callbacks.pending = None;
+        }
+        if binding.cancelled.is_cancelled() {
+            return Err(PermissionError::Cancelled);
+        }
+        if result.is_ok() && Instant::now() >= deadline {
+            return Err(PermissionError::TimedOut);
         }
         result
     }

@@ -260,10 +260,13 @@ impl StreamSubjectResolver<str> for Resolver {
 pub struct Store {
     tenant_id: String,
     supervision_writes: bool,
+    live_run_details: bool,
     #[cfg(feature = "test-support")]
     skip_link_reconcile: bool,
     #[cfg(feature = "test-support")]
     fail_deletion_catch_up: bool,
+    #[cfg(feature = "test-support")]
+    fail_permission_reads: bool,
     #[cfg(feature = "test-support")]
     fail_inbox_source: bool,
     #[cfg(feature = "test-support")]
@@ -443,10 +446,13 @@ impl Store {
         Ok(Self {
             tenant_id: "default".to_owned(),
             supervision_writes: false,
+            live_run_details: false,
             #[cfg(feature = "test-support")]
             skip_link_reconcile: false,
             #[cfg(feature = "test-support")]
             fail_deletion_catch_up: false,
+            #[cfg(feature = "test-support")]
+            fail_permission_reads: false,
             #[cfg(feature = "test-support")]
             fail_inbox_source: false,
             #[cfg(feature = "test-support")]
@@ -468,6 +474,12 @@ impl Store {
     /// Enable only after every reader of the shared event stream understands supervision events.
     pub fn with_supervision_writes(mut self, enabled: bool) -> Self {
         self.supervision_writes = enabled;
+        self
+    }
+
+    /// Detailed run references remain in the event stream after a claim ends.
+    pub fn with_live_run_details(mut self, enabled: bool) -> Self {
+        self.live_run_details = enabled;
         self
     }
 
@@ -643,6 +655,31 @@ impl Store {
         {
             return Err(SupervisionWritesDisabledError.into());
         }
+        let mut filtered;
+        let cmd = if !self.live_run_details
+            && matches!(
+                &cmd.action,
+                ThreadAction::Task {
+                    command: TaskCommand::RecordLiveRun { .. },
+                    ..
+                }
+            ) {
+            filtered = Box::new(cmd.clone());
+            if let ThreadAction::Task {
+                command: TaskCommand::RecordLiveRun { live_run, .. },
+                ..
+            } = &mut filtered.action
+            {
+                *live_run = board_domain::task::v1::TaskLiveRun {
+                    agent: live_run.agent.take(),
+                    liveness: live_run.liveness.take(),
+                    ..Default::default()
+                };
+            }
+            filtered.as_ref()
+        } else {
+            cmd
+        };
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
         let mut execution = snapshots.command(&adapter, cmd).with_expected_revision(expected);

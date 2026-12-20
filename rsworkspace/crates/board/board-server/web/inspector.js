@@ -466,9 +466,9 @@ function notifyMentions(events) {
   for (const event of events) {
     const {kind, message, threadId, channel} = event;
     const permission = event.permission || event.task?.permission || message?.permission;
-    const permissionIdentity = permission && [permission.epoch, permission.session, permission.toolCall].every(value => value !== undefined)
-      ? `${permission.epoch}:${permission.session}:${permission.toolCall}` : threadId;
-    const permissionKey = permissionIdentity && `permission:${threadId}:${permissionIdentity}`;
+    const permissionKey = permission?.requestId
+      ? JSON.stringify(["permission", threadId, permission.epoch, permission.requestId])
+      : null;
     if (kind === "task.permission_requested" && threadId && permissionKey && !notifiedMessages.has(permissionKey)) {
       try {
         const notification = new notifications("Agent permission requested", {
@@ -708,7 +708,8 @@ function renderTaskMetadata(task) {
 
 function pendingPermission(task) {
   const permission = task?.permission;
-  if (!permission || permission.responseOptionId || permission.responseCancelled ||
+  if (!permission?.requestId || !(Number(permission.expiresAtMs) > Date.now()) ||
+      permission.responseOptionId || permission.responseCancelled ||
       !hasLiveLease(task) || permission.epoch !== task.lease.epoch || permission.session !== task.session) return null;
   return permission;
 }
@@ -722,7 +723,7 @@ function renderTaskPermission() {
   section.hidden = !permission;
   if (!permission) return;
   byId("task-permission-summary").textContent =
-    `Session ${permission.session} is waiting on tool call ${permission.toolCall}.`;
+    `Session ${permission.session} is waiting on tool call ${permission.toolCall} until ${new Date(Number(permission.expiresAtMs)).toLocaleTimeString()}.`;
   byId("task-permission-operation").textContent = permission.operation?.trim()
     ? "Agent-reported operation:\n" + permission.operation
     : "Operation details unavailable. Verify the action with the agent before allowing it.";
@@ -743,6 +744,7 @@ async function answerTaskPermission(permission, optionId, cancelled) {
   if (permission !== pendingPermission(thread?.task) || !thread?.taskAccess?.canAnswerPermission) return;
   const action = {
     answerPermission: {
+      requestId: permission.requestId,
       epoch: permission.epoch,
       session: permission.session,
       toolCall: permission.toolCall,
@@ -1055,13 +1057,14 @@ function renderTaskLease() {
   renderTaskStatus();
   if (active) {
     const thread = currentThread;
+    const deadline = Math.min(Number(lease.expiresAtMs), Number(pendingPermission(task)?.expiresAtMs ?? Infinity));
     taskLeaseTimer = setTimeout(() => {
       if (currentThread !== thread) return;
       renderTaskLease();
       renderTaskMetadata(thread.task);
       renderTaskPermission();
       void refreshTaskDetails(workspaceFeed?.signal).catch(error => notice(error.message, true));
-    }, Math.min(Number(lease.expiresAtMs) - Date.now() + 25, 2147483647));
+    }, Math.min(deadline - Date.now() + 25, 2147483647));
   }
 }
 

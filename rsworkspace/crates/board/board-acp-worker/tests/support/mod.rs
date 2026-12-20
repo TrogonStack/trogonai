@@ -73,7 +73,8 @@ pub async fn board_with_router(wrap: impl FnOnce(axum::Router) -> axum::Router) 
         store: Store::open(nats.jetstream().await)
             .await
             .unwrap()
-            .with_supervision_writes(true),
+            .with_supervision_writes(true)
+            .with_live_run_details(true),
         auth: Arc::new(Operator(owner.clone())),
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

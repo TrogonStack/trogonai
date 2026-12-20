@@ -584,6 +584,8 @@ async fn pending_permission(fixture: &BoardFixture, id: &str) -> api::TaskPermis
         let task = state.task.as_option().unwrap();
         if let Some(permission) = task.permission.as_option() {
             assert_eq!(permission.epoch, task.lease.as_option().unwrap().epoch);
+            assert!(!permission.request_id.is_empty());
+            assert_ne!(permission.expires_at_ms, 0);
             assert_eq!(Some(permission.session.as_str()), task.session.as_deref());
             assert!(permission.response_option_id.is_empty());
             assert!(!permission.response_cancelled);
@@ -599,6 +601,7 @@ fn approve(fixture: &BoardFixture, id: &str, permission: &api::TaskPermission) -
         thread_id: id.to_owned(),
         action: Some(api::change_task_request::Action::AnswerPermission(Box::new(
             api::AnswerPermission {
+                request_id: permission.request_id.clone(),
                 epoch: permission.epoch,
                 session: permission.session.clone(),
                 tool_call: permission.tool_call.clone(),

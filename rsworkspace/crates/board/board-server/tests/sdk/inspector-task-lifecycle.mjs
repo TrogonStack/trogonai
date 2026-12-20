@@ -168,7 +168,15 @@ async function verify() {
     assert.equal(await metadata.getByRole("link").count(), 2);
 
     phase = "supervised permission approval and stale response";
+    await request(":mutate", {grant: {
+      id: "inspector-reviewer",
+      pattern: "task-lifecycle",
+      grantee: {person: "observer"},
+      permissions: ["PERMISSION_READ", "PERMISSION_POST", "PERMISSION_MANAGE"],
+    }});
     await request(mutation, {requestPermission: {
+      requestId: "first",
+      expiresAtMs: String(Date.now() + 30000),
       epoch: secondLease.epoch,
       session: "session-inspector-fixture",
       toolCall: "call-inspector-fixture",
@@ -182,7 +190,10 @@ async function verify() {
     await observer.getByRole("region", {name: "Pending agent permission", exact: true}).waitFor();
     assert.match(await observer.locator("#task-permission-operation").textContent(), /Edit <guide> in \/workspace\/guide.md/);
     await state(sameActor, "Waiting for permission");
-    await sameActor.clock.fastForward(65_000);
+    await sameActor.clock.fastForward(32_000);
+    await state(sameActor, "running");
+    assert.equal(await button(sameActor, "Allow once").isVisible(), false);
+    await sameActor.clock.fastForward(33_000);
     await state(sameActor, "Recorded session only");
     assert.equal(await button(sameActor, "Allow once").isVisible(), false);
     assert.equal(await sameActor.locator("#task-metadata a").count(), 0);
@@ -203,11 +214,13 @@ async function verify() {
     assert.equal(answers.length, 2);
     assert.ok(answers[0].idempotencyKey);
     assert.deepEqual(answers[0], answers[1]);
+    assert.equal(answers[0].answerPermission.requestId, "first");
     await state(owner, "Allow once for call-inspector-fixture");
     const answeredInbox = await request("/inbox", undefined, observerToken);
     assert.equal(answeredInbox.unreadCount ?? "0", "0");
     async function assertLateAnswerRejected(toolCall, optionId) {
       const response = await requestRaw(mutation, {answerPermission: {
+        requestId: toolCall === "call-inspector-fixture" ? "first" : "second",
         epoch: secondLease.epoch,
         session: "session-inspector-fixture",
         toolCall,
@@ -219,6 +232,7 @@ async function verify() {
     await assertLateAnswerRejected("call-inspector-fixture", "reject-once");
 
     await request(mutation, {clearPermission: {
+      requestId: "first",
       epoch: secondLease.epoch,
       session: "session-inspector-fixture",
       toolCall: "call-inspector-fixture",
@@ -226,6 +240,8 @@ async function verify() {
 
     phase = "permission cancellation survives inspector reconnect";
     await request(mutation, {requestPermission: {
+      requestId: "second",
+      expiresAtMs: String(Date.now() + 30000),
       epoch: secondLease.epoch,
       session: "session-inspector-fixture",
       toolCall: "call-inspector-reconnect",
@@ -245,6 +261,7 @@ async function verify() {
     const afterCancel = await request(path);
     assert.equal(afterCancel.task.permission.responseCancelled, true);
 
+    await request(":mutate", {revokeGrantId: "inspector-reviewer"});
     phase = "native task mention after permission settlement";
     const mention = "@observer please check this task";
     const reply = await request(path + "/messages:write", {reply: {content: {markdown: mention}}});

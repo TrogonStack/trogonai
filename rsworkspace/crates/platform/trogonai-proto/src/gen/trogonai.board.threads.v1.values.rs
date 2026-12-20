@@ -11535,6 +11535,21 @@ pub struct TaskPermission {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub operation: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 8: `request_id`
+    #[serde(
+        rename = "requestId",
+        alias = "request_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub request_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 9: `expires_at_ms`
+    #[serde(
+        rename = "expiresAtMs",
+        alias = "expires_at_ms",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub expires_at_ms: ::core::option::Option<u64>,
 }
 impl ::core::fmt::Debug for TaskPermission {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -11546,6 +11561,8 @@ impl ::core::fmt::Debug for TaskPermission {
             .field("response_option_id", &self.response_option_id)
             .field("response_cancelled", &self.response_cancelled)
             .field("operation", &self.operation)
+            .field("request_id", &self.request_id)
+            .field("expires_at_ms", &self.expires_at_ms)
             .finish()
     }
 }
@@ -11582,6 +11599,23 @@ impl TaskPermission {
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
         self.operation = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::request_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_request_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.request_id = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::expires_at_ms`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_expires_at_ms(mut self, value: u64) -> Self {
+        self.expires_at_ms = Some(value);
         self
     }
 }
@@ -11625,6 +11659,12 @@ impl ::buffa::Message for TaskPermission {
         if let Some(ref v) = self.operation {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.request_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.expires_at_ms {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -11653,6 +11693,12 @@ impl ::buffa::Message for TaskPermission {
         }
         if let Some(ref v) = self.operation {
             ::buffa::types::put_string_field(7u32, v, buf);
+        }
+        if let Some(ref v) = self.request_id {
+            ::buffa::types::put_string_field(8u32, v, buf);
+        }
+        if let Some(v) = self.expires_at_ms {
+            ::buffa::types::put_uint64_field(9u32, v, buf);
         }
     }
     fn merge_field(
@@ -11732,6 +11778,27 @@ impl ::buffa::Message for TaskPermission {
                     buf,
                 )?;
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .request_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.expires_at_ms = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -11746,6 +11813,8 @@ impl ::buffa::Message for TaskPermission {
         self.response_option_id = ::core::option::Option::None;
         self.response_cancelled = ::core::option::Option::None;
         self.operation = ::core::option::Option::None;
+        self.request_id = ::core::option::Option::None;
+        self.expires_at_ms = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskPermission {
@@ -12194,6 +12263,16 @@ pub struct Task {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub live_run: ::buffa::MessageField<TaskLiveRun, ::buffa::Inline<TaskLiveRun>>,
+    /// Request identifiers cannot be reused within a lease, even after clearing.
+    ///
+    /// Field 17: `permission_request_ids`
+    #[serde(
+        rename = "permissionRequestIds",
+        alias = "permission_request_ids",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub permission_request_ids: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for Task {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -12214,6 +12293,7 @@ impl ::core::fmt::Debug for Task {
             .field("session", &self.session)
             .field("permission", &self.permission)
             .field("live_run", &self.live_run)
+            .field("permission_request_ids", &self.permission_request_ids)
             .finish()
     }
 }
@@ -12390,6 +12470,9 @@ impl ::buffa::Message for Task {
                 += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        for v in &self.permission_request_ids {
+            size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -12474,6 +12557,9 @@ impl ::buffa::Message for Task {
                 buf,
             );
             self.live_run.write_to(__cache, buf);
+        }
+        for v in &self.permission_request_ids {
+            ::buffa::types::put_string_field(17u32, v, buf);
         }
     }
     fn merge_field(
@@ -12655,6 +12741,17 @@ impl ::buffa::Message for Task {
                     ctx,
                 )?;
             }
+            17u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.permission_request_ids.push(__elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -12678,6 +12775,7 @@ impl ::buffa::Message for Task {
         self.session = ::core::option::Option::None;
         self.permission = ::buffa::MessageField::none();
         self.live_run = ::buffa::MessageField::none();
+        self.permission_request_ids.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for Task {

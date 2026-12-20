@@ -90,6 +90,10 @@ impl TaskQueue<'_> {
     /// Only a claimed task can have a live permission. These are candidates,
     /// not authorization to show a request or to retire a previous one.
     pub(crate) async fn permission_candidates(&self, board: &str) -> Result<Vec<String>> {
+        #[cfg(feature = "test-support")]
+        if self.store.fail_permission_reads {
+            anyhow::bail!("simulated permission projection failure");
+        }
         self.project_rows(board).await?;
         let mut candidates = Vec::new();
         for id in self.expiry_index(board).first(usize::MAX, None).await? {
