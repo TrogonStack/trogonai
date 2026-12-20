@@ -1,5 +1,18 @@
 name: Setup Cargo-only Rust
-description: Install the Rust toolchain and the Wasm build tools every Cargo-only job in ci-cargo.yml needs
+description: Install the Rust toolchain and the Wasm build tools every Cargo-only job in ci-cargo.yml needs, and restore its Rust cache
+
+inputs:
+  key:
+    description: The rust-cache key for this job
+    required: true
+  add-job-id-key:
+    description: Whether rust-cache adds the job id to the key
+    required: false
+    default: 'true'
+  save:
+    description: Whether this job may save the cache; when 'true', only the cache writer saves
+    required: false
+    default: 'true'
 
 runs:
   using: composite
@@ -9,3 +22,22 @@ runs:
     - uses: ./.github/actions/setup-rust
       with:
         install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:bytecodealliance/wac github:WebAssembly/wasi-sdk
+
+    - name: Choose the cache writer
+      id: cache-writer
+      if: inputs.save == 'true'
+      shell: bash
+      env:
+        CI_REF: ${{ github.ref }}
+        CI_EVENT_NAME: ${{ github.event_name }}
+        CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+      run: mise run --skip-tools github:actions:setup-cargo-only:cache-writer
+
+    - name: Cache dependencies
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        prefix-key: v1-cargo
+        key: ${{ inputs.key }}
+        add-job-id-key: ${{ inputs.add-job-id-key }}
+        workspaces: rsworkspace -> target
+        save-if: ${{ inputs.save == 'true' && steps.cache-writer.outputs.save == 'true' }}

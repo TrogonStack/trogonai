@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Sourced by the github:workflows:*:cache-writer tasks.
+# Sourced by the github:workflows:*:cache-writer and github:actions:*:cache-writer tasks.
 
 rust_cache_writer_decide() {
   # Only a push to main saves, so a pull request never writes a cache that main
