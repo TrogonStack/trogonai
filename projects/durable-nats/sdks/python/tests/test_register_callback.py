@@ -20,6 +20,7 @@ import pytest
 from durable_nats_sdk.durable import _make_envelope
 from durable_nats_sdk.local_network import LocalNetwork
 from durable_nats_sdk.network import publish_subject
+from tests._timeouts import HANG_DEADLINE
 
 pytestmark = pytest.mark.asyncio
 
@@ -85,7 +86,7 @@ async def test_register_callback_single_awaiter():
     env_settle = _make_envelope("promise.settle", {"id": awaited_id, "state": "resolved", "value": {}})
     await network.send(env_settle)
 
-    await asyncio.wait_for(collect_task, timeout=2.0)
+    await asyncio.wait_for(collect_task, timeout=HANG_DEADLINE)
     await sub.unsubscribe()
 
     assert len(received) == 1
@@ -140,7 +141,7 @@ async def test_register_callback_two_awaiters_both_wake():
     env_settle = _make_envelope("promise.settle", {"id": awaited_id, "state": "resolved", "value": {}})
     await network.send(env_settle)
 
-    await asyncio.wait_for(asyncio.gather(task_a, task_b), timeout=2.0)
+    await asyncio.wait_for(asyncio.gather(task_a, task_b), timeout=HANG_DEADLINE)
     await sub_a.unsubscribe()
     await sub_b.unsubscribe()
 
@@ -186,7 +187,7 @@ async def test_register_callback_already_settled_fires_immediately():
     env_cb = _make_envelope("promise.register_callback", {"awaited": awaited_id, "awaiter": awaiter_id})
     await network.send(env_cb)
 
-    await asyncio.wait_for(collect_task, timeout=2.0)
+    await asyncio.wait_for(collect_task, timeout=HANG_DEADLINE)
     await sub.unsubscribe()
 
     assert len(received) == 1
