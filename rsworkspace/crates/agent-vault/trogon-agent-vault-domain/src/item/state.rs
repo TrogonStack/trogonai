@@ -4,7 +4,7 @@ use buffa::{EnumValue, MessageField};
 use trogon_decider::{Evolve, StateSnapshot};
 use trogonai_proto::agent_vault::{VaultItemEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1};
 
-use crate::domain::{ItemId, ItemKind, ProcessorTokenRef, ProjectId, SecretVersion, VaultId};
+use crate::domain::{CaptureRef, ItemId, ItemKind, ProcessorTokenRef, ProjectId, SecretVersion, VaultId};
 
 /// Where an item is in its life (ADR#0116 and the event model's section 10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -131,6 +131,14 @@ impl ItemState {
 
     pub fn card_stage(&self) -> Option<CardStage> {
         self.0.card_stage.as_ref().and_then(CardStage::from_proto)
+    }
+
+    /// The capture a reserved card awaits tokenization for.
+    pub fn capture_ref(&self) -> Option<CaptureRef> {
+        self.0
+            .capture_ref
+            .as_deref()
+            .and_then(|raw| CaptureRef::parse(raw).ok())
     }
 
     pub fn holds_token(&self, token: &ProcessorTokenRef) -> bool {
@@ -262,6 +270,7 @@ pub fn evolve(
             )?;
             state.profile_id = MessageField::some(req!(e.profile_id, "profile_id").clone());
             state.usage_hint = e.usage_hint.clone();
+            state.capture_ref = e.capture_ref.clone();
             return Ok(state);
         }
         Case::ContactReserved(e) => {
@@ -365,6 +374,7 @@ pub fn evolve(
             }
             state.card_stage = Some(EnumValue::from(CardStage::Tokenized.to_proto_enum()));
             state.processor_token_ref = Some(e.processor_token_ref.clone());
+            state.capture_ref = None;
             state.last_four = Some(e.last_four.clone());
             state.expiry = MessageField::some(req!(e.expiry, "expiry").clone());
         }

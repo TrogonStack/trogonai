@@ -14,8 +14,9 @@ pub use ids::{
 };
 pub use kinds::{ItemKind, KindError, UseKind};
 pub use names::{
-    Label, LastFour, LastFourError, LeaseId, ProcessorChargeRef, ProcessorTokenRef, SecretRef, SecretVersion,
-    SecretVersionError, UsageHint, VariableName, VariableNameError, Website, WebsiteError, Websites, WebsitesError,
+    CaptureRef, Label, LastFour, LastFourError, LeaseId, ProcessorChargeRef, ProcessorTokenRef, SecretRef,
+    SecretVersion, SecretVersionError, UsageHint, VariableName, VariableNameError, Website, WebsiteError, Websites,
+    WebsitesError,
 };
 pub use reasons::{
     CardRejectionReason, CardRejectionReasonError, SecretWriteFailure, UseFailureReason, UseFailureReasonError,

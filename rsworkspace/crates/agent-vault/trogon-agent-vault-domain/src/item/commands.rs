@@ -8,8 +8,8 @@ use trogonai_proto::agent_vault::v1alpha1;
 use super::state::{CardStage, ItemLifecycle, ItemState};
 use crate::constants::COMMAND_SNAPSHOT_CADENCE;
 use crate::domain::{
-    CardExpiry, CardRejectionReason, ItemId, ItemKind, Label, LastFour, ProcessorTokenRef, ProfileId, SecretRef,
-    SecretVersion, SecretWriteFailure, UsageHint, Websites, WriteAbortReason,
+    CaptureRef, CardExpiry, CardRejectionReason, ItemId, ItemKind, Label, LastFour, ProcessorTokenRef, ProfileId,
+    SecretRef, SecretVersion, SecretWriteFailure, UsageHint, Websites, WriteAbortReason,
 };
 use crate::evidence::AdmissionEvidence;
 
@@ -114,6 +114,9 @@ add_decider!(AddLogin);
 pub struct AddPaymentCard {
     pub evidence: AdmissionEvidence,
     pub profile_id: ProfileId,
+    /// The capture the Card Capture Processor tokenizes. A handle, not card
+    /// material.
+    pub capture_ref: Option<CaptureRef>,
     pub usage_hint: Option<UsageHint>,
 }
 
@@ -126,6 +129,7 @@ impl AddPaymentCard {
             project_id: self.evidence.project_id().to_proto().into(),
             profile_id: self.profile_id.to_proto().into(),
             usage_hint: hint(&self.usage_hint),
+            capture_ref: self.capture_ref.as_ref().map(|capture| capture.as_str().to_string()),
         })))
     }
 }

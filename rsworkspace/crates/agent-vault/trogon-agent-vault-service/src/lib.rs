@@ -2,11 +2,13 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 pub mod authorization;
+pub mod config_admins;
 pub mod constants;
 pub mod error;
 #[cfg(feature = "fake-processors")]
 pub mod fake_processors;
 pub mod host;
+pub mod kv_profiles;
 pub mod memory;
 pub mod plaintext;
 pub mod ports;
@@ -14,9 +16,11 @@ pub mod processors;
 mod projection;
 pub mod query;
 pub mod request;
+pub mod secret_store;
 pub mod serve;
 pub mod service;
 pub mod store;
 pub mod subjects;
+mod tail;
 pub mod topology;
 pub mod wire;

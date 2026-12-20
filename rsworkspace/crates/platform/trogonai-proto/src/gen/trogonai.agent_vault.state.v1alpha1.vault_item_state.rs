@@ -141,6 +141,15 @@ pub struct VaultItemState {
         super::super::types::v1alpha1::CardExpiry,
         ::buffa::Inline<super::super::types::v1alpha1::CardExpiry>,
     >,
+    /// The capture reference a card was reserved with, until it is tokenized.
+    ///
+    /// Field 18: `capture_ref`
+    #[serde(
+        rename = "captureRef",
+        alias = "capture_ref",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub capture_ref: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for VaultItemState {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -162,6 +171,7 @@ impl ::core::fmt::Debug for VaultItemState {
             .field("processor_token_ref", &self.processor_token_ref)
             .field("last_four", &self.last_four)
             .field("expiry", &self.expiry)
+            .field("capture_ref", &self.capture_ref)
             .finish()
     }
 }
@@ -279,6 +289,16 @@ impl VaultItemState {
         self.last_four = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::capture_ref`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_capture_ref(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.capture_ref = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(VaultItemState);
 impl ::buffa::MessageName for VaultItemState {
@@ -376,6 +396,9 @@ impl ::buffa::Message for VaultItemState {
                 += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.capture_ref {
+            size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -460,6 +483,9 @@ impl ::buffa::Message for VaultItemState {
                 buf,
             );
             self.expiry.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.capture_ref {
+            ::buffa::types::put_string_field(18u32, v, buf);
         }
     }
     fn merge_field(
@@ -654,6 +680,18 @@ impl ::buffa::Message for VaultItemState {
                     ctx,
                 )?;
             }
+            18u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .capture_ref
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -678,6 +716,7 @@ impl ::buffa::Message for VaultItemState {
         self.processor_token_ref = ::core::option::Option::None;
         self.last_four = ::core::option::Option::None;
         self.expiry = ::buffa::MessageField::none();
+        self.capture_ref = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for VaultItemState {

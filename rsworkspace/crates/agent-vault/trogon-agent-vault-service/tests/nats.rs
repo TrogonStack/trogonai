@@ -68,18 +68,12 @@ impl Running {
     }
 
     async fn execute(&self, command: AgentVaultRequestCase) -> Vec<u8> {
-        let request = proto::AgentVaultRequest {
-            command: Some(command),
-            ..Default::default()
-        };
+        let request = proto::AgentVaultRequest { command: Some(command) };
         self.call(EXECUTE, request.encode_to_vec()).await
     }
 
     async fn query(&self, query: AgentVaultQueryCase) -> Vec<u8> {
-        let request = proto::AgentVaultQuery {
-            query: Some(query),
-            ..Default::default()
-        };
+        let request = proto::AgentVaultQuery { query: Some(query) };
         self.call(QUERY, request.encode_to_vec()).await
     }
 
@@ -114,7 +108,6 @@ async fn a_login_is_added_read_back_and_never_echoed() {
         &running
             .execute(AgentVaultRequestCase::OpenVault(Box::new(proto::OpenVaultRequest {
                 project_id: PROJECT.to_owned(),
-                ..Default::default()
             })))
             .await,
     );
@@ -135,7 +128,6 @@ async fn a_login_is_added_read_back_and_never_echoed() {
         .query(AgentVaultQueryCase::GetItem(Box::new(proto::GetItemRequest {
             vault_id: vault.clone(),
             item_id: item.clone(),
-            ..Default::default()
         })))
         .await;
     let reply = proto::AgentVaultQueryReply::decode_from_slice(&item_bytes).unwrap();
@@ -166,7 +158,6 @@ async fn a_refusal_and_a_stranger_get_typed_statuses() {
         &running
             .execute(AgentVaultRequestCase::OpenVault(Box::new(proto::OpenVaultRequest {
                 project_id: PROJECT.to_owned(),
-                ..Default::default()
             })))
             .await,
     );
@@ -201,12 +192,8 @@ async fn a_refusal_and_a_stranger_get_typed_statuses() {
     // Another person is not the owner and cannot read the vault.
     let request = proto::AgentVaultQuery {
         query: Some(AgentVaultQueryCase::VaultSummary(Box::new(
-            proto::GetVaultSummaryRequest {
-                vault_id: vault,
-                ..Default::default()
-            },
+            proto::GetVaultSummaryRequest { vault_id: vault },
         ))),
-        ..Default::default()
     };
     let denied = running
         .call(

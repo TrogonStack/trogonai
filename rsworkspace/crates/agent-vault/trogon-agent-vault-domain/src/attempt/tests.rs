@@ -18,6 +18,7 @@ fn request(
         attempt_id: attempt_id.clone(),
         evidence: use_evidence(id, kind, events),
         session_id: session(),
+        charge: (kind == ItemKind::PaymentCard).then(|| usd(1250)),
     }
 }
 
@@ -96,6 +97,57 @@ fn bot_requests_each_kind_of_use() {
             active_env(&env, "OPENAI_API_KEY"),
         ))
         .then([started(&a, &env, UseKind::EnvironmentBind)]);
+}
+
+#[test]
+fn a_card_charge_carries_its_amount_on_the_event() {
+    let a = attempt(1);
+    let card = item(3);
+    TestCase::<RequestVaultItemUse>::new()
+        .given_no_history()
+        .when(request(&a, &card, ItemKind::PaymentCard, active_card(&card)))
+        .then([started(&a, &card, UseKind::CardCharge)]);
+}
+
+#[test]
+fn a_card_charge_without_an_amount_is_refused() {
+    let a = attempt(1);
+    let card = item(3);
+    let mut command = request(&a, &card, ItemKind::PaymentCard, active_card(&card));
+    command.charge = None;
+    TestCase::<RequestVaultItemUse>::new()
+        .given_no_history()
+        .when(command)
+        .then_error(RequestVaultItemUseError::ChargeRequired);
+}
+
+#[test]
+fn another_use_with_an_amount_is_refused() {
+    let a = attempt(1);
+    let login = item(1);
+    let mut command = request(&a, &login, ItemKind::Login, active_login(&login));
+    command.charge = Some(usd(100));
+    TestCase::<RequestVaultItemUse>::new()
+        .given_no_history()
+        .when(command)
+        .then_error(RequestVaultItemUseError::ChargeNotApplicable {
+            use_kind: "login_sign_in",
+        });
+}
+
+#[test]
+fn a_started_event_whose_amount_disagrees_with_its_kind_does_not_fold() {
+    let a = attempt(1);
+    let login = item(1);
+    let mut event = started(&a, &login, UseKind::LoginSignIn);
+    if let Some(trogonai_proto::agent_vault::VaultUseAttemptEventCase::VaultUseAttemptStarted(e)) = event.event.as_mut()
+    {
+        e.charge = Some(usd(100).to_proto()).into();
+    }
+    assert_eq!(
+        AttemptState::default().evolve(&event).unwrap_err(),
+        EvolveError::ChargeMismatch
+    );
 }
 
 #[test]
@@ -419,6 +471,14 @@ fn attempt_reason_codes_are_stable() {
     assert_eq!(
         RequestVaultItemUseError::AlreadyStarted { attempt_id: a.clone() }.reason_code(),
         "ATTEMPT_ALREADY_STARTED"
+    );
+    assert_eq!(
+        RequestVaultItemUseError::ChargeRequired.reason_code(),
+        "CHARGE_REQUIRED"
+    );
+    assert_eq!(
+        RequestVaultItemUseError::ChargeNotApplicable { use_kind: "x" }.reason_code(),
+        "CHARGE_NOT_APPLICABLE"
     );
     assert_eq!(
         CompleteUseError::NotFound { attempt_id: a.clone() }.reason_code(),

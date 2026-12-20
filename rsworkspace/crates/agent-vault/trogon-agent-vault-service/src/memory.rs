@@ -7,12 +7,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use trogon_agent_vault_domain::domain::{
-    AttemptId, ItemId, Money, PrincipalId, ProfileId, ProjectId, SecretRef, SecretVersion,
-};
+use trogon_agent_vault_domain::domain::{ItemId, PrincipalId, ProfileId, ProjectId, SecretRef, SecretVersion};
 
-use crate::plaintext::{CaptureHandle, Plaintext};
-use crate::ports::{IntentStore, PortError, Profile, ProfileStore, ProjectAdministration, VaultSecretStore};
+use crate::plaintext::Plaintext;
+use crate::ports::{PortError, Profile, ProfileStore, ProjectAdministration, VaultSecretStore};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -103,6 +101,7 @@ impl VaultSecretStore for InMemorySecretStore {
     fn write_version<'a>(
         &'a self,
         secret_ref: &'a SecretRef,
+        _current: SecretVersion,
         value: &'a Plaintext,
     ) -> BoxFuture<'a, Result<SecretVersion, PortError>> {
         async move {
@@ -216,63 +215,6 @@ impl ProjectAdministration for InMemoryProjectAdministration {
     }
 }
 
-#[derive(Default)]
-struct IntentState {
-    captures: HashMap<String, CaptureHandle>,
-    charges: HashMap<String, Money>,
-}
-
-/// Capture handles and charge amounts, in memory. A restart loses them, which
-/// leaves a reserved card waiting until its owner destroys it.
-#[derive(Clone, Default)]
-pub struct InMemoryIntentStore {
-    state: Arc<Mutex<IntentState>>,
-}
-
-impl InMemoryIntentStore {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn capture_count(&self) -> usize {
-        lock(&self.state).captures.len()
-    }
-}
-
-impl IntentStore for InMemoryIntentStore {
-    fn put_capture<'a>(&'a self, item_id: &'a ItemId, handle: CaptureHandle) -> BoxFuture<'a, Result<(), PortError>> {
-        async move {
-            lock(&self.state).captures.insert(item_id.as_str().to_owned(), handle);
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn capture<'a>(&'a self, item_id: &'a ItemId) -> BoxFuture<'a, Result<Option<CaptureHandle>, PortError>> {
-        async move { Ok(lock(&self.state).captures.get(item_id.as_str()).cloned()) }.boxed()
-    }
-
-    fn forget_capture<'a>(&'a self, item_id: &'a ItemId) -> BoxFuture<'a, Result<(), PortError>> {
-        async move {
-            lock(&self.state).captures.remove(item_id.as_str());
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn put_charge<'a>(&'a self, attempt_id: &'a AttemptId, amount: Money) -> BoxFuture<'a, Result<(), PortError>> {
-        async move {
-            lock(&self.state).charges.insert(attempt_id.as_str().to_owned(), amount);
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn charge<'a>(&'a self, attempt_id: &'a AttemptId) -> BoxFuture<'a, Result<Option<Money>, PortError>> {
-        async move { Ok(lock(&self.state).charges.get(attempt_id.as_str()).cloned()) }.boxed()
-    }
-}
-
 /// A fresh set of in-memory ports and a handle to each, so a test can both
 /// inject failures and inspect what was stored.
 #[derive(Clone, Default)]
@@ -280,7 +222,6 @@ pub struct InMemoryPorts {
     pub secrets: InMemorySecretStore,
     pub profiles: InMemoryProfileStore,
     pub admins: InMemoryProjectAdministration,
-    pub intents: InMemoryIntentStore,
 }
 
 impl InMemoryPorts {
@@ -293,7 +234,6 @@ impl InMemoryPorts {
             secrets: Arc::new(self.secrets.clone()),
             profiles: Arc::new(self.profiles.clone()),
             admins: Arc::new(self.admins.clone()),
-            intents: Arc::new(self.intents.clone()),
         }
     }
 }

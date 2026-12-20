@@ -50,6 +50,18 @@ pub struct VaultUseAttemptStarted {
         with = "::buffa::json_helpers::proto_enum"
     )]
     pub use_kind: ::buffa::EnumValue<super::types::v1alpha1::VaultUseKind>,
+    /// The amount to charge. Required when use_kind is card_charge and absent for
+    /// every other use.
+    ///
+    /// Field 8: `charge`
+    #[serde(
+        rename = "charge",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub charge: ::buffa::MessageField<
+        super::types::v1alpha1::Money,
+        ::buffa::Inline<super::types::v1alpha1::Money>,
+    >,
 }
 impl ::core::fmt::Debug for VaultUseAttemptStarted {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -61,6 +73,7 @@ impl ::core::fmt::Debug for VaultUseAttemptStarted {
             .field("agent_id", &self.agent_id)
             .field("session_id", &self.session_id)
             .field("use_kind", &self.use_kind)
+            .field("charge", &self.charge)
             .finish()
     }
 }
@@ -143,6 +156,14 @@ impl ::buffa::Message for VaultUseAttemptStarted {
             let val = self.use_kind.to_i32();
             size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
         }
+        if self.charge.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.charge.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -201,6 +222,14 @@ impl ::buffa::Message for VaultUseAttemptStarted {
             self.session_id.write_to(__cache, buf);
         }
         ::buffa::types::put_int32_field(7u32, self.use_kind.to_i32(), buf);
+        if self.charge.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                8u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.charge.write_to(__cache, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -288,6 +317,17 @@ impl ::buffa::Message for VaultUseAttemptStarted {
                     ::buffa::types::decode_int32(buf)?,
                 );
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.charge.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -302,6 +342,7 @@ impl ::buffa::Message for VaultUseAttemptStarted {
         self.agent_id = ::buffa::MessageField::none();
         self.session_id = ::buffa::MessageField::none();
         self.use_kind = ::buffa::EnumValue::from(0);
+        self.charge = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for VaultUseAttemptStarted {

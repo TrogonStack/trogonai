@@ -7,6 +7,7 @@ import "trogonai/agent_vault/types/v1alpha1/agent_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/attempt_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/grant_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/money.proto";
 import "trogonai/agent_vault/types/v1alpha1/project_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/session_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/vault_use_kind.proto";
@@ -22,4 +23,6 @@ message VaultUseAttemptState {
   trogonai.agent_vault.types.v1alpha1.SessionId session_id = 6;
   trogonai.agent_vault.types.v1alpha1.VaultUseKind use_kind = 7;
   VaultUseAttemptStatus status = 8;
+  // The amount of a card charge; unset for every other use.
+  trogonai.agent_vault.types.v1alpha1.Money charge = 9;
 }

@@ -124,8 +124,7 @@ async fn a_duplicate_variable_name_is_refused_and_leaves_nothing_behind() {
         .service
         .add_environment_secret(&alice, env(&vault, "API_TOKEN", "second-value"))
         .await
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(refused(&error, "VARIABLE_NAME_TAKEN"), "{error:?}");
     assert_eq!(h.ports.secrets.live_secret_count(), 1);
     assert_eq!(h.counts(&alice, &vault).await.all, 1);
@@ -141,8 +140,7 @@ async fn a_failed_profile_write_releases_the_admission() {
         .service
         .add_login(&alice, login(&vault, "example.com", "pw-one"))
         .await
-        .err()
-        .expect("fails");
+        .expect_err("fails");
     assert!(matches!(error, ServiceError::Storage(_)), "{error:?}");
     assert_eq!(h.ports.secrets.live_secret_count(), 0);
     assert_eq!(h.counts(&alice, &vault).await.all, 0);
@@ -161,8 +159,7 @@ async fn a_failed_secret_write_aborts_the_item_and_cleans_up() {
         .service
         .add_login(&alice, login(&vault, "example.com", "pw-one"))
         .await
-        .err()
-        .expect("fails");
+        .expect_err("fails");
     assert!(matches!(error, ServiceError::Storage(_)), "{error:?}");
     assert_eq!(h.ports.secrets.live_secret_count(), 0);
     assert!(h.ports.profiles.is_empty());
@@ -207,8 +204,7 @@ async fn hint_disable_and_enable() {
         .service
         .disable_item(&alice, &vault, &item)
         .await
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(refused(&again, "ITEM_WRONG_LIFECYCLE"), "{again:?}");
     h.service.enable_item(&alice, &vault, &item).await.unwrap();
     assert_eq!(lifecycle(&h, &item).await, ItemLifecycle::Active);
@@ -224,8 +220,7 @@ async fn destroying_an_item_removes_its_secret_profile_and_slot() {
         .service
         .destroy_item(&alice, &vault, &item)
         .await
-        .err()
-        .expect("must disable first");
+        .expect_err("must disable first");
     assert!(refused(&active, "ITEM_WRONG_LIFECYCLE"), "{active:?}");
     h.service.disable_item(&alice, &vault, &item).await.unwrap();
     h.service.destroy_item(&alice, &vault, &item).await.unwrap();
@@ -245,12 +240,7 @@ async fn a_failed_secret_destroy_leaves_destruction_scheduled_and_a_retry_finish
     h.ports
         .secrets
         .fail_destroys(Some(PortError::Unavailable("down".into())));
-    let error = h
-        .service
-        .destroy_item(&alice, &vault, &item)
-        .await
-        .err()
-        .expect("fails");
+    let error = h.service.destroy_item(&alice, &vault, &item).await.expect_err("fails");
     assert!(matches!(error, ServiceError::Storage(_)), "{error:?}");
     assert_eq!(lifecycle(&h, &item).await, ItemLifecycle::DestructionScheduled);
     assert_eq!(h.ports.secrets.live_secret_count(), 1);
@@ -289,8 +279,7 @@ async fn only_the_owner_manages_items() {
         .service
         .disable_item(&mallory, &vault, &item)
         .await
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(
         matches!(error, ServiceError::Refused { .. } | ServiceError::Denied(_)),
         "{error:?}"
@@ -299,19 +288,13 @@ async fn only_the_owner_manages_items() {
         .service
         .add_login(&mallory, login(&vault, "evil.example", "pw"))
         .await
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(
         matches!(error, ServiceError::Refused { .. } | ServiceError::Denied(_)),
         "{error:?}"
     );
     // An agent may not run owner commands, and a person may not run processor commands.
-    let error = h
-        .service
-        .open_vault(&agent("bot"), PROJECT)
-        .await
-        .err()
-        .expect("denied");
+    let error = h.service.open_vault(&agent("bot"), PROJECT).await.expect_err("denied");
     assert!(matches!(error, ServiceError::Denied(_)), "{error:?}");
 }
 
@@ -338,8 +321,7 @@ async fn grant_and_revoke() {
         .service
         .revoke_grant(&alice, &vault, &grant)
         .await
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(refused(&again, "GRANT_NOT_LIVE"), "{again:?}");
 }
 
@@ -364,7 +346,7 @@ async fn a_project_administrator_may_revoke_and_close() {
     );
     h.service.revoke_grant(&admin, &vault, &grant).await.unwrap();
     // The vault still holds an item, so even an administrator cannot close it.
-    let error = h.service.close_vault(&admin, &vault).await.err().expect("refused");
+    let error = h.service.close_vault(&admin, &vault).await.expect_err("refused");
     assert!(refused(&error, "VAULT_HAS_ITEMS"), "{error:?}");
     h.service.disable_item(&alice, &vault, &item).await.unwrap();
     h.service.destroy_item(&alice, &vault, &item).await.unwrap();
@@ -382,8 +364,7 @@ async fn the_owner_closes_an_empty_vault_and_nothing_more_is_admitted() {
         .service
         .add_login(&alice, login(&vault, "example.com", "pw"))
         .await
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(refused(&error, "VAULT_NOT_OPEN"), "{error:?}");
     assert_eq!(h.ports.secrets.live_secret_count(), 0);
     assert!(h.ports.profiles.is_empty());
@@ -471,8 +452,7 @@ async fn a_card_use_charges_the_requested_amount() {
         .service
         .request_use(&bot, &vault, &item, "session-1", None)
         .await
-        .err()
-        .expect("needs amount");
+        .expect_err("needs amount");
     assert!(matches!(missing, ServiceError::InvalidRequest(_)), "{missing:?}");
     let amount = ChargeAmount {
         amount_minor: 1250,
@@ -527,16 +507,14 @@ async fn a_use_needs_a_live_grant_for_that_agent() {
         .service
         .request_use(&agent("other"), &vault, &item, "s", None)
         .await
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(matches!(error, ServiceError::Refused { .. }), "{error:?}");
     // A person cannot request a use.
     let error = h
         .service
         .request_use(&alice, &vault, &item, "s", None)
         .await
-        .err()
-        .expect("denied");
+        .expect_err("denied");
     assert!(matches!(error, ServiceError::Denied(_)), "{error:?}");
 }
 
@@ -682,8 +660,7 @@ async fn queries_filter_by_kind_and_search() {
         .service
         .list_items(&alice, &vault, "nonsense", "")
         .await
-        .err()
-        .expect("invalid");
+        .expect_err("invalid");
     assert!(matches!(bad, ServiceError::InvalidRequest(_)));
 }
 
@@ -697,15 +674,13 @@ async fn reads_are_limited_to_the_owner_an_administrator_and_the_service() {
         .service
         .vault_summary(&person("mallory"), &vault)
         .await
-        .err()
-        .expect("denied");
+        .expect_err("denied");
     assert!(matches!(denied, ServiceError::Denied(_)), "{denied:?}");
     let denied = h
         .service
         .list_items(&agent("bot"), &vault, "", "")
         .await
-        .err()
-        .expect("denied");
+        .expect_err("denied");
     assert!(matches!(denied, ServiceError::Denied(_)), "{denied:?}");
     let service = principal(PrincipalKind::Service, "console");
     assert!(h.service.get_item(&service, &vault, &item).await.is_ok());
@@ -715,8 +690,7 @@ async fn reads_are_limited_to_the_owner_an_administrator_and_the_service() {
         .service
         .get_item(&person("bob"), &other, &item)
         .await
-        .err()
-        .expect("not found");
+        .expect_err("not found");
     assert!(matches!(missing, ServiceError::NotFound(_)), "{missing:?}");
 }
 
@@ -738,14 +712,12 @@ async fn an_agent_reads_only_its_own_attempt() {
         .service
         .get_attempt(&agent("rival"), &attempt)
         .await
-        .err()
-        .expect("denied");
+        .expect_err("denied");
     assert!(matches!(denied, ServiceError::Denied(_)), "{denied:?}");
     let denied = h
         .service
         .get_attempt(&person("mallory"), &attempt)
         .await
-        .err()
-        .expect("denied");
+        .expect_err("denied");
     assert!(matches!(denied, ServiceError::Denied(_)), "{denied:?}");
 }

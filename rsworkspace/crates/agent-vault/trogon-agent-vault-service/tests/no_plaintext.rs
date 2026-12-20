@@ -45,19 +45,11 @@ impl<'a> MakeWriter<'a> for Captured {
 }
 
 fn request(command: AgentVaultRequestCase) -> Vec<u8> {
-    proto::AgentVaultRequest {
-        command: Some(command),
-        ..Default::default()
-    }
-    .encode_to_vec()
+    proto::AgentVaultRequest { command: Some(command) }.encode_to_vec()
 }
 
 fn query(query: AgentVaultQueryCase) -> Vec<u8> {
-    proto::AgentVaultQuery {
-        query: Some(query),
-        ..Default::default()
-    }
-    .encode_to_vec()
+    proto::AgentVaultQuery { query: Some(query) }.encode_to_vec()
 }
 
 fn contains(haystack: &[u8], needle: &str) -> bool {
@@ -83,7 +75,6 @@ async fn no_submitted_secret_reaches_tracing_replies_or_read_models() {
         &alice,
         &request(AgentVaultRequestCase::OpenVault(Box::new(proto::OpenVaultRequest {
             project_id: PROJECT.to_owned(),
-            ..Default::default()
         }))),
     )
     .await
@@ -149,7 +140,6 @@ async fn no_submitted_secret_reaches_tracing_replies_or_read_models() {
                     vault_id: vault.clone(),
                     item_id: env_id.clone(),
                     value: REPLACEMENT.to_owned(),
-                    ..Default::default()
                 },
             ))),
         )
@@ -164,7 +154,6 @@ async fn no_submitted_secret_reaches_tracing_replies_or_read_models() {
             vault_id: vault.clone(),
             item_id: login_id.clone(),
             agent_id: "bot".to_owned(),
-            ..Default::default()
         }))),
     )
     .await
@@ -198,8 +187,7 @@ async fn no_submitted_secret_reaches_tracing_replies_or_read_models() {
         ))),
     )
     .await
-    .err()
-    .expect("a duplicate variable name is refused");
+    .expect_err("a duplicate variable name is refused");
     replies.push(refused.to_string().into_bytes());
     replies.push(format!("{refused:?}").into_bytes());
 
@@ -207,7 +195,6 @@ async fn no_submitted_secret_reaches_tracing_replies_or_read_models() {
         query(AgentVaultQueryCase::VaultSummary(Box::new(
             proto::GetVaultSummaryRequest {
                 vault_id: vault.clone(),
-                ..Default::default()
             },
         ))),
         query(AgentVaultQueryCase::ListItems(Box::new(proto::ListItemsRequest {
@@ -217,12 +204,10 @@ async fn no_submitted_secret_reaches_tracing_replies_or_read_models() {
         query(AgentVaultQueryCase::GetItem(Box::new(proto::GetItemRequest {
             vault_id: vault.clone(),
             item_id: login_id.clone(),
-            ..Default::default()
         }))),
         query(AgentVaultQueryCase::GetItem(Box::new(proto::GetItemRequest {
             vault_id: vault.clone(),
             item_id: env_id.clone(),
-            ..Default::default()
         }))),
         query(AgentVaultQueryCase::ListGrants(Box::new(proto::ListGrantsRequest {
             vault_id: vault.clone(),
@@ -230,7 +215,6 @@ async fn no_submitted_secret_reaches_tracing_replies_or_read_models() {
         }))),
         query(AgentVaultQueryCase::GetAttempt(Box::new(proto::GetAttemptRequest {
             attempt_id: used.attempt_id.clone().unwrap(),
-            ..Default::default()
         }))),
     ] {
         let caller = if matches!(

@@ -140,6 +140,7 @@ pub fn card_reserved(item_id: &ItemId) -> v1alpha1::VaultItemEvent {
         project_id: project().to_proto().into(),
         profile_id: profile().to_proto().into(),
         usage_hint: None,
+        capture_ref: Some("capture-1".to_owned()),
     })
 }
 
@@ -280,6 +281,7 @@ pub fn started(attempt_id: &AttemptId, item_id: &ItemId, kind: UseKind) -> v1alp
         agent_id: agent().to_proto().into(),
         session_id: session().to_proto().into(),
         use_kind: kind.to_proto(),
+        charge: (kind == UseKind::CardCharge).then(|| usd(1250).to_proto()).into(),
     })
 }
 

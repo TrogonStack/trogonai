@@ -6,7 +6,7 @@ use trogonai_proto::agent_vault::{
     VaultUseAttemptEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1,
 };
 
-use crate::domain::{AgentId, AttemptId, GrantId, ItemId, ProjectId, SessionId, UseKind};
+use crate::domain::{AgentId, AttemptId, GrantId, ItemId, Money, ProjectId, SessionId, UseKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AttemptStatus {
@@ -89,6 +89,11 @@ impl AttemptState {
             .and_then(|id| SessionId::try_from(id).ok())
     }
 
+    /// The amount of a card charge.
+    pub fn charge(&self) -> Option<Money> {
+        self.0.charge.as_option().and_then(|money| Money::try_from(money).ok())
+    }
+
     pub fn use_kind(&self) -> Option<UseKind> {
         self.0.use_kind.as_ref().and_then(|kind| UseKind::try_from(kind).ok())
     }
@@ -138,6 +143,8 @@ pub enum EvolveError {
     AlreadyCompleted,
     #[error("vault use attempt event names another attempt")]
     ForeignAttempt,
+    #[error("a card charge started without an amount, or another use started with one")]
+    ChargeMismatch,
     #[error("vault use attempt outcome does not match the attempt's use kind")]
     WrongUseKind,
 }
@@ -176,6 +183,11 @@ pub fn evolve(
             state.agent_id = started.agent_id.clone();
             state.session_id = started.session_id.clone();
             state.use_kind = Some(started.use_kind);
+            let kind = UseKind::try_from(&started.use_kind).map_err(|_| EvolveError::MissingField("use_kind"))?;
+            if (kind == UseKind::CardCharge) != started.charge.is_set() {
+                return Err(EvolveError::ChargeMismatch);
+            }
+            state.charge = started.charge.clone();
             state.status = Some(EnumValue::from(AttemptStatus::Started.to_proto_enum()));
             return Ok(state);
         }

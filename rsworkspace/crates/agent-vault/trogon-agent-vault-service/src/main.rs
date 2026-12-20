@@ -1,18 +1,27 @@
-//! `trogon-agent-vault-service` binary: provisions the Agent Vault topology
-//! and serves its commands and queries.
+//! `trogon-agent-vault-service` binary: provisions the Agent Vault topology,
+//! serves its commands and queries, and runs its processors.
 //!
-//! No production secret store, profile store, project directory or processor
-//! exists yet. `serve` therefore refuses to start unless told to run on the
-//! in-memory ports, and runs the processors only in a build with the
-//! `fake-processors` feature.
+//! By default the secret store is OpenBao (`OPENBAO_ADDR`, `OPENBAO_TOKEN`,
+//! `OPENBAO_ALLOW_PLAINTEXT`, read by name and never printed), profiles live in
+//! a NATS key-value bucket, and project administrators come from
+//! `--project-admin`. `--in-memory-ports` swaps all three for process memory.
+//!
+//! No production card, payment, trusted-fill or sandbox processor exists yet.
+//! Processors therefore run only with `--fake-processors`, in a build with the
+//! `fake-processors` feature. `serve` and `processors` share nothing but NATS,
+//! so the processors may run in another process or on several instances.
 
 use std::process::ExitCode;
 
 use anyhow::{Context as _, Result};
 use clap::{Args, Parser, Subcommand};
+use trogon_agent_vault_service::config_admins::ConfigProjectAdministration;
 use trogon_agent_vault_service::host;
+use trogon_agent_vault_service::kv_profiles::KvProfileStore;
 use trogon_agent_vault_service::memory::InMemoryPorts;
-use trogon_agent_vault_service::service::AgentVaultService;
+use trogon_agent_vault_service::secret_store::CredentialSecretStore;
+use trogon_agent_vault_service::service::{AgentVaultService, Ports};
+use trogon_agent_vault_service::store::VaultStore;
 use trogon_agent_vault_service::subjects::AgentVaultSubjects;
 use trogon_agent_vault_service::{serve, topology};
 use trogon_decider_nats::JetStreamStore;
@@ -31,22 +40,70 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Create the event stream and the snapshot bucket.
+    /// Create the event stream and the snapshot and profile buckets.
     Provision,
     /// Answer Agent Vault commands and queries.
     Serve(ServeArgs),
+    /// Run only the processors, without answering requests.
+    Processors(ServeArgs),
 }
 
 #[derive(Debug, Args)]
 struct ServeArgs {
     /// Hold secrets, profiles and project administrators in this process's
-    /// memory. They are lost on exit; no production adapter exists yet.
+    /// memory instead of OpenBao, the profile bucket and `--project-admin`.
+    /// They are lost on exit.
     #[arg(long, env = "AGENT_VAULT_IN_MEMORY_PORTS")]
     in_memory_ports: bool,
     /// Run the processors on fake adapters. Only a build with the
-    /// `fake-processors` feature can.
+    /// `fake-processors` feature can; no production processor exists yet.
     #[arg(long, env = "AGENT_VAULT_FAKE_PROCESSORS")]
     fake_processors: bool,
+    /// `project=principal`: a principal that administers a project. Repeatable.
+    #[arg(long = "project-admin", env = "AGENT_VAULT_PROJECT_ADMINS", value_delimiter = ',')]
+    project_admins: Vec<String>,
+}
+
+const OPENBAO_ADDR: &str = "OPENBAO_ADDR";
+const OPENBAO_TOKEN: &str = "OPENBAO_TOKEN";
+const OPENBAO_ALLOW_PLAINTEXT: &str = "OPENBAO_ALLOW_PLAINTEXT";
+
+fn openbao_from_env() -> Result<trogon_secret_store::OpenBaoSecretStore> {
+    let address = std::env::var(OPENBAO_ADDR).with_context(|| format!("{OPENBAO_ADDR} must be set"))?;
+    let token = std::env::var(OPENBAO_TOKEN).with_context(|| format!("{OPENBAO_TOKEN} must be set"))?;
+    let allow_plaintext = std::env::var(OPENBAO_ALLOW_PLAINTEXT);
+    let transport = match allow_plaintext.as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("false") => trogon_secret_store::OpenBaoTransport::TlsRequired,
+        Ok("true") => trogon_secret_store::OpenBaoTransport::PlaintextAllowed,
+        Ok(other) => anyhow::bail!("{OPENBAO_ALLOW_PLAINTEXT} must be true or false, got '{other}'"),
+        Err(error) => anyhow::bail!("failed to read {OPENBAO_ALLOW_PLAINTEXT}: {error}"),
+    };
+    trogon_secret_store::OpenBaoSecretStore::new(address, token, transport)
+        .context("OpenBao secret store configuration")
+}
+
+fn build_ports(args: &ServeArgs, topology: &topology::AgentVaultTopology) -> Result<Ports> {
+    if args.in_memory_ports {
+        return Ok(InMemoryPorts::new().ports());
+    }
+    let admins = ConfigProjectAdministration::from_entries(&args.project_admins)?;
+    Ok(Ports {
+        secrets: std::sync::Arc::new(CredentialSecretStore::new(openbao_from_env()?)),
+        profiles: std::sync::Arc::new(KvProfileStore::new(topology.profiles.clone())),
+        admins: std::sync::Arc::new(admins),
+    })
+}
+
+/// A service whose view of the world is the events stream alone, so it can
+/// restart, or run beside another instance, and see the same items.
+fn build_service(
+    js: &async_nats::jetstream::Context,
+    topology: &topology::AgentVaultTopology,
+    ports: Ports,
+) -> Result<AgentVaultService<impl VaultStore>> {
+    let store = JetStreamStore::builder(js.clone(), topology.events.clone(), topology.snapshots.clone())
+        .with_subject_resolver(AgentVaultSubjects::new()?);
+    Ok(AgentVaultService::following(store, ports, topology.events.clone()))
 }
 
 #[tokio::main]
@@ -91,16 +148,8 @@ async fn run(cli: Cli) -> Result<()> {
             tracing::info!("agent vault topology provisioned");
         }
         Command::Serve(args) => {
-            if !args.in_memory_ports {
-                anyhow::bail!(
-                    "no production secret store, profile store or project directory exists yet; \
-                     pass --in-memory-ports to run on process memory"
-                );
-            }
             let topology = topology::open(&js).await?;
-            let store = JetStreamStore::builder(js.clone(), topology.events, topology.snapshots)
-                .with_subject_resolver(AgentVaultSubjects::new()?);
-            let service = AgentVaultService::new(store, InMemoryPorts::new().ports());
+            let service = build_service(&js, &topology, build_ports(&args, &topology)?)?;
             let endpoints = host::endpoints(&service)?;
             let server = serve::AgentVaultServer::bind(nats, endpoints).await?;
             let stop = tokio_util::sync::CancellationToken::new();
@@ -110,6 +159,17 @@ async fn run(cli: Cli) -> Result<()> {
             if let Some(handle) = processors {
                 handle.await?;
             }
+        }
+        Command::Processors(args) => {
+            let topology = topology::open(&js).await?;
+            let service = build_service(&js, &topology, build_ports(&args, &topology)?)?;
+            let stop = tokio_util::sync::CancellationToken::new();
+            let Some(handle) = start_processors(&service, &args, &stop)? else {
+                anyhow::bail!("the processors subcommand needs --fake-processors; no production processor exists yet");
+            };
+            shutdown.await;
+            stop.cancel();
+            handle.await?;
         }
     }
     Ok(())

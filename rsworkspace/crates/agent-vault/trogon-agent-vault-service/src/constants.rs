@@ -53,6 +53,11 @@ pub const PROCESSOR_TICK: Duration = Duration::from_millis(250);
 
 /// Subject tree every event subject lives under, without the trailing dot.
 pub const EVENT_SUBJECT_ROOT: &str = "agent_vault.events";
-/// Key-value bucket the store opens for snapshots. The service does not take
-/// snapshots yet; the store builder still needs a bucket.
+/// Key-value bucket the event store is opened with for snapshots. No decider
+/// declares a snapshot policy yet, so nothing is written to it; the store
+/// builder requires one, and a stream that grows long can start using it
+/// without a topology change.
 pub const SNAPSHOT_BUCKET: &str = "AGENT_VAULT_SNAPSHOTS";
+/// Key-value bucket that holds the mutable personal data of items, one JSON
+/// document per profile id.
+pub const PROFILE_BUCKET: &str = "AGENT_VAULT_PROFILES";

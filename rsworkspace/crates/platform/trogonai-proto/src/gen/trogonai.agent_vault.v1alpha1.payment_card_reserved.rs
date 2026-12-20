@@ -41,6 +41,16 @@ pub struct PaymentCardReserved {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub usage_hint: ::core::option::Option<::buffa::alloc::string::String>,
+    /// The opaque reference to the card capture the Card Capture Processor holds.
+    /// A handle, never card material. Absent when the capture is not recorded.
+    ///
+    /// Field 6: `capture_ref`
+    #[serde(
+        rename = "captureRef",
+        alias = "capture_ref",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub capture_ref: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for PaymentCardReserved {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -50,6 +60,7 @@ impl ::core::fmt::Debug for PaymentCardReserved {
             .field("project_id", &self.project_id)
             .field("profile_id", &self.profile_id)
             .field("usage_hint", &self.usage_hint)
+            .field("capture_ref", &self.capture_ref)
             .finish()
     }
 }
@@ -69,6 +80,16 @@ impl PaymentCardReserved {
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
         self.usage_hint = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::capture_ref`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_capture_ref(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.capture_ref = Some(value.into());
         self
     }
 }
@@ -127,6 +148,9 @@ impl ::buffa::Message for PaymentCardReserved {
         if let Some(ref v) = self.usage_hint {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.capture_ref {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -170,6 +194,9 @@ impl ::buffa::Message for PaymentCardReserved {
         }
         if let Some(ref v) = self.usage_hint {
             ::buffa::types::put_string_field(5u32, v, buf);
+        }
+        if let Some(ref v) = self.capture_ref {
+            ::buffa::types::put_string_field(6u32, v, buf);
         }
     }
     fn merge_field(
@@ -239,6 +266,18 @@ impl ::buffa::Message for PaymentCardReserved {
                     buf,
                 )?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .capture_ref
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -251,6 +290,7 @@ impl ::buffa::Message for PaymentCardReserved {
         self.project_id = ::buffa::MessageField::none();
         self.profile_id = ::buffa::MessageField::none();
         self.usage_hint = ::core::option::Option::None;
+        self.capture_ref = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for PaymentCardReserved {

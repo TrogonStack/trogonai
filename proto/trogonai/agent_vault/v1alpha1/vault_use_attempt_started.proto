@@ -7,6 +7,7 @@ import "trogonai/agent_vault/types/v1alpha1/agent_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/attempt_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/grant_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/money.proto";
 import "trogonai/agent_vault/types/v1alpha1/project_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/session_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/vault_use_kind.proto";
@@ -27,4 +28,7 @@ message VaultUseAttemptStarted {
       not_in: [0]
     }
   ];
+  // The amount to charge. Required when use_kind is card_charge and absent for
+  // every other use.
+  trogonai.agent_vault.types.v1alpha1.Money charge = 8;
 }

@@ -20,4 +20,10 @@ message PaymentCardReserved {
     min_len: 1
     max_len: 512
   }];
+  // The opaque reference to the card capture the Card Capture Processor holds.
+  // A handle, never card material. Absent when the capture is not recorded.
+  string capture_ref = 6 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 256
+  }];
 }

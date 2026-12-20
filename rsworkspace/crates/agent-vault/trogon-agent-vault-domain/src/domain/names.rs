@@ -58,6 +58,13 @@ text_value!(
     REF_MAX_LEN
 );
 text_value!(
+    /// Names the card capture the Card Capture Processor holds. A handle, never
+    /// card material.
+    CaptureRef,
+    "capture_ref",
+    REF_MAX_LEN
+);
+text_value!(
     /// Names a card token at the payment processor. Opaque to the domain.
     ProcessorTokenRef,
     "processor_token_ref",

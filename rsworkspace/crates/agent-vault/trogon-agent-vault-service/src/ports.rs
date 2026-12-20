@@ -7,7 +7,7 @@
 
 use futures::future::BoxFuture;
 use trogon_agent_vault_domain::domain::{
-    AttemptId, CardExpiry, CardRejectionReason, ItemId, LastFour, LeaseId, Money, PrincipalId, ProcessorChargeRef,
+    CardExpiry, CardRejectionReason, ItemId, LastFour, LeaseId, Money, PrincipalId, ProcessorChargeRef,
     ProcessorTokenRef, ProfileId, ProjectId, SecretRef, SecretVersion, SessionId, UseFailureReason, VariableName,
     Website,
 };
@@ -28,9 +28,8 @@ pub enum PortError {
 /// The Secret Store. It is the only holder of a login password or an
 /// environment secret value.
 ///
-/// The existing `trogon-secrets-client` is a release-side client: it resolves a
-/// token to a value for a sandbox and has no write, replace or destroy, so it
-/// cannot back this port. A production adapter is a separate piece of work.
+/// [`crate::secret_store::CredentialSecretStore`] backs it with the
+/// `trogon-secret-store` ports (OpenBao KV v2 in production).
 pub trait VaultSecretStore: Send + Sync {
     /// Writes the first version of an item's secret.
     fn write_new<'a>(
@@ -39,10 +38,13 @@ pub trait VaultSecretStore: Send + Sync {
         value: &'a Plaintext,
     ) -> BoxFuture<'a, Result<(SecretRef, SecretVersion), PortError>>;
 
-    /// Writes a replacement version and returns its number.
+    /// Writes a replacement for the `current` version and returns the new
+    /// number. A store that versions by compare-and-set refuses when `current`
+    /// is no longer the latest.
     fn write_version<'a>(
         &'a self,
         secret_ref: &'a SecretRef,
+        current: SecretVersion,
         value: &'a Plaintext,
     ) -> BoxFuture<'a, Result<SecretVersion, PortError>>;
 
@@ -87,17 +89,6 @@ pub trait ProjectAdministration: Send + Sync {
         project_id: &'a ProjectId,
         principal: &'a PrincipalId,
     ) -> BoxFuture<'a, Result<bool, PortError>>;
-}
-
-/// Request data that is neither an event nor personal data and must survive
-/// between the request and an asynchronous processor: the card capture handle
-/// and the amount of a charge. Neither is secret; both are single-use.
-pub trait IntentStore: Send + Sync {
-    fn put_capture<'a>(&'a self, item_id: &'a ItemId, handle: CaptureHandle) -> BoxFuture<'a, Result<(), PortError>>;
-    fn capture<'a>(&'a self, item_id: &'a ItemId) -> BoxFuture<'a, Result<Option<CaptureHandle>, PortError>>;
-    fn forget_capture<'a>(&'a self, item_id: &'a ItemId) -> BoxFuture<'a, Result<(), PortError>>;
-    fn put_charge<'a>(&'a self, attempt_id: &'a AttemptId, amount: Money) -> BoxFuture<'a, Result<(), PortError>>;
-    fn charge<'a>(&'a self, attempt_id: &'a AttemptId) -> BoxFuture<'a, Result<Option<Money>, PortError>>;
 }
 
 /// A card the processor tokenized.

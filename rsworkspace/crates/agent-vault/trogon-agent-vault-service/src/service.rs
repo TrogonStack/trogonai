@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use trogon_agent_vault_domain::attempt::RequestVaultItemUse;
 use trogon_agent_vault_domain::domain::{
-    AgentId, AttemptId, Currency, GrantId, ItemId, ItemKind, Label, Money, PrincipalId, ProfileId, ProjectId,
-    SecretRef, SecretVersion, SecretWriteFailure, SessionId, UsageHint, VariableName, VaultId, Websites,
+    AgentId, AttemptId, CaptureRef, Currency, GrantId, ItemId, ItemKind, Label, Money, PrincipalId, ProfileId,
+    ProjectId, SecretRef, SecretVersion, SecretWriteFailure, SessionId, UsageHint, VariableName, VaultId, Websites,
 };
 use trogon_agent_vault_domain::evidence::{AdmissionEvidence, GrantEvidence, UseEvidence};
 use trogon_agent_vault_domain::grant::{GrantState, GrantVaultUse, RevokeVaultUseGrant};
@@ -29,12 +29,11 @@ use uuid::Uuid;
 
 use crate::error::ServiceError;
 use crate::plaintext::Plaintext;
-use crate::ports::{
-    IntentStore, PaymentProcessor, PortError, Profile, ProfileStore, ProjectAdministration, VaultSecretStore,
-};
+use crate::ports::{PaymentProcessor, PortError, Profile, ProfileStore, ProjectAdministration, VaultSecretStore};
 use crate::projection::Projection;
 use crate::request;
 use crate::store::{self, Attempt, Grant, Item, Vault, VaultStore, replay};
+use crate::tail::{JetStreamTail, ProjectionTail};
 
 /// The id the service acts under for its own steps.
 const SERVICE_PRINCIPAL: &str = "agent-vault-service";
@@ -45,13 +44,15 @@ pub struct Ports {
     pub secrets: Arc<dyn VaultSecretStore>,
     pub profiles: Arc<dyn ProfileStore>,
     pub admins: Arc<dyn ProjectAdministration>,
-    pub intents: Arc<dyn IntentStore>,
 }
 
 pub(crate) struct Inner<S> {
     pub store: S,
     pub ports: Ports,
     pub projection: Mutex<Projection>,
+    /// When set, the projection follows the events stream and the service
+    /// does not fold its own appends.
+    pub tail: Option<Box<dyn ProjectionTail>>,
 }
 
 pub struct AgentVaultService<S>(pub(crate) Arc<Inner<S>>);
@@ -108,7 +109,30 @@ impl<S: VaultStore> AgentVaultService<S> {
             store,
             ports,
             projection: Mutex::new(Projection::default()),
+            tail: None,
         }))
+    }
+
+    /// A service whose read side is the events stream itself: it catches up
+    /// from the first event on start and again before every read and every
+    /// processor pass, so it needs no memory of what it wrote and can run in
+    /// several processes at once.
+    pub fn following(store: S, ports: Ports, events: async_nats::jetstream::stream::Stream) -> Self {
+        Self(Arc::new(Inner {
+            store,
+            ports,
+            projection: Mutex::new(Projection::default()),
+            tail: Some(Box::new(JetStreamTail::new(events))),
+        }))
+    }
+
+    /// Applies every event appended since the last call, from any process. A
+    /// no-op for a service that folds its own appends.
+    pub async fn refresh(&self) -> Result<usize, ServiceError> {
+        match &self.0.tail {
+            Some(tail) => tail.refresh(&self.0.projection).await,
+            None => Ok(0),
+        }
     }
 
     pub(crate) fn ports(&self) -> &Ports {
@@ -146,10 +170,13 @@ impl<S: VaultStore> AgentVaultService<S> {
         replay::<Attempt, _>(&self.0.store, attempt_id).await
     }
 
-    fn fold<T>(
+    pub(crate) fn fold(
         &self,
-        apply: impl FnOnce(&mut Projection) -> Result<T, trogon_agent_vault_domain::read_models::ReadModelError>,
-    ) -> Result<T, ServiceError> {
+        apply: impl FnOnce(&mut Projection) -> Result<(), trogon_agent_vault_domain::read_models::ReadModelError>,
+    ) -> Result<(), ServiceError> {
+        if self.0.tail.is_some() {
+            return Ok(());
+        }
         apply(&mut self.projection()).map_err(|e| ServiceError::Internal(e.to_string()))
     }
 
@@ -410,19 +437,20 @@ impl<S: VaultStore> AgentVaultService<S> {
             self.abandon_admission(&vault_id, &item_id, None).await;
             return Err(port_error(error));
         }
-        if let Err(error) = self.0.ports.intents.put_capture(&item_id, input.capture_handle).await {
-            self.abandon_admission(&vault_id, &item_id, Some(&profile_id)).await;
-            return Err(port_error(error));
-        }
+        let capture_ref = match CaptureRef::parse(input.capture_handle.as_str()) {
+            Ok(capture_ref) => capture_ref,
+            Err(error) => {
+                self.abandon_admission(&vault_id, &item_id, Some(&profile_id)).await;
+                return Err(invalid(error));
+            }
+        };
         let command = AddPaymentCard {
             evidence,
             profile_id: profile_id.clone(),
             usage_hint,
+            capture_ref: Some(capture_ref),
         };
         if let Err(error) = self.run_item(&command, caller).await {
-            if let Err(forget) = self.0.ports.intents.forget_capture(&item_id).await {
-                tracing::warn!(item_id = %item_id, error = %forget, "could not drop the capture handle");
-            }
             self.abandon_admission(&vault_id, &item_id, Some(&profile_id)).await;
             return Err(error);
         }
@@ -517,11 +545,14 @@ impl<S: VaultStore> AgentVaultService<S> {
             .as_deref()
             .ok_or_else(|| ServiceError::refused_code("SECRET_NOT_STORED", "the item has no stored secret"))
             .and_then(|raw| SecretRef::parse(raw).map_err(invalid))?;
+        let current = item
+            .secret_version()
+            .ok_or_else(|| ServiceError::refused_code("SECRET_NOT_STORED", "the item has no stored secret"))?;
         let version: SecretVersion = self
             .0
             .ports
             .secrets
-            .write_version(&secret_ref, value)
+            .write_version(&secret_ref, current, value)
             .await
             .map_err(port_error)?;
         let service = self.service_principal()?;
@@ -631,7 +662,6 @@ impl<S: VaultStore> AgentVaultService<S> {
         if let Some(profile_id) = item.profile_id.as_option().and_then(|id| ProfileId::try_from(id).ok()) {
             self.0.ports.profiles.delete(&profile_id).await.map_err(port_error)?;
         }
-        self.0.ports.intents.forget_capture(item_id).await.map_err(port_error)?;
         Ok(())
     }
 
@@ -778,18 +808,11 @@ impl<S: VaultStore> AgentVaultService<S> {
             _ => None,
         };
         let attempt_id = AttemptId::from_uuid(Uuid::now_v7()).map_err(|e| ServiceError::Internal(e.to_string()))?;
-        if let Some(money) = charge {
-            self.0
-                .ports
-                .intents
-                .put_charge(&attempt_id, money)
-                .await
-                .map_err(port_error)?;
-        }
         let command = RequestVaultItemUse {
             attempt_id: attempt_id.clone(),
             evidence,
             session_id: session,
+            charge,
         };
         let result = store::run(&self.0.store, &command, caller, None).await?;
         let events = result.events.into_vec();

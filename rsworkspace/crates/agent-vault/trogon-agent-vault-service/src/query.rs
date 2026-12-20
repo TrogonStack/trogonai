@@ -127,6 +127,7 @@ impl<S: VaultStore> AgentVaultService<S> {
     /// A person reads their own vault, or one they administer; the service
     /// reads any. An agent reads no vault.
     async fn authorize_read(&self, caller: &CommandPrincipal, vault_id: &str) -> Result<(), ServiceError> {
+        self.refresh().await?;
         match caller.kind() {
             PrincipalKind::Service => Ok(()),
             PrincipalKind::Person => {
@@ -256,6 +257,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         attempt_id: &str,
     ) -> Result<wire::AttemptView, ServiceError> {
         let attempt_id = parse_attempt(attempt_id)?;
+        self.refresh().await?;
         let (vault_id, agent_id) = {
             let projection = self.projection();
             let entry = projection

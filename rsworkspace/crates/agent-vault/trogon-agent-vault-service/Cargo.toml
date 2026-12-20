@@ -29,18 +29,22 @@ buffa-types = { workspace = true }
 bytes = { workspace = true }
 clap = { workspace = true }
 futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 trogon-agent-vault-domain = { workspace = true }
+trogon-credential-domain = { workspace = true }
 trogon-decider = { workspace = true }
 trogon-decider-nats = { workspace = true }
 trogon-decider-nats-server = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-identity-types = { workspace = true }
 trogon-nats = { workspace = true }
+trogon-secret-store = { workspace = true }
 trogon-std = { workspace = true, features = ["signal"] }
 trogonai-proto = { workspace = true, features = ["decider", "agent-vault"] }
 uuid = { workspace = true, features = ["v7"] }
@@ -51,3 +55,4 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 trogon-agent-vault-service = { path = ".", features = ["fake-processors"] }
 trogon-decider-runtime = { workspace = true, features = ["test-support"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-secret-store = { workspace = true, features = ["test-support"] }

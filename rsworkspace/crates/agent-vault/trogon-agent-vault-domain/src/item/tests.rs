@@ -152,6 +152,7 @@ fn owner_starts_card_capture() {
         .when(AddPaymentCard {
             evidence: admission(&id, ItemKind::PaymentCard, None),
             profile_id: profile(),
+            capture_ref: Some(crate::domain::CaptureRef::parse("capture-1").unwrap()),
             usage_hint: None,
         })
         .then([card_reserved(&id)]);

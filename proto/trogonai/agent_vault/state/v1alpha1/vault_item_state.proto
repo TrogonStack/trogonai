@@ -31,4 +31,6 @@ message VaultItemState {
   string processor_token_ref = 15;
   string last_four = 16;
   trogonai.agent_vault.types.v1alpha1.CardExpiry expiry = 17;
+  // The capture reference a card was reserved with, until it is tokenized.
+  string capture_ref = 18;
 }

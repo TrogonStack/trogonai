@@ -74,7 +74,7 @@ Events store the profile id.
 ### VaultItem lifecycle
 
 - `LoginReserved`: `{ item_id, vault_id, profile_id, websites }`
-- `PaymentCardReserved`: `{ item_id, vault_id, profile_id }`
+- `PaymentCardReserved`: `{ item_id, vault_id, profile_id, capture_ref }`
 - `ContactReserved`: `{ item_id, vault_id, profile_id }`
 - `EnvironmentSecretReserved`: `{ item_id, vault_id, variable_name, label }`
 - `VaultItemSecretStored`: `{ item_id, secret_ref, secret_version }`
@@ -91,7 +91,10 @@ Events store the profile id.
 - `VaultItemDestroyed`: `{ item_id }`
 
 `websites`, `variable_name`, `label`, `usage_hint`, `last_four`, and expiry are
-matching or display metadata, not secret material. Username, cardholder name,
+matching or display metadata, not secret material. `capture_ref` is the opaque
+handle the Card Capture Processor issued for the hosted capture; it is not the
+PAN or CVV and is valid only at the processor. It sits on the reserve event so
+the tokenize processor can resume after a restart without a side table. Username, cardholder name,
 and contact fields stay in the mutable profile identified by `profile_id`.
 
 ### VaultUseGrant
@@ -104,7 +107,7 @@ and contact fields stay in the mutable profile identified by `profile_id`.
 
 ### VaultUseAttempt
 
-- `VaultUseAttemptStarted`: `{ attempt_id, grant_id, item_id, session_id, use_kind }`
+- `VaultUseAttemptStarted`: `{ attempt_id, grant_id, item_id, agent_id, project_id, session_id, use_kind, charge }`
 - `LoginSignedIn`: `{ attempt_id, item_id, website }`
 - `LoginSignInFailed`: `{ attempt_id, item_id, reason }`
 - `EnvironmentSecretBound`: `{ attempt_id, item_id, variable_name, lease_id }`
@@ -113,6 +116,11 @@ and contact fields stay in the mutable profile identified by `profile_id`.
 - `ContactFillFailed`: `{ attempt_id, item_id, reason }`
 - `PaymentCardCharged`: `{ attempt_id, item_id, processor_charge_ref, amount, currency }`
 - `PaymentCardChargeFailed`: `{ attempt_id, item_id, reason }`
+
+`charge` on `VaultUseAttemptStarted` is the amount and currency the agent asked
+to charge. It is present only for `card_charge` and absent for every other
+`use_kind`, so the Payment Processor reads the amount from the attempt stream
+and the outcome event repeats it.
 
 ## 4. Business rules
 
@@ -344,7 +352,7 @@ The handler sends it to the Secret Store and never copies it onto an event.
 
 | Command | Input | Event |
 | --- | --- | --- |
-| `RequestVaultItemUse` | `session_id`, `item_id` or matcher, `use_kind` | `VaultUseAttemptStarted` |
+| `RequestVaultItemUse` | `session_id`, `item_id` or matcher, `use_kind`, `charge` (card only) | `VaultUseAttemptStarted` |
 
 ### Processors
 

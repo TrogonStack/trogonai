@@ -26,18 +26,26 @@ pub struct RequestVaultItemUse {
     pub attempt_id: AttemptId,
     pub evidence: UseEvidence,
     pub session_id: SessionId,
+    /// The amount to charge: required for a card charge, refused otherwise.
+    pub charge: Option<Money>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RequestVaultItemUseError {
     #[error("attempt '{attempt_id}' already exists")]
     AlreadyStarted { attempt_id: AttemptId },
+    #[error("a card charge needs an amount")]
+    ChargeRequired,
+    #[error("only a card charge carries an amount, not a {use_kind} use")]
+    ChargeNotApplicable { use_kind: &'static str },
 }
 
 impl RequestVaultItemUseError {
     pub const fn reason_code(&self) -> &'static str {
         match self {
             Self::AlreadyStarted { .. } => "ATTEMPT_ALREADY_STARTED",
+            Self::ChargeRequired => "CHARGE_REQUIRED",
+            Self::ChargeNotApplicable { .. } => "CHARGE_NOT_APPLICABLE",
         }
     }
 }
@@ -61,6 +69,17 @@ impl Decider for RequestVaultItemUse {
             });
         }
         let evidence = &command.evidence;
+        let use_kind = evidence.use_kind();
+        match (use_kind, &command.charge) {
+            (UseKind::CardCharge, None) => return Err(RequestVaultItemUseError::ChargeRequired),
+            (UseKind::CardCharge, Some(_)) => {}
+            (other, Some(_)) => {
+                return Err(RequestVaultItemUseError::ChargeNotApplicable {
+                    use_kind: other.as_str(),
+                });
+            }
+            (_, None) => {}
+        }
         Ok(Decision::event(attempt_event(v1alpha1::VaultUseAttemptStarted {
             attempt_id: command.attempt_id.to_proto().into(),
             grant_id: evidence.grant_id().to_proto().into(),
@@ -68,7 +87,8 @@ impl Decider for RequestVaultItemUse {
             item_id: evidence.item_id().to_proto().into(),
             agent_id: evidence.agent_id().to_proto().into(),
             session_id: command.session_id.to_proto().into(),
-            use_kind: evidence.use_kind().to_proto(),
+            use_kind: use_kind.to_proto(),
+            charge: command.charge.as_ref().map(Money::to_proto).into(),
         })))
     }
 }

@@ -2,9 +2,9 @@
 //! service appends, and the work queue the processors poll.
 //!
 //! It holds no secret value, secret reference, processor token, PAN or CVV,
-//! because the events it folds never carried one. It is rebuilt from nothing on
-//! start: there is no tail of the events stream yet, so history written by a
-//! previous process is not visible until a catch-up is added.
+//! because the events it folds never carried one. On JetStream it is rebuilt
+//! from the events stream by [`crate::tail`]; on an in-memory store the
+//! service folds what its own commands append.
 
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -38,6 +38,8 @@ pub(crate) struct Projection {
     todo: VaultUseTodo,
     pending_admissions: BTreeMap<String, (String, Instant)>,
     stalled: BTreeMap<String, Instant>,
+    grant_vault: BTreeMap<String, String>,
+    attempt_owner: BTreeMap<String, (String, String)>,
 }
 
 impl Projection {
@@ -55,6 +57,25 @@ impl Projection {
 
     pub fn attempt(&self, attempt_id: &str) -> Option<&AttemptEntry> {
         self.attempts.get(attempt_id)
+    }
+
+    /// Notes the vault a grant belongs to; only its first event names it.
+    pub fn remember_grant(&mut self, grant_id: &str, vault_id: &str) {
+        self.grant_vault.insert(grant_id.to_owned(), vault_id.to_owned());
+    }
+
+    pub fn grant_vault(&self, grant_id: &str) -> Option<&str> {
+        self.grant_vault.get(grant_id).map(String::as_str)
+    }
+
+    /// Notes the vault and agent of an attempt; only its first event names them.
+    pub fn remember_attempt(&mut self, attempt_id: &str, vault_id: &str, agent_id: &str) {
+        self.attempt_owner
+            .insert(attempt_id.to_owned(), (vault_id.to_owned(), agent_id.to_owned()));
+    }
+
+    pub fn attempt_owner(&self, attempt_id: &str) -> Option<(String, String)> {
+        self.attempt_owner.get(attempt_id).cloned()
     }
 
     pub fn todo(&self) -> &VaultUseTodo {

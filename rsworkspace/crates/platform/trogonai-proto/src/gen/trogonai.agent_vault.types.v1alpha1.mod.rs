@@ -10,10 +10,10 @@ include!("trogonai.agent_vault.types.v1alpha1.profile_id.rs");
 include!("trogonai.agent_vault.types.v1alpha1.agent_id.rs");
 include!("trogonai.agent_vault.types.v1alpha1.attempt_id.rs");
 include!("trogonai.agent_vault.types.v1alpha1.grant_id.rs");
+include!("trogonai.agent_vault.types.v1alpha1.money.rs");
 include!("trogonai.agent_vault.types.v1alpha1.session_id.rs");
 include!("trogonai.agent_vault.types.v1alpha1.vault_use_kind.rs");
 include!("trogonai.agent_vault.types.v1alpha1.item_write_abort_reason.rs");
-include!("trogonai.agent_vault.types.v1alpha1.money.rs");
 include!("trogonai.agent_vault.types.v1alpha1.payment_card_rejection_reason.rs");
 include!("trogonai.agent_vault.types.v1alpha1.vault_use_failure_reason.rs");
 #[allow(
@@ -41,8 +41,8 @@ pub mod __buffa {
         reg.register_json_any(super::__AGENT_ID_JSON_ANY);
         reg.register_json_any(super::__ATTEMPT_ID_JSON_ANY);
         reg.register_json_any(super::__GRANT_ID_JSON_ANY);
-        reg.register_json_any(super::__SESSION_ID_JSON_ANY);
         reg.register_json_any(super::__MONEY_JSON_ANY);
+        reg.register_json_any(super::__SESSION_ID_JSON_ANY);
     }
 }
 #[doc(inline)]

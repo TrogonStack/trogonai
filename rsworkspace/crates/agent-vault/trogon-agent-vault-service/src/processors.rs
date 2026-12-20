@@ -23,6 +23,7 @@ use trogon_decider_runtime::CommandPrincipal;
 
 use crate::constants::ADMISSION_GRACE;
 use crate::error::ServiceError;
+use crate::plaintext::CaptureHandle;
 use crate::ports::{
     CardCaptureProcessor, CardCheck, PaymentProcessor, PortError, SandboxBindingProcessor, TrustedFillProcessor,
 };
@@ -73,6 +74,10 @@ impl<S: VaultStore> AgentVaultService<S> {
 
     /// Card tokenization and verification, activation, and destruction.
     pub async fn process_items(&self, processors: &Processors) -> usize {
+        if let Err(error) = self.refresh().await {
+            tracing::warn!(%error, "could not catch up with the events stream");
+            return 0;
+        }
         let work = self.projection().todo().item_work();
         let mut done = 0;
         for (raw_id, step) in work {
@@ -99,7 +104,8 @@ impl<S: VaultStore> AgentVaultService<S> {
             return Ok(());
         }
         let service = self.service_principal()?;
-        let tokenization = match self.ports().intents.capture(item_id).await.map_err(port_error)? {
+        let capture = item.capture_ref().and_then(|raw| CaptureHandle::parse(raw.as_str()));
+        let tokenization = match capture {
             None => Tokenization::ProcessorUnavailable,
             Some(handle) => match processors.card_capture.tokenize(&handle).await {
                 Ok(card) => Tokenization::Tokenized {
@@ -118,7 +124,7 @@ impl<S: VaultStore> AgentVaultService<S> {
             &service,
         )
         .await?;
-        self.ports().intents.forget_capture(item_id).await.map_err(port_error)
+        Ok(())
     }
 
     async fn verify_card(&self, item_id: &ItemId, processors: &Processors) -> Result<(), ServiceError> {
@@ -156,6 +162,10 @@ impl<S: VaultStore> AgentVaultService<S> {
 
     /// Started attempts: re-read the grant and the item, then use or fail.
     pub async fn process_attempts(&self, processors: &Processors) -> usize {
+        if let Err(error) = self.refresh().await {
+            tracing::warn!(%error, "could not catch up with the events stream");
+            return 0;
+        }
         let work = self.projection().todo().attempt_work();
         let mut done = 0;
         for (raw_attempt, _item, _use_kind) in work {
@@ -192,7 +202,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         } else if !grant.is_live() {
             Outcome::Failed(UseFailureReason::GrantRevoked)
         } else {
-            match self.perform(attempt_id, &item, use_kind, &attempt, processors).await {
+            match self.perform(&item, use_kind, &attempt, processors).await {
                 Ok(outcome) => outcome,
                 Err(PortError::Unavailable(_)) => return Ok(Verdict::Retry),
                 Err(PortError::Rejected(_)) => Outcome::Failed(UseFailureReason::ProcessorUnavailable),
@@ -218,7 +228,6 @@ impl<S: VaultStore> AgentVaultService<S> {
     /// Calls the processor for the use kind. A port that is down is a retry.
     async fn perform(
         &self,
-        attempt_id: &AttemptId,
         item: &ItemState,
         use_kind: UseKind,
         attempt: &trogon_agent_vault_domain::attempt::AttemptState,
@@ -281,7 +290,7 @@ impl<S: VaultStore> AgentVaultService<S> {
                 else {
                     return Ok(Outcome::Failed(UseFailureReason::ItemUnavailable));
                 };
-                let Some(amount) = self.ports().intents.charge(attempt_id).await? else {
+                let Some(amount) = attempt.charge() else {
                     return Ok(Outcome::Failed(UseFailureReason::ProcessorUnavailable));
                 };
                 match processors.payments.charge(&token, &amount).await {
@@ -309,9 +318,7 @@ impl<S: VaultStore> AgentVaultService<S> {
                 };
                 let result = store::run(&self.0.store, &command, service, None).await?;
                 let events = result.events.into_vec();
-                self.projection()
-                    .apply_attempts(vault, agent_id, &events)
-                    .map_err(|e| ServiceError::Internal(e.to_string()))
+                self.fold(|p| p.apply_attempts(vault, agent_id, &events))
             }};
         }
         let attempt = self.attempt_state(attempt_id).await?;
@@ -355,6 +362,10 @@ impl<S: VaultStore> AgentVaultService<S> {
     /// Releases admissions whose item never reached its stream, and abandons
     /// secret writes that never finished (a crash between reserve and write).
     pub async fn sweep(&self) -> usize {
+        if let Err(error) = self.refresh().await {
+            tracing::warn!(%error, "could not catch up with the events stream");
+            return 0;
+        }
         let mut swept = 0;
         let stale = self.projection().stale_admissions(ADMISSION_GRACE);
         for (vault, item) in stale {
