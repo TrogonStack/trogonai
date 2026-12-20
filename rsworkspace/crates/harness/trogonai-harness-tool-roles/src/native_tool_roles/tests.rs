@@ -54,6 +54,7 @@ fn a_component_that_does_not_load_says_why() {
     assert!(error.contains(&cause), "the system's error is missing from: {error}");
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built mutation tool components")]
 #[test]
 fn embedded_components_are_admitted_as_their_files_are() {
     let names = ["trogonai-write-tool.wasm", "trogonai-edit-tool.wasm"];

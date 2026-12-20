@@ -83,11 +83,13 @@ async fn the_budget_stops_a_guest_that_grows_memory_past_it() {
     );
 }
 
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-workspace-read-tool.wasm"
+)]
 #[tokio::test]
 async fn a_component_call_does_not_wait_for_an_epoch_tick() {
-    let Some(artifact) = crate::test_artifacts::required_component("trogonai-workspace-read-tool.wasm") else {
-        return;
-    };
+    let artifact = crate::test_artifacts::required_component("trogonai-workspace-read-tool.wasm");
     let engine = engine().expect("engine");
     let component = load_tool_component(&engine, &artifact).expect("the read tool loads");
     let workspace = tempfile::tempdir().expect("workspace");
