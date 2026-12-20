@@ -15,12 +15,11 @@ use crate::LeaseSandbox;
 use crate::exec::command_owner::CommandOwner;
 use crate::exec::command_phase::CommandPhase;
 use crate::exec::command_record::CommandRecord;
-use crate::exec::constants::{
-    KILL_SCRIPT, LAUNCH_SCRIPT, MAX_CUSTODY_ATTEMPTS, PROCESS_IDENTITY, RELEASE_SCRIPT, SETTLE_LOST_LAUNCH_SCRIPT,
-};
+use crate::exec::constants::{KILL_SCRIPT, LAUNCH_SCRIPT, PROCESS_IDENTITY, RELEASE_SCRIPT, SETTLE_LOST_LAUNCH_SCRIPT};
 use crate::exec::e2b_exec::E2bExec;
 use crate::exec::launch_fingerprint::LaunchFingerprint;
 use crate::snapshots::{CapturedDeadline, CapturedExecution, ProcessIdentity};
+use trogon_sandbox_protocol::MAX_CUSTODY_ATTEMPTS;
 
 pub(super) struct Controlled {
     pub(super) server: MockServer,

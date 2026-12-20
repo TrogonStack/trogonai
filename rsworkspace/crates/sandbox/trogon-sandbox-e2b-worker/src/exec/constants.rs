@@ -21,9 +21,6 @@ pub(crate) const CUSTODY_RECORD_VERSION: u32 = 1;
 /// Length of a launch fingerprint, a hex SHA-256 digest.
 pub(crate) const LAUNCH_FINGERPRINT_HEX_LEN: usize = 64;
 
-/// How often a custody compare-and-swap is retried before the outcome is reported as pending.
-pub(crate) const MAX_CUSTODY_ATTEMPTS: usize = 16;
-
 /// Longest identity, in bytes, a custody owner may carry for the lease or sandbox.
 pub(crate) const MAX_LEASE_IDENTITY_BYTES: usize = 1024;
 pub(crate) const MAX_SANDBOX_IDENTITY_BYTES: usize = 128;

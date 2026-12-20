@@ -18,6 +18,7 @@ mod exec_collect;
 mod exec_created_callback;
 mod exec_outcome;
 mod execution_state;
+mod failed_launch;
 mod file_op_class;
 mod files;
 mod fuse_binds;

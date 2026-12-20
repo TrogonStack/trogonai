@@ -118,3 +118,6 @@ pub(crate) const DEFAULT_VOLUME_REGION: &str = "us-east-1";
 
 /// How many times a checkpoint tries to unpause its source before retiring the lease.
 pub(crate) const THAW_ATTEMPTS: u32 = 3;
+
+/// How long a failed command launch waits for its supervisor to end before its outcome stays unproven.
+pub(crate) const WITHDRAW_LIMIT: Duration = Duration::from_secs(10);

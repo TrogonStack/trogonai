@@ -1,9 +1,9 @@
 use trogon_sandbox_contract::LeaseError;
 
-/// Why a launch failed, and whether anything of it can still be in the guest.
+/// Why a command launch failed, and whether anything of it can still run its command.
 #[derive(Debug)]
-pub(super) enum LaunchFailure {
-    /// The launcher was refused, or what it started was stopped and removed. It can never run.
+pub enum LaunchFailure {
+    /// Nothing was started, or what was started is gone. The command can never run.
     NothingLeft(LeaseError),
     Unproven(LeaseError),
 }

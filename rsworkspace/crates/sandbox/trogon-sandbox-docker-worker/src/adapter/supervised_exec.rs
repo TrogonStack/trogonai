@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
@@ -71,6 +71,7 @@ pub(super) struct Controller {
     closed: CancellationToken,
     sequence: Arc<AtomicU64>,
     signal_gate: Arc<tokio::sync::Mutex<()>>,
+    release_attempted: Arc<AtomicBool>,
 }
 
 pub(super) struct Launch {
@@ -93,6 +94,7 @@ pub(super) fn prepare(
         closed: CancellationToken::new(),
         sequence: Arc::new(AtomicU64::new(1)),
         signal_gate: Arc::new(tokio::sync::Mutex::new(())),
+        release_attempted: Arc::new(AtomicBool::new(false)),
     };
     Ok((
         controller.clone(),
@@ -167,6 +169,7 @@ impl Controller {
     }
 
     pub async fn release(&self) -> anyhow::Result<()> {
+        self.release_attempted.store(true, Ordering::Release);
         self.send(CommandWire::Release {
             execution_id: self.id.clone(),
         })
@@ -228,6 +231,11 @@ impl Controller {
 
     pub fn released(&self) -> bool {
         self.state.borrow().released
+    }
+
+    /// Whether a release may have reached the supervisor. Without one it never starts the command.
+    pub fn release_attempted(&self) -> bool {
+        self.release_attempted.load(Ordering::Acquire)
     }
 
     pub fn completion(&self) -> Option<Completion> {
@@ -644,11 +652,12 @@ async fn collect_owned(
                     controller
                         .state
                         .send_modify(|state| state.completion = Some(completion.clone()));
-                    controller
+                    // The absence is proven. A supervisor whose input was closed ends without the acknowledgement.
+                    let _ = controller
                         .send(CommandWire::Acknowledge {
                             execution_id: controller.id.clone(),
                         })
-                        .await?;
+                        .await;
                     terminal = Some(completion);
                 }
                 EventWire::Error {
