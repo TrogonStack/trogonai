@@ -1,0 +1,126 @@
+//! What a service operation can answer other than success.
+
+use std::fmt::Display;
+
+use trogon_agent_vault_domain::attempt::{CompleteUseError, RequestVaultItemUseError};
+use trogon_agent_vault_domain::evidence::EvidenceError;
+use trogon_agent_vault_domain::grant::{GrantVaultUseError, RevokeVaultUseGrantError};
+use trogon_agent_vault_domain::item::{AddItemError, ItemCommandError};
+use trogon_agent_vault_domain::vault::{
+    AdmitVaultItemError, CloseAgentVaultError, OpenAgentVaultError, ReleaseVaultItemError,
+};
+use trogon_decider_runtime::CommandError;
+
+/// A domain refusal carries a stable code within the Agent Vault error domain.
+pub trait Refusal: Display {
+    fn code(&self) -> &'static str;
+}
+
+macro_rules! refusals {
+    ($($error:ty),+ $(,)?) => {
+        $(impl Refusal for $error {
+            fn code(&self) -> &'static str {
+                self.reason_code()
+            }
+        })+
+    };
+}
+
+refusals!(
+    AddItemError,
+    ItemCommandError,
+    CompleteUseError,
+    RequestVaultItemUseError,
+    GrantVaultUseError,
+    RevokeVaultUseGrantError,
+    OpenAgentVaultError,
+    AdmitVaultItemError,
+    ReleaseVaultItemError,
+    CloseAgentVaultError,
+    EvidenceError,
+);
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ServiceError {
+    /// The domain refused the command; `code` is its stable reason.
+    #[error("{message}")]
+    Refused { code: String, message: String },
+    /// The principal may not send this command or read this view.
+    #[error("denied: {0}")]
+    Denied(String),
+    /// The request could not be read as a command.
+    #[error("invalid request: {0}")]
+    InvalidRequest(String),
+    #[error("not found: {0}")]
+    NotFound(String),
+    /// The command was shed before any work began.
+    #[error("overloaded: {0}")]
+    Overloaded(String),
+    /// Concurrent writers kept winning the stream; a retry may succeed.
+    #[error("conflict: {0}")]
+    Conflict(String),
+    /// A store, secret store or processor failed; a retry may succeed.
+    #[error("storage: {0}")]
+    Storage(String),
+    #[error("internal: {0}")]
+    Internal(String),
+}
+
+impl ServiceError {
+    pub fn refused(refusal: &dyn Refusal) -> Self {
+        Self::Refused {
+            code: refusal.code().to_owned(),
+            message: refusal.to_string(),
+        }
+    }
+
+    pub fn refused_code(code: &str, message: impl Into<String>) -> Self {
+        Self::Refused {
+            code: code.to_owned(),
+            message: message.into(),
+        }
+    }
+
+    pub fn is_refusal(&self, wanted: &str) -> bool {
+        matches!(self, Self::Refused { code, .. } if code == wanted)
+    }
+}
+
+impl From<&EvidenceError> for ServiceError {
+    fn from(error: &EvidenceError) -> Self {
+        Self::refused(error)
+    }
+}
+
+pub(crate) fn map_command_error<D, Ev, RS, RR, AP, ET, EE, DE>(
+    error: CommandError<D, Ev, RS, RR, AP, ET, EE, DE>,
+    is_conflict: impl FnOnce(&AP) -> bool,
+) -> ServiceError
+where
+    D: Refusal,
+    Ev: Display,
+    RS: Display,
+    RR: Display,
+    AP: Display,
+    ET: Display,
+    EE: Display,
+    DE: Display,
+{
+    match error {
+        CommandError::Decide(refusal) => ServiceError::refused(&refusal),
+        CommandError::Unauthorized(error) => ServiceError::Denied(error.to_string()),
+        CommandError::Overloaded(error) => ServiceError::Overloaded(error.to_string()),
+        CommandError::PreconditionConflict(error) => ServiceError::Conflict(error.to_string()),
+        CommandError::Append(error) => {
+            let text = error.to_string();
+            if is_conflict(&error) {
+                ServiceError::Conflict(text)
+            } else {
+                ServiceError::Storage(text)
+            }
+        }
+        CommandError::ReadSnapshot(error) => ServiceError::Storage(error.to_string()),
+        CommandError::ReadStream(error) => ServiceError::Storage(error.to_string()),
+        other => ServiceError::Internal(other.to_string()),
+    }
+}

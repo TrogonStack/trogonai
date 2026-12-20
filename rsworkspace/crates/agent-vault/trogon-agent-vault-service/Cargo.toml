@@ -1,0 +1,53 @@
+[package]
+name = "trogon-agent-vault-service"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[lib]
+name = "trogon_agent_vault_service"
+path = "src/lib.rs"
+
+[[bin]]
+name = "trogon-agent-vault-service"
+path = "src/main.rs"
+
+[features]
+# Adds fake processors and lets the `processors` subcommand run on them. No
+# production processor exists yet, so a build without it refuses to run them.
+fake-processors = []
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+async-nats = { workspace = true, features = ["jetstream", "kv", "object-store", "server_2_10", "server_2_12"] }
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+bytes = { workspace = true }
+clap = { workspace = true }
+futures = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
+trogon-agent-vault-domain = { workspace = true }
+trogon-decider = { workspace = true }
+trogon-decider-nats = { workspace = true }
+trogon-decider-nats-server = { workspace = true }
+trogon-decider-runtime = { workspace = true }
+trogon-identity-types = { workspace = true }
+trogon-nats = { workspace = true }
+trogon-std = { workspace = true, features = ["signal"] }
+trogonai-proto = { workspace = true, features = ["decider", "agent-vault"] }
+uuid = { workspace = true, features = ["v7"] }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+trogon-agent-vault-service = { path = ".", features = ["fake-processors"] }
+trogon-decider-runtime = { workspace = true, features = ["test-support"] }
+trogon-nats = { workspace = true, features = ["test-support"] }

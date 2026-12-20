@@ -1,0 +1,119 @@
+edition = "2024";
+
+package trogonai.agent_vault.service.v1alpha1;
+
+message GetVaultSummaryRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Lists the vault's items. An empty kind lists every kind; a kind is one of
+// login, payment_card, contact, environment_secret.
+message ListItemsRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string kind = 2;
+  string search = 3;
+}
+
+message GetItemRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ListGrantsRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2;
+}
+
+message GetAttemptRequest {
+  string attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message AgentVaultQuery {
+  oneof query {
+    GetVaultSummaryRequest vault_summary = 1;
+    ListItemsRequest list_items = 2;
+    GetItemRequest get_item = 3;
+    ListGrantsRequest list_grants = 4;
+    GetAttemptRequest get_attempt = 5;
+  }
+}
+
+message ItemCountsView {
+  uint32 all = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint32 logins = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint32 payment_cards = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint32 contacts = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint32 environment_secrets = 5 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message VaultSummaryView {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  bool open = 2 [features.field_presence = LEGACY_REQUIRED];
+  ItemCountsView counts = 3;
+}
+
+// One item as a screen shows it. It never holds a secret value, a secret
+// reference, a processor token, a card number or a CVV.
+message ItemView {
+  string item_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string kind = 2 [features.field_presence = LEGACY_REQUIRED];
+  string lifecycle = 3 [features.field_presence = LEGACY_REQUIRED];
+  string display_label = 4;
+  string usage_hint = 5;
+  repeated string websites = 6;
+  string username = 7;
+  string variable_name = 8;
+  string last_four = 9;
+  uint32 expiry_month = 10;
+  uint32 expiry_year = 11;
+  string card_nickname = 12;
+  string cardholder_name = 13;
+  string billing_address = 14;
+  string contact_full_name = 15;
+  string contact_email = 16;
+  string contact_phone = 17;
+  string contact_address = 18;
+  uint32 secret_version = 19;
+}
+
+message ItemListView {
+  ItemCountsView counts = 1;
+  repeated ItemView items = 2;
+}
+
+message GrantView {
+  string grant_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string agent_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  string use_kind = 4 [features.field_presence = LEGACY_REQUIRED];
+  bool live = 5 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message GrantListView {
+  repeated GrantView grants = 1;
+}
+
+// The outcome of one use. status is pending, succeeded or failed; the detail
+// fields are non-secret facts of a success, failure_reason names a failure.
+message AttemptView {
+  string attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string use_kind = 2 [features.field_presence = LEGACY_REQUIRED];
+  string status = 3 [features.field_presence = LEGACY_REQUIRED];
+  string failure_reason = 4;
+  string website = 5;
+  string variable_name = 6;
+  string lease_id = 7;
+  string charge_ref = 8;
+  uint64 amount_minor = 9;
+  string currency = 10;
+}
+
+message AgentVaultQueryReply {
+  oneof reply {
+    VaultSummaryView vault_summary = 1;
+    ItemListView item_list = 2;
+    ItemView item = 3;
+    GrantListView grant_list = 4;
+    AttemptView attempt = 5;
+  }
+}

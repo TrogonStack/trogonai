@@ -1,0 +1,135 @@
+edition = "2024";
+
+package trogonai.agent_vault.service.v1alpha1;
+
+// What a person types for a login. The password reaches the Secret Store and
+// is never echoed; the username lives in the mutable profile store.
+message AddLoginRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string username = 2 [features.field_presence = LEGACY_REQUIRED];
+  string password = 3 [features.field_presence = LEGACY_REQUIRED];
+  repeated string websites = 4;
+  string display_label = 5;
+  string usage_hint = 6;
+}
+
+// A card is named by a capture handle issued by the Card Capture Processor.
+// The service never receives a card number or a CVV.
+message AddPaymentCardRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string capture_handle = 2 [features.field_presence = LEGACY_REQUIRED];
+  string nickname = 3 [features.field_presence = LEGACY_REQUIRED];
+  string cardholder_name = 4 [features.field_presence = LEGACY_REQUIRED];
+  string billing_address = 5;
+  string usage_hint = 6;
+}
+
+// Contact fields are mutable profile data, never secret material.
+message ContactFields {
+  string full_name = 1;
+  string email = 2;
+  string phone = 3;
+  string address = 4;
+}
+
+message AddContactRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string display_label = 2 [features.field_presence = LEGACY_REQUIRED];
+  ContactFields fields = 3;
+  string usage_hint = 4;
+}
+
+// The value reaches the Secret Store and is never echoed.
+message AddEnvironmentSecretRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string variable_name = 2 [features.field_presence = LEGACY_REQUIRED];
+  string value = 3 [features.field_presence = LEGACY_REQUIRED];
+  string label = 4;
+  string usage_hint = 5;
+}
+
+message OpenVaultRequest {
+  string project_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message CloseVaultRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Replaces the secret of a login or environment secret with a new version.
+message ReplaceSecretRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string value = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ReviseHintRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string usage_hint = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message DisableItemRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message EnableItemRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message DestroyItemRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message GrantUseRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string agent_id = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message RevokeGrantRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string grant_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// An agent asks to use an item under a live grant naming that agent. The
+// amount is only for a card charge.
+message RequestUseRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string session_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint64 amount_minor = 4;
+  string currency = 5;
+}
+
+// One request to the Agent Vault service. The principal comes from the
+// subject, never from this message.
+message AgentVaultRequest {
+  oneof command {
+    OpenVaultRequest open_vault = 1;
+    AddLoginRequest add_login = 2;
+    AddPaymentCardRequest add_payment_card = 3;
+    AddContactRequest add_contact = 4;
+    AddEnvironmentSecretRequest add_environment_secret = 5;
+    ReplaceSecretRequest replace_secret = 6;
+    ReviseHintRequest revise_hint = 7;
+    DisableItemRequest disable_item = 8;
+    EnableItemRequest enable_item = 9;
+    DestroyItemRequest destroy_item = 10;
+    GrantUseRequest grant_use = 11;
+    RevokeGrantRequest revoke_grant = 12;
+    CloseVaultRequest close_vault = 13;
+    RequestUseRequest request_use = 14;
+  }
+}
+
+// The ids a command created or acted on. Never a secret, token or PAN.
+message AgentVaultAccepted {
+  string vault_id = 1;
+  string item_id = 2;
+  string grant_id = 3;
+  string attempt_id = 4;
+}

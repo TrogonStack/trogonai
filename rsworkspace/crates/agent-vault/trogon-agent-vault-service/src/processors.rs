@@ -1,0 +1,423 @@
+//! The processors: they poll the projection for work and finish it.
+//!
+//! Each step re-reads the streams it depends on and is safe to repeat: a step
+//! that finds its work already done, or refused as a stale repeat, is a
+//! success, so a redelivery or a second tick changes nothing.
+
+use std::sync::Arc;
+
+use trogon_agent_vault_domain::attempt::{
+    CardCharge, CompleteContactFill, CompleteEnvironmentSecretBind, CompleteLoginSignIn, CompletePaymentCardCharge,
+    EnvironmentBinding, UseOutcome,
+};
+use trogon_agent_vault_domain::domain::{
+    AttemptId, ItemId, ItemKind, ProcessorTokenRef, ProfileId, SecretRef, SecretWriteFailure, UseFailureReason,
+    UseKind, VariableName, Website,
+};
+use trogon_agent_vault_domain::item::{
+    CardVerification, DestroyVaultItem, ItemState, RecordPaymentCardVerification, SecretWrite, StoreVaultItemSecret,
+    Tokenization, TokenizePaymentCard,
+};
+use trogon_agent_vault_domain::read_models::ItemWork;
+use trogon_decider_runtime::CommandPrincipal;
+
+use crate::constants::ADMISSION_GRACE;
+use crate::error::ServiceError;
+use crate::ports::{
+    CardCaptureProcessor, CardCheck, PaymentProcessor, PortError, SandboxBindingProcessor, TrustedFillProcessor,
+};
+use crate::service::{AgentVaultService, port_error};
+use crate::store::{self, VaultStore};
+
+/// The processors a run uses.
+#[derive(Clone)]
+pub struct Processors {
+    pub card_capture: Arc<dyn CardCaptureProcessor>,
+    pub payments: Arc<dyn PaymentProcessor>,
+    pub trusted_fill: Arc<dyn TrustedFillProcessor>,
+    pub sandbox: Arc<dyn SandboxBindingProcessor>,
+}
+
+/// What one pass did, for tests and logs.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PassReport {
+    pub items: usize,
+    pub attempts: usize,
+    pub swept: usize,
+}
+
+enum Verdict {
+    Done,
+    Retry,
+}
+
+impl<S: VaultStore> AgentVaultService<S> {
+    /// One pass over every queue: items, attempts, then the sweep.
+    pub async fn run_processors_once(&self, processors: &Processors) -> PassReport {
+        PassReport {
+            items: self.process_items(processors).await,
+            attempts: self.process_attempts(processors).await,
+            swept: self.sweep().await,
+        }
+    }
+
+    fn log(step: &str, id: &str, result: Result<(), ServiceError>) -> bool {
+        match result {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(step, id, %error, "processor step did not finish; it will be retried");
+                false
+            }
+        }
+    }
+
+    /// Card tokenization and verification, activation, and destruction.
+    pub async fn process_items(&self, processors: &Processors) -> usize {
+        let work = self.projection().todo().item_work();
+        let mut done = 0;
+        for (raw_id, step) in work {
+            let Ok(item_id) = ItemId::parse(&raw_id) else { continue };
+            let result = match step {
+                ItemWork::Tokenize => self.tokenize(&item_id, processors).await,
+                ItemWork::VerifyCard => self.verify_card(&item_id, processors).await,
+                ItemWork::Activate => self.activate(&item_id).await,
+                ItemWork::CompleteDestruction => self.complete_destruction(&item_id, processors).await,
+                ItemWork::StoreSecret => Ok(()),
+            };
+            if Self::log("item", &raw_id, result) {
+                done += 1;
+            }
+        }
+        done
+    }
+
+    async fn tokenize(&self, item_id: &ItemId, processors: &Processors) -> Result<(), ServiceError> {
+        let item = self.item_state(item_id).await?;
+        if item.card_stage().is_some()
+            || item.lifecycle() != Some(trogon_agent_vault_domain::item::ItemLifecycle::Reserved)
+        {
+            return Ok(());
+        }
+        let service = self.service_principal()?;
+        let tokenization = match self.ports().intents.capture(item_id).await.map_err(port_error)? {
+            None => Tokenization::ProcessorUnavailable,
+            Some(handle) => match processors.card_capture.tokenize(&handle).await {
+                Ok(card) => Tokenization::Tokenized {
+                    token_ref: card.token_ref,
+                    last_four: card.last_four,
+                    expiry: card.expiry,
+                },
+                Err(_) => Tokenization::ProcessorUnavailable,
+            },
+        };
+        self.run_item(
+            &TokenizePaymentCard {
+                item_id: item_id.clone(),
+                tokenization,
+            },
+            &service,
+        )
+        .await?;
+        self.ports().intents.forget_capture(item_id).await.map_err(port_error)
+    }
+
+    async fn verify_card(&self, item_id: &ItemId, processors: &Processors) -> Result<(), ServiceError> {
+        let item = self.item_state(item_id).await?;
+        let Some(token) = item
+            .processor_token_ref
+            .as_deref()
+            .and_then(|raw| ProcessorTokenRef::parse(raw).ok())
+        else {
+            return Ok(());
+        };
+        let verification = match processors.payments.verify(&token).await {
+            Ok(CardCheck::Verified) => CardVerification::Verified,
+            Ok(CardCheck::Rejected(reason)) => CardVerification::Rejected(reason),
+            Err(error) => return Err(port_error(error)),
+        };
+        let service = self.service_principal()?;
+        self.run_item(
+            &RecordPaymentCardVerification {
+                item_id: item_id.clone(),
+                token_ref: token,
+                verification,
+            },
+            &service,
+        )
+        .await
+    }
+
+    async fn complete_destruction(&self, item_id: &ItemId, processors: &Processors) -> Result<(), ServiceError> {
+        let item = self.item_state(item_id).await?;
+        let Some(vault_id) = item.vault_id() else { return Ok(()) };
+        self.finish_destruction(&vault_id, item_id, Some(processors.payments.as_ref()))
+            .await
+    }
+
+    /// Started attempts: re-read the grant and the item, then use or fail.
+    pub async fn process_attempts(&self, processors: &Processors) -> usize {
+        let work = self.projection().todo().attempt_work();
+        let mut done = 0;
+        for (raw_attempt, _item, _use_kind) in work {
+            let Ok(attempt_id) = AttemptId::parse(&raw_attempt) else {
+                continue;
+            };
+            match self.process_attempt(&attempt_id, processors).await {
+                Ok(Verdict::Done) => done += 1,
+                Ok(Verdict::Retry) => {}
+                Err(error) => tracing::warn!(attempt_id = %attempt_id, %error, "use attempt not finished"),
+            }
+        }
+        done
+    }
+
+    async fn process_attempt(&self, attempt_id: &AttemptId, processors: &Processors) -> Result<Verdict, ServiceError> {
+        let attempt = self.attempt_state(attempt_id).await?;
+        if attempt.status() != Some(trogon_agent_vault_domain::attempt::AttemptStatus::Started) {
+            return Ok(Verdict::Done);
+        }
+        let (Some(item_id), Some(grant_id), Some(use_kind), Some(agent)) = (
+            attempt.item_id(),
+            attempt.grant_id(),
+            attempt.use_kind(),
+            attempt.agent_id(),
+        ) else {
+            return Err(ServiceError::Internal("attempt state is incomplete".into()));
+        };
+        let item = self.item_state(&item_id).await?;
+        let grant = self.grant_state(&grant_id).await?;
+        let vault_id = item.vault_id();
+        let outcome = if !item.is_active() {
+            Outcome::Failed(UseFailureReason::ItemUnavailable)
+        } else if !grant.is_live() {
+            Outcome::Failed(UseFailureReason::GrantRevoked)
+        } else {
+            match self.perform(attempt_id, &item, use_kind, &attempt, processors).await {
+                Ok(outcome) => outcome,
+                Err(PortError::Unavailable(_)) => return Ok(Verdict::Retry),
+                Err(PortError::Rejected(_)) => Outcome::Failed(UseFailureReason::ProcessorUnavailable),
+            }
+        };
+        let service = self.service_principal()?;
+        let result = self
+            .complete(
+                attempt_id,
+                &outcome,
+                &service,
+                vault_id.as_ref().map(|v| v.as_str()),
+                agent.as_str(),
+            )
+            .await;
+        match result {
+            Err(error) if error.is_refusal("ATTEMPT_ALREADY_COMPLETED") => Ok(Verdict::Done),
+            Err(error) => Err(error),
+            Ok(()) => Ok(Verdict::Done),
+        }
+    }
+
+    /// Calls the processor for the use kind. A port that is down is a retry.
+    async fn perform(
+        &self,
+        attempt_id: &AttemptId,
+        item: &ItemState,
+        use_kind: UseKind,
+        attempt: &trogon_agent_vault_domain::attempt::AttemptState,
+        processors: &Processors,
+    ) -> Result<Outcome, PortError> {
+        let profile = async {
+            let id = item
+                .profile_id
+                .as_option()
+                .and_then(|id| ProfileId::try_from(id).ok())
+                .ok_or_else(|| PortError::Rejected("item has no profile".into()))?;
+            self.ports().profiles.get(&id).await
+        };
+        let secret_ref = || item.secret_ref.as_deref().and_then(|raw| SecretRef::parse(raw).ok());
+        Ok(match use_kind {
+            UseKind::LoginSignIn => {
+                let (Some(profile), Some(secret_ref)) = (profile.await?, secret_ref()) else {
+                    return Ok(Outcome::Failed(UseFailureReason::SecretUnavailable));
+                };
+                let Some(website) = item.websites.first().and_then(|raw| Website::parse(raw.clone()).ok()) else {
+                    return Ok(Outcome::Failed(UseFailureReason::ItemUnavailable));
+                };
+                match processors.trusted_fill.sign_in(&secret_ref, &profile, &website).await {
+                    Ok(()) => Outcome::LoginSignedIn(website),
+                    Err(reason) => Outcome::Failed(reason),
+                }
+            }
+            UseKind::ContactFill => {
+                let Some(profile) = profile.await? else {
+                    return Ok(Outcome::Failed(UseFailureReason::ItemUnavailable));
+                };
+                match processors.trusted_fill.fill_contact(&profile).await {
+                    Ok(()) => Outcome::ContactFilled,
+                    Err(reason) => Outcome::Failed(reason),
+                }
+            }
+            UseKind::EnvironmentBind => {
+                let (Some(secret_ref), Some(name), Some(session)) = (
+                    secret_ref(),
+                    item.variable_name
+                        .as_deref()
+                        .and_then(|raw| VariableName::parse(raw).ok()),
+                    attempt.session_id(),
+                ) else {
+                    return Ok(Outcome::Failed(UseFailureReason::SecretUnavailable));
+                };
+                match processors.sandbox.bind(&secret_ref, &name, &session).await {
+                    Ok(lease_id) => Outcome::EnvironmentBound(EnvironmentBinding {
+                        variable_name: name,
+                        lease_id,
+                    }),
+                    Err(reason) => Outcome::Failed(reason),
+                }
+            }
+            UseKind::CardCharge => {
+                let Some(token) = item
+                    .processor_token_ref
+                    .as_deref()
+                    .and_then(|raw| ProcessorTokenRef::parse(raw).ok())
+                else {
+                    return Ok(Outcome::Failed(UseFailureReason::ItemUnavailable));
+                };
+                let Some(amount) = self.ports().intents.charge(attempt_id).await? else {
+                    return Ok(Outcome::Failed(UseFailureReason::ProcessorUnavailable));
+                };
+                match processors.payments.charge(&token, &amount).await {
+                    Ok(charge_ref) => Outcome::CardCharged(CardCharge { charge_ref, amount }),
+                    Err(reason) => Outcome::Failed(reason),
+                }
+            }
+        })
+    }
+
+    async fn complete(
+        &self,
+        attempt_id: &AttemptId,
+        outcome: &Outcome,
+        service: &CommandPrincipal,
+        vault_id: Option<&str>,
+        agent_id: &str,
+    ) -> Result<(), ServiceError> {
+        let vault = vault_id.unwrap_or_default();
+        macro_rules! complete {
+            ($command:ident, $outcome:expr) => {{
+                let command = $command {
+                    attempt_id: attempt_id.clone(),
+                    outcome: $outcome,
+                };
+                let result = store::run(&self.0.store, &command, service, None).await?;
+                let events = result.events.into_vec();
+                self.projection()
+                    .apply_attempts(vault, agent_id, &events)
+                    .map_err(|e| ServiceError::Internal(e.to_string()))
+            }};
+        }
+        let attempt = self.attempt_state(attempt_id).await?;
+        match attempt.use_kind() {
+            Some(UseKind::LoginSignIn) => complete!(
+                CompleteLoginSignIn,
+                match outcome {
+                    Outcome::LoginSignedIn(site) => UseOutcome::Succeeded(site.clone()),
+                    Outcome::Failed(reason) => UseOutcome::Failed(*reason),
+                    _ => return Err(ServiceError::Internal("outcome does not match the use".into())),
+                }
+            ),
+            Some(UseKind::ContactFill) => complete!(
+                CompleteContactFill,
+                match outcome {
+                    Outcome::ContactFilled => UseOutcome::Succeeded(()),
+                    Outcome::Failed(reason) => UseOutcome::Failed(*reason),
+                    _ => return Err(ServiceError::Internal("outcome does not match the use".into())),
+                }
+            ),
+            Some(UseKind::EnvironmentBind) => complete!(
+                CompleteEnvironmentSecretBind,
+                match outcome {
+                    Outcome::EnvironmentBound(binding) => UseOutcome::Succeeded(binding.clone()),
+                    Outcome::Failed(reason) => UseOutcome::Failed(*reason),
+                    _ => return Err(ServiceError::Internal("outcome does not match the use".into())),
+                }
+            ),
+            Some(UseKind::CardCharge) => complete!(
+                CompletePaymentCardCharge,
+                match outcome {
+                    Outcome::CardCharged(charge) => UseOutcome::Succeeded(charge.clone()),
+                    Outcome::Failed(reason) => UseOutcome::Failed(*reason),
+                    _ => return Err(ServiceError::Internal("outcome does not match the use".into())),
+                }
+            ),
+            None => Err(ServiceError::Internal("attempt has no use kind".into())),
+        }
+    }
+
+    /// Releases admissions whose item never reached its stream, and abandons
+    /// secret writes that never finished (a crash between reserve and write).
+    pub async fn sweep(&self) -> usize {
+        let mut swept = 0;
+        let stale = self.projection().stale_admissions(ADMISSION_GRACE);
+        for (vault, item) in stale {
+            let (Ok(vault_id), Ok(item_id)) = (VaultIdParse::parse(&vault), ItemId::parse(&item)) else {
+                continue;
+            };
+            if Self::log("release_admission", &item, self.release(&vault_id, &item_id).await) {
+                swept += 1;
+            }
+        }
+        let work = self.projection().todo().item_work();
+        for (raw_id, step) in work {
+            let key = format!("store-secret:{raw_id}");
+            if step != ItemWork::StoreSecret {
+                self.projection().clear_stalled(&key);
+                continue;
+            }
+            if self.projection().stalled_for(&key) < ADMISSION_GRACE {
+                continue;
+            }
+            let Ok(item_id) = ItemId::parse(&raw_id) else { continue };
+            if Self::log("abandon_write", &raw_id, self.abandon_write(&item_id).await) {
+                self.projection().clear_stalled(&key);
+                swept += 1;
+            }
+        }
+        swept
+    }
+
+    async fn abandon_write(&self, item_id: &ItemId) -> Result<(), ServiceError> {
+        let item = self.item_state(item_id).await?;
+        let Some(vault_id) = item.vault_id() else { return Ok(()) };
+        let service = self.service_principal()?;
+        if item.lifecycle() == Some(trogon_agent_vault_domain::item::ItemLifecycle::Reserved) && !item.secret_stored() {
+            self.run_item(
+                &StoreVaultItemSecret {
+                    item_id: item_id.clone(),
+                    write: SecretWrite::Failed(SecretWriteFailure::Unavailable),
+                },
+                &service,
+            )
+            .await?;
+        }
+        if item.kind() != Some(ItemKind::PaymentCard) {
+            self.run_item(
+                &DestroyVaultItem {
+                    item_id: item_id.clone(),
+                },
+                &service,
+            )
+            .await?;
+            self.finish_destruction(&vault_id, item_id, None).await?;
+        }
+        Ok(())
+    }
+}
+
+type VaultIdParse = trogon_agent_vault_domain::domain::VaultId;
+
+enum Outcome {
+    LoginSignedIn(Website),
+    ContactFilled,
+    EnvironmentBound(EnvironmentBinding),
+    CardCharged(CardCharge),
+    Failed(UseFailureReason),
+}

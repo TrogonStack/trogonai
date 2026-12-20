@@ -12375,6 +12375,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-agent-vault-service"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "buffa",
+ "buffa-types",
+ "bytes",
+ "clap",
+ "futures",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "trogon-agent-vault-domain",
+ "trogon-agent-vault-service",
+ "trogon-decider",
+ "trogon-decider-nats",
+ "trogon-decider-nats-server",
+ "trogon-decider-runtime",
+ "trogon-identity-types",
+ "trogon-nats",
+ "trogon-std",
+ "trogonai-proto",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "trogon-audit"
 version = "0.1.0"
 dependencies = [

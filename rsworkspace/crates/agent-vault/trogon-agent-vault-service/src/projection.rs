@@ -1,0 +1,176 @@
+//! The in-process read side: the domain's pure folds, fed with every event the
+//! service appends, and the work queue the processors poll.
+//!
+//! It holds no secret value, secret reference, processor token, PAN or CVV,
+//! because the events it folds never carried one. It is rebuilt from nothing on
+//! start: there is no tail of the events stream yet, so history written by a
+//! previous process is not visible until a catch-up is added.
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use trogon_agent_vault_domain::read_models::{
+    AgentVaultSummary, ItemRow, ReadModelError, VaultItemDetail, VaultItemList, VaultUseAttemptView, VaultUseGrantList,
+    VaultUseTodo,
+};
+use trogonai_proto::agent_vault::{AgentVaultEventCase, VaultItemEventCase, v1alpha1};
+
+/// What one vault's read models hold.
+#[derive(Default)]
+pub(crate) struct VaultViews {
+    pub summary: AgentVaultSummary,
+    pub items: VaultItemList,
+    pub grants: VaultUseGrantList,
+}
+
+pub(crate) struct AttemptEntry {
+    pub vault_id: String,
+    pub agent_id: String,
+    pub view: VaultUseAttemptView,
+}
+
+#[derive(Default)]
+pub(crate) struct Projection {
+    vaults: BTreeMap<String, VaultViews>,
+    details: BTreeMap<String, VaultItemDetail>,
+    item_vault: BTreeMap<String, String>,
+    attempts: BTreeMap<String, AttemptEntry>,
+    todo: VaultUseTodo,
+    pending_admissions: BTreeMap<String, (String, Instant)>,
+    stalled: BTreeMap<String, Instant>,
+}
+
+impl Projection {
+    pub fn vault(&self, vault_id: &str) -> Option<&VaultViews> {
+        self.vaults.get(vault_id)
+    }
+
+    pub fn item_row(&self, item_id: &str) -> Option<ItemRow> {
+        self.details.get(item_id).and_then(VaultItemDetail::row)
+    }
+
+    pub fn item_vault(&self, item_id: &str) -> Option<&String> {
+        self.item_vault.get(item_id)
+    }
+
+    pub fn attempt(&self, attempt_id: &str) -> Option<&AttemptEntry> {
+        self.attempts.get(attempt_id)
+    }
+
+    pub fn todo(&self) -> &VaultUseTodo {
+        &self.todo
+    }
+
+    pub fn apply_vault(&mut self, vault_id: &str, events: &[v1alpha1::AgentVaultEvent]) -> Result<(), ReadModelError> {
+        for event in events {
+            let views = self.vaults.entry(vault_id.to_owned()).or_default();
+            views.summary.apply_vault(event)?;
+            match event.event.as_ref() {
+                Some(AgentVaultEventCase::VaultItemAdmitted(admitted)) => {
+                    if let Some(item) = admitted.item_id.as_option() {
+                        self.pending_admissions
+                            .insert(item.value.clone(), (vault_id.to_owned(), Instant::now()));
+                    }
+                }
+                Some(AgentVaultEventCase::VaultItemReleased(released)) => {
+                    if let Some(item) = released.item_id.as_option() {
+                        self.pending_admissions.remove(&item.value);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    pub fn apply_items(&mut self, events: &[v1alpha1::VaultItemEvent]) -> Result<(), ReadModelError> {
+        for event in events {
+            let item_id = trogon_agent_vault_domain::item::event_item_id(event)
+                .ok_or(ReadModelError::MissingId)?
+                .value
+                .clone();
+            if let Some(vault_id) = reserved_vault(event) {
+                self.item_vault.insert(item_id.clone(), vault_id);
+            }
+            self.pending_admissions.remove(&item_id);
+            self.todo.apply_item(event)?;
+            self.details.entry(item_id.clone()).or_default().apply(event)?;
+            if let Some(vault_id) = self.item_vault.get(&item_id).cloned() {
+                let views = self.vaults.entry(vault_id).or_default();
+                views.summary.apply_item(event)?;
+                views.items.apply(event)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn apply_grants(
+        &mut self,
+        vault_id: &str,
+        events: &[v1alpha1::VaultUseGrantEvent],
+    ) -> Result<(), ReadModelError> {
+        for event in events {
+            self.vaults
+                .entry(vault_id.to_owned())
+                .or_default()
+                .grants
+                .apply(event)?;
+        }
+        Ok(())
+    }
+
+    pub fn apply_attempts(
+        &mut self,
+        vault_id: &str,
+        agent_id: &str,
+        events: &[v1alpha1::VaultUseAttemptEvent],
+    ) -> Result<(), ReadModelError> {
+        for event in events {
+            let attempt_id = trogon_agent_vault_domain::attempt::event_attempt_id(event)
+                .ok_or(ReadModelError::MissingId)?
+                .value
+                .clone();
+            self.todo.apply_attempt(event)?;
+            let entry = self.attempts.entry(attempt_id).or_insert_with(|| AttemptEntry {
+                vault_id: vault_id.to_owned(),
+                agent_id: agent_id.to_owned(),
+                view: VaultUseAttemptView::default(),
+            });
+            entry.view.apply(event)?;
+        }
+        Ok(())
+    }
+
+    /// Admissions whose item stream never got a reserve event, older than `grace`.
+    pub fn stale_admissions(&self, grace: std::time::Duration) -> Vec<(String, String)> {
+        self.pending_admissions
+            .iter()
+            .filter(|(_, (_, since))| since.elapsed() >= grace)
+            .map(|(item, (vault, _))| (vault.clone(), item.clone()))
+            .collect()
+    }
+
+    /// Notes that `key` is still waiting and returns how long it has.
+    pub fn stalled_for(&mut self, key: &str) -> std::time::Duration {
+        self.stalled
+            .entry(key.to_owned())
+            .or_insert_with(Instant::now)
+            .elapsed()
+    }
+
+    pub fn clear_stalled(&mut self, key: &str) {
+        self.stalled.remove(key);
+    }
+}
+
+fn reserved_vault(event: &v1alpha1::VaultItemEvent) -> Option<String> {
+    use VaultItemEventCase as Case;
+    let vault = match event.event.as_ref()? {
+        Case::LoginReserved(e) => e.vault_id.as_option(),
+        Case::PaymentCardReserved(e) => e.vault_id.as_option(),
+        Case::ContactReserved(e) => e.vault_id.as_option(),
+        Case::EnvironmentSecretReserved(e) => e.vault_id.as_option(),
+        _ => None,
+    }?;
+    Some(vault.value.clone())
+}
