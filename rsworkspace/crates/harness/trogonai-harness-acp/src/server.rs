@@ -1188,7 +1188,7 @@ pub struct SharedWriter(Arc<Mutex<Writer<Box<dyn FrameSink>>>>);
 mod constants;
 mod responses;
 use crate::checkpoint_context::{CheckpointContext, CheckpointModel, CheckpointProducer, ToolSchemaDigest};
-use constants::{APP_VERSION, MISSING_CONFIGURED_CREDENTIAL_MESSAGE, WRITER_LOCK_POISONED};
+use constants::{APP_VERSION, WRITER_LOCK_POISONED};
 use trogonai_harness_types::service_tier::PremiumLatencyCapability;
 
 impl SharedWriter {
@@ -2455,12 +2455,11 @@ async fn switch_to_configured_provider<Transport: HttpTransport>(
     };
     let mut credential_switch = ProviderCredentialRollback::capture(state, session);
     if !select_credential_for_provider(state, target).await {
-        write_error(
-            state,
-            msg,
-            error_code::INVALID_REQUEST,
-            MISSING_CONFIGURED_CREDENTIAL_MESSAGE,
-        )?;
+        let message = trogonai_harness_auth::configured_credentials::missing_credential_help(
+            target,
+            &state.connection.borrow().configured_providers,
+        );
+        write_error(state, msg, error_code::INVALID_REQUEST, message)?;
         return Ok(false);
     }
     let saved_model = state
