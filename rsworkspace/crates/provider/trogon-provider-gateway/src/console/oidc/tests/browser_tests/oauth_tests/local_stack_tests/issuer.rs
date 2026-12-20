@@ -11,7 +11,7 @@ use std::{
     collections::HashMap,
     sync::{
         Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -40,6 +40,7 @@ pub(super) struct Provider {
     request: Mutex<Option<Fields>>,
     exchanges: AtomicUsize,
     refresh_attempts: AtomicUsize,
+    registered: AtomicBool,
 }
 
 impl Provider {
@@ -62,6 +63,7 @@ impl Provider {
             request: Mutex::new(None),
             exchanges: AtomicUsize::new(0),
             refresh_attempts: AtomicUsize::new(0),
+            registered: AtomicBool::new(false),
         });
         let app = Router::new()
             .route("/api/accounts/authorize", get(authorize))
@@ -82,6 +84,14 @@ impl Provider {
         self.refresh.lock().unwrap().defer_next_rotation = true;
     }
 
+    /// Accept one more sign-in, this time by the client the first one registered.
+    #[allow(dead_code)]
+    pub(super) fn allow_reconnect(&self) {
+        assert!(self.request.lock().unwrap().take().is_some());
+        self.exchanges.store(0, Ordering::SeqCst);
+        self.registered.store(true, Ordering::SeqCst);
+    }
+
     pub(super) fn check(&self, exchanges: usize, refresh_attempts: usize) {
         assert_eq!(self.exchanges.load(Ordering::SeqCst), exchanges);
         assert_eq!(self.refresh_attempts.load(Ordering::SeqCst), refresh_attempts);
@@ -89,8 +99,13 @@ impl Provider {
 }
 
 async fn authorize(State(p): State<Arc<Provider>>, Query(form): Query<Fields>) -> Redirect {
-    assert_eq!(form["client_id"], "dynamic_agent_client");
-    assert_eq!(form["agent_name_hint"], "TrogonAI Local");
+    if p.registered.load(Ordering::SeqCst) {
+        assert_eq!(form["client_id"], "registered-client");
+        assert!(!form.contains_key("agent_name_hint"));
+    } else {
+        assert_eq!(form["client_id"], "dynamic_agent_client");
+        assert_eq!(form["agent_name_hint"], "TrogonAI Local");
+    }
     assert!(form["ext_agent_host_id"].starts_with("urn:uuid:"));
     assert_eq!(form["resource"], "https://api.openai.com/v1");
     assert_eq!(form["code_challenge_method"], "S256");

@@ -47,6 +47,7 @@ fn create_envelope(id: &str) -> CommandEnvelope {
                         seconds: 30,
                         ..Default::default()
                     }),
+                    starts_at: MessageField::none(),
                 }
                 .into(),
             ),

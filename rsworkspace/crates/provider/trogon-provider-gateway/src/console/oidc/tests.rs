@@ -298,22 +298,28 @@ async fn public_client_exchanges_the_code_for_a_verified_tenant_scoped_person_an
     ));
 }
 
-fn signed_login(issuer: &Issuer, nonce: &str, subject: &str) -> (String, Value, u64) {
+fn signing_keys(issuer: &Issuer) -> Value {
     let key = &issuer.signing_key;
-    let encoding = EncodingKey::from_rsa_der(key.to_pkcs1_der().unwrap().as_bytes());
-    let jwks = json!({"keys": [{
+    json!({"keys": [{
         "kid": "test", "kty": "RSA", "alg": "RS256", "use": "sig",
         "n": URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
         "e": URL_SAFE_NO_PAD.encode(key.e().to_bytes_be())
-    }]});
+    }]})
+}
+
+fn sign(issuer: &Issuer, body: &Value) -> String {
+    let encoding = EncodingKey::from_rsa_der(issuer.signing_key.to_pkcs1_der().unwrap().as_bytes());
     let mut header = Header::new(Algorithm::RS256);
     header.kid = Some("test".into());
+    encode(&header, body, &encoding).unwrap()
+}
+
+fn signed_login(issuer: &Issuer, nonce: &str, subject: &str) -> (String, Value, u64) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let mut body = claims(&issuer.issuer, now);
     body["sub"] = json!(subject);
     body["nonce"] = json!(nonce);
-    let token = encode(&header, &body, &encoding).unwrap();
-    (token, jwks, now)
+    (sign(issuer, &body), signing_keys(issuer), now)
 }
 
 mod browser_tests;

@@ -7,10 +7,12 @@ import { Dialog, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 
 import { BrowserSignIn } from './browser-sign-in';
+import { sessionRequest } from './directory';
 import { defaultSlot, readPersonalAccount, type PersonalAccount } from './personal-account';
 
 type ConsentProps = {
   account: PersonalAccount;
+  sessionTag?: string;
   awaitingConsent?: RefObject<boolean>;
   cancel?: () => void;
   submit: (value: string) => void;
@@ -18,7 +20,12 @@ type ConsentProps = {
   requireSignIn?: () => void;
 };
 
-function SignIn({ account, onStart, started }: { account: PersonalAccount; onStart: () => void; started: boolean }) {
+function SignIn({
+  account,
+  sessionTag,
+  onStart,
+  started,
+}: Pick<ConsentProps, 'account' | 'sessionTag'> & { onStart: () => void; started: boolean }) {
   const reconnect = account.state === 'reconnect';
   return (
     <form
@@ -32,6 +39,7 @@ function SignIn({ account, onStart, started }: { account: PersonalAccount; onSta
         else onStart();
       }}
     >
+      {sessionTag ? <input type="hidden" name="sessionTag" value={sessionTag} /> : null}
       {account.slot !== defaultSlot ? <input type="hidden" name="slot" value={account.slot} /> : null}
       {reconnect ? (
         <>
@@ -89,7 +97,15 @@ function ManualCallback({ submit }: Pick<ConsentProps, 'submit'>) {
   );
 }
 
-export function PersonalConsent({ account, submit, cancel, awaitingConsent, onUpdate, requireSignIn }: ConsentProps) {
+export function PersonalConsent({
+  account,
+  sessionTag,
+  submit,
+  cancel,
+  awaitingConsent,
+  onUpdate,
+  requireSignIn,
+}: ConsentProps) {
   const local = !!cancel;
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<'ready' | 'waiting' | 'stopped'>(
@@ -113,7 +129,7 @@ export function PersonalConsent({ account, submit, cancel, awaitingConsent, onUp
         return;
       }
       try {
-        const latest = await readPersonalAccount(account.slot, request.signal, local);
+        const latest = await readPersonalAccount(account.slot, sessionRequest(request.signal, sessionTag), local);
         if (request.signal.aborted) return;
         const currentProvider =
           latest?.accounts?.find((entry) => entry.slot === account.slot)?.provider ?? latest?.label;
@@ -154,7 +170,7 @@ export function PersonalConsent({ account, submit, cancel, awaitingConsent, onUp
       clearTimeout(timer);
       request.abort();
     };
-  }, [account, awaitingConsent, local, provider, waiting]);
+  }, [account, awaitingConsent, local, provider, sessionTag, waiting]);
 
   const cancelButton = cancel && (waiting || stopped) && (
     <Button type="button" className="self-start" variant="outline" onClick={cancel}>
@@ -205,7 +221,12 @@ export function PersonalConsent({ account, submit, cancel, awaitingConsent, onUp
           <p className="text-muted-foreground text-xs">Finish authorizing in the provider tab.</p>
         )}
         {account.state !== 'pending' && (
-          <SignIn account={account} started={waiting || stopped} onStart={() => setPhase('waiting')} />
+          <SignIn
+            account={account}
+            sessionTag={sessionTag}
+            started={waiting || stopped}
+            onStart={() => setPhase('waiting')}
+          />
         )}
       </BrowserSignIn>
     </Dialog>

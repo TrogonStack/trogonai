@@ -156,6 +156,7 @@ struct BrowserFixture {
     tenant: TenantAccount,
     client: async_nats::Client,
     subject: String,
+    relay_nats: NatsConfig,
     sessions: Sessions,
     app: Router,
 }
@@ -196,6 +197,7 @@ async fn browser_fixture() -> BrowserFixture {
         .await
         .unwrap();
     let sessions = Sessions::default();
+    let relay_nats = config(&relay);
     let app = router(
         Console {
             origin: public_origin(CONSOLE).unwrap(),
@@ -205,11 +207,12 @@ async fn browser_fixture() -> BrowserFixture {
         },
         Relay {
             tenant: tenant.clone(),
-            nats: config(&relay),
+            nats: relay_nats.clone(),
         },
     );
     BrowserFixture {
         _server: server,
+        relay_nats,
         issuer,
         tenant,
         client,
@@ -255,6 +258,7 @@ async fn signed_in_browser_reads_authorized_custody_handles_and_logout_cancels_p
         subject,
         sessions,
         app,
+        ..
     } = browser_fixture().await;
     let reference = "A".repeat(43);
     let credential = publish_entry(&inventory(&client).await, &tenant, "project-a", &reference).await;
@@ -347,6 +351,7 @@ async fn switching_oidc_accounts_replaces_directory_access_and_discards_the_prev
         subject,
         sessions,
         app,
+        ..
     } = browser_fixture().await;
     let expected = |subject: &str| {
         TenantMembership::for_oidc_subject(
@@ -429,6 +434,7 @@ async fn switching_oidc_accounts_replaces_directory_access_and_discards_the_prev
 mod activation;
 mod enrollment;
 mod oauth_tests;
+mod proxy_tests;
 mod registration_tests;
 mod revocation_tests;
 mod session_tests;
