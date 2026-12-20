@@ -8,6 +8,8 @@
 
 mod constants;
 
+use serde_json::Value;
+
 pub use constants::{
     LEGACY_RUN_COMMAND_TOOL_NAME, LEGACY_TERMINAL_TOOL_NAME, SHELL_SESSION_TOOL_NAME, SHELL_TOOL_NAME,
 };
@@ -17,8 +19,8 @@ pub use constants::{
 pub enum CommandTool {
     /// `shell`: `run`, `interact` and `stop` on managed shell sessions.
     Shell,
-    /// `shell_session`: `shell`'s actions plus the interactive fields (`tty`, `chars`, `shell`,
-    /// `reload` and `profile`).
+    /// `shell_session`: `shell`'s actions plus the interactive fields (`tty`, `chars`, `keys`,
+    /// `shell`, `reload` and `profile`).
     ShellSession,
     /// `terminal`, the legacy tool whose `exec` action ran a command.
     LegacyTerminal,
@@ -89,6 +91,15 @@ pub fn is_shell_tool(name: &str) -> bool {
 #[must_use]
 pub fn is_terminal_executor_tool(name: &str) -> bool {
     CommandTool::of(name).is_some_and(CommandTool::is_terminal_executor)
+}
+
+/// Whether the raw `arguments` of a shell tool call carry input for a session: non-empty `chars`
+/// or at least one of `keys`.
+#[must_use]
+pub fn carries_shell_input(arguments: &Value) -> bool {
+    let chars = arguments.get("chars").and_then(Value::as_str);
+    let keys = arguments.get("keys").and_then(Value::as_array);
+    chars.is_some_and(|chars| !chars.is_empty()) || keys.is_some_and(|keys| !keys.is_empty())
 }
 
 #[cfg(test)]

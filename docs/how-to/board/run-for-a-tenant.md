@@ -39,6 +39,8 @@ Set these variables using the service environment or credential manager.
 | `BOARD_NATS_CREDS` | Path to the tenant service credentials file; set this or a client certificate, never both |
 | `BOARD_NATS_CERT`, `BOARD_NATS_KEY` | Paths to a PEM client certificate and its private key for mutual TLS; set both, or neither |
 | `BOARD_NATS_CA` | Optional path to a PEM bundle that verifies the NATS server in addition to the system CA bundle |
+| `BOARD_SUPERVISION_WRITES` | Enables permission and live-run events after [upgrading the readers](#enable-agent-supervision). Defaults to `false`. |
+| `BOARD_LIVE_RUN_DETAILS` | Stores checkout paths, machine names, terminal IDs, diff paths and result references in run events. Defaults to `false`. |
 | `BOARD_STORE_PEERS` | Optional JSON array mapping board IDs to independent stores in the same tenant |
 | `BOARD_OIDC_ISSUER`, `BOARD_OIDC_AUDIENCE` | Trusted OIDC issuer and audience |
 | `BOARD_PUBLIC_URL` | Origin browsers use to reach the gateway, such as `https://board.example.com`; enables browser sign-in together with the client settings |
@@ -57,6 +59,43 @@ Set these variables using the service environment or credential manager.
 | `BOARD_GATEWAY_INGRESS_BINDINGS` | JSON array of gateway streams this tenant consumes; unset disables gateway ingress |
 | `BOARD_GATEWAY_SLACK_TEAMS` | JSON array of Slack source settings, one per Slack team; required when a Slack binding is enabled |
 | `BOARD_TASK_CLAIM_RETENTION_SECS` | Optional age in seconds after which won task claims are purged; unset keeps every claim |
+
+### Enable agent supervision
+
+Older Board readers can stop advancing an Inbox cursor when they encounter
+a permission or live-run event. Unattended workers also publish live-run
+reports. Upgrade readers before allowing writers to publish either type.
+
+1. Leave `BOARD_SUPERVISION_WRITES` unset on all gateways. Upgrade every
+   gateway and background consumer that reads the tenant's Board streams,
+   including readers of peer stores. Keep a reader-compatible build for rollback.
+1. Verify that all replicas can read the new events in a test tenant.
+   Check that an Inbox scan can advance past a live-run update and show
+   a later mention.
+1. Confirm that human reviewers already have Read, Post and Manage on
+   the task channel. Manage also permits other administrative actions.
+   Keep posting access separate from review authority. A worker can cancel
+   its own pending call while it holds the lease.
+1. Keep `BOARD_LIVE_RUN_DETAILS` unset to record only the agent and
+   liveness in run reports. Enable it on every gateway only if all channel
+   readers may see the checkout path, machine name, terminal ID, changed
+   file path and result URI in event history. This includes unattended runs.
+   Ending a lease or switching the setting off leaves past events intact.
+   Permission requests separately record the operation summary, which may
+   include affected paths. Use a channel appropriate for that information.
+1. Set `BOARD_SUPERVISION_WRITES=true` on all gateways and restart them.
+   Upgrade workers and clients together. Each request needs a fresh
+   `requestId` and a future `expiresAtMs` in Unix milliseconds. Keep worker
+   and gateway clocks synchronized. Answers and clears must echo that ID
+   along with the lease epoch, session and tool call.
+   Start the shared ACP worker with `--supervised-permissions` for human
+   review. A disabled gateway rejects these writes with `failed_precondition`.
+   An unattended worker can continue its task without publishing run details.
+
+To roll back, stop new supervised turns, let pending decisions settle,
+then disable writes on every gateway. **Keep compatible readers running.**
+Disabling writes does not remove records already committed. A build that
+predates the event types cannot safely replay a stream containing them.
 
 ### Sign in from a browser
 
@@ -100,9 +139,19 @@ of `BOARD_OIDC_ISSUER` for bearer verification before it listens, and exits
 when either fails. Browser sign-in does not hold the listener back. Once the
 gateway serves bearer requests, it reaches the issuer for sign-in discovery
 and its key set, and opens the session buckets, in the background, retrying
-with backoff up to a minute between attempts. Until they answer, every
-`/auth/` route returns `503` with `Retry-After`, and a request that relies on
-the session cookie is refused as unavailable.
+with backoff up to a minute between attempts. Until setup completes,
+`GET /auth/login`, `GET /auth/callback`, `GET /auth/session` and same-origin
+`POST /auth/logout` return `503` with `Retry-After`. Requests that rely on a
+session cookie are also unavailable.
+
+When browser sign-in is configured, `GET /.well-known/trogonai-authentication`
+and its alias `GET /auth/config` serve public configuration even during setup.
+A `200` from either endpoint only confirms that the configuration is available.
+While setup is pending, `scopeSource` is `required` and `scopes` lists `openid`.
+Once setup completes, `scopeSource` is `effective` and `scopes` lists the
+scopes Board requests at login. To check readiness without signing in, send
+`GET /auth/session` without cookies. A ready gateway returns `401` for this
+anonymous request. A gateway with browser sign-in disabled returns `404`.
 
 Sessions and in-progress sign-ins live in the `board-browser-sessions` and
 `board-sign-in-transactions` KV buckets in the tenant account; the service

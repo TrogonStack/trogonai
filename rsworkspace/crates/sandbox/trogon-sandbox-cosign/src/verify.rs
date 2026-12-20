@@ -52,9 +52,14 @@ pub async fn verify_snapshot_signature_with_annotations(
         .map_err(verify_failed("build cosign client"))?;
 
     let auth = Auth::Anonymous;
-    let signature_layers = client
-        .trusted_signature_layers(&auth, &image_ref)
+    // sigstore exposes no read timeout, and it logs and drops errors from the later requests, so one
+    // deadline covers the whole fetch.
+    let signature_layers = tokio::time::timeout(verifier.deadline, client.trusted_signature_layers(&auth, &image_ref))
         .await
+        .map_err(|_| CosignError::VerifyTimedOut {
+            digest: reference.digest.clone(),
+            deadline: verifier.deadline,
+        })?
         .map_err(verify_failed("fetch signature layers"))?;
 
     if signature_layers.is_empty() {

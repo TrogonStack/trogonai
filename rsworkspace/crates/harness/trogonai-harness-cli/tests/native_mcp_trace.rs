@@ -7,6 +7,10 @@ use serde_json::json;
 
 use terminal_acceptance_tests::private_modes;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
 #[path = "support/pty_harness.rs"]
 mod pty_harness_tests;
 #[path = "support/terminal_acceptance.rs"]
@@ -51,7 +55,7 @@ fn check_trace(scope: Option<&str>, expect_event: bool, refusal: Option<Refusal>
             Refusal::Modern => "modern",
             Refusal::Legacy => "legacy",
         };
-        json!({"command":"python3", "args":["-I", "-S", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_trace_refusal.py").to_str().unwrap()], "restart_limit":0,
+        json!({"command":"python3", "args":["-I", "-S", fixture::path("mcp_trace_refusal.py").to_str().unwrap()], "restart_limit":0,
             "env":{"SERVICE_PASSWORD":"fixture-sensitive-value", "TROGONAI_AGENT_TRACE_REFUSAL_PROTOCOL":protocol,
                 "TROGONAI_AGENT_TRACE_FIXTURE_REQUESTS":profile.home().join("trace-requests.internal.trogonai.md")}})
     } else {
@@ -63,7 +67,7 @@ fn check_trace(scope: Option<&str>, expect_event: bool, refusal: Option<Refusal>
         json!({"mcp":{"trace-fixture":server}}).to_string(),
     )
     .unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .args(["mcp", "list", "--connect"])
         .env_clear()

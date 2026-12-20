@@ -285,15 +285,19 @@ pub struct ParentEntry {
     /// Field 1: `child`
     #[serde(rename = "child", with = "::buffa::json_helpers::proto_string")]
     pub child: ::buffa::alloc::string::String,
-    /// Field 2: `parent`
-    #[serde(rename = "parent", with = "::buffa::json_helpers::proto_string")]
-    pub parent: ::buffa::alloc::string::String,
+    /// Field 2: `parent_issue_id`
+    #[serde(
+        rename = "parentIssueId",
+        alias = "parent_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub parent_issue_id: ::buffa::alloc::string::String,
 }
 impl ::core::fmt::Debug for ParentEntry {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("ParentEntry")
             .field("child", &self.child)
-            .field("parent", &self.parent)
+            .field("parent_issue_id", &self.parent_issue_id)
             .finish()
     }
 }
@@ -325,7 +329,7 @@ impl ::buffa::Message for ParentEntry {
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.child) as u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.parent) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.parent_issue_id) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -336,7 +340,7 @@ impl ::buffa::Message for ParentEntry {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         ::buffa::types::put_string_field(1u32, &self.child, buf);
-        ::buffa::types::put_string_field(2u32, &self.parent, buf);
+        ::buffa::types::put_string_field(2u32, &self.parent_issue_id, buf);
     }
     fn merge_field(
         &mut self,
@@ -361,7 +365,7 @@ impl ::buffa::Message for ParentEntry {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.parent, buf)?;
+                ::buffa::types::merge_string(&mut self.parent_issue_id, buf)?;
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
@@ -371,7 +375,7 @@ impl ::buffa::Message for ParentEntry {
     }
     fn clear(&mut self) {
         self.child.clear();
-        self.parent.clear();
+        self.parent_issue_id.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ParentEntry {
@@ -399,9 +403,13 @@ pub const __PARENT_ENTRY_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buff
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct ChildrenEntry {
-    /// Field 1: `parent`
-    #[serde(rename = "parent", with = "::buffa::json_helpers::proto_string")]
-    pub parent: ::buffa::alloc::string::String,
+    /// Field 1: `parent_issue_id`
+    #[serde(
+        rename = "parentIssueId",
+        alias = "parent_issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub parent_issue_id: ::buffa::alloc::string::String,
     /// Field 2: `children`
     #[serde(
         rename = "children",
@@ -413,7 +421,7 @@ pub struct ChildrenEntry {
 impl ::core::fmt::Debug for ChildrenEntry {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("ChildrenEntry")
-            .field("parent", &self.parent)
+            .field("parent_issue_id", &self.parent_issue_id)
             .field("children", &self.children)
             .finish()
     }
@@ -445,7 +453,7 @@ impl ::buffa::Message for ChildrenEntry {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        size += 1u64 + ::buffa::types::string_encoded_len(&self.parent) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.parent_issue_id) as u64;
         for v in &self.children {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
@@ -458,7 +466,7 @@ impl ::buffa::Message for ChildrenEntry {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        ::buffa::types::put_string_field(1u32, &self.parent, buf);
+        ::buffa::types::put_string_field(1u32, &self.parent_issue_id, buf);
         for v in &self.children {
             ::buffa::types::put_string_field(2u32, v, buf);
         }
@@ -479,7 +487,7 @@ impl ::buffa::Message for ChildrenEntry {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.parent, buf)?;
+                ::buffa::types::merge_string(&mut self.parent_issue_id, buf)?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -499,7 +507,7 @@ impl ::buffa::Message for ChildrenEntry {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.parent.clear();
+        self.parent_issue_id.clear();
         self.children.clear();
     }
 }

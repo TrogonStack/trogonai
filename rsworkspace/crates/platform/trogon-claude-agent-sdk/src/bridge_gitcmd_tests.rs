@@ -35,19 +35,22 @@ fn strings(value: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn isolated_git(cwd: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .current_dir(cwd)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    command
+}
+
 fn replay_setup(root: &Path, case: &Value) -> io::Result<()> {
     let marker = root.to_string_lossy().into_owned();
     for step in case["setup"].as_array().map(Vec::as_slice).unwrap_or_default() {
         if step.get("git").is_some() {
             let cwd = root.join(step["cwd"].as_str().unwrap_or("."));
-            let status = Command::new("git")
-                .args(strings(&step["git"]))
-                .current_dir(cwd)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_SYSTEM", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .output()?
-                .status;
+            let status = isolated_git(&cwd).args(strings(&step["git"])).output()?.status;
             assert!(status.success(), "{step}");
         } else if let Some(dir) = step["mkdir"].as_str() {
             fs::create_dir_all(root.join(dir))?;
@@ -68,10 +71,10 @@ fn replay_setup(root: &Path, case: &Value) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn guesses_gated_repositories_like_the_upstream_bridge() -> io::Result<()> {
-    let cases: Vec<Value> = serde_json::from_str(GATED_GOLDENS).unwrap_or_default();
-    assert!(cases.len() >= 38);
+async fn assert_gated_guesses(format: &str) -> io::Result<()> {
+    let mut cases: Vec<Value> = serde_json::from_str(GATED_GOLDENS).unwrap_or_default();
+    cases.retain(|case| case["format"] == format);
+    assert!(cases.len() >= 19, "{format}: {}", cases.len());
     for case in &cases {
         let name = case["name"].as_str().unwrap_or_default();
         let temp = tempfile::tempdir()?;
@@ -85,6 +88,41 @@ async fn guesses_gated_repositories_like_the_upstream_bridge() -> io::Result<()>
         assert_eq!(guess_default_branch(&context, &process).await, expected, "{name}");
     }
     Ok(())
+}
+
+/// Whether the installed git takes `--ref-format`. Only its usage error (exit 129) means no, so any
+/// other failure still fails the test.
+#[cfg(unix)]
+fn git_supports_ref_format() -> io::Result<bool> {
+    let temp = tempfile::tempdir()?;
+    let output = isolated_git(temp.path())
+        .args(["init", "-q", "--ref-format=reftable", "probe"])
+        .output()?;
+    if output.status.code() == Some(129) {
+        return Ok(false);
+    }
+    assert!(
+        output.status.success(),
+        "probe: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(true)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn guesses_gated_repositories_like_the_upstream_bridge() -> io::Result<()> {
+    assert_gated_guesses("files").await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn guesses_gated_reftable_repositories_like_the_upstream_bridge() -> io::Result<()> {
+    if !git_supports_ref_format()? {
+        eprintln!("skipping the reftable cases: this git has no `git init --ref-format`");
+        return Ok(());
+    }
+    assert_gated_guesses("reftable").await
 }
 
 #[test]

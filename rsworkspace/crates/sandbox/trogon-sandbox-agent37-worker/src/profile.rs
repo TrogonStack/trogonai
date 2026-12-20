@@ -93,7 +93,8 @@ pub fn capability_profile(config: &Agent37Config) -> ProviderCapabilityProfile {
         },
         placement: PlacementCapability {
             regions: vec!["us".to_owned()],
-            ..PlacementCapability::default()
+            template: Some(config.template.as_str().to_owned()),
+            ..PlacementCapability::provider_image_only()
         },
         ingress: IngressCapability {
             max_exposed_ports: u16::try_from(SandboxSpec::MAX_EXPOSED_PORTS).ok(),

@@ -191,6 +191,24 @@ message TaskExpiredEvent {}
 message TaskSessionRecordedEvent {
   string session = 1 [features.field_presence = LEGACY_REQUIRED];
 }
+message TaskPermissionRequestedEvent {
+  TaskPermission permission = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+message TaskPermissionAnsweredEvent {
+  uint64 epoch = 1 [features.field_presence = LEGACY_REQUIRED];
+  string session = 2 [features.field_presence = LEGACY_REQUIRED];
+  string tool_call = 3 [features.field_presence = LEGACY_REQUIRED];
+  string option_id = 4;
+  bool cancelled = 5;
+  string request_id = 6;
+}
+message TaskPermissionClearedEvent {
+  string request_id = 1;
+}
+message TaskLiveRunRecordedEvent {
+  TaskLiveRun live_run = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+message TaskLiveRunClearedEvent {}
 
 message TaskEvent {
   oneof event {
@@ -209,6 +227,11 @@ message TaskEvent {
     TaskExpiredEvent expired = 13;
     TaskDependencyChangedEvent dependency_changed = 14;
     TaskSessionRecordedEvent session_recorded = 15;
+    TaskPermissionRequestedEvent permission_requested = 16;
+    TaskPermissionAnsweredEvent permission_answered = 17;
+    TaskPermissionClearedEvent permission_cleared = 18;
+    TaskLiveRunRecordedEvent live_run_recorded = 19;
+    TaskLiveRunClearedEvent live_run_cleared = 20;
   }
 }
 

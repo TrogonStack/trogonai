@@ -150,12 +150,19 @@ fn proto_schedule(schedule: &ScheduleEventSchedule) -> v1::Schedule {
             }
             .into()
         }
-        ScheduleEventSchedule::Every { every } => v1::schedule::Every {
+        ScheduleEventSchedule::Every { every, starts_at } => v1::schedule::Every {
             every: MessageField::some(Duration {
                 seconds: every.as_secs() as i64,
                 nanos: every.subsec_nanos() as i32,
                 ..Default::default()
             }),
+            starts_at: starts_at
+                .map(|starts_at| Timestamp {
+                    seconds: starts_at.timestamp(),
+                    nanos: starts_at.timestamp_subsec_nanos() as i32,
+                    ..Default::default()
+                })
+                .into(),
         }
         .into(),
         ScheduleEventSchedule::Cron { expr, timezone } => v1::schedule::Cron {
@@ -292,6 +299,7 @@ fn schedule_read_model_from_proto(stream_id: &str, details: &v1::ScheduleCreated
             .map(schedule_from_proto)
             .unwrap_or(ScheduleEventSchedule::Every {
                 every: std::time::Duration::ZERO,
+                starts_at: None,
             }),
         delivery: details
             .delivery
@@ -323,6 +331,7 @@ fn schedule_from_proto(schedule: &v1::Schedule) -> ScheduleEventSchedule {
                 .as_option()
                 .map(|d| std::time::Duration::new(d.seconds.max(0) as u64, d.nanos.max(0) as u32))
                 .unwrap_or_default(),
+            starts_at: inner.starts_at.as_option().map(ts_to_dt),
         },
         Some(ScheduleKind::Cron(inner)) => ScheduleEventSchedule::Cron {
             expr: inner.expr.clone(),
@@ -345,6 +354,7 @@ fn schedule_from_proto(schedule: &v1::Schedule) -> ScheduleEventSchedule {
         },
         None => ScheduleEventSchedule::Every {
             every: std::time::Duration::ZERO,
+            starts_at: None,
         },
     }
 }

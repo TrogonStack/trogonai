@@ -12,6 +12,8 @@ use trogonai_harness_host::ProcessIdentity;
 use trogonai_harness_host::background_process::BackgroundProcesses as _;
 use trogonai_harness_types::process_token::{ProcessInstanceToken, TokenMatch};
 
+pub(super) mod cancelled_script_tests;
+
 thread_local! {
     static SIGNAL_IDENTITY_OBSERVATION: std::cell::RefCell<Option<(ProcessId, Option<ProcessEntry>)>> =
         const { std::cell::RefCell::new(None) };
@@ -284,7 +286,7 @@ impl Drop for OneUnavailableSnapshot {
 #[test]
 fn unavailable_first_refresh_retries_real_signal_observation_without_losing_owners() {
     let failure = OneUnavailableSnapshot::new();
-    assert_stale_signal_safety(|descendants| descendants.refresh_and_signal(Signal::KILL));
+    assert_stale_signal_safety(|descendants| descendants.signal(Signal::KILL));
     assert!(
         failure.consumed(),
         "the explicitly armed unavailable read must actually happen"

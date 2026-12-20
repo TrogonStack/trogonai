@@ -65,6 +65,7 @@ pub type DurableFn = Box<
 /// [`ClientError::Interrupted`] instead of being run again.
 #[derive(Debug, Clone)]
 pub struct RegistrationOptions {
+    application_checkpoints: bool,
     retry_policy: RetryPolicy,
     idempotent: bool,
     version: Option<String>,
@@ -73,10 +74,18 @@ pub struct RegistrationOptions {
 impl RegistrationOptions {
     pub fn new() -> Self {
         Self {
+            application_checkpoints: false,
             retry_policy: RetryPolicy::default_policy(),
             idempotent: true,
             version: None,
         }
+    }
+
+    /// Load only the latest application checkpoint and subsequent children.
+    /// The task must call Context::restore_checkpoint before journaled work.
+    pub fn application_checkpoints(mut self) -> Self {
+        self.application_checkpoints = true;
+        self
     }
 
     pub fn retry_policy(mut self, policy: RetryPolicy) -> Self {
@@ -237,20 +246,15 @@ impl Registry {
     }
 
     pub fn get_with_policy(&self, name: &str) -> Option<(&DurableFn, &RetryPolicy)> {
-        self.get_with_policy_versioned(name, None)
+        self.registration(name, None)
+            .map(|r| (r.f.as_ref(), &r.options.retry_policy))
     }
 
-    pub(crate) fn get_with_policy_versioned(
-        &self,
-        name: &str,
-        version: Option<&str>,
-    ) -> Option<(&DurableFn, &RetryPolicy)> {
-        self.fns
-            .get(&RegistrationKey {
-                function: name.to_owned(),
-                version: version.map(str::to_owned),
-            })
-            .map(|r| (r.f.as_ref(), &r.options.retry_policy))
+    fn registration(&self, name: &str, version: Option<&str>) -> Option<&Registration> {
+        self.fns.get(&RegistrationKey {
+            function: name.to_owned(),
+            version: version.map(str::to_owned),
+        })
     }
 
     /// Whether `name` is idempotent. Unknown names are treated as idempotent.
@@ -5325,8 +5329,8 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
     let fn_name = function_name(&promise);
 
     let version = function_version(&promise);
-    let (f, policy) = match registry.get_with_policy_versioned(&fn_name, version) {
-        Some(pair) => pair,
+    let registration = match registry.registration(&fn_name, version) {
+        Some(entry) => entry,
         None => {
             tracing::warn!(fn_name = %fn_name, "no registered function for target");
             // Nothing will run or settle this acquisition, so renewing its
@@ -5338,6 +5342,9 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
             });
         }
     };
+
+    let f = registration.f.as_ref();
+    let policy = &registration.options.retry_policy;
 
     // 4. Every acquire bumps the task version, including resumes and
     // infrastructure releases. Run-wide mode uses the engine-retained
@@ -5451,7 +5458,12 @@ async fn run_admitted_attempt(run: AdmittedRun) -> Result<()> {
     // 6. Pre-load the journal for replay.
     let cache = Arc::new(EffectsCache::new());
     let engine = DurableEngine::new(transport.clone());
-    if let Err(e) = engine.load_cache(task_id, &cache).await {
+    let loaded = if registration.options.application_checkpoints {
+        engine.load_checkpoint_cache(task_id, &cache).await
+    } else {
+        engine.load_cache(task_id, &cache).await
+    };
+    if let Err(e) = loaded {
         heartbeat.stop_version(task_id, acquired_version).await;
         if e.is_ambiguous_reply() {
             tracing::error!(task_id = %task_id, error = %e, "unrecognized journal reply; leaving task for reconciliation");

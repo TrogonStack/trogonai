@@ -1,0 +1,11 @@
+--- a/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
++++ b/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
+@@ -131,7 +131,7 @@
+         schedule_id: &ScheduleId,
+     ) -> Result<Self, WakeupJournalError> {
+         let record: StoredWakeup = serde_json::from_slice(value).map_err(|_| WakeupJournalError::InvalidRecord)?;
+-        if record.version != 1 || record.command_id != command_id || record.schedule_id != schedule_id.to_string() {
++        if record.version != 1 || record.schedule_id != schedule_id.to_string() {
+             return Err(WakeupJournalError::InvalidRecord);
+         }
+         let guard = match record.guard {

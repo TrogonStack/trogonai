@@ -252,6 +252,7 @@ fn projection_from_row(row: &PgRow) -> Result<projections_v1::ScheduleProjection
         .into(),
         "every" => projections_v1::schedule::Every {
             every: optional_duration(col(row, "every_seconds")?),
+            starts_at: optional_timestamp(col(row, "every_starts_at")?),
         }
         .into(),
         "cron" => projections_v1::schedule::Cron {
@@ -383,6 +384,10 @@ impl PostgresSchedulesProjection {
             .kind
             .as_ref()
             .ok_or_else(|| malformed("missing schedule kind"))?;
+        let every_starts_at = match schedule {
+            ScheduleKind::Every(inner) => optional_datetime(&inner.starts_at)?,
+            _ => None,
+        };
         #[allow(clippy::type_complexity)]
         let (schedule_kind, at_at, every_seconds, cron_expr, rrule, rrule_dtstart, timezone, rrule_rdate, rrule_exdate): (
             &str,
@@ -460,8 +465,8 @@ impl PostgresSchedulesProjection {
                  schedule_id, status, completed, next_occurrence_at, last_occurrence_at, \
                  schedule_kind, at_at, every_seconds, cron_expr, rrule, rrule_dtstart, timezone, rrule_rdate, rrule_exdate, \
                  delivery_kind, delivery_subject, delivery_ttl_seconds, delivery_source_subject, \
-                 message_content_type, message_body, message_headers, catchup_window_seconds, catchup_window_nanos \
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) \
+                 message_content_type, message_body, message_headers, catchup_window_seconds, catchup_window_nanos, every_starts_at \
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) \
              ON CONFLICT (schedule_id) DO UPDATE SET \
                  status = EXCLUDED.status, \
                  completed = EXCLUDED.completed, \
@@ -485,6 +490,7 @@ impl PostgresSchedulesProjection {
                  message_headers = EXCLUDED.message_headers, \
                  catchup_window_seconds = EXCLUDED.catchup_window_seconds, \
                  catchup_window_nanos = EXCLUDED.catchup_window_nanos, \
+                 every_starts_at = EXCLUDED.every_starts_at, \
                  updated_at = now()",
         )
         .bind(&projection.schedule_id)
@@ -510,6 +516,7 @@ impl PostgresSchedulesProjection {
         .bind(message_headers)
         .bind(catchup_window.map(|window| window.seconds))
         .bind(catchup_window.map(|window| window.nanos))
+        .bind(every_starts_at)
         .execute(&self.pool)
         .await
         .map(|_| ())
