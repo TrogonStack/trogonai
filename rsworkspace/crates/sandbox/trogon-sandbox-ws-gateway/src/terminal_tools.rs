@@ -23,7 +23,7 @@ use crate::from_payload::from_payload;
 use crate::random_hex::random_hex;
 use crate::response_bodies::OutcomeBody;
 use crate::terminal_close_state::TerminalCloseState;
-use crate::terminal_sessions::OpenTerminal;
+use crate::terminal_directory::OpenTerminal;
 use crate::{DispatchError, TerminalSessions, ToolContext};
 
 #[derive(Deserialize)]
@@ -39,6 +39,14 @@ struct OpenPayload {
     env: BTreeMap<String, String>,
     #[serde(default)]
     cwd: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttachPayload {
+    terminal_id: TerminalId,
+    lease_id: LeaseId,
+    resume_from: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +84,17 @@ pub(crate) async fn call(
 ) -> Result<Option<Value>, DispatchError> {
     let value = match tool {
         "sandbox_terminal_open" => open(ctx, terminals, from_payload(payload)?).await?,
+        "sandbox_terminal_attach" => attach(ctx, terminals, from_payload(payload)?).await?,
+        "sandbox_terminal_detach" => {
+            let handle: ClosePayload = from_payload(payload)?;
+            let terminal = terminals.get(&handle.terminal_id).ok_or(TerminalError::NotFound)?;
+            if terminal.writer.is_none() {
+                return Err(TerminalError::NotFound.into());
+            }
+            terminal.stop.cancel();
+            terminals.remove(&handle.terminal_id);
+            encode(OutcomeBody { outcome: "done" })?
+        }
         "sandbox_terminal_input" => {
             let input: InputPayload = from_payload(payload)?;
             forward(
@@ -127,26 +146,58 @@ async fn open(ctx: &ToolContext, terminals: &mut TerminalSessions, open: OpenPay
         cwd: open.cwd,
         resume_from: None,
     };
+    let persistent = if open.persistent {
+        Some(ctx.directory.as_ref().ok_or(DispatchError::TerminalUnsupported)?)
+    } else {
+        None
+    };
     let stop = CancellationToken::new();
+    let (events, incoming) = tokio::sync::mpsc::channel(crate::constants::OUTBOUND_QUEUE_CAPACITY);
+    let target = if persistent.is_some() {
+        events
+    } else {
+        ctx.events.clone()
+    };
     let output = ctx
         .backend
-        .subscribe_terminal(terminal_id.clone(), ctx.events.clone(), stop.clone())
+        .subscribe_terminal(terminal_id.clone(), target, stop.clone())
         .await?;
     let result = ctx
         .backend
         .terminal(ctx.api_key(), &open.lease_id, terminal_id.clone(), op)
         .await;
     if let Ok(TerminalResponse::Opened { .. }) = result {
-        terminals.insert(
-            terminal_id.clone(),
+        let terminal = if let Some(directory) = persistent {
+            match directory
+                .register(
+                    &ctx.terminal_context(),
+                    terminal_id.clone(),
+                    open.lease_id.clone(),
+                    incoming,
+                    stop.clone(),
+                )
+                .await
+            {
+                Ok(terminal) => terminal,
+                Err(error) => {
+                    stop.cancel();
+                    let close = ctx
+                        .backend
+                        .terminal(ctx.api_key(), &open.lease_id, terminal_id, TerminalOp::Close);
+                    let _ = tokio::time::timeout(TERMINAL_CLEANUP_TIMEOUT, close).await;
+                    return Err(error.into());
+                }
+            }
+        } else {
             OpenTerminal {
                 lease_id: open.lease_id,
-                persistent: open.persistent,
+                writer: None,
                 stop,
                 output,
                 close_state: TerminalCloseState::Open,
-            },
-        );
+            }
+        };
+        terminals.insert(terminal_id.clone(), terminal);
         return encode(OpenedBody {
             outcome: "opened",
             persistent: open.persistent,
@@ -162,6 +213,37 @@ async fn open(ctx: &ToolContext, terminals: &mut TerminalSessions, open: OpenPay
         let _ = tokio::time::timeout(TERMINAL_CLEANUP_TIMEOUT, close).await;
     }
     reply(result)
+}
+
+async fn attach(
+    ctx: &ToolContext,
+    terminals: &mut TerminalSessions,
+    request: AttachPayload,
+) -> Result<Value, DispatchError> {
+    if terminals.contains(&request.terminal_id) {
+        return Err(TerminalError::IdInUse.into());
+    }
+    if terminals.len() >= MAX_TERMINALS_PER_SOCKET {
+        return Err(TerminalError::TooManyTerminals {
+            max: MAX_TERMINALS_PER_SOCKET as u32,
+        }
+        .into());
+    }
+    let directory = ctx.directory.as_ref().ok_or(DispatchError::TerminalUnsupported)?;
+    let terminal = directory
+        .attach(
+            &ctx.terminal_context(),
+            &request.terminal_id,
+            &request.lease_id,
+            request.resume_from,
+        )
+        .await?;
+    terminals.insert(request.terminal_id.clone(), terminal);
+    encode(OpenedBody {
+        outcome: "opened",
+        terminal_id: request.terminal_id,
+        persistent: true,
+    })
 }
 
 async fn forward(

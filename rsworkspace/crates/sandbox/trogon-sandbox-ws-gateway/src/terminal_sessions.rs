@@ -1,20 +1,11 @@
 use std::collections::HashMap;
 
-use tokio_util::sync::CancellationToken;
-use trogon_sandbox_contract::{LeaseId, TerminalId, TerminalOp};
+use trogon_sandbox_contract::{TerminalId, TerminalOp};
 
+use crate::ToolContext;
 use crate::constants::TERMINAL_CLEANUP_TIMEOUT;
 use crate::terminal_close_state::TerminalCloseState;
-use crate::{TerminalSubscription, ToolContext};
-
-/// A terminal this socket opened.
-pub(crate) struct OpenTerminal {
-    pub lease_id: LeaseId,
-    pub persistent: bool,
-    pub stop: CancellationToken,
-    pub output: TerminalSubscription,
-    pub close_state: TerminalCloseState,
-}
+use crate::terminal_directory::OpenTerminal;
 
 /// The terminals one socket opened. Input, resize and close are accepted only for these.
 #[derive(Default)]
@@ -25,6 +16,10 @@ pub struct TerminalSessions {
 impl TerminalSessions {
     pub(crate) fn len(&self) -> usize {
         self.open.len()
+    }
+
+    pub(crate) fn contains(&self, id: &TerminalId) -> bool {
+        self.open.contains_key(id)
     }
 
     pub(crate) fn insert(&mut self, terminal_id: TerminalId, terminal: OpenTerminal) {
@@ -51,7 +46,7 @@ impl TerminalSessions {
         for (terminal_id, open) in self.open.drain() {
             open.stop.cancel();
             if open.close_state == TerminalCloseState::BackendClosed
-                || (open.persistent && open.close_state == TerminalCloseState::Open)
+                || (open.writer.is_some() && open.close_state == TerminalCloseState::Open)
             {
                 continue;
             }

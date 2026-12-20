@@ -1469,6 +1469,13 @@ export interface TenantUsage {
   suspended_seconds?: number;
 }
 
+export interface TerminalAttachRequest {
+  lease_id: LeaseId;
+  terminal_id: string;
+  /** Last sequence number already displayed. Omit to request all retained output. */
+  resume_from?: number;
+}
+
 export interface TerminalOpenRequest {
   /** Keep the PTY alive across socket disconnects until closed or the lease ends. */
   persistent?: boolean;
