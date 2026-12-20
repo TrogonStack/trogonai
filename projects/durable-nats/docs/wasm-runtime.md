@@ -75,10 +75,12 @@ cargo build --locked --bin durable-nats
 cd runtimes/wasm-worker
 (
   cd examples/wit-guest
-  cargo build --release --target wasm32-unknown-unknown
+  cargo build --release --target wasm32-unknown-unknown --lib --example checkpoint
   wasm-tools component new target/wasm32-unknown-unknown/release/wit_guest.wasm -o target/wit-guest.wasm
-  wasm-tools component wit target/wit-guest.wasm
+  wasm-tools component new target/wasm32-unknown-unknown/release/examples/checkpoint.wasm -o target/checkpoint.wasm
+  wasm-tools component wit target/checkpoint.wasm
 )
+cargo test --example checkpoint_latency -- --ignored
 cargo test --test component_test --test component_http_test --test process_recovery_test \
   -- --include-ignored --test-threads=1
 ```
@@ -105,7 +107,7 @@ these functions.
 Call `restore-checkpoint` before other workflow imports. Start from the
 beginning when it returns none. Otherwise resume immediately after the work
 represented by the saved state. Call `checkpoint` only after the represented
-effects have settled. For example, the [counter guest](../runtimes/wasm-worker/examples/checkpoint.wat)
+effects have settled. For example, the [counter guest](../runtimes/wasm-worker/examples/wit-guest/examples/checkpoint.rs)
 saves its completed count and uses it as the input to the next call.
 A checkpoint preserves application data only. Memory, locals and pending
 operations remain the guest's responsibility.
@@ -120,14 +122,15 @@ history. Ordinary registrations still load every child.
 
 ### Measure recovery locally
 
-Build the engine with `mise exec protoc@36.2 -- cargo build --locked --bin durable-nats`
-from the durable-nats project root. From `runtimes/wasm-worker` run
+[Build the engine and Rust components](#build-and-test-the-rust-component)
+first. Rebuild the counter after changing its Rust source or the worker WIT.
+From `runtimes/wasm-worker` run
 `cargo run --example checkpoint_latency -- 3` with Docker available.
 Each round uses a fresh local JetStream broker per transport and rotates the
 order of disabled, 50-entry and 100-entry checkpoints. Each case uses a fresh
 origin and the same component. The counter omits a redundant final checkpoint.
 
-The JSON lines report guest execution including journal writes (`write_us`)
+The JSON lines report the component hash (`guest`), execution including journal writes (`write_us`)
 and recovery through task acquisition, journal loading, guest replay and
 root settlement (`resume_us`). The harness discards the first execution
 result after 200 calls and verifies that recovery returns 200 without
@@ -145,6 +148,10 @@ from that directory with each engine's absolute path. The optional second
 argument selects the starting round. Use rounds 0, 1 and 2, running the
 baseline first in even rounds and the changed engine first in odd rounds.
 Each pair uses the same transport and checkpoint order.
+
+The following release and debug measurements used the earlier handwritten
+WebAssembly counter. Rerun both engines with the same Rust component for
+a new comparison.
 
 #### Release builds with the shared request executor
 

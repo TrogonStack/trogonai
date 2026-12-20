@@ -20,16 +20,24 @@ use std::{
     time::{Instant, SystemTime},
 };
 
+fn counter_component() -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("examples/wit-guest/target/checkpoint.wasm");
+    std::fs::read(&path).unwrap_or_else(|err| {
+        panic!("cannot read {}: {err}. Build the counter component as described in docs/wasm-runtime.md", path.display())
+    })
+}
+
 async fn sample(
+    wasm: &[u8],
     transport: Arc<Transport>,
-    path: Path,
+    path: Option<Path>,
     round: usize,
     interval: i64,
     pair: Option<(&str, &tokio::sync::Barrier)>,
 ) {
     let id = "checkpoint-counter";
-    let wasm = wat::parse_str(include_str!("checkpoint.wat")).unwrap();
-    let worker = WasmWorker::new(&wasm, transport.clone()).unwrap();
+    let worker = WasmWorker::new(wasm, transport.clone()).unwrap();
     let mut registry = if interval == 0 {
         worker.registry("counter")
     } else {
@@ -97,7 +105,17 @@ async fn sample(
     assert!(root.is_resolved(), "root state {}", root.state);
     assert_eq!(codec::decode::<i64>(&root.value).unwrap(), Some(200));
     assert_eq!(calls.load(Ordering::SeqCst), 200);
-    let mut result = serde_json::json!({"transport":format!("{path:?}"),"round":round,"interval":interval,"entries":200,"unix_s":at,"write_us":write_us,"resume_us":resume_us});
+    let Some(path) = path else { return };
+    let mut result = serde_json::json!({
+        "guest": worker.module_hash().as_str(),
+        "transport": format!("{path:?}"),
+        "round": round,
+        "interval": interval,
+        "entries": 200,
+        "unix_s": at,
+        "write_us": write_us,
+        "resume_us": resume_us,
+    });
     if let Some((engine, _)) = pair {
         result["engine"] = engine.into();
     }
@@ -115,6 +133,7 @@ async fn main() {
         std::env::var_os("DURABLE_WASM_LIVE_NATS_URL").is_none(),
         "use a disposable broker for measurements"
     );
+    let wasm = counter_component();
     if std::env::args().nth(2).as_deref() == Some("--compare") {
         let mut engines = std::env::args_os().skip(3);
         let before = engines.next().expect("baseline engine path");
@@ -130,8 +149,22 @@ async fn main() {
                 let b = candidate.transport(Path::Nats, &origin).await;
                 let barrier = tokio::sync::Barrier::new(2);
                 tokio::join!(
-                    sample(a, Path::Nats, round, interval, Some(("before", &barrier))),
-                    sample(b, Path::Nats, round, interval, Some(("after", &barrier))),
+                    sample(
+                        &wasm,
+                        a,
+                        Some(Path::Nats),
+                        round,
+                        interval,
+                        Some(("before", &barrier))
+                    ),
+                    sample(
+                        &wasm,
+                        b,
+                        Some(Path::Nats),
+                        round,
+                        interval,
+                        Some(("after", &barrier))
+                    ),
                 );
             }
         }
@@ -154,8 +187,40 @@ async fn main() {
                 let interval = [0, 50, 100][(round + offset) % 3];
                 let origin = format!("checkpoint-bench-{offset}");
                 let transport = server.transport(path, &origin).await;
-                sample(transport, path, round, interval, None).await;
+                sample(&wasm, transport, Some(path), round, interval, None).await;
             }
         }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the compiled checkpoint component"]
+async fn rust_counter_resumes_without_repeating_effects() {
+    use durable_nats_sdk::{
+        context::CHECKPOINT_FUNCTION, network::LocalNetwork, promises::SearchOptions,
+    };
+
+    let wasm = counter_component();
+    for (interval, expected) in [(0, vec![]), (50, vec![50, 100, 150]), (100, vec![100])] {
+        let transport = Arc::new(Transport::new(Arc::new(LocalNetwork::new()), "test"));
+        sample(&wasm, transport.clone(), None, 0, interval, None).await;
+        let markers = PromiseClient::new(transport)
+            .search(SearchOptions {
+                tags: [("workflow:fn".into(), CHECKPOINT_FUNCTION.into())].into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(markers.cursor.is_none());
+        let mut saved: Vec<_> = markers
+            .promises
+            .iter()
+            .map(|p| {
+                assert!(p.is_resolved());
+                codec::decode::<i64>(&p.value).unwrap().unwrap()
+            })
+            .collect();
+        saved.sort_unstable();
+        assert_eq!(saved, expected);
     }
 }
