@@ -131,6 +131,14 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "",
+                "oidc",
+                "trusted-proxy"
+              ]
+            },
             "publicUrl": {
               "type": "string",
               "pattern": "^$|^https://([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\])(:[0-9]{1,5})?/?$"

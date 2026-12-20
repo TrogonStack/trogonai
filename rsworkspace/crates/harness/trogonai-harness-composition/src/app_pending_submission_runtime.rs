@@ -437,11 +437,6 @@ impl AppPendingSubmissionRuntime {
             },
         );
     }
-
-    /// Marks that auth completion should resume the pending prompt.
-    pub const fn request_prompt_retry_after_auth(submission: &mut State) {
-        submission.retry_after_auth = true;
-    }
 }
 
 fn adopt_pending_submission<E: PendingSubmissionEffects>(
@@ -488,7 +483,6 @@ fn admit_pending_credentials<E: PendingSubmissionEffects>(
             if let Some(pending) = submission.pending.as_mut() {
                 let _ = pending.mark_awaiting_auth();
             }
-            AppPendingSubmissionRuntime::request_prompt_retry_after_auth(submission);
             trace_log!(
                 tracer,
                 INPUT_TRACE_SCOPE,

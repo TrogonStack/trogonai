@@ -213,29 +213,17 @@ impl super::NativeAppRuntimeComposition<'_> {
             tracer: &self.tracer,
         };
         let options = trogonai_harness_session::log::Options::default();
-        let result = async {
-            if writable.degraded_tail().is_some() {
-                writable
-                    .retry_degraded_with_state_replacement(current.clone(), &options, &host)
-                    .await
-                    .map_err(|error| error.to_string())?;
-            }
-            writable
-                .commit_state_replacement(
-                    current,
-                    trogonai_harness_session::ReplacementReason::Compaction,
-                    trogonai_harness_session::log::FailedTailDisposition::RetryExpectedTail,
-                    &options,
-                    &host,
-                )
-                .await
-                .map_err(|error| error.to_string())?;
-            writable
-                .validate_resume_boundary(&options, &host)
-                .await
-                .map_err(|error| error.to_string())
-        }
-        .await;
+        let result = writable
+            .commit_state_replacement(
+                current,
+                trogonai_harness_session::ReplacementReason::Compaction,
+                trogonai_harness_session::log::FailedTailDisposition::RetryExpectedTail,
+                &options,
+                &host,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string());
         self.session_persistence
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

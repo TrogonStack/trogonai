@@ -11,6 +11,7 @@ use trogonai_harness_types::history::{AssistantHistoryTurn, HistoryTurn};
 use trogonai_harness_types::{ModelId, Profile, UserTurn};
 
 use crate::durable_state::DurableSessionPreferences;
+use crate::event_log_session::write_event_log_session;
 use crate::log_markers::OpenMode;
 use crate::migration::MigrationSettings;
 use crate::root::SessionsRoot;
@@ -993,13 +994,15 @@ fn event_log_session_is_migrated_and_whole_state_history_is_replaced() {
             200,
             &[("old one", "answer one"), ("old two", "answer two")],
         );
-        let started = adapter
+        let directory = adapter
             .store
             .root()
-            .start_writable_session(original, &Options::default(), &adapter.host())
+            .require_writable()
+            .expect("a writable root")
+            .child(&LeafName::from_static("event-log-shared"))
             .await
-            .expect("an event-log session");
-        drop(started);
+            .expect("a session directory");
+        write_event_log_session(&directory, &original, adapter.host().entropy).await;
         let revision = adapter
             .load_encoded(&id)
             .await

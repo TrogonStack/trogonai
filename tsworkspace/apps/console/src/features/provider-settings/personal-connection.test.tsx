@@ -38,13 +38,13 @@ function answer(init: RequestInit, model = 'provider/model') {
 }
 
 async function openAccount(reply: Response = Response.json(active)) {
-  const context = setup('bedrock');
+  const context = await setup('bedrock');
   context.request.mockResolvedValueOnce(reply);
   await context.user.click(button('Connect or manage accounts'));
   return context;
 }
 
-async function send({ user }: ReturnType<typeof setup>) {
+async function send({ user }: Awaited<ReturnType<typeof setup>>) {
   fireEvent.change(await screen.findByRole('textbox', { name: 'Session prompt' }), { target: { value: prompt } });
   await user.click(button('Send prompt'));
 }
@@ -58,7 +58,7 @@ afterEach(() => {
 
 describe('personal provider OAuth', () => {
   it('keeps project settings out of status and the same-origin consent form', async () => {
-    const { user, request, project } = setup('bedrock');
+    const { user, request, project } = await setup('bedrock');
     fireEvent.change(project, { target: { value: 'different-project' } });
     expect(request).not.toHaveBeenCalled();
     request.mockResolvedValueOnce(Response.json({ ...scope, state: 'available' }));
@@ -209,7 +209,7 @@ describe('personal provider OAuth', () => {
   });
 
   it('discards status replies after returning to the project', async () => {
-    const { request, user } = setup('bedrock');
+    const { request, user } = await setup('bedrock');
     const delayed = pending();
     request.mockReturnValueOnce(delayed.response);
     await user.click(button('Connect or manage accounts'));
@@ -302,7 +302,7 @@ describe('provider selection', () => {
     expect(request.mock.calls[1]![1]!.body).toBeUndefined();
     signedIn.unmount();
     render(<ProviderSettings />);
-    expect(button('Connect or manage accounts')).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Connect or manage accounts' })).toBeEnabled();
     expect(request).toHaveBeenCalledTimes(2);
   });
 
@@ -311,18 +311,18 @@ describe('provider selection', () => {
     const request = vi.fn<typeof fetch>().mockResolvedValueOnce(failure(401, 'unauthenticated'));
     stubProviderFetch(request);
     render(<ProviderSettings />);
-    fireEvent.click(button('Connect or manage accounts'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect or manage accounts' }));
     expect(await screen.findByText(/Sign in to view your personal accounts/)).toBeVisible();
     expect(fireEvent.submit(button('Sign in').closest('form')!)).toBe(true);
     expect(request).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects injected account and provider choices on the onboarding link', () => {
+  it('rejects injected account and provider choices on the onboarding link', async () => {
     window.history.replaceState(null, '', '/provider-settings?view=personal&slot=work&provider=South');
     const request = vi.fn<typeof fetch>();
     stubProviderFetch(request);
     render(<ProviderSettings />);
-    expect(button('Connect or manage accounts')).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Connect or manage accounts' })).toBeEnabled();
     expect(request).not.toHaveBeenCalled();
   });
 

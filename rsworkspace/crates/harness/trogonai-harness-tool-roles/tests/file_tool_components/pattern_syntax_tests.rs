@@ -17,6 +17,7 @@ fn grep(arguments: serde_json::Value) -> String {
     Fixture::new(files()).run("grep_files", arguments).content
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn an_unmarked_pattern_is_a_regular_expression() {
     let content = grep(json!({"pattern":"^def split_(before|after)","mode":"files_with_matches"}));
@@ -26,18 +27,21 @@ fn an_unmarked_pattern_is_a_regular_expression() {
     );
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn an_unmarked_pattern_that_does_not_compile_is_searched_as_the_text_it_spells() {
     let content = grep(json!({"pattern":"call(x","mode":"files_with_matches"}));
     assert_eq!(content, "[grep] 1 files with matches for call(x\n - b.py\n");
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn regex_false_searches_literal_text() {
     let content = grep(json!({"pattern":"split_.*","regex":false,"mode":"files_with_matches"}));
     assert_eq!(content, "[grep] 1 files with matches for split_.*\n - c.txt\n");
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built file tool components")]
 #[test]
 fn regex_true_refuses_a_pattern_that_does_not_compile() {
     let content = grep(json!({"pattern":"call(x","regex":true}));

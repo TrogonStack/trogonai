@@ -288,8 +288,8 @@ fn setup_with_host(
         "/profile/sessions",
         trogonai_harness_session::log_markers::OpenMode::Writable,
     );
-    let writable = block_on(
-        root.start_writable_session(
+    let mut writable = block_on(
+        root.start_conversation_session(
             trogonai_harness_session::DurableSessionState::new(
                 session.session_id.clone(),
                 trogonai_harness_session::WorkspaceRoot::new(
@@ -310,8 +310,12 @@ fn setup_with_host(
         ),
     )
     .unwrap();
+    block_on(
+        trogonai_harness_session::start::attach_loaded_writable_child_capability(root.display_root(), &mut writable),
+    )
+    .expect("a tool result store");
     session.log = crate::active_session::SessionLog::writable(
-        trogonai_harness_session::NativeWritableSession::EventLog(writable),
+        trogonai_harness_session::NativeWritableSession::from_conversation(writable),
     );
     {
         let mut settings = session.settings_mut();
