@@ -30,6 +30,11 @@ pub(crate) async fn serve_socket(
     preview: Option<Arc<PreviewState>>,
     directory: Option<crate::terminal_directory::TerminalDirectory>,
 ) {
+    let remaining = session
+        .expires_at
+        .saturating_sub(crate::session_record::now_secs().unwrap_or(u64::MAX));
+    let expiry = tokio::time::sleep(std::time::Duration::from_secs(remaining));
+    tokio::pin!(expiry);
     let (ws_tx, mut ws_rx) = socket.split();
     let (events, mut event_rx) = mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
     let mut connection = Connection {
@@ -50,6 +55,7 @@ pub(crate) async fn serve_socket(
 
     loop {
         let alive = tokio::select! {
+            () = &mut expiry, if connection.terminals.has_persistent() => break,
             completed = connection.requests.join_next(), if !connection.requests.is_empty() => {
                 let Some(Ok((id, control, frame))) = completed else { break };
                 connection.pending.finish(&id, control);

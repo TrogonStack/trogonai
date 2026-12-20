@@ -10,7 +10,7 @@ use trogon_sandbox_contract::{LeaseId, ServiceAccountId, TenantId, TerminalError
 use crate::constants::TERMINAL_CLEANUP_TIMEOUT;
 use crate::terminal_close_state::TerminalCloseState;
 use crate::terminal_history::TerminalHistory;
-use crate::terminal_sessions::OpenTerminal;
+use crate::terminal_sessions::{Access, OpenTerminal};
 use crate::{EventSender, TerminalSubscription, ToolContext};
 
 const DETACHED_TTL: Duration = Duration::from_secs(300);
@@ -24,14 +24,32 @@ struct Entry {
     account: ServiceAccountId,
     lease: LeaseId,
     history: watch::Receiver<TerminalHistory>,
-    detached: Arc<watch::Sender<Option<Instant>>>,
+    ownership: watch::Sender<Ownership>,
 }
 
-pub(crate) struct Writer(Arc<watch::Sender<Option<Instant>>>);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ownership {
+    Writing,
+    Detached(Instant),
+    Closing(Instant),
+}
+
+pub(crate) struct Writer(watch::Sender<Ownership>);
+
+impl Writer {
+    pub(crate) fn closing(&self) {
+        self.0
+            .send_replace(Ownership::Closing(Instant::now() + TERMINAL_CLEANUP_TIMEOUT));
+    }
+}
 
 impl Drop for Writer {
     fn drop(&mut self) {
-        self.0.send_replace(Some(Instant::now() + DETACHED_TTL));
+        self.0.send_modify(|state| {
+            if *state == Ownership::Writing {
+                *state = Ownership::Detached(Instant::now() + DETACHED_TTL);
+            }
+        });
     }
 }
 
@@ -51,29 +69,41 @@ impl TerminalDirectory {
             });
         }
         let (history, reader) = watch::channel(TerminalHistory::default());
-        let (detached, mut deadline) = watch::channel(None);
+        let (ownership, mut deadline) = watch::channel(Ownership::Writing);
         let entry = Entry {
             tenant: ctx.tenant(),
             account: ctx.session.service_account.clone(),
             lease: lease.clone(),
             history: reader,
-            detached: Arc::new(detached),
+            ownership,
         };
-        let opened = entry.connect(ctx, &id, None)?;
+        let opened = entry.stream(
+            ctx,
+            &id,
+            None,
+            Access::Writer {
+                guard: Writer(entry.ownership.clone()),
+            },
+        );
         entries.insert(id.clone(), entry);
         let directory = Arc::downgrade(&self.0);
         let backend = ctx.backend.clone();
         let key = ctx.api_key().to_owned();
         tokio::spawn(async move {
             loop {
-                let expiry = *deadline.borrow_and_update();
+                let state = *deadline.borrow_and_update();
+                let expiry = match state {
+                    Ownership::Detached(at) => Some(at),
+                    Ownership::Closing(at) => Some(at),
+                    Ownership::Writing => None,
+                };
                 tokio::select! {
                     biased;
                     changed = deadline.changed() => if changed.is_err() { break },
                     () = tokio::time::sleep_until(expiry.unwrap_or_else(Instant::now)), if expiry.is_some() => {
                         if let Some(directory) = directory.upgrade() {
                             let mut entries = directory.lock().await;
-                            if *deadline.borrow() != expiry {
+                            if *deadline.borrow() != state {
                                 continue;
                             }
                             entries.remove(&id);
@@ -92,7 +122,7 @@ impl TerminalDirectory {
             if let Some(directory) = directory.upgrade() {
                 directory.lock().await.remove(&id);
             }
-            if !history.borrow().ended() {
+            if !history.borrow().ended() && !matches!(*deadline.borrow(), Ownership::Closing(_)) {
                 let close = backend.terminal(&key, &lease, id, TerminalOp::Close);
                 let _ = tokio::time::timeout(TERMINAL_CLEANUP_TIMEOUT, close).await;
             }
@@ -106,6 +136,7 @@ impl TerminalDirectory {
         id: &TerminalId,
         lease: &LeaseId,
         resume_from: Option<u64>,
+        read_only: bool,
     ) -> Result<OpenTerminal, TerminalError> {
         let entries = self.0.lock().await;
         let entry = entries
@@ -116,7 +147,7 @@ impl TerminalDirectory {
                     && entry.account == ctx.session.service_account
             })
             .ok_or(TerminalError::NotFound)?;
-        entry.connect(ctx, id, resume_from)
+        entry.connect(ctx, id, resume_from, read_only)
     }
 }
 
@@ -126,26 +157,34 @@ impl Entry {
         ctx: &ToolContext,
         id: &TerminalId,
         resume_from: Option<u64>,
+        read_only: bool,
     ) -> Result<OpenTerminal, TerminalError> {
         if self.history.borrow().ended() || ctx.session.is_expired().unwrap_or(true) {
             return Err(TerminalError::NotFound);
         }
-        if Arc::strong_count(&self.detached) > 1 {
-            return Err(TerminalError::IdInUse);
-        }
-        if self
-            .detached
-            .borrow()
-            .is_some_and(|deadline| deadline <= Instant::now())
-        {
-            return Err(TerminalError::NotFound);
+        match *self.ownership.borrow() {
+            Ownership::Writing if !read_only => return Err(TerminalError::IdInUse),
+            Ownership::Closing(_) => return Err(TerminalError::NotFound),
+            Ownership::Detached(at) if at <= Instant::now() => return Err(TerminalError::NotFound),
+            _ => {}
         }
         if resume_from.is_some_and(|seq| seq >= self.history.borrow().next()) {
             return Err(TerminalError::InvalidRequest {
                 reason: "terminal cursor is ahead of output".into(),
             });
         }
-        self.detached.send_replace(None);
+        let access = if read_only {
+            Access::Viewer
+        } else {
+            self.ownership.send_replace(Ownership::Writing);
+            Access::Writer {
+                guard: Writer(self.ownership.clone()),
+            }
+        };
+        Ok(self.stream(ctx, id, resume_from, access))
+    }
+
+    fn stream(&self, ctx: &ToolContext, id: &TerminalId, resume_from: Option<u64>, access: Access) -> OpenTerminal {
         let stop = CancellationToken::new();
         let output = relay(
             self.history.clone(),
@@ -154,13 +193,13 @@ impl Entry {
             ctx.events.clone(),
             stop.clone(),
         );
-        Ok(OpenTerminal {
+        OpenTerminal {
             lease_id: self.lease.clone(),
-            writer: Some(Writer(self.detached.clone())),
+            access,
             stop,
             output,
             close_state: TerminalCloseState::Open,
-        })
+        }
     }
 }
 

@@ -349,6 +349,7 @@ const MAX_UNCLAIMED_TERMINAL_EVENTS = 256;
 
 /** A terminal the gateway opened: its id and the stream of its output. */
 export interface OpenedTerminal {
+  readOnly?: boolean;
   persistent?: boolean;
   terminalId: string;
   events: AsyncIterable<TerminalOutputEvent>;
@@ -822,12 +823,17 @@ export class SandboxWsClient {
     for (const event of held ?? []) {
       queue.push(event as TerminalOutputEvent);
     }
-    return { terminalId, persistent: result.persistent === true, events: this.iterateTerminal(terminalId, queue) };
+    return {
+      terminalId,
+      persistent: result.persistent === true,
+      readOnly: false,
+      events: this.iterateTerminal(terminalId, queue),
+    };
   }
 
   /** Resume a persistent terminal on the same lease, without starting another shell. */
   async attachTerminal(request: TerminalAttachRequest): Promise<OpenedTerminal> {
-    const { terminal_id: terminalId, resume_from: offset } = request;
+    const { terminal_id: terminalId, resume_from: offset, read_only: readOnly = false } = request;
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(terminalId)) {
       throw new SandboxWsError('invalid_request', 'invalid terminal ID');
     }
@@ -841,14 +847,21 @@ export class SandboxWsClient {
     this.unclaimedTerminalEvents.delete(terminalId);
     const queue = this.createQueue<TerminalOutputEvent>(terminalId);
     try {
-      const result = await this.dispatch<{ outcome: 'opened'; terminal_id: string; persistent: boolean }>(
-        'sandbox_terminal_attach',
-        { ...request },
-      );
+      const result = await this.dispatch<{
+        outcome: 'opened';
+        terminal_id: string;
+        persistent: boolean;
+        read_only?: boolean;
+      }>('sandbox_terminal_attach', { ...request });
       if (result?.outcome !== 'opened' || result.terminal_id !== terminalId || result.persistent !== true) {
         throw new SandboxWsError('invalid_response', 'invalid terminal attachment receipt', { outcomeUnknown: true });
       }
-      return { terminalId, persistent: true, events: this.iterateTerminal(terminalId, queue) };
+      if ((result.read_only ?? false) !== readOnly) {
+        // Older gateways may silently grant the writer slot to an intended observer.
+        await this.terminalDetach(terminalId);
+        throw new SandboxWsError('unsupported', 'the gateway did not confirm the requested terminal access');
+      }
+      return { terminalId, persistent: true, readOnly, events: this.iterateTerminal(terminalId, queue) };
     } catch (error) {
       queue.end();
       if (this.eventQueues.get(terminalId) === queue) this.eventQueues.delete(terminalId);

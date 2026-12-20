@@ -7,16 +7,22 @@ use crate::constants::TERMINAL_CLEANUP_TIMEOUT;
 use crate::terminal_close_state::TerminalCloseState;
 use crate::{TerminalSubscription, ToolContext};
 
-/// A terminal this socket opened.
+pub(crate) enum Access {
+    Socket,
+    Writer { guard: crate::terminal_directory::Writer },
+    Viewer,
+}
+
+/// An attachment owned by this socket.
 pub(crate) struct OpenTerminal {
     pub lease_id: LeaseId,
-    pub writer: Option<crate::terminal_directory::Writer>,
+    pub access: Access,
     pub stop: CancellationToken,
     pub output: TerminalSubscription,
     pub close_state: TerminalCloseState,
 }
 
-/// The terminals one socket opened. Input, resize and close are accepted only for these.
+/// The terminals one socket may observe or control.
 #[derive(Default)]
 pub struct TerminalSessions {
     open: HashMap<TerminalId, OpenTerminal>,
@@ -25,6 +31,10 @@ pub struct TerminalSessions {
 impl TerminalSessions {
     pub(crate) fn len(&self) -> usize {
         self.open.len()
+    }
+
+    pub(crate) fn has_persistent(&self) -> bool {
+        self.open.values().any(|open| !matches!(open.access, Access::Socket))
     }
 
     pub(crate) fn contains(&self, id: &TerminalId) -> bool {
@@ -55,7 +65,7 @@ impl TerminalSessions {
         for (terminal_id, open) in self.open.drain() {
             open.stop.cancel();
             if open.close_state == TerminalCloseState::BackendClosed
-                || (open.writer.is_some() && open.close_state == TerminalCloseState::Open)
+                || (!matches!(open.access, Access::Socket) && open.close_state == TerminalCloseState::Open)
             {
                 continue;
             }

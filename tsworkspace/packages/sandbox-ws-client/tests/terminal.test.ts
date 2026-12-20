@@ -190,6 +190,48 @@ describe('Sandbox.terminal', () => {
     client.close();
   });
 
+  it('lets an observer read and detach while refusing changes to the terminal', async () => {
+    onRequest(ctx, (frame, socket) => {
+      requests.push(frame);
+      if (frame.tool === 'sandbox_terminal_attach') {
+        respond(socket, frame, { outcome: 'opened', terminal_id: 't1', persistent: true, read_only: true });
+        send(socket, { kind: 'event', stream_id: 't1', event: { type: 'data', seq: 0, data: b64('$ ') } });
+      } else {
+        respond(socket, frame, { outcome: 'done' });
+      }
+    });
+    const client = await connectTestClient(ctx);
+    const viewer = await sandboxOver(client).attachTerminal('t1', { readOnly: true });
+    expect(viewer.readOnly).toBe(true);
+    const events = viewer[Symbol.asyncIterator]();
+    expect((await events.next()).value).toMatchObject({ type: 'data', seq: 0 });
+    await expect(viewer.write('exit')).rejects.toThrow('read-only');
+    await expect(viewer.resize(90, 30)).rejects.toThrow('read-only');
+    await expect(viewer.close()).rejects.toThrow('read-only');
+    await viewer.detach();
+    expect((await events.next()).done).toBe(true);
+    expect(requests.map((r) => r.tool)).toEqual(['sandbox_terminal_attach', 'sandbox_terminal_detach']);
+    expect(requests[0].payload).toEqual({ lease_id: 'lease-1', terminal_id: 't1', read_only: true });
+    client.close();
+  });
+
+  it('releases an unexpected writer slot if a gateway ignores read_only', async () => {
+    onRequest(ctx, (frame, socket) => {
+      requests.push(frame);
+      if (frame.tool === 'sandbox_terminal_attach') {
+        respond(socket, frame, { outcome: 'opened', terminal_id: 't1', persistent: true });
+      } else {
+        respond(socket, frame, { outcome: 'done' });
+      }
+    });
+    const client = await connectTestClient(ctx);
+    await expect(sandboxOver(client).attachTerminal('t1', { readOnly: true })).rejects.toMatchObject({
+      code: 'unsupported',
+    });
+    expect(requests.map((r) => r.tool)).toEqual(['sandbox_terminal_attach', 'sandbox_terminal_detach']);
+    client.close();
+  });
+
   it('surfaces an unsupported provider as a typed error', async () => {
     onRequest(ctx, (frame, socket) => {
       respondError(socket, frame, 'unsupported', 'the provider does not support interactive terminals');
