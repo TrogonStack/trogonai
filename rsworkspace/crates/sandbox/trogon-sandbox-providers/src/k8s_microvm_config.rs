@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use trogon_sandbox_contract::IsolationTier;
+use k8s_openapi::api::core::v1::Pod;
+use trogon_sandbox_contract::{GuestArchitecture, GuestRuntime, IsolationTier};
 
 use crate::{K8sResourceNaming, LABEL_WORKER_IDENTITY, ORPHAN_RECLAIM_GRACE_SECONDS};
 
@@ -36,6 +37,9 @@ pub struct K8sMicroVmConfig {
     /// exists must age before this replica reclaims it; zero turns the reclaim
     /// off. See [`ORPHAN_RECLAIM_GRACE_SECONDS`].
     pub orphan_reclaim_grace_seconds: i64,
+    /// Node architecture every sandbox pod is pinned to. `None` leaves the choice of node to the scheduler, so the
+    /// guest platform is unknown until a pod is placed.
+    pub guest_architecture: Option<GuestArchitecture>,
 }
 
 impl K8sMicroVmConfig {
@@ -51,7 +55,39 @@ impl K8sMicroVmConfig {
             recover_unlabeled_leases: true,
             honor_image_user: false,
             orphan_reclaim_grace_seconds: ORPHAN_RECLAIM_GRACE_SECONDS,
+            guest_architecture: None,
         }
+    }
+
+    pub fn with_guest_architecture(mut self, architecture: GuestArchitecture) -> Self {
+        self.guest_architecture = Some(architecture);
+        self
+    }
+
+    /// The guest platform every sandbox pod runs, when it is pinned to one architecture.
+    pub fn guest(&self) -> Option<GuestRuntime> {
+        self.guest_architecture.map(GuestRuntime::native_linux)
+    }
+
+    /// The well-known node labels a sandbox pod is scheduled by, when it is pinned to one architecture.
+    pub fn node_selector(&self) -> Option<BTreeMap<String, String>> {
+        self.guest_architecture.map(|architecture| {
+            BTreeMap::from([
+                ("kubernetes.io/os".to_owned(), "linux".to_owned()),
+                ("kubernetes.io/arch".to_owned(), architecture.as_str().to_owned()),
+            ])
+        })
+    }
+
+    /// Whether `pod` is pinned to the nodes this worker's own pods run on. Workers for different architectures can
+    /// share a namespace, and so see each other's warm pods. Compares only this worker's entries, because a
+    /// RuntimeClass can add its own to the pod at admission.
+    pub fn serves_pod(&self, pod: &Pod) -> bool {
+        let pinned = pod.spec.as_ref().and_then(|spec| spec.node_selector.as_ref());
+        self.node_selector()
+            .into_iter()
+            .flatten()
+            .all(|(label, value)| pinned.and_then(|pinned| pinned.get(&label)) == Some(&value))
     }
 
     pub fn with_orphan_reclaim_grace_seconds(mut self, seconds: i64) -> Self {

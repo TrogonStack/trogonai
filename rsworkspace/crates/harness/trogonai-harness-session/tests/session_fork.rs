@@ -173,13 +173,8 @@ impl Conversation {
                 NativeWritableSession::from_conversation(loaded)
             }
             Format::EventLog => {
-                let session = block_on(writer_root.start_writable_session_with_lifecycle(
-                    state,
-                    &Options::default(),
-                    None,
-                    &harness.host(),
-                ))
-                .expect("event log session");
+                let session = block_on(writer_root.start_writable_session(state, &Options::default(), &harness.host()))
+                    .expect("event log session");
                 NativeWritableSession::from_event_log(session)
             }
         };

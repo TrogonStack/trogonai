@@ -28,7 +28,8 @@ pub async fn serve(args: &WorkerArgs, cancel: CancellationToken) -> Result<(), S
     let identity = args.worker_identity.clone().unwrap_or_else(WorkerIdentity::generate);
     let worker = WorkerId::new(identity.as_str())?;
     let k8s_config = args.k8s_config(&identity);
-    let profile = profile_for(|tier| k8s_config.runtime_class_for(tier).to_owned());
+    let mut profile = profile_for(|tier| k8s_config.runtime_class_for(tier).to_owned());
+    profile.placement.guest = k8s_config.guest();
 
     let insecure = args.insecure_registries();
     let oci = Arc::new(OciClient::new(OciClientConfig {

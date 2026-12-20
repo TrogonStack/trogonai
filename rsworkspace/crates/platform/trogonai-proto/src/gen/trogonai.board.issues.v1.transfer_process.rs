@@ -2032,12 +2032,13 @@ pub mod transfer_relationship_intent {
     #[derive(::serde::Serialize, ::serde::Deserialize)]
     #[serde(default)]
     pub struct Edges {
-        /// Field 1: `parent`
+        /// Field 1: `parent_issue_id`
         #[serde(
-            rename = "parent",
+            rename = "parentIssueId",
+            alias = "parent_issue_id",
             skip_serializing_if = "::core::option::Option::is_none"
         )]
-        pub parent: ::core::option::Option<::buffa::alloc::string::String>,
+        pub parent_issue_id: ::core::option::Option<::buffa::alloc::string::String>,
         /// Field 2: `parent_after`
         #[serde(
             rename = "parentAfter",
@@ -2079,7 +2080,7 @@ pub mod transfer_relationship_intent {
     impl ::core::fmt::Debug for Edges {
         fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
             f.debug_struct("Edges")
-                .field("parent", &self.parent)
+                .field("parent_issue_id", &self.parent_issue_id)
                 .field("parent_after", &self.parent_after)
                 .field("children", &self.children)
                 .field("blocked_by", &self.blocked_by)
@@ -2098,12 +2099,12 @@ pub mod transfer_relationship_intent {
     impl Edges {
         #[must_use = "with_* setters return `self` by value; assign or chain the result"]
         #[inline]
-        ///Sets [`Self::parent`] to `Some(value)`, consuming and returning `self`.
-        pub fn with_parent(
+        ///Sets [`Self::parent_issue_id`] to `Some(value)`, consuming and returning `self`.
+        pub fn with_parent_issue_id(
             mut self,
             value: impl Into<::buffa::alloc::string::String>,
         ) -> Self {
-            self.parent = Some(value.into());
+            self.parent_issue_id = Some(value.into());
             self
         }
     }
@@ -2127,7 +2128,7 @@ pub mod transfer_relationship_intent {
             #[allow(unused_imports)]
             use ::buffa::Enumeration as _;
             let mut size = 0u64;
-            if let Some(ref v) = self.parent {
+            if let Some(ref v) = self.parent_issue_id {
                 size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
             }
             for v in &self.parent_after {
@@ -2154,7 +2155,7 @@ pub mod transfer_relationship_intent {
         ) {
             #[allow(unused_imports)]
             use ::buffa::Enumeration as _;
-            if let Some(ref v) = self.parent {
+            if let Some(ref v) = self.parent_issue_id {
                 ::buffa::types::put_string_field(1u32, v, buf);
             }
             for v in &self.parent_after {
@@ -2191,7 +2192,7 @@ pub mod transfer_relationship_intent {
                     )?;
                     ::buffa::types::merge_string(
                         self
-                            .parent
+                            .parent_issue_id
                             .get_or_insert_with(::buffa::alloc::string::String::new),
                         buf,
                     )?;
@@ -2258,7 +2259,7 @@ pub mod transfer_relationship_intent {
             ::core::result::Result::Ok(())
         }
         fn clear(&mut self) {
-            self.parent = ::core::option::Option::None;
+            self.parent_issue_id = ::core::option::Option::None;
             self.parent_after.clear();
             self.children.clear();
             self.blocked_by.clear();

@@ -3,6 +3,7 @@ import { request, type IncomingMessage, type RequestListener, type ServerRespons
 import { extname, join } from 'node:path';
 
 const callbacks = new Set(['/auth/callback', '/auth/provider/callback']);
+const gets = new Set(['/.well-known/trogonai-authentication', '/auth/config']);
 const localPosts = new Set([
   '/auth/chatgpt/ledger',
   '/auth/provider/ledger',
@@ -80,9 +81,10 @@ const forwarded = [
   'connect-timeout-ms',
 ];
 
-function forward(req: IncomingMessage, res: ServerResponse, port: number) {
+function forward(req: IncomingMessage, res: ServerResponse, port: number, includeCookie = true) {
   const headers: Record<string, string> = {};
   for (const name of forwarded) {
+    if (name === 'cookie' && !includeCookie) continue;
     const values = req.headersDistinct[name];
     if (!values) continue;
     if (values.length !== 1) return res.writeHead(400).end();
@@ -157,7 +159,7 @@ export function providerConsole(options: { dist: string; origin: string } & Back
     }
     if (req.method === 'POST' && (posts.has(target) || (local && localPosts.has(target)))) {
       if (req.headersDistinct.origin?.length !== 1 || req.headers.origin !== origin) return res.writeHead(403).end();
-    } else if (req.method !== 'GET' || !callbacks.has(path)) {
+    } else if (req.method !== 'GET' || (!callbacks.has(path) && !gets.has(path))) {
       return res.writeHead(404).end();
     }
     if (local) {
@@ -169,6 +171,6 @@ export function providerConsole(options: { dist: string; origin: string } & Back
         return res.writeHead(404).end();
       return options.localOAuth(req, res);
     }
-    forward(req, res, options.relayPort);
+    forward(req, res, options.relayPort, !gets.has(path));
   };
 }

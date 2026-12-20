@@ -98,5 +98,10 @@ fn profile_matches_the_backend_without_overclaiming() -> Result<(), Box<dyn std:
     assert_eq!(profile.isolation.supports_port_preview, on);
     assert_eq!(profile.lifecycle.supports_warm_pool, off);
     assert_eq!(profile.lifecycle.supports_pause_resume, on);
+    assert_eq!(profile.placement.template.as_deref(), Some("agent-browser"));
+    assert_eq!(
+        profile.placement.image_kinds,
+        [trogon_sandbox_contract::ImageKind::ProviderImage]
+    );
     Ok(())
 }

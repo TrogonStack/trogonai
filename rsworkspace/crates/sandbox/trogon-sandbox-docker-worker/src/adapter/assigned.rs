@@ -10,6 +10,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::AttemptLedger;
 use trogon_sandbox_protocol::LifecycleEmitter;
 use trogon_sandbox_protocol::global_verifier;
+use trogon_sandbox_providers::BoundedDocker;
 use trogon_sandbox_providers::is_missing_container;
 
 impl DockerWorkerProvider {
@@ -238,7 +239,7 @@ impl DockerWorkerProvider {
     ) -> ProviderCleanupResponse {
         let failed = |error: anyhow::Error| ProviderCleanupResponse::Failed {
             identity: request.identity.clone(),
-            message: error.to_string(),
+            message: format!("{error:#}"),
         };
         if let Err(error) = self.validate_target_identity(&request.identity) {
             return failed(error);
@@ -273,7 +274,11 @@ impl DockerWorkerProvider {
             if !held {
                 // An earlier attempt may have released the lease after its
                 // container stopped, with Docker still removing it.
-                let stopped = match self.docker.inspect_container(receipt.sandbox_id.as_str(), None).await {
+                let stopped = match self
+                    .docker
+                    .bounded_inspect_container(receipt.sandbox_id.as_str(), None)
+                    .await
+                {
                     Err(error) if is_missing_container(&error, receipt.sandbox_id.as_str()) => true,
                     Ok(inspected) => super::deferred_removal::stopped(receipt.sandbox_id.as_str(), &inspected)?,
                     Err(error) => return Err(anyhow::Error::new(error).context("unheld Docker cleanup inspection")),

@@ -36,8 +36,8 @@ use crate::workspace_files::{
 };
 use crate::workspace_search::bindings::SearchTool;
 use crate::{
-    Capability, ComponentProfile, ComponentRole, ContractPackage, ContractVersion, EpochHold, INTERRUPTED,
-    Interruption, ResourceBudget, RoleLoadError, load_component, validate_role_registration,
+    Capability, ComponentProfile, ComponentRole, ContractPackage, ContractVersion, EPOCH_CLOCK, EpochClock, EpochHold,
+    INTERRUPTED, Interruption, ResourceBudget, RoleLoadError, load_component, validate_role_registration,
 };
 
 /// Generated bindings for the active workspace-read tool world.
@@ -504,6 +504,8 @@ pub struct ToolRolePre {
     /// The engine's pool admission, shared by every component linked on it;
     /// `None` when the engine has no pool to run out of.
     pool: Option<Arc<Semaphore>>,
+    /// What advances the epoch while a call on this component runs.
+    clock: &'static EpochClock,
 }
 
 impl ToolRolePre {
@@ -528,6 +530,7 @@ impl ToolRolePre {
             pre,
             pool_slots,
             pool: crate::pool_admission(engine),
+            clock: &EPOCH_CLOCK,
         })
     }
 
@@ -608,7 +611,7 @@ impl ToolRolePre {
         let interruption = state.interruption();
         let _slots = self.admit().await?;
         let mut store = tool_role_store(engine, state);
-        let _epoch = EpochHold::new(engine)?;
+        let _epoch = EpochHold::new(self.clock, engine)?;
         let guest = self.instantiate(&mut store).await?;
         Ok(interruptible(&interruption, describe_guest(&mut store, &guest)).await???)
     }
@@ -624,7 +627,7 @@ impl ToolRolePre {
             .admit_call(&cancellation, &interruption, call.deadline_after)
             .await?;
         let mut store = tool_role_store(engine, state);
-        let _epoch = EpochHold::new(engine)?;
+        let _epoch = EpochHold::new(self.clock, engine)?;
         let guest = self.instantiate(&mut store).await?;
 
         let definition = interruptible(&interruption, describe_guest(&mut store, &guest)).await???;
