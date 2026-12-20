@@ -1,9 +1,9 @@
 //! Sweeping up what runs of a log that are over left behind.
 //!
-//! A compaction writes a new log and a new watermark beside the old ones, so a
-//! run that stops partway leaves files naming a run nobody reads any more.
-//! They are harmless and they accumulate, so a session sweeps them up while it
-//! holds the commit lock.
+//! A compaction by an older runtime wrote a new log and a new watermark beside
+//! the old ones, so a run that stopped partway left files naming a run nobody
+//! reads any more. They are harmless, so `doctor` is what sweeps them up, while
+//! it holds the commit lock.
 //!
 //! Nothing is removed on a guess. A leftover goes only when it names a run
 //! that is not the current one, is a lone owner-only file, and reads back as
@@ -11,64 +11,47 @@
 //! run, or a compaction that wrote the whole log out and ended where the file
 //! ends.
 
-use std::sync::Arc;
-
 use trogonai_harness_host::PrivateDirHandle;
 use trogonai_harness_types::SessionId;
 
 use crate::event_log::{EventIdentifier, reduce_jsonl};
 use crate::log::{
-    LockKind, MarkerError, Options, commit_lock_name, entry_exists, load_authority, load_current_position,
-    marker_open_failure, open_managed_file, sync_dir,
+    LockKind, MarkerError, Options, WritableSessionDir, commit_lock_name, entry_exists, load_current_position,
+    load_open_state, marker_open_failure, open_managed_file, resolve_authority_intent, resolve_publication_intent,
+    sync_dir,
 };
 use crate::log_markers::{
-    AUTHORITY_INTENT_FILE, CleanupCandidateKind, CleanupMode, CleanupReport, DecodedWatermark, OpenMode,
-    PUBLICATION_INTENT_FILE, WATERMARK_MAX_BYTES, cleanup_candidate,
+    CleanupCandidateKind, CleanupReport, DecodedWatermark, OpenMode, PUBLICATION_INTENT_FILE, WATERMARK_MAX_BYTES,
+    cleanup_candidate,
 };
 use crate::replay::{CommitPosition, scan_commit_position};
-use crate::writable::commit::{CommitError, confirm_writable_namespace};
-use crate::writable::{SessionHost, WritableSession};
+use crate::writable::{SessionHost, SessionResumeError};
 
-impl WritableSession {
-    /// Removes what runs of this log that are over left in its directory.
-    ///
-    /// A directory that cannot be swept right now is not a failure: the commit
-    /// lock being held, or a commit half-published, means somebody else is in
-    /// the middle of something and the leftovers will still be there
-    /// afterwards. Both come back as one file that would have been looked at,
-    /// which is what tells a caller the sweep did not happen.
-    ///
-    /// # Errors
-    ///
-    /// See [`CommitError`].
-    pub async fn cleanup_orphans(
-        &mut self,
-        mode: CleanupMode,
-        host: &SessionHost<'_>,
-    ) -> Result<CleanupReport, CommitError> {
-        let options = Options::default();
-        confirm_writable_namespace(self, &options, host).await?;
-        cleanup_orphans_impl(self, mode, &options, host).await
-    }
-}
-
-async fn cleanup_orphans_impl(
-    session: &mut WritableSession,
-    mode: CleanupMode,
+/// Removes what runs of an event log that are over left in its directory.
+///
+/// The commit lock being held is not a failure: somebody else is in the middle
+/// of something and the leftovers will still be there afterwards. That comes
+/// back as one file that would have been looked at, which is what tells a caller
+/// the sweep did not happen.
+///
+/// Nothing is removed until the log that stands has been read back whole: a
+/// leftover compaction may be the only readable copy of a session whose log is
+/// damaged.
+///
+/// # Errors
+///
+/// See [`SessionResumeError`].
+pub(crate) async fn sweep_event_log(
+    writable: &WritableSessionDir,
     options: &Options,
     host: &SessionHost<'_>,
-) -> Result<CleanupReport, CommitError> {
-    let held_off = CleanupReport {
-        report_only: 1,
-        ..CleanupReport::default()
-    };
-
-    let store = session.log.store().clone();
-    let dir = Arc::clone(store.handle());
-    let session_id = session.log.session_id().clone();
+) -> Result<CleanupReport, SessionResumeError> {
+    let dir = writable.store().handle().as_ref();
+    let session_id = writable.session_id();
 
     options.crash_points.locking(LockKind::Commit);
-    let Ok(_commit_lock) = store
+    let Ok(_commit_lock) = writable
+        .store()
         .lock(
             &commit_lock_name(),
             options.commit_lock_deadline,
@@ -78,16 +61,17 @@ async fn cleanup_orphans_impl(
         )
         .await
     else {
-        return Ok(held_off);
+        return Ok(CleanupReport {
+            report_only: 1,
+            ..CleanupReport::default()
+        });
     };
-    if entry_exists(dir.as_ref(), AUTHORITY_INTENT_FILE).await?
-        || entry_exists(dir.as_ref(), PUBLICATION_INTENT_FILE).await?
-    {
-        return Ok(held_off);
+    let marker = resolve_authority_intent(writable, options).await?;
+    if entry_exists(dir, PUBLICATION_INTENT_FILE).await? {
+        resolve_publication_intent(writable, options, host.tracer).await?;
     }
-    load_authority(dir.as_ref(), &session_id).await?;
-    let current = load_current_position(dir.as_ref(), &session_id).await?;
-    sync_dir(dir.as_ref()).await?;
+    let current = load_current_position(dir, session_id).await?;
+    load_open_state(dir, session_id, marker.authority_id, current, host.tracer).await?;
 
     let mut report = CleanupReport::default();
     for name in dir.children().await.map_err(MarkerError::Host)? {
@@ -108,25 +92,21 @@ async fn cleanup_orphans_impl(
         }
         let whole = match candidate.kind {
             CleanupCandidateKind::Watermark => {
-                validate_orphan_watermark(dir.as_ref(), name.as_str(), &session_id, candidate.generation).await
+                validate_orphan_watermark(dir, name.as_str(), session_id, candidate.generation).await
             }
             CleanupCandidateKind::CompactionTemp => {
-                validate_orphan_temp(dir.as_ref(), name.as_str(), &session_id, candidate.generation).await
+                validate_orphan_temp(dir, name.as_str(), session_id, candidate.generation).await
             }
         };
         if whole.is_err() {
             report.ignored += 1;
             continue;
         }
-        if mode == CleanupMode::ReportOnly {
-            report.report_only += 1;
-            continue;
-        }
         dir.remove_child(&name).await.map_err(MarkerError::Host)?;
         report.removed += 1;
     }
     if report.removed > 0 {
-        sync_dir(dir.as_ref()).await?;
+        sync_dir(dir).await?;
     }
     Ok(report)
 }

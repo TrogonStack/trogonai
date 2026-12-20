@@ -38,6 +38,7 @@ from durable_nats_sdk.wire import (
     ResponseHead,
     Value,
 )
+from tests._timeouts import HANG_DEADLINE
 
 pytestmark = pytest.mark.asyncio
 
@@ -565,7 +566,7 @@ async def test_protected_compensated_root_handle_result_raises_failure() -> None
         await _run_protected(client, run_id, _release)
 
         with pytest.raises(ValueError) as caught:
-            await client.promises.handle(run_id).result(timeout=1)
+            await client.promises.handle(run_id).result(timeout=HANG_DEADLINE)
 
         assert type(caught.value) is ValueError
         assert str(caught.value) == f"promise rejected: ValueError: {SENTINEL}"

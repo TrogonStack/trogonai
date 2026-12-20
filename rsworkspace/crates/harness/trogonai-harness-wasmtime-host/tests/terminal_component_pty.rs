@@ -284,9 +284,7 @@ fn spawn_host(component: &std::path::Path, home: &TempHome, slave: OwnedFd, conf
 )]
 #[test]
 fn terminal_component_cooperates_with_the_native_host_over_a_real_pty() {
-    let Some(component) = support::required_component("trogonai-term.wasm") else {
-        return;
-    };
+    let component = support::required_component("trogonai-term.wasm");
     let home = TempHome::create();
     let Pty { master, slave } = pty::open_pty().expect("this host supports PTYs");
     pty::resize_fd(&slave, TerminalSize::new(24, 80)).expect("the PTY can be sized");
@@ -360,9 +358,7 @@ fn terminal_component_cooperates_with_the_native_host_over_a_real_pty() {
 )]
 #[test]
 fn terminal_component_leaves_the_terminal_cooked_when_startup_fails() {
-    let Some(component) = support::required_component("trogonai-term.wasm") else {
-        return;
-    };
+    let component = support::required_component("trogonai-term.wasm");
     let home = TempHome::create();
     let Pty { master, slave } = pty::open_pty().expect("this host supports PTYs");
     let probe = rustix::io::dup(&slave).expect("the PTY slave can be retained for inspection");
@@ -425,9 +421,7 @@ fn terminal_component_restores_the_terminal_after_host_interruption() {
         return;
     }
 
-    let Some(component) = support::required_component("trogonai-term.wasm") else {
-        return;
-    };
+    let component = support::required_component("trogonai-term.wasm");
     let home = TempHome::create();
     let sentinel = home.0.join("interrupt");
     let Pty { master, slave } = pty::open_pty().expect("this host supports PTYs");

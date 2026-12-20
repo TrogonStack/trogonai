@@ -17,6 +17,9 @@ pub struct Identities {
     control: JwtSvidVerifier,
     endpoint: UnixEndpoint,
     shutdown: CancellationToken,
+    /// Skips the Workload API, which only the Compose demo runs.
+    #[cfg(test)]
+    attested: bool,
 }
 
 impl Drop for Identities {
@@ -44,8 +47,35 @@ impl Caller {
 
 impl Identities {
     pub async fn open(tenant: &TenantAccount) -> Result<Arc<Self>, ()> {
-        let endpoint = UnixEndpoint::new(&format!("unix://{}", constants::SOCKET)).map_err(|_| ())?;
+        let endpoint = Self::endpoint()?;
         let (source, driver) = JwtBundleSource::new(endpoint.clone());
+        let identities = Arc::new(Self::new(tenant, endpoint, &source)?);
+        tokio::spawn(driver.run(identities.shutdown.clone()));
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while source.current().is_err() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            identities.verify_gateway().await
+        })
+        .await
+        .map_err(|_| ())??;
+        Ok(identities)
+    }
+
+    #[cfg(test)]
+    pub fn attested(tenant: &TenantAccount) -> Result<Arc<Self>, ()> {
+        let endpoint = Self::endpoint()?;
+        let (source, _) = JwtBundleSource::new(endpoint.clone());
+        let mut identities = Self::new(tenant, endpoint, &source)?;
+        identities.attested = true;
+        Ok(Arc::new(identities))
+    }
+
+    fn endpoint() -> Result<UnixEndpoint, ()> {
+        UnixEndpoint::new(&format!("unix://{}", constants::SOCKET)).map_err(|_| ())
+    }
+
+    fn new(tenant: &TenantAccount, endpoint: UnixEndpoint, source: &JwtBundleSource) -> Result<Self, ()> {
         let verifier = |audience| {
             JwtSvidVerifier::new(JwtAudience::new(audience).map_err(|_| ())?, source.clone())
                 .with_leeway(Duration::ZERO)
@@ -72,24 +102,16 @@ impl Identities {
             None,
         )
         .map_err(|_| ())?;
-        let identities = Arc::new(Self {
+        Ok(Self {
             agents,
             gateway,
             endpoint,
             ingress: verifier(constants::GATEWAY)?,
             control: verifier(constants::CONTROL)?,
             shutdown: CancellationToken::new(),
-        });
-        tokio::spawn(driver.run(identities.shutdown.clone()));
-        tokio::time::timeout(Duration::from_secs(20), async {
-            while source.current().is_err() {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            identities.verify_gateway().await
+            #[cfg(test)]
+            attested: false,
         })
-        .await
-        .map_err(|_| ())??;
-        Ok(identities)
     }
 
     pub fn registered(&self, tenant: &TenantAccount, name: &str) -> bool {
@@ -128,6 +150,11 @@ impl Identities {
     }
 
     pub async fn verify_gateway(&self) -> Result<(), ()> {
+        #[cfg(test)]
+        if self.attested {
+            return Ok(());
+        }
+
         tokio::time::timeout(Duration::from_secs(5), self.fetch_gateway())
             .await
             .map_err(|_| ())?

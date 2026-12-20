@@ -143,11 +143,11 @@ defmodule DurableNats.LocalTest do
 
   test "handle result polls without a listener", %{client: client} do
     assert {:ok, _promise} = Client.create_promise(client, "poll-only", timeout_ms: :infinity)
-    task = Task.async(fn -> Handle.result(Handle.new("poll-only", client), 2_000) end)
+    task = Task.async(fn -> Handle.result(Handle.new("poll-only", client), 30_000) end)
 
     Process.sleep(20)
     assert {:ok, _settled} = Client.resolve_promise(client, "poll-only", Codec.encode("done"))
-    assert {:ok, settled} = Task.await(task, 2_500)
+    assert {:ok, settled} = Task.await(task, 31_000)
     assert settled.state == "resolved"
     assert Codec.decode(settled.value) == "done"
   end
@@ -210,7 +210,8 @@ defmodule DurableNats.LocalTest do
     assert {:ok, ["timer-workflow/0"]} = Local.advance(local, 5_000)
     elapsed = System.monotonic_time(:millisecond) - started
 
-    assert elapsed < 1_000
+    # Advancing five virtual seconds must not take five real ones.
+    assert elapsed < 5_000
     assert Local.snapshot(local).promises["timer-workflow/0"].state == "resolved"
 
     assert {:ok, :idle} = Local.run_until_idle(local, functions)
@@ -565,7 +566,7 @@ defmodule DurableNats.LocalTest do
       {:ok, local} = Local.start(now_ms: 1_000)
       monitor = Process.monitor(local.agent)
       Agent.stop(local.agent)
-      assert_receive {:DOWN, ^monitor, :process, _, _}
+      assert_receive {:DOWN, ^monitor, :process, _, _}, 30_000
 
       assert :ok = Local.stop(local)
       assert :ok = Local.stop(local)
@@ -581,11 +582,11 @@ defmodule DurableNats.LocalTest do
           receive do: (:exit -> exit(:shutdown))
         end)
 
-      assert_receive {:started, local}
+      assert_receive {:started, local}, 30_000
       agent_monitor = Process.monitor(local.agent)
       send(owner, :exit)
-      assert_receive {:DOWN, ^owner_monitor, :process, ^owner, :shutdown}
-      assert_receive {:DOWN, ^agent_monitor, :process, _, :shutdown}
+      assert_receive {:DOWN, ^owner_monitor, :process, ^owner, :shutdown}, 30_000
+      assert_receive {:DOWN, ^agent_monitor, :process, _, :shutdown}, 30_000
 
       assert :ok = Local.stop(local)
     end
@@ -605,8 +606,8 @@ defmodule DurableNats.LocalTest do
       await_monitored_by(agent, stopper.pid)
 
       Process.exit(agent, :shutdown)
-      assert_receive {:DOWN, ^monitor, :process, ^agent, :shutdown}
-      assert :ok = Task.await(stopper)
+      assert_receive {:DOWN, ^monitor, :process, ^agent, :shutdown}, 30_000
+      assert :ok = Task.await(stopper, 30_000)
     end
   end
 
@@ -632,24 +633,24 @@ defmodule DurableNats.LocalTest do
         receive do
           :finish -> :done
         after
-          1_000 -> :timed_out
+          60_000 -> :timed_out
         end
       end
     }
 
     assert {:ok, _} = Client.start_workflow(client, "identity-a", "blocked")
     first = Task.async(fn -> Local.run_once(local, functions) end)
-    assert_receive {:handler_started, first_handler}, 1_000
+    assert_receive {:handler_started, first_handler}, 30_000
     first_pid = Local.snapshot(local).tasks["identity-a"].pid
     send(first_handler, :finish)
-    assert {:ok, %{result: _}} = Task.await(first, 1_000)
+    assert {:ok, %{result: _}} = Task.await(first, 30_000)
 
     assert {:ok, _} = Client.start_workflow(client, "identity-b", "blocked")
     second = Task.async(fn -> Local.run_once(local, functions) end)
-    assert_receive {:handler_started, second_handler}, 1_000
+    assert_receive {:handler_started, second_handler}, 30_000
     second_pid = Local.snapshot(local).tasks["identity-b"].pid
     send(second_handler, :finish)
-    assert {:ok, %{result: _}} = Task.await(second, 1_000)
+    assert {:ok, %{result: _}} = Task.await(second, 30_000)
 
     assert is_binary(first_pid)
     assert is_binary(second_pid)

@@ -170,6 +170,10 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
 impl StoredTask {
     pub(crate) fn pending(id: String, timeout_at: Option<i64>) -> Self {
         Self {
@@ -719,8 +723,9 @@ pub struct OriginState {
     #[serde(default)]
     pub tasks: HashMap<String, StoredTask>,
     /// Last settlement sequence assigned in this origin. Zero means no
-    /// settlement has been numbered yet.
-    #[serde(default, rename = "lastSettlementSeq")]
+    /// settlement has been numbered yet, and is not stored, so a record
+    /// written before this field existed does not grow when it is saved again.
+    #[serde(default, rename = "lastSettlementSeq", skip_serializing_if = "is_zero")]
     pub last_settlement_seq: u64,
     /// Acquisition start per task, in milliseconds, for tasks acquired while
     /// an execution limit is configured. Absent for unbounded acquisitions so
