@@ -46,7 +46,7 @@ pub struct HttpPool {
     free_connections: AtomicUsize,
     /// The trust every agent this pool builds uses, kept so an agent rebuilt
     /// after a drain trusts what the first one did.
-    tls_config: Option<ureq::tls::TlsConfig>,
+    tls_config: ureq::tls::TlsConfig,
 }
 
 #[derive(Debug)]
@@ -77,13 +77,13 @@ impl HttpPool {
     /// roots, whatever the process installed.
     #[must_use]
     pub fn with_extra_roots(roots: &crate::tls_roots::ExtraTlsRoots) -> Self {
-        Self::build(DEFAULT_TTL_MS, Some(roots.tls_config()))
+        Self::build(DEFAULT_TTL_MS, roots.tls_config().clone())
     }
 
-    fn build(ttl_ms: i64, tls_config: Option<&ureq::tls::TlsConfig>) -> Self {
+    fn build(ttl_ms: i64, tls_config: ureq::tls::TlsConfig) -> Self {
         Self {
             inner: Mutex::new(Inner {
-                agent: build_agent(ttl_ms, tls_config),
+                agent: build_agent(ttl_ms, &tls_config),
             }),
             requests: Mutex::new(Vec::new()),
             requests_done: Condvar::new(),
@@ -93,7 +93,7 @@ impl HttpPool {
             warm_done: AtomicBool::new(false),
             deinitialized: AtomicBool::new(false),
             free_connections: AtomicUsize::new(0),
-            tls_config: tls_config.cloned(),
+            tls_config,
         }
     }
 
@@ -117,7 +117,7 @@ impl HttpPool {
         self.inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .agent = build_agent(self.ttl_ms.load(Ordering::Acquire), self.tls_config.as_ref());
+            .agent = build_agent(self.ttl_ms.load(Ordering::Acquire), &self.tls_config);
         self.free_connections.store(0, Ordering::Release);
         if remaining_requests {
             return DestroyDisposition::AbandonedRequests;
@@ -265,7 +265,7 @@ impl HttpPool {
             return;
         }
         let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        inner.agent = build_agent(ttl_ms, self.tls_config.as_ref());
+        inner.agent = build_agent(ttl_ms, &self.tls_config);
         self.free_connections.store(0, Ordering::Release);
         self.last_activity_ms.store(now, Ordering::Release);
     }
@@ -300,13 +300,11 @@ impl Drop for HttpPool {
     }
 }
 
-fn build_agent(ttl_ms: i64, tls_config: Option<&ureq::tls::TlsConfig>) -> ureq::Agent {
-    let mut config = ureq::Agent::config_builder()
+fn build_agent(ttl_ms: i64, tls_config: &ureq::tls::TlsConfig) -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .max_idle_age(Duration::from_millis(u64::try_from(ttl_ms.max(0)).unwrap_or(0)));
-    if let Some(tls_config) = tls_config {
-        config = config.tls_config(tls_config.clone());
-    }
+        .max_idle_age(Duration::from_millis(u64::try_from(ttl_ms.max(0)).unwrap_or(0)))
+        .tls_config(tls_config.clone());
     crate::http_agent::cancellable_agent(config.build())
 }
 

@@ -76,6 +76,11 @@ pub(crate) async fn put_payload(
 ) -> Result<StatusCode, ReadError> {
     let Path(id) = path.map_err(|_| MISSING)?;
     let (parts, body) = request.into_parts();
+    // A ticket alone permits a direct upload on the service API. A dashboard request also needs a live session.
+    if reads.gateway.auth.trusted_proxy().is_some() {
+        let (caller, scope) = authenticate_scoped(&reads, parts.headers.clone()).await?;
+        authorize_scoped_upload(&reads, &caller, scope.as_ref()).await?;
+    }
     let key = parts
         .headers
         .get(UPLOAD_KEY)

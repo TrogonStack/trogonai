@@ -11,8 +11,9 @@ use agent_client_protocol::v1::schema::{
     ArchiveSessionRequest, AuthStatusRequest, AuthenticateRequest, CancelNotification, CloseSessionRequest,
     DeleteSessionRequest, DisableProviderRequest, ExtNotification, ExtRequest, ForkSessionRequest,
     ListProvidersRequest, ListSessionsRequest, LoadSessionRequest, LogoutRequest, NewSessionRequest, PromptRequest,
-    ResumeSessionRequest, SessionId, SessionOptionsRequest, SessionStatusRequest, SetProviderRequest,
-    SetSessionConfigOptionRequest, SetSessionModeRequest, SetSessionTitleRequest, UnarchiveSessionRequest,
+    QuotaStatusRequest, ResumeSessionRequest, SessionId, SessionOptionsRequest, SessionStatusRequest,
+    SetProviderRequest, SetSessionConfigOptionRequest, SetSessionModeRequest, SetSessionTitleRequest,
+    UnarchiveSessionRequest,
 };
 use async_nats::Message;
 use async_nats::jetstream::AckKind;
@@ -388,6 +389,12 @@ async fn dispatch_global<N: PublishClient + FlushClient, A: AgentHandler + Sync>
         GlobalAgentMethod::AuthStatus => {
             handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: AuthStatusRequest| {
                 agent.auth_status(req)
+            })
+            .await
+        }
+        GlobalAgentMethod::QuotaStatus => {
+            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: QuotaStatusRequest| {
+                agent.quota_status(req)
             })
             .await
         }

@@ -73,3 +73,36 @@ async fn snapshot_roundtrip() -> TestResult {
     assert_eq!(artifact_ref.artifact_type, ArtifactType::SandboxRootfsV1);
     Ok(())
 }
+
+const STALLED_ENGINE_CHILD: &str = "SNAPSHOT_ROUNDTRIP_STALLED_ENGINE_CHILD";
+
+/// The start runs in a child process, because a process makes its engine client once: there `DOCKER_HOST` is a
+/// listener that takes connections and never answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stalled_engine_fails_the_registry_start_at_its_deadline() -> TestResult {
+    if trogon_std::env::ReadEnv::var_os(&trogon_std::env::SystemEnv, STALLED_ENGINE_CHILD).is_some() {
+        Zot::start_within(Duration::from_secs(2)).await?;
+        return Ok(());
+    }
+    let silent = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let child = tokio::process::Command::new(std::env::current_exe()?)
+        .args(["--exact", "a_stalled_engine_fails_the_registry_start_at_its_deadline"])
+        .env(STALLED_ENGINE_CHILD, "1")
+        .env("DOCKER_HOST", format!("tcp://{}", silent.local_addr()?))
+        .kill_on_drop(true)
+        .output();
+    let child = tokio::time::timeout(Duration::from_secs(30), child)
+        .await
+        .map_err(|_| "the registry start outlived its deadline")??;
+    let output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert!(!child.status.success(), "{output}");
+    assert!(
+        output.contains("Error: container fixture failed: the Zot registry did not start within 2s: "),
+        "{output}"
+    );
+    Ok(())
+}

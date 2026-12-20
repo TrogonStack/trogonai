@@ -337,6 +337,20 @@ it('disconnects the exact active account and discards the old prompt', async () 
   expect(screen.queryByDisplayValue('draft')).toBeNull();
 });
 
+it.each([
+  ['timeout', /still finishing/],
+  ['failed', /Could not confirm the change/],
+])('explains a disconnect that ended with %s', async (error, message) => {
+  const timeout = vi.spyOn(AbortSignal, 'timeout');
+  const request = open(active);
+  request.mockResolvedValueOnce(Response.json({ error }, { status: 503 }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Disconnect ChatGPT' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(message);
+  // The browser must outlast the 45 seconds that the Console allows.
+  expect(timeout).toHaveBeenLastCalledWith(50_000);
+  timeout.mockRestore();
+});
+
 it('ignores late status responses when switching accounts', async () => {
   let finish!: (response: Response) => void;
   const request = vi

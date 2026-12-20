@@ -12,9 +12,9 @@ use crate::attribution::ProxyUser;
 use crate::constants::{BSD_NC, GIT_BASIC_PROXY_AUTH, MISSING_AGENT_LOGGED, SSH_MUX_OVERRIDE};
 pub use crate::constants::{JAVA_TOOL_OPTIONS, PREFER_IPV4_STACK, SSH_PROXY_SCRIPT_VAR};
 
-/// How the variables spell the proxy's host. Usually `localhost`; a
-/// payload whose root has no `/etc/hosts` cannot resolve that name, so it is
-/// given the address.
+/// How the variables spell the proxy's host, except the ssh ones, which always
+/// name the address. Usually `localhost`; a payload whose root has no
+/// `/etc/hosts` cannot resolve that name, so it is given the address.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum ProxyHost {
     Localhost,
@@ -158,7 +158,7 @@ fn tool_vars(
     let auth = login
         .map(|login| format!("{}@", login.url_userinfo()))
         .unwrap_or_default();
-    let mut vars = ssh_vars(host, addr, socks, login, ssh);
+    let mut vars = ssh_vars(addr, socks, login, ssh);
 
     let hostport = format!("{host}:{}", addr.port());
     let socks_hostport = format!("{host}:{}", socks.port());
@@ -183,8 +183,9 @@ fn tool_vars(
     vars
 }
 
+/// These name the proxy by address. The proxy listens on one address, and socat
+/// does not try the next one when `localhost` resolves to `::1` first.
 fn ssh_vars(
-    host: ProxyHost,
     addr: SocketAddr,
     socks: SocketAddr,
     login: Option<&ProxyLogin<'_>>,
@@ -199,7 +200,8 @@ fn ssh_vars(
             vec![(
                 "GIT_SSH_COMMAND".to_string(),
                 format!(
-                    "ssh {SSH_MUX_OVERRIDE} -o ProxyCommand='socat - PROXY:{host}:%h:%p,proxyport={}{auth}'",
+                    "ssh {SSH_MUX_OVERRIDE} -o ProxyCommand='socat - PROXY:{}:%h:%p,proxyport={}{auth}'",
+                    addr.ip(),
                     addr.port(),
                 ),
             )]
@@ -221,10 +223,7 @@ fn ssh_vars(
         }
         (SshTransport::BsdNc, None) => vec![(
             "GIT_SSH_COMMAND".to_string(),
-            format!(
-                "ssh {SSH_MUX_OVERRIDE} -o ProxyCommand='nc -X 5 -x {host}:{} %h %p'",
-                socks.port()
-            ),
+            format!("ssh {SSH_MUX_OVERRIDE} -o ProxyCommand='nc -X 5 -x {socks} %h %p'"),
         )],
     }
 }

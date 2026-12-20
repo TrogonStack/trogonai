@@ -5,7 +5,7 @@ use std::time::Duration;
 use anyhow::Context;
 use bollard::query_parameters::RemoveContainerOptionsBuilder;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_sandbox_contract::{ProviderKind, WorkerHeartbeat, WorkerId};
+use trogon_sandbox_contract::{GuestArchitecture, GuestRuntime, ProviderKind, WorkerHeartbeat, WorkerId};
 use trogon_sandbox_protocol::subjects::worker_heartbeat;
 use trogon_sandbox_providers::{DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER};
 
@@ -115,11 +115,8 @@ async fn authority_grant_uses_the_same_worker_identity_as_its_published_heartbea
     let client = server.client().await;
     let owner = format!("docker-authority-{}", fresh_id());
     let worker_id = WorkerId::new(owner.clone())?;
-    let docker = Arc::new(docker_provider(
-        &client,
-        format!("nats://{}", server.address()),
-        &owner,
-    )?);
+    let guest = Some(GuestRuntime::native_linux(GuestArchitecture::Arm64));
+    let docker = Arc::new(docker_provider(&client, format!("nats://{}", server.address()), &owner)?.with_guest(guest));
     let provider: Arc<dyn Provider> = docker.clone();
     let native = bollard::Docker::connect_with_defaults()?;
     let lease_id = LeaseId::new(fresh_id());
@@ -204,6 +201,7 @@ async fn authority_grant_uses_the_same_worker_identity_as_its_published_heartbea
     stopped.context("worker shutdown exceeded its bound")???;
     let (heartbeat, grant) = observation?;
     assert_eq!(docker.occupied_lease_slots().await, 0);
+    assert_eq!(heartbeat.profile.placement.guest, guest);
     assert_eq!(
         grant.worker_id,
         Some(heartbeat.worker_id),

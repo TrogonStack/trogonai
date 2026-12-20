@@ -13,6 +13,9 @@ pub enum ScheduleEventSchedule {
         /// Full-precision interval. The executor formats sub-second intervals as
         /// Go durations, so the read model must not truncate to whole seconds.
         every: Duration,
+        /// Cadence anchor; absent for intervals anchored at creation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        starts_at: Option<DateTime<Utc>>,
     },
     Cron {
         expr: String,

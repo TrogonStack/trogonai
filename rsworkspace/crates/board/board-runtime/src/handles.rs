@@ -1,15 +1,15 @@
 //! Delegated credential handles. Each handle is a reservation aggregate on its own subject, so a
 //! handle binds to exactly one owner and every write is a single-subject command.
 
-use crate::keyed_streams::KeyedStreams;
+use crate::keyed_streams::{KeyedHandles, KeyedStreams};
 use anyhow::{Result, anyhow};
-use async_nats::jetstream::{self, kv};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
     handle::{HandleError, HandleOwner, HandleState, ReleaseHandle, ReserveHandle},
     watcher::Owner,
 };
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use trogon_decider::Decider;
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
@@ -34,9 +34,9 @@ pub struct Handles {
 }
 
 impl Handles {
-    pub(crate) fn new(js: jetstream::Context, stream: jetstream::stream::Stream, snapshots: kv::Store) -> Self {
+    pub(crate) fn new(handles: Arc<KeyedHandles>) -> Self {
         Self {
-            streams: KeyedStreams::new(js, stream, snapshots, SCOPE),
+            streams: KeyedStreams::new(handles, SCOPE),
         }
     }
 

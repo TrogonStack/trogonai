@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use trogon_sandbox_contract::{
-    EgressEnforcementLevel, IsolationTier, LeaseError, NetworkPolicy, ProviderKind, SandboxSpec,
+    EgressEnforcementLevel, GuestArchitecture, GuestRuntime, IsolationTier, LeaseError, NetworkPolicy, ProviderKind,
+    SandboxSpec,
 };
 use trogon_sandbox_protocol::ProviderError;
 use trogon_sandbox_vercel_worker::{
@@ -140,6 +141,10 @@ fn the_profile_names_vercel_and_a_microvm() {
     assert_eq!(PROFILE.isolation.default_tier, IsolationTier::MicroVm);
     assert_eq!(PROFILE.isolation.egress_enforcement, EgressEnforcementLevel::BestEffort);
     assert_eq!(PROFILE.lifecycle.max_lease_lifetime_seconds, Some(86_400));
+    assert_eq!(
+        PROFILE.placement.guest,
+        Some(GuestRuntime::native_linux(GuestArchitecture::Amd64))
+    );
 }
 
 #[test]
@@ -338,6 +343,7 @@ fn a_new_sandbox_serializes_only_what_is_set() -> TestResult {
     );
     sandbox.runtime = Some("node24".to_owned());
     sandbox.image = Some("img".to_owned());
+    sandbox.architecture = Some(GuestArchitecture::Amd64);
     sandbox.source = Some(json!({"type": "git"}));
     sandbox.ports = vec![3000];
     sandbox.resources = Some(Resources { vcpus: 2 });
@@ -351,6 +357,7 @@ fn a_new_sandbox_serializes_only_what_is_set() -> TestResult {
             "projectId": "prj_1",
             "runtime": "node24",
             "image": "img",
+            "architecture": "amd64",
             "source": {"type": "git"},
             "timeout": 60_000,
             "ports": [3000],

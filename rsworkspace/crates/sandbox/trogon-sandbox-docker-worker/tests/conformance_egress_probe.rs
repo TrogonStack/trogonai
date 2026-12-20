@@ -2,6 +2,7 @@
 //! fails before any effect, and a Python image without `nc` still earns the check against an owned listener that
 //! witnesses independent connections before and after.
 
+#![allow(clippy::disallowed_methods, reason = "tests drive the daemon directly")]
 #![cfg(unix)]
 
 mod egress_probe_support;
@@ -22,6 +23,7 @@ use tokio::process::Command;
 use trogon_sandbox_conformance::{CheckFailureError, ConformanceGrant, GrantLedger, NativeCleanupAuthority, Target};
 use trogon_sandbox_contract::ProviderKind;
 use trogon_sandbox_providers::{DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DOCKER_LABEL_ROLE};
+use trogon_std::ContainerFixtureError;
 
 use egress_probe_support::{Process, WAIT, lock};
 
@@ -249,7 +251,7 @@ async fn python_image_without_nc_earns_the_public_denied_connect_check() -> anyh
             command
                 .env("SANDBOX_NATS_URL", &nats_url)
                 .env(
-                    "SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER",
+                    trogon_sandbox_providers::TEST_LIFELINE_CONTAINER_ENV,
                     trogon_nats::test_support::process_lifeline().await,
                 )
                 .env("SANDBOX_DOCKER_WORKER_OWNER", &owner)
@@ -304,7 +306,8 @@ async fn python_image_without_nc_earns_the_public_denied_connect_check() -> anyh
                 LISTENER,
                 &nonce,
             ]))
-            .await?;
+            .await
+            .map_err(|error| ContainerFixtureError::new(format_args!("start the owned listener: {error:#}")))?;
             let id = std::str::from_utf8(&created)?.trim().to_owned();
             ensure!(
                 egress_probe_support::canonical(&id),
@@ -564,8 +567,9 @@ async fn python_image_without_nc_earns_the_public_denied_connect_check() -> anyh
             && report["worker_binary_stable"] == true
             && report["cached_images_preserved"] == true
             && report["native_denied_network_observed"] == true,
-        "native public egress fixture/provenance failed; primary={}; cleanup={cleanup_errors:?}",
-        report["primary_outcome"]
+        "native public egress fixture/provenance failed; primary={}; error={}; cleanup={cleanup_errors:?}",
+        report["primary_outcome"],
+        report["operation_error"]
     );
     match operation {
         Ok(result) => result,

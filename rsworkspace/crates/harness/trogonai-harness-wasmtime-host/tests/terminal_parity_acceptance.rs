@@ -319,7 +319,7 @@ fn terminal_artifact() -> std::path::PathBuf {
         support::verify_provenance_at(&path, "trogonai-term.wasm", root);
         path
     } else {
-        support::required_component("trogonai-term.wasm").expect("built terminal required")
+        support::required_component("trogonai-term.wasm")
     }
 }
 

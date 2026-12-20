@@ -31,6 +31,7 @@ from durable_nats_sdk.protection import (
 )
 from durable_nats_sdk.schedules import Schedules
 from durable_nats_sdk.wire import Value
+from tests._timeouts import HANG_DEADLINE
 
 VECTORS = (
     Path(__file__).resolve().parents[3]
@@ -703,7 +704,7 @@ async def test_protected_workflow_integer_argument_supports_range() -> None:
 
         await worker._handle_message(_execute_message("run-int"))
 
-        assert await client.promises.handle("run-int").result(timeout=1) == [0, 1]
+        assert await client.promises.handle("run-int").result(timeout=HANG_DEADLINE) == [0, 1]
 
     async with Client.local(
         group="orders", payload_protection=_multi_origin_config()
@@ -718,6 +719,6 @@ async def test_protected_workflow_integer_argument_supports_range() -> None:
 
         await worker._handle_message(_execute_message("run-float"))
 
-        result = await client.promises.handle("run-float").result(timeout=1)
+        result = await client.promises.handle("run-float").result(timeout=HANG_DEADLINE)
         assert result == 2.5
         assert isinstance(result, float)

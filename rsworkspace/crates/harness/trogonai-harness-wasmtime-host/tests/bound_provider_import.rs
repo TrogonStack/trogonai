@@ -401,9 +401,7 @@ async fn read_bound_reply(fixture: &mut Fixture) -> Vec<Result<wit::StreamEvent,
 )]
 #[tokio::test]
 async fn bound_import_withholds_the_completion_when_session_access_ends_during_poll() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
+    let artifact = support::required_component(ARTIFACT);
     let mut fixture = Fixture::new(true, &artifact).await;
     fixture.withdraw_on_completion();
     let events = read_bound_reply(&mut fixture).await;
@@ -423,9 +421,7 @@ async fn bound_import_withholds_the_completion_when_session_access_ends_during_p
 )]
 #[tokio::test]
 async fn generated_host_implementation_requires_delivery_after_real_bound_world_links() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
+    let artifact = support::required_component(ARTIFACT);
     let mut fixture = Fixture::new(true, &artifact).await;
     let events = read_bound_reply(&mut fixture).await;
     match events.as_slice() {
@@ -474,9 +470,7 @@ async fn generated_host_implementation_requires_delivery_after_real_bound_world_
 )]
 #[tokio::test]
 async fn real_bound_world_with_augmented_linker_opens_using_fresh_metadata() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
+    let artifact = support::required_component(ARTIFACT);
     let mut fixture = Fixture::new(true, &artifact).await;
     assert_eq!(fixture.metadata().await.unwrap(), Some(words_a()));
     let agent = fixture.instance.trogonstack_trogonai_agent();
@@ -504,9 +498,7 @@ async fn real_bound_world_with_augmented_linker_opens_using_fresh_metadata() {
 )]
 #[tokio::test]
 async fn absent_metadata_is_not_an_implicit_bound_factory_fallback() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
+    let artifact = support::required_component(ARTIFACT);
     let mut fixture = Fixture::new(false, &artifact).await;
     assert_eq!(fixture.metadata().await.unwrap(), None);
     let agent = fixture.instance.trogonstack_trogonai_agent();
@@ -530,9 +522,7 @@ async fn absent_metadata_is_not_an_implicit_bound_factory_fallback() {
 )]
 #[tokio::test]
 async fn mismatched_expected_metadata_refuses_in_the_actual_generated_host_implementation() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
+    let artifact = support::required_component(ARTIFACT);
     let mut fixture = Fixture::new(true, &artifact).await;
     assert_eq!(fixture.metadata().await.unwrap(), Some(words_a()));
     let result = fixture
@@ -555,9 +545,7 @@ async fn mismatched_expected_metadata_refuses_in_the_actual_generated_host_imple
 )]
 #[tokio::test]
 async fn real_bound_world_missing_import_is_a_link_failure_not_runtime_red() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
+    let artifact = support::required_component(ARTIFACT);
     let (engine, component) = component(&artifact);
     let (state, backend, _, _) = state(true);
     let mut store = store(engine, state);
@@ -610,9 +598,7 @@ impl Drop for GuestCollect {
 )]
 #[tokio::test]
 async fn real_bound_guest_prompt_requires_provider_answer_and_completed_turn() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
+    let artifact = support::required_component(ARTIFACT);
     let (events, status) = run_bound_prompt(&artifact, Delivery::Completed).await;
     let diagnostic = format!("status={status:?}; events={events:?}");
     assert!(
@@ -660,9 +646,7 @@ async fn real_bound_guest_prompt_requires_provider_answer_and_completed_turn() {
 )]
 #[tokio::test]
 async fn real_bound_guest_does_not_redispatch_uncertain_delivery() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
+    let artifact = support::required_component(ARTIFACT);
     let (events, status) = run_bound_prompt(&artifact, Delivery::Uncertain).await;
     assert_uncertain(&events, &status);
 }
@@ -673,9 +657,7 @@ async fn real_bound_guest_does_not_redispatch_uncertain_delivery() {
 )]
 #[tokio::test]
 async fn real_bound_guest_cannot_confirm_a_reply_after_session_access_ends() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
+    let artifact = support::required_component(ARTIFACT);
     let (events, status) = run_bound_prompt(&artifact, Delivery::Withdrawn).await;
     assert_uncertain(&events, &status);
 }
@@ -851,9 +833,7 @@ async fn run_bound_prompt(artifact: &Path, delivery: Delivery) -> (Vec<SessionEv
 )]
 #[tokio::test]
 async fn metadata_query_error_cannot_fall_back_to_an_unbound_provider() {
-    let Some(artifact) = support::required_component(ARTIFACT) else {
-        return;
-    };
+    let artifact = support::required_component(ARTIFACT);
     let mut fixture = Fixture::new(true, &artifact).await;
     assert_eq!(fixture.metadata().await.unwrap(), Some(words_a()));
     fixture.policy.deny_sessions.store(true, Ordering::SeqCst);
