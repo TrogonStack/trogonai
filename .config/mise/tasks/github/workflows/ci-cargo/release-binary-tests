@@ -10,8 +10,8 @@ set -euo pipefail
 # are named here. The fixtures expect the settings they write to come out
 # owner-only under this umask. The terminal scenarios run one at a time and
 # together take longer than Bazel's default 300-second test timeout.
-umask 0022
 root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+source "$root/.config/mise/lib/test-umask.sh"
 cd "$root"
 # The build event file and console copy feed ci-bazel:cache-report.
 health="${RUNNER_TEMP:?}/bazel-cache-health"

@@ -368,11 +368,10 @@ async fn a_server_in_a_bubblewrap_lease_is_reached_through_the_forward() -> Test
             lease_id: lease.clone()
         })
     );
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(
-        TcpStream::connect(&endpoint).await.is_err(),
-        "the forward outlived the lease"
-    );
+    // Another socket may own the endpoint's port by now, so a connection alone says nothing. Only the lease's
+    // server answers the probe. The unit tests of `port_forward` check that the listener itself closes.
+    let probe = tokio::time::timeout(Duration::from_secs(10), probe_answers(&endpoint)).await;
+    assert!(!matches!(probe, Ok(Ok(()))), "the forward outlived the lease");
     Ok(())
 }
 

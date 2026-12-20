@@ -28,14 +28,17 @@ fn child_placed(
 ) -> RelationshipEvent {
     event(E::ChildPlaced(Box::new(v1::ChildPlaced {
         child,
-        parent,
+        parent_issue_id: parent,
         before,
-        previous_parent,
+        previous_parent_issue_id: previous_parent,
     })))
 }
 
 fn child_removed(child: String, parent: String) -> RelationshipEvent {
-    event(E::ChildRemoved(Box::new(v1::ChildRemoved { child, parent })))
+    event(E::ChildRemoved(Box::new(v1::ChildRemoved {
+        child,
+        parent_issue_id: parent,
+    })))
 }
 
 fn dependency_added(blocked: String, blocker: String) -> RelationshipEvent {

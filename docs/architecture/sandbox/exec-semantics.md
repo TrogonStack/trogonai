@@ -51,6 +51,25 @@ with the same key replays that result. A new key selects a new launch. Proven
 validation refusals and definite nondelivery allow a same-key retry to
 dispatch again.
 
+The Docker and E2B workers also keep a durable record of each launch that
+requires cancellation. When such a launch fails and the worker has proven that
+nothing of it is left in the sandbox, the record ends as failed: a cancellation
+answers `canceled` without an execution, and a retry with the same key is
+refused because the launch failed. A launch that fails before its command was
+released ends this way too. While the worker has not proven it, a launch without
+a recorded process stays pending for both.
+
+Once the release may have reached the sandbox, the E2B worker first makes sure
+that it can no longer take effect. When the command was already released, it
+keeps running: a retry with the same key adopts it, and a cancellation kills it.
+A cancellation also answers `canceled` when it proves that the recorded process
+is gone, even if that process left no exit status.
+
+The Docker worker holds each command behind a supervisor in the container. It
+withdraws a failed launch by closing the supervisor's input, and the record ends
+only when the supervisor reports that it never released the command, or when no
+supervisor runs and none was told to release it.
+
 ## Why the default cwd is not normalized
 
 Each worker keeps its own default directory. Forcing one path, such as

@@ -174,7 +174,13 @@ export function planConsole(
   }
 
   async function control(path: string, body: string, cookie: string, key: string, res: ServerResponse) {
-    const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(12_000)]);
+    // Disconnect answers once its cleanup is done. That can wait 5 seconds for the broker to stop and
+    // 10 seconds for each of two credential store calls. Cleanup goes on after this deadline.
+    const deadline = AbortSignal.timeout(path === '/auth/chatgpt/disconnect' ? 45_000 : 12_000);
+    const unconfirmed = (reason: 'timeout' | 'unavailable' | 'failed') => {
+      console.error(`Could not confirm ${path}: ${reason}`);
+      return json(res, 503, { error: reason });
+    };
     if (path === '/auth/chatgpt/connect') {
       const params = new URLSearchParams(body);
       if (!['register', 'reconnect'].includes(params.get('intent') ?? '')) return json(res, 400, { error: 'invalid' });
@@ -183,7 +189,13 @@ export function planConsole(
           .writeHead(409, { 'Content-Type': 'text/plain' })
           .end('The deployment changed. Reload Provider Settings and try again.');
     }
-    const response = await checkConflict(await backend.request(path, body, cookie, signal));
+    let reply;
+    try {
+      reply = await backend.request(path, body, cookie, AbortSignal.any([shutdown.signal, deadline]));
+    } catch {
+      return unconfirmed(deadline.aborted ? 'timeout' : 'unavailable');
+    }
+    const response = await checkConflict(reply);
     void response.body?.cancel().catch(() => {});
     if (response.status === 303 && path === '/auth/chatgpt/connect') {
       const location = response.headers.get('location');
@@ -203,7 +215,8 @@ export function planConsole(
       if (history) clearConnection(history);
       return res.writeHead(204).end();
     }
-    return json(res, response.status === 403 ? 403 : 503, { error: 'reconnect' });
+    if (response.status === 403) return json(res, 403, { error: 'reconnect' });
+    return unconfirmed('failed');
   }
 
   async function turn(

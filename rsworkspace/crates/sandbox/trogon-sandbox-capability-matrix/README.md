@@ -12,6 +12,10 @@ becomes a dotted row, so a field added to the profile structs shows up here with
 - `firecracker (networked)` is the firecracker profile with networking turned on.
 - Subprocess rows marked `platform-dependent` are decided by the host operating system or by probing the
   host, so they differ between Linux and macOS.
+- `placement.guest.architecture` is `platform-dependent` for both firecracker columns: the guest has the
+  architecture the worker was built for.
+- docker, docker-sandboxes, k8s, kubevirt, daytona, substrate, and e2b learn their guest platform at startup, from
+  the engine, an operator setting, or the API they are pointed at, so `placement.guest` is empty in their columns.
 - fly, proxmox, and space are built from their config alone, so no provider, credential, or state directory
   is created. fly has no default region and is rendered in `iad`; that is the only operator value in its
   column.
@@ -109,9 +113,13 @@ Run it from `rsworkspace/`. Without `--write` it only checks and exits non-zero 
 
 | Field | docker | docker-sandboxes | k8s | kubevirt | hyperlight | daytona | aca | subprocess | substrate | v8-wasm | wasmcloud | modal | e2b | vercel | fly | agent37 | instabox | celesto | proxmox | space | firecracker | firecracker (networked) | memory |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `guest.architecture` | - | - | - | - | - | - | `amd64` | - | - | - | - | `amd64` | - | `amd64` | `amd64` | - | - | - | - | - | platform-dependent | platform-dependent | - |
+| `guest.execution_mode` | - | - | - | - | - | - | `native` | - | - | - | - | `native` | - | `native` | `native` | - | - | - | - | - | `native` | `native` | - |
+| `guest.os` | - | - | - | - | - | - | `linux` | - | - | - | - | `linux` | - | `linux` | `linux` | - | - | - | - | - | `linux` | `linux` | - |
+| `image_kinds` | `container` | `container` | `container` | `container` | `wasm_component` | `container` | `container` | `provider_image` | `container` | `wasm_component` | `wasm_component` | `container` | `container` | `container` | `container` | `provider_image` | `provider_image` | `provider_image` | `provider_image` | `provider_image` | `container` | `container` | - |
 | `regions` | - | - | - | - | - | - | - | - | - | - | - | - | - | - | `iad` | `us` | - | - | - | - | - | - | - |
 | `supports_native_passthrough` | `true` | `false` | `false` | `false` | `false` | `true` | `false` | `false` | `false` | `false` | `false` | `false` | `true` | `true` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `true` |
-| `template` | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | `scratch` | - | - | - | - | - |
+| `template` | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | `agent37-base` | `agent-browser` | `scratch` | `trogon-sandbox` | `seed:latest` | - | - | - |
 
 ### `provider`
 

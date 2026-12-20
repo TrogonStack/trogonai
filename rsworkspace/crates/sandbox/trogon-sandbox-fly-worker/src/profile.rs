@@ -1,8 +1,8 @@
 use trogon_sandbox_contract::{
-    CapabilitySupport, DormancyCapability, EgressCapability, EgressEnforcementLevel, IngressCapability,
-    IsolationCapability, IsolationTier, LifecycleCapability, PerformanceProfile, PlacementCapability,
-    ProviderCapabilityProfile, ProviderKind, ResourceCapability, ResourceLimitMechanism, ResourceRange, SandboxSpec,
-    SnapshotCapability, VolumeCapability, VolumeMode,
+    CapabilitySupport, DormancyCapability, EgressCapability, EgressEnforcementLevel, GuestArchitecture, GuestRuntime,
+    IngressCapability, IsolationCapability, IsolationTier, LifecycleCapability, PerformanceProfile,
+    PlacementCapability, ProviderCapabilityProfile, ProviderKind, ResourceCapability, ResourceLimitMechanism,
+    ResourceRange, SandboxSpec, SnapshotCapability, VolumeCapability, VolumeMode,
 };
 
 use crate::FlyConfig;
@@ -99,8 +99,10 @@ pub fn capability_profile(config: &FlyConfig) -> ProviderCapabilityProfile {
             ..ResourceCapability::default()
         },
         placement: PlacementCapability {
+            // "Fly Machines run on AMD64": https://fly.io/learn/golang-hosting/
+            guest: Some(GuestRuntime::native_linux(GuestArchitecture::Amd64)),
             regions: vec![config.region.as_str().to_owned()],
-            ..PlacementCapability::default()
+            ..PlacementCapability::container_only()
         },
         ingress: IngressCapability {
             max_exposed_ports: u16::try_from(SandboxSpec::MAX_EXPOSED_PORTS).ok(),

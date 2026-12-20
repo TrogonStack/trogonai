@@ -15,7 +15,7 @@ use trogonai_harness_types::SessionId;
 use crate::attention::ActorRole;
 use crate::authority::{AuthorityGeneration, AuthorityGrant, HolderProof, Principal, ProcessOwner};
 use crate::engine::Grid;
-use crate::input::WritePayload;
+use crate::input::{NamedKey, WritePayload};
 use crate::render::Dimensions;
 use crate::store::Options;
 use crate::store::durable_session::{CreateInput, DurableSession};
@@ -835,4 +835,96 @@ fn force_close_without_ended_retains_the_fallback_ceiling() {
     assert_eq!(closed, Duration::from_millis(800));
     assert_eq!(dequeued, None);
     assert_eq!(term, None);
+}
+
+/// Answers tmux as a live pane in application cursor-key mode, and records what it is given to type.
+#[derive(Default)]
+struct ApplicationCursorPane {
+    typed: SyncMutex<Vec<Vec<u8>>>,
+    inspected: SyncMutex<u32>,
+}
+
+#[async_trait::async_trait]
+impl trogonai_harness_host::process::ProcessSpawn for ApplicationCursorPane {
+    async fn run(
+        &self,
+        command: trogonai_harness_host::process::Command,
+    ) -> Result<trogonai_harness_host::process::ProcessOutput, trogonai_harness_host::process::ProcessError> {
+        let mut stdout = Vec::new();
+        if command.args.iter().any(|arg| arg == "display-message") {
+            *self.inspected.lock().expect("not poisoned") += 1;
+            stdout =
+                format!("trogonai-{TMUX_BACKEND_IDENTITY}|terminal|%1|4242|0||80|24|0|0|1|block|0|0|0|1|0|0|0|0|1|0\n")
+                    .into_bytes();
+        }
+        if let Some(bytes) = command.stdin {
+            self.typed.lock().expect("not poisoned").push(bytes);
+        }
+        Ok(trogonai_harness_host::process::ProcessOutput {
+            completeness: trogonai_harness_host::OutputCompleteness::Complete,
+            status: trogonai_harness_host::process::ExitStatus::Code(0),
+            stdout,
+            stderr: Vec::new(),
+        })
+    }
+}
+
+#[test]
+fn write_action_sends_arrows_in_the_mode_the_tmux_pane_is_in() {
+    let mut session = a_session(a_durable_session(), Lifecycle::Running);
+    session.tmux_backend = Some(a_tmux_backend());
+    let fixture = TmuxBackendFixture::new();
+    let claim = a_claim();
+    acquire_a_write_lease(&mut session, &claim, &fixture);
+    let processes = ApplicationCursorPane::default();
+    let tmux_seams = TmuxBackendSeams {
+        processes: &processes,
+        ..fixture.seams()
+    };
+
+    for (keys, inspected) in [
+        (vec![NamedKey::Enter], 0),
+        (vec![NamedKey::ArrowDown, NamedKey::Enter], 1),
+    ] {
+        block_on(session.write_action(
+            WriteIntent::Use(WritePayload::Keys(keys)),
+            &claim,
+            &CatalogAlwaysAdmits,
+            &UnavailableProcesses,
+            &tmux_seams,
+            at(1),
+        ))
+        .expect("an authorized write against a tmux-backed session succeeds");
+        assert_eq!(inspected, *processes.inspected.lock().expect("not poisoned"));
+    }
+
+    assert_eq!(
+        vec![b"\r".to_vec(), b"\x1bOB\r".to_vec()],
+        *processes.typed.lock().expect("not poisoned")
+    );
+}
+
+#[test]
+fn write_action_sends_arrows_in_the_mode_the_native_program_asked_for() {
+    for (application, expected) in [(false, b"\x1b[A"), (true, b"\x1bOA")] {
+        let mut session = a_session(a_durable_session(), Lifecycle::Running);
+        session.engine.application_cursor_keys = application;
+        let handle = ScriptedTerminalHandle::new();
+        session.native_handle = Some(super::super::ResidentTerminalHandle::new(Box::new(handle.clone())));
+        let fixture = TmuxBackendFixture::new();
+        let claim = a_claim();
+        acquire_a_write_lease(&mut session, &claim, &fixture);
+
+        block_on(session.write_action(
+            WriteIntent::Use(WritePayload::Keys(vec![NamedKey::ArrowUp])),
+            &claim,
+            &CatalogAlwaysAdmits,
+            &UnavailableProcesses,
+            &fixture.seams(),
+            at(1),
+        ))
+        .expect("an authorized write against a native-backed session succeeds");
+
+        assert_eq!(vec![expected.to_vec()], handle.written());
+    }
 }
