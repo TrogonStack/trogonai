@@ -496,6 +496,7 @@ impl StageMetadata for FakeLifecycle {
         state.metadata.insert(
             id,
             StagedBundleMetadata {
+                recorded_at: std::time::UNIX_EPOCH,
                 attempt_ref: command.attempt_ref.as_option().cloned().unwrap_or_default(),
                 staged_bundle_ref: staged_bundle_ref.clone(),
                 bundle: command.bundle.as_option().cloned().unwrap_or_default(),
