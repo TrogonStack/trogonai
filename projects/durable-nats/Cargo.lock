@@ -3818,6 +3818,7 @@ dependencies = [
 name = "trogon-std"
 version = "0.1.0"
 dependencies = [
+ "bollard",
  "bytesize",
  "rustls",
  "serde",

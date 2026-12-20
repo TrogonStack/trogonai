@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#MISE description="Run the local Console example tests and the checks that share their services"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+pnpm --dir tsworkspace install --frozen-lockfile --ignore-scripts
+# The job turns task auto-install off, and turning it on would install every tool
+# in the repository config. Install only the ones the check pins on itself.
+tools="$(mise tasks info check:provider-console --json | jq -er '.tools | to_entries[] | "\(.key)@\(.value)"')"
+# shellcheck disable=SC2086 # one argument per tool
+mise install $tools
+exec mise run --skip-tools check:provider-console

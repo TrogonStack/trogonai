@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Check that standalone Cargo lockfiles are fresh"
+set -euo pipefail
+
+exec mise run --skip-tools rust:standalone-locks

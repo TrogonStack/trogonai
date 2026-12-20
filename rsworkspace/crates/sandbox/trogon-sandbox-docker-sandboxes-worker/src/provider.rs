@@ -6,8 +6,9 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::time::{sleep, timeout};
 use trogon_sandbox_contract::{
-    CancelIntent, LeaseAttemptIdentity, LeaseId, ProviderCapabilityProfile, ProviderCleanupRequest,
-    ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, ProviderLease, SandboxId, TenantId, WorkerId,
+    CancelIntent, GuestArchitecture, GuestRuntime, LeaseAttemptIdentity, LeaseId, ProviderCapabilityProfile,
+    ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, ProviderLease, SandboxId,
+    TenantId, WorkerId,
 };
 use trogon_sandbox_protocol::{
     AttemptLedger, AttemptLedgerError, AttemptPhase, CleanupState, DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT,
@@ -25,6 +26,7 @@ pub struct DockerSandboxesProvider {
     pub(crate) ledger: Arc<AttemptLedger>,
     boot_timeout: Duration,
     pub(crate) max_leases: u32,
+    guest_architecture: Option<GuestArchitecture>,
     allocations: Mutex<HashMap<LeaseId, Allocation>>,
 }
 
@@ -62,8 +64,16 @@ impl DockerSandboxesProvider {
             ledger: Arc::new(ledger),
             boot_timeout,
             max_leases,
+            guest_architecture: None,
             allocations: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// The architecture every sandbox is created with and the worker advertises. `None` lets Docker choose and
+    /// advertises none.
+    pub fn with_guest_architecture(mut self, guest_architecture: Option<GuestArchitecture>) -> Self {
+        self.guest_architecture = guest_architecture;
+        self
     }
 
     pub fn worker_id(&self) -> &WorkerId {
@@ -71,7 +81,9 @@ impl DockerSandboxesProvider {
     }
 
     pub fn profile(&self) -> ProviderCapabilityProfile {
-        capability_profile(self.max_leases)
+        let mut profile = capability_profile(self.max_leases);
+        profile.placement.guest = self.guest_architecture.map(GuestRuntime::native_linux);
+        profile
     }
 
     pub async fn lease_dispatch(&self, dispatch: &ProviderDispatchPayload) -> Result<ProviderLease, ProviderError> {

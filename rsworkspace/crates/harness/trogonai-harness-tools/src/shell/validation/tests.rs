@@ -15,6 +15,7 @@ fn interact_chars_beyond_the_write_limit_are_refused_at_validation() {
         reload: false,
         session_id: Some("shell-r".to_owned()),
         chars: Some(oversized),
+        keys: Vec::new(),
         force: false,
     };
     let message = validate(&input).expect_err("65537 bytes is not a write");
@@ -35,6 +36,7 @@ fn interact_yield_time_beyond_the_wait_ceiling_is_refused() {
         reload: false,
         session_id: Some("shell-r".to_owned()),
         chars: None,
+        keys: Vec::new(),
         force: false,
     };
     let message = validate(&input).expect_err("301000 ms is not a wait ceiling");

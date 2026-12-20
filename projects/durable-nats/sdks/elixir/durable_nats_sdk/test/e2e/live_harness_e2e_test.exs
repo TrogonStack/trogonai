@@ -74,6 +74,10 @@ defmodule DurableNats.LiveHarnessE2ETest do
     refute os_pid_alive?(record["watchdog_pid"])
   end
 
+  # Worst case is the 120 s hang-probe readiness wait, the 30 s child reap, and
+  # the 30 s record-directory wait, plus docker inspections. Concurrent live
+  # suites share docker and the host, so the default 60 s is not enough.
+  @tag timeout: 240_000
   test "a killed child is reaped by the watchdog", %{tmp_dir: tmp} do
     out = Path.join(tmp, "killed-ready.json")
     {elixir, args, env} = probe_command("hang", out, nil)
@@ -367,7 +371,7 @@ defmodule DurableNats.LiveHarnessE2ETest do
 
     env = [
       {"DURABLE_NATS_LIVE_REQUIRED", "1"},
-      {"DURABLE_NATS_E2E_BINARY", LiveHarness.default_binary()},
+      {"DURABLE_NATS_E2E_BINARY", LiveHarness.engine_binary(%Runtime{})},
       {"DURABLE_NATS_LIVE_PROBE_MODE", mode},
       {"DURABLE_NATS_LIVE_PROBE_OUT", out},
       {"DURABLE_NATS_LIVE_NATS_URL", nil},

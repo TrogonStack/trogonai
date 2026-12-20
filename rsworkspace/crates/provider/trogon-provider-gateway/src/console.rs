@@ -9,7 +9,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use axum::{
-    Router,
+    Json, Router,
     extract::{Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
@@ -17,6 +17,7 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
+use trogon_dashboard_auth::{AUTHENTICATION_CONFIG_PATH, WELL_KNOWN_AUTHENTICATION_PATH};
 use trogon_nats::NatsConfig;
 use trogon_secrets_client::TenantAccount;
 use trogon_std::env::SystemEnv;
@@ -67,6 +68,12 @@ async fn login(State(app): State<Arc<Console>>, headers: HeaderMap) -> Response 
     };
     let url = app.oidc.authorize_url(&login.state, &login.nonce, &login.challenge);
     ([(header::SET_COOKIE, login.cookie)], Redirect::to(url.as_str())).into_response()
+}
+
+async fn authentication_config(
+    State(app): State<Arc<Console>>,
+) -> Json<trogon_dashboard_auth::PublicDashboardAuthentication> {
+    Json(app.oidc.authentication.clone())
 }
 
 #[derive(Deserialize)]
@@ -133,6 +140,8 @@ fn router(app: Console, relay: Relay) -> Router {
     let rpc = relay.service(app.origin.clone(), app.sessions.clone());
     Router::new()
         .route("/internal/provider-ready", post(provider_ready))
+        .route(WELL_KNOWN_AUTHENTICATION_PATH, get(authentication_config))
+        .route(AUTHENTICATION_CONFIG_PATH, get(authentication_config))
         .route("/auth/login", post(login))
         .route("/auth/callback", get(callback))
         .route("/auth/logout", post(logout))
@@ -162,6 +171,7 @@ pub(crate) async fn run(
     let tenant = TenantAccount::parse(tenant).map_err(|_| ConsoleError::Configuration)?;
     let nats = NatsConfig::from_env(&SystemEnv);
     validate_nats_security(&nats).map_err(|_| ConsoleError::Connection)?;
+    oidc::Oidc::authentication_contract(issuer, client_id, origin).map_err(|_| ConsoleError::Configuration)?;
     let oidc = Oidc::discover(issuer, client_id, origin, &tenant)
         .await
         .map_err(|_| ConsoleError::Discovery)?;

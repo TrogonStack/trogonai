@@ -179,3 +179,8 @@ pub(crate) const PROVIDER_KINDS: &[ProviderKind] = &[
     ProviderKind::Wasmcloud,
     ProviderKind::Mock,
 ];
+
+pub(crate) const DETACHED_TTL: Duration = Duration::from_secs(300);
+pub(crate) const MAX_PERSISTENT: usize = 1024;
+pub(crate) const MAX_FRAMES: usize = 64;
+pub(crate) const MAX_BYTES: usize = 8192;
