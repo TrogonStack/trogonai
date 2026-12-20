@@ -9,7 +9,6 @@
 //! in, for a host that cannot say.
 
 use core::sync::atomic::{AtomicU64, Ordering};
-use std::any::Any;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
@@ -262,6 +261,10 @@ impl PrivateFileHandle for CountingFile {
 
 #[async_trait]
 impl PrivateDirHandle for CountingPrivateDir {
+    fn wrapped_dir(&self) -> Option<&dyn PrivateDirHandle> {
+        Some(self.inner.as_ref())
+    }
+
     async fn stat(&self) -> Result<Stat, HostFailureError> {
         Ok(self.shared.stat(self.inner.stat().await?))
     }
@@ -371,10 +374,7 @@ impl PrivateDirHandle for CountingPrivateDir {
         into: &dyn PrivateDirHandle,
         to: &LeafName,
     ) -> Result<(), HostFailureError> {
-        match (into as &dyn Any).downcast_ref::<Self>() {
-            Some(wrapped) => self.inner.rename_child_into(from, wrapped.inner.as_ref(), to).await,
-            None => self.inner.rename_child_into(from, into, to).await,
-        }
+        self.inner.rename_child_into(from, into, to).await
     }
 
     async fn remove_child(&self, name: &LeafName) -> Result<(), HostFailureError> {

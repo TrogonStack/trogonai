@@ -498,3 +498,40 @@ fn a_session_that_named_nowhere_fixed_belongs_nowhere() {
         None
     );
 }
+
+fn renamed_call_session(issued_id: &str) -> String {
+    one_step_session("").replace(
+        r#""provider_result":null"#,
+        &format!(
+            r#""provider_result":null,"issued_as":{{"id":"{issued_id}","source":{{"provider":"gateway","model":"m"}}}}"#
+        ),
+    )
+}
+
+#[test]
+fn a_renamed_call_is_read_back_with_the_id_its_provider_issued() {
+    let read = parse_stored_session(&renamed_call_session("call_0")).expect("a record with one renamed call");
+    let calls: Vec<_> = read
+        .history
+        .iter()
+        .filter_map(trogonai_harness_types::HistoryTurn::execution)
+        .flat_map(|execution| &execution.tool_steps)
+        .flat_map(|step| &step.tool_calls)
+        .collect();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].id.as_str(), "c1");
+    assert_eq!(calls[0].wire_id().as_str(), "call_0");
+}
+
+#[test]
+fn an_issued_id_no_record_can_hold_is_malformed() {
+    for id in [
+        String::new(),
+        "n".repeat(trogonai_harness_types::MAX_CONVERSATION_IDENTITY_BYTES + 1),
+    ] {
+        assert_eq!(
+            parse_stored_session(&renamed_call_session(&id)),
+            Err(SessionFormatError::Malformed)
+        );
+    }
+}

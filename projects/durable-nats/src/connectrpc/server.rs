@@ -1,9 +1,4 @@
-/// Connect-RPC HTTP server for durable-nats.
-///
-/// Shares the same NATS JetStream KV bucket (`WORKFLOW_STATE`) and calls
-/// `crate::handler::dispatch` identically to the NATS path in `server.rs`.
-/// Both transports are additive -- the NATS path is unchanged.
-use std::collections::HashMap;
+//! Connect-RPC HTTP adapter for the shared durable request executor.
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -11,7 +6,7 @@ use connectrpc::{
     ConnectError, ErrorCode, ErrorDetail, RequestContext, Response, Router, ServiceRequest,
 };
 
-use crate::store::Cache;
+use crate::pipeline::{NatsIo, RequestExecutor};
 
 mod objects;
 
@@ -78,49 +73,55 @@ pub struct ConnectState {
     pub task_execution_limit: Option<i64>,
 }
 
-// ---- CAS dispatch helper ----
+struct RouterState {
+    config: ConnectState,
+    executor: RequestExecutor,
+}
 
 /// Runs the shared execution pipeline with the HTTP transport's options and
 /// maps its outcome to Connect-RPC errors.
 async fn cas_dispatch(
-    state: &ConnectState,
+    router: &RouterState,
     origin: &str,
     req: &crate::protocol::RawRequest,
 ) -> Result<Vec<u8>, ConnectError> {
-    let mut cache: Cache = HashMap::new();
+    let state = &router.config;
     let clock = crate::clock::ServerClock::process();
     let recovery = crate::recovery::OutboxRecovery::process();
-    let resp = crate::pipeline::execute_request_with_limit_on_transport(
-        &state.nc,
-        &state.js,
-        &state.kv,
-        &mut cache,
-        origin,
-        req,
-        crate::pipeline::ExecuteOptions {
-            now: 0,
-            headers: None,
-            debug: false,
-            publish_outbox: !state.debug_mode.is_active(),
-            server_url: "",
-            retry_ttl: state.retry_ttl,
-            clock: &clock,
-            recovery: &recovery,
-        },
-        state.task_execution_limit,
-        crate::events::Transport::ConnectRpc,
-    )
-    .await
-    .map_err(|e| match e {
-        crate::pipeline::ExecuteError::CasExhausted
-        | crate::pipeline::ExecuteError::ClockUnavailable => {
-            ConnectError::new(ErrorCode::Unavailable, e.to_string())
-        }
-        crate::pipeline::ExecuteError::StateTooLarge { .. } => {
-            ConnectError::new(ErrorCode::InvalidArgument, e.to_string())
-        }
-        _ => ConnectError::new(ErrorCode::Internal, e.to_string()),
-    })?;
+    let resp = router
+        .executor
+        .execute(
+            NatsIo {
+                nc: &state.nc,
+                js: &state.js,
+                kv: &state.kv,
+            },
+            origin,
+            req,
+            crate::pipeline::ExecuteOptions {
+                now: 0,
+                headers: None,
+                debug: false,
+                publish_outbox: !state.debug_mode.is_active(),
+                server_url: "",
+                retry_ttl: state.retry_ttl,
+                clock: &clock,
+                recovery: &recovery,
+            },
+            state.task_execution_limit,
+            crate::events::Transport::ConnectRpc,
+        )
+        .await
+        .map_err(|e| match e {
+            crate::pipeline::ExecuteError::CasExhausted
+            | crate::pipeline::ExecuteError::ClockUnavailable => {
+                ConnectError::new(ErrorCode::Unavailable, e.to_string())
+            }
+            crate::pipeline::ExecuteError::StateTooLarge { .. } => {
+                ConnectError::new(ErrorCode::InvalidArgument, e.to_string())
+            }
+            _ => ConnectError::new(ErrorCode::Internal, e.to_string()),
+        })?;
 
     resp.ok_or_else(|| ConnectError::new(ErrorCode::Internal, "no response".to_owned()))
 }
@@ -203,15 +204,15 @@ fn signal_error_detail(resp: &[u8]) -> Option<ErrorDetail> {
 // ---- Service impls ----
 
 struct PromiseServiceImpl {
-    state: ConnectState,
+    state: Arc<RouterState>,
 }
 
 struct TaskServiceImpl {
-    state: ConnectState,
+    state: Arc<RouterState>,
 }
 
 struct ScheduleServiceImpl {
-    state: ConnectState,
+    state: Arc<RouterState>,
 }
 
 struct EngineServiceImpl;
@@ -1150,7 +1151,7 @@ impl ScheduleService for ScheduleServiceImpl {
 // ---- SignalService implementation ----
 
 struct SignalServiceImpl {
-    state: ConnectState,
+    state: Arc<RouterState>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1360,7 +1361,7 @@ impl SignalService for SignalServiceImpl {
 // ---- CancelService implementation ----
 
 struct CancelServiceImpl {
-    state: ConnectState,
+    state: Arc<RouterState>,
 }
 
 fn cancellation_parts(
@@ -1538,7 +1539,7 @@ impl CancelService for CancelServiceImpl {
 // ---- CompensationService implementation ----
 
 struct CompensationServiceImpl {
-    state: ConnectState,
+    state: Arc<RouterState>,
 }
 
 fn compensation_parts(
@@ -1817,7 +1818,11 @@ impl CompensationService for CompensationServiceImpl {
 
 // ---- Router assembly ----
 
-pub fn build_router(state: ConnectState) -> axum::Router {
+pub fn build_router(config: ConnectState) -> axum::Router {
+    let state = Arc::new(RouterState {
+        config,
+        executor: RequestExecutor::default(),
+    });
     let connect_router = Arc::new(PromiseServiceImpl {
         state: state.clone(),
     })
@@ -1853,7 +1858,7 @@ pub fn build_router(state: ConnectState) -> axum::Router {
 // ---- WorkerService implementation ----
 
 struct WorkerServiceImpl {
-    state: ConnectState,
+    state: Arc<RouterState>,
 }
 
 #[allow(refining_impl_trait, clippy::needless_lifetimes)]

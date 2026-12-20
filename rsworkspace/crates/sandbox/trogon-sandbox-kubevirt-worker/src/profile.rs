@@ -97,7 +97,7 @@ pub fn profile() -> ProviderCapabilityProfile {
             vcpu_millis: ResourceRange::new(MIN_VCPU_MILLIS, MAX_VCPU_MILLIS).ok(),
             ..ResourceCapability::default()
         },
-        placement: PlacementCapability::default(),
+        placement: PlacementCapability::container_only(),
         ingress: IngressCapability::default(),
     }
 }

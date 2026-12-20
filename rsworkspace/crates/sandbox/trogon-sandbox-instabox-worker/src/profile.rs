@@ -91,7 +91,10 @@ pub fn capability_profile(config: &InstaboxConfig) -> ProviderCapabilityProfile 
             vcpu_millis: ResourceRange::new(MIN_VCPU_MILLIS, MAX_VCPU_MILLIS).ok(),
             ..ResourceCapability::default()
         },
-        placement: PlacementCapability::default(),
+        placement: PlacementCapability {
+            template: Some(config.template.as_str().to_owned()),
+            ..PlacementCapability::provider_image_only()
+        },
         ingress: IngressCapability {
             max_exposed_ports: u16::try_from(SandboxSpec::MAX_EXPOSED_PORTS).ok(),
         },

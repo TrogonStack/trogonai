@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/private_modes.rs"]
 mod private_modes;
 
@@ -36,7 +38,7 @@ impl Home {
         Self(root.canonicalize().unwrap())
     }
     fn command(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+        Command::new(agent_binary::path())
             .args(args)
             .env_clear()
             .env("HOME", &self.0)
@@ -152,7 +154,7 @@ fn offline_completion_does_not_require_or_create_a_profile() {
     let home = Home::new();
     std::fs::remove_dir(home.0.join(".trogonai-agent")).unwrap();
     for shell in ["bash", "zsh", "fish"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+        let output = Command::new(agent_binary::path())
             .args(["completion", shell])
             .env_clear()
             .env("PATH", "/usr/bin:/bin")

@@ -82,16 +82,7 @@ impl WritableSession {
             }
         };
         if exact {
-            let workspace_root = self.state.workspace_root.clone();
-            self.prepare_commit_lifecycle(&workspace_root, options, host.cancel)
-                .await?;
-            let published =
-                publish_prepared_tail(self, failed, FailedTailDisposition::RetryExpectedTail, options, host).await;
-            if let Err(error) = published {
-                self.abort_commit_lifecycle();
-                return Err(error);
-            }
-            self.publish_commit_lifecycle(host.tracer).await;
+            publish_prepared_tail(self, failed, FailedTailDisposition::RetryExpectedTail, options, host).await?;
             maintain_canonical_log_after_commit(self, options, host).await?;
             if durable_states_equal(&self.state, &current_state)
                 .map_err(|_| CommitError::Marker(MarkerError::InvalidFormat))?

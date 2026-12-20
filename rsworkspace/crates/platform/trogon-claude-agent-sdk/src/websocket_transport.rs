@@ -293,6 +293,7 @@ async fn cancelled(token: Option<&CancellationToken>) {
 
 impl Transport for WebSocketTransport {
     async fn connect(&mut self) -> Result<(), Error> {
+        trogon_std::install_default_crypto_provider();
         let request = self.request()?;
         let opened = tokio::select! {
             biased;

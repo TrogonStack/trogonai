@@ -24,3 +24,9 @@ fn task_errors_are_typed_not_internal() {
         assert_eq!(failure.message.as_deref(), Some(error.to_string().as_str()));
     }
 }
+
+#[test]
+fn invalid_permission_in_a_thread_is_an_invalid_argument() {
+    let error = board_domain::thread::ThreadError::Task(TaskError::InvalidPermission);
+    assert_eq!(service_error(error.into()).code, ErrorCode::InvalidArgument);
+}
