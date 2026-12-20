@@ -83,6 +83,7 @@ impl DockerWorkerProvider {
     ) -> anyhow::Result<ProviderLease> {
         trogon_sandbox_protocol::reject_unsupported_privileged(&req.spec, &self.profile)?;
         trogon_sandbox_protocol::reject_unsupported_resources(&req.spec, &self.profile)?;
+        trogon_sandbox_protocol::reject_unsupported_guest(&req.spec, self.profile.placement.guest)?;
         #[cfg(unix)]
         if let Some(slots) = &self.workspace_slots {
             slots.check_external_mount(req.spec.workspace())?;

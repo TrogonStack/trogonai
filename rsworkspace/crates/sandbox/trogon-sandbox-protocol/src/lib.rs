@@ -90,6 +90,7 @@ mod glob_units;
 mod group_one_undefined_error;
 mod guest_capture_error;
 mod guest_exec;
+mod guest_unsupported_error;
 mod handoff_error;
 mod heartbeat;
 mod held_lease;
@@ -150,6 +151,7 @@ mod redaction_set;
 mod redispatch_guard;
 mod registry_entry;
 mod registry_handoff;
+mod reject_unsupported_guest;
 mod reject_unsupported_privileged;
 mod reject_unsupported_resources;
 mod request_rule_matching;
@@ -300,6 +302,7 @@ pub use guest_exec::{
     GUEST_STREAM_LIMIT, SIGNAL_BY_MARKER_SCRIPT, guest_capture_script, parse_guest_capture,
     retained_guest_capture_cleanup_script, retained_guest_capture_read_script, retained_guest_capture_script,
 };
+pub use guest_unsupported_error::GuestUnsupportedError;
 pub use handoff_error::HandoffError;
 pub use heartbeat::{DEFAULT_HEARTBEAT_INTERVAL, spawn_heartbeat_loop};
 pub use held_lease::HeldLease;
@@ -369,6 +372,7 @@ pub use real_value::RealValue;
 pub use redaction_set::{MIN_REDACTABLE_LEN, REDACTION_MARKER, RedactionSet};
 pub use redispatch_guard::RedispatchGuard;
 pub use registry_handoff::RegistryHandoff;
+pub use reject_unsupported_guest::reject_unsupported_guest;
 pub use reject_unsupported_privileged::reject_unsupported_privileged;
 pub use reject_unsupported_resources::reject_unsupported_resources;
 pub use request_rule_matching::{

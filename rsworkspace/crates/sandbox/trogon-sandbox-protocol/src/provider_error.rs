@@ -1,3 +1,4 @@
+use crate::guest_unsupported_error::GuestUnsupportedError;
 use crate::native_options_error::NativeOptionsError;
 use crate::privileged_unsupported_error::PrivilegedUnsupportedError;
 use crate::resource_unsupported_error::ResourceUnsupportedError;
@@ -12,6 +13,9 @@ pub enum ProviderError {
     /// The lease asked for elevated capabilities the provider cannot grant.
     #[error(transparent)]
     PrivilegedUnsupported(#[from] PrivilegedUnsupportedError),
+    /// The lease named a guest platform the worker does not run.
+    #[error(transparent)]
+    GuestUnsupported(#[from] GuestUnsupportedError),
     /// The lease asked for a machine size outside what the provider advertises.
     #[error(transparent)]
     ResourceUnsupported(#[from] ResourceUnsupportedError),

@@ -11,6 +11,7 @@ use fake_cluster::{Effect, Fault, Verb};
 use provider_support::{
     Backend, Harness, Probe, lease, parts, refused, registry_request, request_with, snapshot_request,
 };
+use serde_json::json;
 use support::{TestResult, digest, reference, seed_warm_vm};
 use trogon_sandbox_contract::{
     ArtifactType, CloneAuth, EmptyObject, GuestArchitecture, GuestRuntime, HostMountAccess, NativeSnapshotId,
@@ -204,6 +205,16 @@ async fn unsupported_requests_are_refused_before_anything_is_created() -> TestRe
         .err()
         .ok_or("leased")?;
     assert!(matches!(error, ProviderError::PrivilegedUnsupported(_)));
+
+    let mut spec = parts(provider_support::registry_image())?;
+    spec.platform = serde_json::from_value(json!({"guest": {"os": "linux", "architecture": "arm64"}}))?;
+    let error = harness
+        .provider
+        .lease(&request_with(spec)?, &lease())
+        .await
+        .err()
+        .ok_or("leased")?;
+    assert!(matches!(error, ProviderError::GuestUnsupported(_)));
 
     assert_eq!(harness.cluster.count_requests(Verb::Create, "virtualmachines"), 0);
     assert!(harness.provider.held_leases().await?.is_empty());

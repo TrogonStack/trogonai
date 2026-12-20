@@ -18,6 +18,7 @@ pub(crate) fn prepare_create(
     let spec = &request.spec;
     trogon_sandbox_protocol::reject_unsupported_privileged(spec, profile)?;
     trogon_sandbox_protocol::reject_unsupported_resources(spec, profile)?;
+    trogon_sandbox_protocol::reject_unsupported_guest(spec, profile.placement.guest)?;
     let SandboxImage::Registry {
         reference,
         pull_secret: None,
@@ -61,13 +62,10 @@ pub(crate) fn prepare_create(
     }
     let guest = profile.placement.guest;
     let mut platform = spec.platform().clone();
-    let serves_guest = platform
-        .guest
-        .take()
-        .is_none_or(|target| guest.is_some_and(|runtime| target.matches(runtime)));
-    if !serves_guest || !platform.is_default() {
+    platform.guest = None;
+    if !platform.is_default() {
         return Err(ProviderError::Unsupported(
-            "only the guest platform this worker is configured for is available",
+            "platform options other than the guest platform are unavailable",
         ));
     }
     if spec.network_policy().is_some()

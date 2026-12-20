@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use trogon_sandbox_contract::{LeaseError, LeaseId, LeaseRequest, ProviderKind, ProviderLease, SandboxId};
 use trogon_sandbox_protocol::{
     AuthorityHost, AuthorityHostError, AuthorityResourceId, HeldLease, Provider, ProviderError, PurgeOutcome,
-    reject_unsupported_privileged, subjects,
+    reject_unsupported_guest, reject_unsupported_privileged, subjects,
 };
 
 use crate::active_lease::{ActiveLease, route_map};
@@ -79,6 +79,7 @@ impl VercelWorkerProvider {
     /// The create call `req` asks for, or why Vercel cannot serve it.
     fn new_sandbox(&self, req: &LeaseRequest) -> Result<NewSandbox, VercelProviderError> {
         reject_unsupported_privileged(&req.spec, &PROFILE)?;
+        reject_unsupported_guest(&req.spec, PROFILE.placement.guest)?;
         if !req.spec.mounts().is_empty() {
             return Err(VercelProviderError::MountsUnsupported);
         }

@@ -15,6 +15,7 @@ impl FlyProvider {
         let profile = self.profile();
         reject_unsupported_privileged(spec, &profile)?;
         trogon_sandbox_protocol::reject_unsupported_resources(spec, &profile)?;
+        trogon_sandbox_protocol::reject_unsupported_guest(spec, profile.placement.guest)?;
         ensure(
             matches!(spec.workspace(), WorkspaceSource::Empty(_)) && spec.mounts().is_empty(),
             FlyProviderError::Rejected("workspace sources and remote mounts are unavailable on Fly"),
@@ -24,11 +25,7 @@ impl FlyProvider {
             FlyProviderError::Rejected("network policy is unavailable on Fly"),
         )?;
         let mut platform = spec.platform().clone();
-        let guest = platform.guest.take();
-        ensure(
-            guest.is_none_or(|target| profile.placement.guest.is_some_and(|runtime| target.matches(runtime))),
-            FlyProviderError::Rejected("Fly Machines do not run the requested guest platform"),
-        )?;
+        platform.guest = None;
         ensure(
             spec.fs_policy().is_none_or(|policy| policy.is_empty())
                 && spec.secret_bindings().is_empty()

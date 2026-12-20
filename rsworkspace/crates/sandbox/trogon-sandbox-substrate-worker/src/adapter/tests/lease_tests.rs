@@ -194,6 +194,13 @@ async fn a_lease_the_actor_cannot_serve_is_refused_before_any_actor_exists() -> 
         .ok_or("granted")?;
     assert!(matches!(error, SubstrateError::InvalidSpec(_)), "{error:?}");
 
+    let mut parts = super::super::tests_support::spec_parts()?;
+    parts.platform = serde_json::from_value(serde_json::json!({"guest": {"os": "linux", "architecture": "arm64"}}))?;
+    let mut foreign = lease_request(None, false)?;
+    foreign.spec = trogon_sandbox_contract::SandboxSpec::new(parts)?;
+    let error = provider.lease_inner(&foreign, &lease_id).await.err().ok_or("granted")?;
+    assert!(matches!(error, SubstrateError::GuestUnsupported(_)), "{error:?}");
+
     assert_eq!(control.resume_count() + control.get_count(), 0);
     Ok(())
 }
