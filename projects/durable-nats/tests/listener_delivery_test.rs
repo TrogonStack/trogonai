@@ -14,7 +14,7 @@ use testcontainers::{
     core::{IntoContainerPort, WaitFor},
     GenericImage, ImageExt,
 };
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 fn call(state: &mut OriginState, kind: &str, data: Value) {
     let request = RawRequest {
@@ -50,7 +50,7 @@ async fn broker() -> anyhow::Result<(
             .with_cmd(["-js"])
     })
     .await?;
-    let port = container.get_host_port_ipv4(4222).await?;
+    let port = published_port(&container, 4222).await;
     let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
     Ok((Some(container), nc))
 }

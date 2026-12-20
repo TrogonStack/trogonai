@@ -20,7 +20,7 @@ use testcontainers::{
     GenericImage, ImageExt,
 };
 use tokio::sync::{oneshot, watch};
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 fn fixture() -> Json {
     let path =
@@ -148,7 +148,7 @@ async fn live_transports_match_pinned_vectors() -> anyhow::Result<()> {
             .with_cmd(["-js"])
     })
     .await?;
-    let host_port = container.get_host_port_ipv4(4222).await?;
+    let host_port = published_port(&container, 4222).await;
     let nats_url = format!("nats://127.0.0.1:{host_port}");
     let nc = async_nats::connect(&nats_url).await?;
     let js = async_nats::jetstream::new(nc.clone());

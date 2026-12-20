@@ -148,30 +148,54 @@ impl FixtureDiagnostics {
         let budget = startup_timeout.unwrap_or(constants::DEFAULT_STARTUP_TIMEOUT);
         // The last snapshot starts early enough to use its whole collection budget before the start is cancelled.
         let offsets = [
-            Duration::from_secs(1),
             budget / 8,
             budget / 2,
             budget.saturating_sub(constants::COLLECTION_BUDGET),
         ];
-        // The start budget runs from here, not from `self.started`: tying the request to the lifeline comes between.
-        let began = Instant::now();
         // Snapshots race alongside the original runner future, so collection cannot
         // defer polling its timeout. These are time-based observations, not phase timings.
         async move {
+            let began = self.container_creation(connect).await;
             for offset in offsets {
                 tokio::time::sleep_until(began + offset).await;
-                if timeout(constants::COLLECTION_BUDGET, self.snapshot(connect()))
-                    .await
-                    .is_err()
-                {
-                    self.record(FixtureObservation::Collection {
-                        operation: CollectionOperation::StartupSnapshot,
-                        outcome: CollectionOutcome::CollectionTimeout,
-                    });
-                }
+                self.bounded_snapshot(connect()).await;
             }
         }
         .then(|()| std::future::pending())
+    }
+
+    /// Takes snapshots until one finds the container, and returns when the last one that did not was taken.
+    ///
+    /// testcontainers starts the startup budget only once the engine has created the container, which a loaded engine
+    /// can take longer than the whole budget to do. A snapshot before that costs the engine one lookup that finds
+    /// nothing.
+    async fn container_creation<F>(&self, connect: &impl Fn() -> F) -> Instant
+    where
+        F: Future<Output = Result<Docker, ClientError>>,
+    {
+        let mut not_yet_created = Instant::now();
+        tokio::time::sleep(constants::FIRST_SNAPSHOT).await;
+        loop {
+            let looked = Instant::now();
+            self.bounded_snapshot(connect()).await;
+            if self.evidence.lock().unwrap().container_id.is_some() {
+                return not_yet_created;
+            }
+            not_yet_created = looked;
+            tokio::time::sleep(constants::CREATION_POLL).await;
+        }
+    }
+
+    async fn bounded_snapshot(&self, connection: impl Future<Output = Result<Docker, ClientError>>) {
+        if timeout(constants::COLLECTION_BUDGET, self.snapshot(connection))
+            .await
+            .is_err()
+        {
+            self.record(FixtureObservation::Collection {
+                operation: CollectionOperation::StartupSnapshot,
+                outcome: CollectionOutcome::CollectionTimeout,
+            });
+        }
     }
 
     pub(crate) async fn capture(&self, container: &ContainerAsync<Nats>) -> String {

@@ -6,7 +6,7 @@ use testcontainers::{
     core::{IntoContainerPort, WaitFor},
     GenericImage, ImageExt,
 };
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 fn head() -> RequestHead {
     RequestHead {
@@ -39,7 +39,7 @@ async fn same_origin_tick_keeps_old_notifications_and_new_worker_dispatches_in_o
             .with_cmd(["-js"])
     })
     .await?;
-    let port = container.get_host_port_ipv4(4222).await?;
+    let port = published_port(&container, 4222).await;
     let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
     let js = async_nats::jetstream::new(nc);
     let kv = durable_nats::stream::ensure_kv(&js).await?;

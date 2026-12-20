@@ -2,7 +2,7 @@ use testcontainers::{
     core::{IntoContainerPort, Mount, WaitFor},
     ContainerAsync, GenericImage, ImageExt,
 };
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 pub async fn broker() -> anyhow::Result<(Option<ContainerAsync<GenericImage>>, async_nats::Client)>
 {
@@ -35,7 +35,7 @@ pub async fn broker() -> anyhow::Result<(Option<ContainerAsync<GenericImage>>, a
                 .with_cmd(["-c", "/nats.conf"])
         })
         .await?;
-        let port = container.get_host_port_ipv4(4222).await?;
+        let port = published_port(&container, 4222).await;
         (Some(container), format!("nats://127.0.0.1:{port}"))
     };
     let client = async_nats::connect(address).await?;

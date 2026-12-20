@@ -13,6 +13,8 @@ mod container_start_error;
 mod failed_start;
 mod lifeline;
 mod published_port;
+#[cfg(test)]
+mod stalled_engine;
 mod start_retries;
 mod subscription_barrier;
 mod tls_cluster;

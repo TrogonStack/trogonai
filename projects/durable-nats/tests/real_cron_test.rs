@@ -29,7 +29,7 @@ use testcontainers::{
     GenericImage, ImageExt,
 };
 use tokio::sync::watch;
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 // ─── Wire helpers (mirrors cmd/client.rs) ─────────────────────────────────────
 
@@ -112,7 +112,7 @@ async fn real_cron_schedule_fires_promise_on_debug_tick() {
     .await
     .expect("start NATS container");
 
-    let host_port = container.get_host_port_ipv4(4222).await.unwrap();
+    let host_port = published_port(&container, 4222).await;
     let nats_url = format!("nats://127.0.0.1:{host_port}");
 
     tokio::time::sleep(Duration::from_millis(500)).await;

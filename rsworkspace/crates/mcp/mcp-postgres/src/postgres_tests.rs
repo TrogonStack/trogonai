@@ -17,11 +17,14 @@ use testcontainers_modules::{
         core::client::docker_client_instance,
     },
 };
+use tokio::time::timeout;
 use trogon_nats::test_support::{published_port, start_tied};
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 const ABORTING_CHILD: &str = "MCP_POSTGRES_ABORTING_CHILD";
 const ABORTING_CHILD_ID: &str = "aborting-child-container=";
+/// How long one engine call gets before the test stops waiting for its reply.
+const ENGINE_CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A PostgreSQL server that goes with the test process however it ends, an abort or SIGKILL included.
 async fn start_postgres() -> ContainerAsync<Postgres> {
@@ -94,17 +97,14 @@ fn container_goes_when_its_test_process_aborts() {
         let docker = docker_client_instance().await.unwrap();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         loop {
-            match docker.inspect_container(&id, None).await {
+            // bollard waits two minutes for a reply, and for its body without end.
+            match timeout(ENGINE_CALL_TIMEOUT, docker.inspect_container(&id, None)).await {
                 // Only a 404 says the container is gone. While Podman removes it, an inspect can also answer with
                 // `stopped`, which bollard cannot decode, or with a 500.
-                Err(DockerError::DockerResponseServerError { status_code: 404, .. }) => break,
+                Ok(Err(DockerError::DockerResponseServerError { status_code: 404, .. })) => break,
                 answer if tokio::time::Instant::now() >= deadline => {
-                    let _ = docker
-                        .remove_container(
-                            &id,
-                            Some(RemoveContainerOptionsBuilder::new().force(true).v(true).build()),
-                        )
-                        .await;
+                    let options = RemoveContainerOptionsBuilder::new().force(true).v(true).build();
+                    let _ = timeout(ENGINE_CALL_TIMEOUT, docker.remove_container(&id, Some(options))).await;
                     panic!("the container {id} outlived its aborted test process; last inspect: {answer:?}");
                 }
                 _ => tokio::time::sleep(Duration::from_millis(200)).await,

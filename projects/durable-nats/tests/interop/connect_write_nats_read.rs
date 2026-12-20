@@ -19,7 +19,7 @@ use testcontainers::{
     GenericImage, ImageExt,
 };
 use tokio::process::{Child, Command};
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 fn random_hex(n: usize) -> String {
     use rand::RngCore;
@@ -40,10 +40,7 @@ async fn connect_write_nats_read() -> anyhow::Result<()> {
     .await
     .map_err(|e| anyhow::anyhow!("start NATS container: {e}"))?;
 
-    let host_port = container
-        .get_host_port_ipv4(4222)
-        .await
-        .map_err(|e| anyhow::anyhow!("get host port: {e}"))?;
+    let host_port = published_port(&container, 4222).await;
 
     let nats_url = format!("nats://127.0.0.1:{host_port}");
 
@@ -482,7 +479,7 @@ async fn unavailable_clock_defers_nats_and_rejects_connect_until_a_probe_arrives
             .with_cmd(["-js"])
     })
     .await?;
-    let port = container.get_host_port_ipv4(4222).await?;
+    let port = published_port(&container, 4222).await;
     let url = format!("nats://127.0.0.1:{port}");
     let nc = async_nats::connect(&url).await?;
     let js = async_nats::jetstream::new(nc.clone());

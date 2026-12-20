@@ -12,6 +12,7 @@ use sha2::{Digest as _, Sha256};
 use testcontainers_modules::nats::Nats;
 use testcontainers_modules::testcontainers::{
     ContainerAsync, ContainerRequest, ImageExt as _,
+    bollard::{Docker, models::ContainerInspectResponse},
     core::{IntoContainerPort as _, client::docker_client_instance},
     runners::AsyncRunner as _,
 };
@@ -21,8 +22,8 @@ use trogon_std::secret_string::SecretString;
 use crate::{NatsAuth, NatsConfig, NatsTls, connect_once};
 
 use super::{
-    CONNECT_TIMEOUT, ConfiguredFixtureStartupError, NATS_CLIENT_PORT, NATS_IMAGE_TAG, START_TIMEOUT, TestServer,
-    failed_start, image, start_retries::start_with_retries,
+    CONNECT_TIMEOUT, ConfiguredFixtureStartupError, NATS_CLIENT_PORT, NATS_IMAGE_TAG, READY_TIMEOUT, START_TIMEOUT,
+    TestServer, failed_start, image, start_retries::start_with_retries,
 };
 
 const LABEL: &str = "trogonai.fixture";
@@ -268,10 +269,7 @@ pub(super) async fn ownership(
     let docker = docker_client_instance()
         .await
         .map_err(|_| ConfiguredFixtureError::Ownership)?;
-    let inspected = docker
-        .inspect_container(container.id(), None)
-        .await
-        .map_err(|_| ConfiguredFixtureError::Ownership)?;
+    let inspected = inspect(&docker, container.id()).await?;
     let expected_image = format!("nats:{NATS_IMAGE_TAG}");
     let selected_config = inspected.config.as_ref().ok_or(ConfiguredFixtureError::Ownership)?;
     if inspected.id.as_deref() != Some(container.id())
@@ -325,6 +323,14 @@ pub(super) async fn ownership(
         config_sha256: configured.config_sha256.clone(),
         environment_names: configured.environment_names.clone(),
     })
+}
+
+/// Bounded here because bollard waits two minutes for a reply, and for its body without end.
+async fn inspect(docker: &Docker, id: &str) -> Result<ContainerInspectResponse, ConfiguredFixtureError> {
+    tokio::time::timeout(READY_TIMEOUT, docker.inspect_container(id, None))
+        .await
+        .map_err(|_| ConfiguredFixtureError::Ownership)?
+        .map_err(|_| ConfiguredFixtureError::Ownership)
 }
 
 /// Docker records the image reference as requested; Podman records the short name it resolved, which for an

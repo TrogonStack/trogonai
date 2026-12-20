@@ -13,7 +13,7 @@ use testcontainers::{
     GenericImage, ImageExt,
 };
 use tokio::sync::{oneshot, watch};
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 fn new_corr_id() -> String {
     use rand::RngCore;
@@ -109,7 +109,7 @@ async fn compensation_round_trip_over_connect_and_nats() -> anyhow::Result<()> {
             .with_cmd(["-js"])
     })
     .await?;
-    let port = container.get_host_port_ipv4(4222).await?;
+    let port = published_port(&container, 4222).await;
     let nats_url = format!("nats://127.0.0.1:{port}");
     let nc = async_nats::connect(&nats_url).await?;
     let js = async_nats::jetstream::new(nc.clone());
@@ -354,7 +354,7 @@ async fn compensation_begin_requires_original_failure_on_both_transports() -> an
             .with_cmd(["-js"])
     })
     .await?;
-    let port = container.get_host_port_ipv4(4222).await?;
+    let port = published_port(&container, 4222).await;
     let nats_url = format!("nats://127.0.0.1:{port}");
     let nc = async_nats::connect(&nats_url).await?;
     let js = async_nats::jetstream::new(nc.clone());

@@ -7,7 +7,7 @@ use testcontainers::{
     core::{IntoContainerPort, WaitFor},
     GenericImage, ImageExt,
 };
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 #[tokio::test]
 #[ignore = "requires Docker"]
@@ -20,7 +20,7 @@ async fn a_year_9999_deadline_does_not_overflow_into_an_immediate_broker_deliver
             .with_cmd(["-js"])
     })
     .await?;
-    let port = container.get_host_port_ipv4(4222).await?;
+    let port = published_port(&container, 4222).await;
     let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
     let js = async_nats::jetstream::new(nc);
     durable_nats::stream::ensure_stream(&js, 1).await?;

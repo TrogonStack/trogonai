@@ -10,7 +10,7 @@ use testcontainers::{
     core::{IntoContainerPort, Mount, WaitFor},
     GenericImage, ImageExt,
 };
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
@@ -30,7 +30,7 @@ async fn real_broker_recovers_exact_cap_legacy_state_and_debug_reads_its_manifes
             .with_cmd(["-c", "/nats.conf"])
     })
     .await?;
-    let port = container.get_host_port_ipv4(4222).await?;
+    let port = published_port(&container, 4222).await;
     let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
     let js = async_nats::jetstream::new(nc.clone());
     durable_nats::stream::ensure_stream(&js, 1).await?;
@@ -99,7 +99,7 @@ async fn real_broker_migrates_a_large_origin_without_receipt_headroom() -> anyho
             .with_cmd(["-c", "/nats.conf"])
     })
     .await?;
-    let port = container.get_host_port_ipv4(4222).await?;
+    let port = published_port(&container, 4222).await;
     let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
     let js = async_nats::jetstream::new(nc.clone());
     durable_nats::stream::ensure_stream(&js, 1).await?;

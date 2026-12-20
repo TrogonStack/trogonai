@@ -5,7 +5,7 @@ use testcontainers::{
     core::{IntoContainerPort, WaitFor},
     GenericImage, ImageExt,
 };
-use trogon_nats::test_support::start_tied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 async fn broker() -> anyhow::Result<(
     testcontainers::ContainerAsync<GenericImage>,
@@ -29,7 +29,7 @@ async fn broker_version(
             .with_cmd(["-js"])
     })
     .await?;
-    let port = container.get_host_port_ipv4(4222).await?;
+    let port = published_port(&container, 4222).await;
     let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
     Ok((container, nc.clone(), async_nats::jetstream::new(nc)))
 }
@@ -171,7 +171,7 @@ async fn server_rejects_pre_cron_brokers_before_creating_state_or_reporting_read
 async fn serve_commands_reject_old_brokers_without_creating_engine_resources() -> anyhow::Result<()>
 {
     let (container, _nc, js) = broker_version("2.12-alpine").await?;
-    let port = container.get_host_port_ipv4(4222).await?;
+    let port = published_port(&container, 4222).await;
     let url = format!("nats://127.0.0.1:{port}");
     for command in ["serve", "connect-serve"] {
         let output = tokio::time::timeout(

@@ -8,11 +8,26 @@ use testcontainers_modules::testcontainers::core::{
 };
 
 use crate::test_support::{
-    ConfiguredFixtureStartupError, ContainerStartError, NATS_CLIENT_PORT, failed_start::tests::taken_port,
+    ConfiguredFixtureError, ConfiguredFixtureStartupError, ContainerStartError, NATS_CLIENT_PORT, READY_TIMEOUT,
+    failed_start::tests::taken_port, stalled_engine::stalled_engine,
 };
 
 fn startup_error(source: TestcontainersError) -> ConfiguredFixtureStartupError {
     ContainerStartError { attempts: 1, source }.into()
+}
+
+#[tokio::test]
+async fn an_engine_that_never_answers_ends_the_ownership_check_at_its_budget() {
+    let docker = stalled_engine().await;
+    let started = tokio::time::Instant::now();
+    let result = super::inspect(&docker, "stalled").await;
+
+    assert!(matches!(result, Err(ConfiguredFixtureError::Ownership)));
+    let waited = started.elapsed();
+    assert!(
+        (READY_TIMEOUT..READY_TIMEOUT * 2).contains(&waited),
+        "waited {waited:?}"
+    );
 }
 
 #[tokio::test]
