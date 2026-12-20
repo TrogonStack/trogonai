@@ -19,7 +19,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::{self, PemObject};
@@ -194,10 +194,7 @@ impl ExtraTlsRoots {
             .chain(extras.iter())
             .map(|certificate| ureq::tls::Certificate::from_der(certificate.as_ref()).to_owned())
             .collect();
-        let tls_config = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::Rustls)
-            .root_certs(roots.into())
-            .build();
+        let tls_config = client_tls_config(roots.into());
         Ok(Self {
             source: source.to_path_buf(),
             count,
@@ -273,6 +270,23 @@ pub fn process_extra_roots() -> Option<&'static ExtraTlsRoots> {
     PROCESS_EXTRA_ROOTS.get()
 }
 
-pub(crate) fn process_tls_config() -> Option<&'static ureq::tls::TlsConfig> {
-    process_extra_roots().map(ExtraTlsRoots::tls_config)
+/// The TLS configuration of a client that trusts exactly `roots`.
+///
+/// It always names its crypto provider: left unset, `ureq` takes the process
+/// default, or `ring`, which has no post-quantum key exchange.
+pub(crate) fn client_tls_config(roots: ureq::tls::RootCerts) -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .root_certs(roots)
+        .unversioned_rustls_crypto_provider(Arc::new(trogon_std::post_quantum_preferred_provider()))
+        .build()
+}
+
+/// The configuration of a client given no roots of its own: the bundled public
+/// roots, plus the process's extra ones.
+pub(crate) fn process_tls_config() -> ureq::tls::TlsConfig {
+    process_extra_roots().map_or_else(
+        || client_tls_config(ureq::tls::RootCerts::WebPki),
+        |roots| roots.tls_config().clone(),
+    )
 }

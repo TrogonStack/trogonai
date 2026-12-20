@@ -7,7 +7,7 @@ use trogonai_harness_tooling::managed_execution_contract::{
 };
 
 use super::fields::ShellSurface;
-use super::input::Action;
+use super::input::{Action, Key};
 
 mod constants;
 use constants::ACTION_DESCRIPTION;
@@ -88,9 +88,15 @@ fn session_properties() -> Vec<Property> {
             max_length: Some(MAX_WRITE_BYTES),
             ..text("chars")
         }
-        .described(
-            "interact: exact text to type. Enter is a newline, Ctrl-C is U+0003; backslash-n is two characters.",
-        ),
+        .described("interact: text to type, such as \"ledger\\n\"."),
+        Property::new(
+            "keys",
+            PropertyValue::ListOf {
+                json_type: JsonType::String,
+                enum_values: Key::ALL.map(|key| key.label().to_owned()).to_vec(),
+            },
+        )
+        .described("interact: keys to press in order, after chars, such as [\"down\",\"down\",\"enter\"]."),
         // Left untyped, models send it as a string, which the decoder refuses (#2788).
         at_most("yield_time_ms", u64::from(MAX_WAIT_CEILING_MS))
             .described("run and interact: ms to wait for output before returning."),

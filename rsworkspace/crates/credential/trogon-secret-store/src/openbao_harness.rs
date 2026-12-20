@@ -20,7 +20,7 @@ use testcontainers_modules::testcontainers::{
 };
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 use trogon_std::GetNow;
 use trogon_std::fs::MemFs;
 use url::Url;
@@ -220,27 +220,25 @@ impl AuditedOpenBao {
     pub(crate) async fn start() -> Self {
         let audit_config =
             format!("audit \"file\" \"release\" {{\n  options = {{\n    file_path = \"{AUDIT_LOG_PATH}\"\n  }}\n}}\n");
-        let container = GenericImage::new(OPENBAO_IMAGE, OPENBAO_IMAGE_TAG)
-            .with_wait_for(WaitFor::message_on_stdout(
-                "Development mode should NOT be used in production",
-            ))
-            .with_exposed_port(OPENBAO_PORT.tcp())
-            .with_copy_to(AUDIT_CONFIG_PATH, audit_config.into_bytes())
-            .with_cmd(vec![
-                "server".to_string(),
-                "-dev".to_string(),
-                format!("-dev-root-token-id={OPENBAO_ROOT_TOKEN}"),
-                "-dev-listen-address=0.0.0.0:8200".to_string(),
-                format!("-config={AUDIT_CONFIG_PATH}"),
-            ])
-            .start_tied()
-            .await
-            .expect("start OpenBao testcontainer");
+        let container = start_tied(|| {
+            GenericImage::new(OPENBAO_IMAGE, OPENBAO_IMAGE_TAG)
+                .with_wait_for(WaitFor::message_on_stdout(
+                    "Development mode should NOT be used in production",
+                ))
+                .with_exposed_port(OPENBAO_PORT.tcp())
+                .with_copy_to(AUDIT_CONFIG_PATH, audit_config.clone().into_bytes())
+                .with_cmd(vec![
+                    "server".to_string(),
+                    "-dev".to_string(),
+                    format!("-dev-root-token-id={OPENBAO_ROOT_TOKEN}"),
+                    "-dev-listen-address=0.0.0.0:8200".to_string(),
+                    format!("-config={AUDIT_CONFIG_PATH}"),
+                ])
+        })
+        .await
+        .expect("start OpenBao testcontainer");
         let host = container.get_host().await.expect("get OpenBao testcontainer host");
-        let port = container
-            .get_host_port_ipv4(OPENBAO_PORT)
-            .await
-            .expect("get OpenBao testcontainer port");
+        let port = published_port(&container, OPENBAO_PORT).await;
         let openbao = Self {
             container,
             address: format!("http://{host}:{port}"),

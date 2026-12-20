@@ -1,6 +1,7 @@
 use trogon_sandbox_contract::{CapabilityRequirements, Digest, ProviderCapabilityProfile, ProviderKind};
 
 use super::heartbeat_selection::heartbeat_has_cached_digest;
+use super::image_fit::template_allows;
 use super::{
     ProviderSelection, ProviderSelectionError, WorkerRegistry, WorkerSelectionConstraints, prefers_targeted_dispatch,
     requires_targeted_dispatch,
@@ -83,23 +84,15 @@ async fn candidate(
                     || (worker.profile.provider == ProviderKind::Celesto
                         && constraints.guest_spec.is_none_or(|(_, spec)| {
                             let memory_mib = spec.memory_mib().get();
-                            let memory_matches = worker
+                            worker
                                 .profile
                                 .resources
                                 .memory_mib
-                                .is_some_and(|range| range.min() == memory_mib && range.max() == memory_mib);
-                            let template_matches =
-                                worker.profile.placement.template.as_deref().is_some_and(|template| {
-                                    matches!(
-                                        spec.image(),
-                                        trogon_sandbox_contract::SandboxImage::Registry {
-                                            reference,
-                                            pull_secret: None
-                                        } if reference.allowlist_string() == template
-                                    )
-                                });
-                            memory_matches && template_matches
+                                .is_some_and(|range| range.min() == memory_mib && range.max() == memory_mib)
                         })))
+                && constraints
+                    .guest_spec
+                    .is_none_or(|(_, spec)| template_allows(&worker.profile.placement, spec.image()))
                 && constraints.guest.is_none_or(|target| {
                     constraints.guest_spec.is_none_or(|(tenant, spec)| {
                         match worker.profile.placement.guest_boot.as_ref() {

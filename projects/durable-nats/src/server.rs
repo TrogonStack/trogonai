@@ -6,10 +6,9 @@ use futures::StreamExt;
 use url::Url;
 
 use crate::debug::DebugMode;
-use crate::pipeline::{flush_outbox, NatsIo, OutboxStatus};
+use crate::pipeline::{flush_outbox, NatsIo, OutboxStatus, RequestExecutor};
 use crate::protocol::{OutgoingMessage, OutgoingTimeout, RawRequest};
 use crate::recovery::{origins_with_sendable_outbox, OutboxRecovery};
-use crate::store::Cache;
 use crate::stream::{ensure_kv, DEBUG_KEY, STREAM_NAME};
 
 /// Collects string keys from the KV store, filtering out errors and returning
@@ -277,7 +276,7 @@ pub async fn serve_with_debug_flag_max_deliver_and_limit(
         let rt = retry_ttl;
         let ctx_c = ctx.clone();
         let handle = tokio::spawn(async move {
-            let mut cache: Cache = HashMap::new();
+            let executor = RequestExecutor::default();
             let mut fetch_backoff = Duration::from_millis(100);
             loop {
                 if !*ctx_c.borrow() {
@@ -311,7 +310,7 @@ pub async fn serve_with_debug_flag_max_deliver_and_limit(
                                 &nc_c,
                                 &js_c,
                                 &kv_c,
-                                &mut cache,
+                                &executor,
                                 debug,
                                 &dm,
                                 msg,
@@ -392,7 +391,7 @@ async fn process_message_with_limit(
     nc: &async_nats::Client,
     js: &async_nats::jetstream::Context,
     kv: &async_nats::jetstream::kv::Store,
-    cache: &mut Cache,
+    executor: &RequestExecutor,
     debug: bool,
     debug_mode: &DebugMode,
     msg: async_nats::jetstream::Message,
@@ -502,27 +501,25 @@ async fn process_message_with_limit(
         return;
     }
 
-    let resp = match crate::pipeline::execute_request_with_limit_on_transport(
-        nc,
-        js,
-        kv,
-        cache,
-        &origin,
-        &req,
-        crate::pipeline::ExecuteOptions {
-            now: 0,
-            headers,
-            debug: debug && debug_mode_active,
-            publish_outbox: !debug_mode_active,
-            server_url,
-            retry_ttl,
-            clock: &clock,
-            recovery: &recovery,
-        },
-        task_execution_limit,
-        crate::events::Transport::Nats,
-    )
-    .await
+    let resp = match executor
+        .execute(
+            NatsIo { nc, js, kv },
+            &origin,
+            &req,
+            crate::pipeline::ExecuteOptions {
+                now: 0,
+                headers,
+                debug: debug && debug_mode_active,
+                publish_outbox: !debug_mode_active,
+                server_url,
+                retry_ttl,
+                clock: &clock,
+                recovery: &recovery,
+            },
+            task_execution_limit,
+            crate::events::Transport::Nats,
+        )
+        .await
     {
         Ok(resp) => resp,
         Err(e @ crate::pipeline::ExecuteError::StateTooLarge { .. }) => {

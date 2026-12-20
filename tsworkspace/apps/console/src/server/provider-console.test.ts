@@ -113,6 +113,24 @@ it('requests the public provider origin from the signed-in status endpoint', asy
   expect((await call('POST', '/auth/provider/status', { origin, accept: 'application/json' })).status).toBe(200);
 });
 
+it('forwards the well-known authentication configuration without forwarding browser credentials', async () => {
+  const seen = vi.fn();
+  const call = await fixture((req, res) => {
+    seen(req.method, req.url, req.headers.origin, req.headers.cookie, req.headers.authorization);
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"kind":"DashboardAuthentication"}');
+  });
+  for (const path of ['/.well-known/trogonai-authentication', '/auth/config']) {
+    for (const target of [path, path + '?source=console']) {
+      const reply = await call('GET', target, { cookie: 'session=private', authorization: 'unused' });
+      expect(reply.status).toBe(200);
+      expect(reply.text).toBe('{"kind":"DashboardAuthentication"}');
+      expect(reply.headers['content-type']).toBe('application/json');
+      expect(reply.headers['cache-control']).toBe('no-store');
+      expect(seen).toHaveBeenLastCalledWith('GET', target, undefined, undefined, undefined);
+    }
+  }
+});
+
 it('preserves manual callback completion, account forms and Connect request bodies', async () => {
   const seen = vi.fn();
   const call = await fixture(async (req, res) => {

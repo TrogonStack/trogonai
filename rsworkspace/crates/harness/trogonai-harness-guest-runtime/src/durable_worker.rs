@@ -3,6 +3,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use trogonai_harness_acp::embedding::SessionRuntime;
+use trogonai_harness_agent::portable_journal::JournalError;
+use trogonai_harness_host::journal::JournalStoreError;
 
 use super::bindings::exports::trogonstack::trogonai::durable_worker_v1 as wit;
 use super::bindings::trogonstack::trogonai::durable_journal_v1 as journal;
@@ -34,7 +36,7 @@ impl Worker {
         }
     }
 
-    fn check_session(&self) -> Result<(), wit::LifecycleError> {
+    async fn check_session(&self) -> Result<(), wit::LifecycleError> {
         if self.journal.is_closed() {
             return Err(wit::LifecycleError::Closed);
         }
@@ -44,7 +46,10 @@ impl Worker {
         if self.runtime.has_pending_permission() {
             return Err(wit::LifecycleError::PendingApproval);
         }
-        self.store.binding.check().map_err(binding_error)
+        self.store
+            .current(journal::ClaimAccess::Execution)
+            .await
+            .map_err(authority_error)
     }
 }
 
@@ -68,7 +73,9 @@ impl wit::Guest for super::bindings::Component {
 
     async fn attach(session: wit::SessionBorrow<'_>) -> Result<wit::Worker, wit::LifecycleError> {
         let session = session.get::<Session>();
-        let store = BoundStore::open(session.canonical_id()).map_err(binding_error)?;
+        let store = BoundStore::open_confirmed(session.canonical_id())
+            .await
+            .map_err(admission_error)?;
         if session.journal.is_closed() {
             return Err(wit::LifecycleError::Closed);
         }
@@ -85,7 +92,10 @@ impl wit::Guest for super::bindings::Component {
             .runtime
             .attach_confirmed_worker(store.clone(), store.claim.clone())
             .await
-            .map_err(|_| wit::LifecycleError::Denied)?;
+            .map_err(|error| match error {
+                JournalError::Store(JournalStoreError::Unavailable) => wit::LifecycleError::Unavailable,
+                _ => wit::LifecycleError::Denied,
+            })?;
         *session.bound.borrow_mut() = Some(store.clone());
         Ok(wit::Worker::new(Worker::new(session, store, Ownership::Attached)))
     }
@@ -98,7 +108,7 @@ impl wit::GuestWorker for Worker {
             disposition: super::bindings::exports::trogonstack::trogonai::agent::Disposition::Rejected,
             message: Some(message),
         };
-        if let Err(error) = self.check_session() {
+        if let Err(error) = self.check_session().await {
             return rejected(format!("durable activation refused: {error:?}"));
         }
         if self.ownership.get() != Ownership::Restored {
@@ -121,11 +131,11 @@ impl wit::GuestWorker for Worker {
     }
 
     async fn suspend(&self) -> Result<wit::Suspension, wit::LifecycleError> {
-        self.check_session()?;
+        self.check_session().await?;
         if self.ownership.get() != Ownership::Attached || !self.journal.is_active() {
             return Err(wit::LifecycleError::Closed);
         }
-        let retained = self.store.binding.suspend().await.map_err(binding_error)?;
+        let retained = self.store.suspend().await.map_err(binding_error)?;
         self.ownership.set(Ownership::Suspended);
         self.journal.close();
         Ok(wit::Suspension {
@@ -147,9 +157,10 @@ impl wit::GuestWorker for Worker {
 
 fn admission_error(error: journal::AdmissionError) -> wit::LifecycleError {
     match error {
-        journal::AdmissionError::Denied | journal::AdmissionError::Unavailable => wit::LifecycleError::Denied,
+        journal::AdmissionError::Denied => wit::LifecycleError::Denied,
         journal::AdmissionError::Stale => wit::LifecycleError::Stale,
         journal::AdmissionError::Unsupported => wit::LifecycleError::Unsupported,
+        journal::AdmissionError::Unavailable => wit::LifecycleError::Unavailable,
     }
 }
 
@@ -158,5 +169,15 @@ fn binding_error(error: journal::BindingError) -> wit::LifecycleError {
         journal::BindingError::Denied => wit::LifecycleError::Denied,
         journal::BindingError::Stale => wit::LifecycleError::Stale,
         journal::BindingError::Unsupported => wit::LifecycleError::Unsupported,
+        journal::BindingError::Unavailable => wit::LifecycleError::Unavailable,
+    }
+}
+
+fn authority_error(error: journal::AuthorityError) -> wit::LifecycleError {
+    match error {
+        journal::AuthorityError::Denied => wit::LifecycleError::Denied,
+        journal::AuthorityError::Unavailable => wit::LifecycleError::Unavailable,
+        journal::AuthorityError::Unsupported => wit::LifecycleError::Unsupported,
+        _ => wit::LifecycleError::Stale,
     }
 }

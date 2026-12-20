@@ -16,6 +16,7 @@
     }
   },
   "scripts": {
+    "lint": "oxlint .",
     "test": "node --test tests/*.test.js"
   },
   "devDependencies": {

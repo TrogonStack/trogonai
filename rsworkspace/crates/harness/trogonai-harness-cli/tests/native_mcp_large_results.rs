@@ -1,7 +1,6 @@
 //! Large MCP text must survive native saved turns without growing model output.
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -10,6 +9,10 @@ use terminal_acceptance_tests::Reply;
 
 use terminal_acceptance_tests::private_modes;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -41,7 +44,7 @@ fn configure(profile: &terminal_acceptance_tests::Profile) {
     let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     settings["permission"] = json!({"*":"deny", "capability_search":"allow", "mcp_select_tool":"allow", "mcp_bulk_large":"allow", "read_tool_result":"allow"});
     std::fs::write(path, settings.to_string()).unwrap();
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_large_text_server.py");
+    let fixture = fixture::path("mcp_large_text_server.py");
     private_modes::write_private(
         profile.home().join(".trogonai-agent/mcp.json"),
         json!({"mcp":{"bulk":{
@@ -55,7 +58,7 @@ fn configure(profile: &terminal_acceptance_tests::Profile) {
 fn run_ask(profile: &terminal_acceptance_tests::Profile, label: &str, extra: &[&str]) {
     let stdout = profile.home().join(format!("{label}-stdout.internal.trogonai.md"));
     let stderr = profile.home().join(format!("{label}-stderr.internal.trogonai.md"));
-    let mut child = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    let mut child = Command::new(agent_binary::path())
         .arg("ask")
         .args(extra)
         .arg("Run the controlled tool acceptance request.")

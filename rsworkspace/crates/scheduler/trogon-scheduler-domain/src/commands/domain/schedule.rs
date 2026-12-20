@@ -13,6 +13,18 @@ use super::{
 #[derive(Debug, thiserror::Error)]
 pub enum ScheduleError {
     #[error("{0}")]
+    EveryDuration(
+        #[from]
+        #[source]
+        EveryDurationError,
+    ),
+    #[error("{0}")]
+    EveryStartsAt(
+        #[from]
+        #[source]
+        EveryStartsAtError,
+    ),
+    #[error("{0}")]
     CronExpression(
         #[from]
         #[source]
@@ -45,6 +57,7 @@ pub enum Schedule {
     },
     Every {
         every: EveryDuration,
+        starts_at: Option<EveryStartsAt>,
     },
     Cron {
         expr: CronExpression,
@@ -63,6 +76,15 @@ impl Schedule {
     pub fn every(every: Duration) -> Result<Self, EveryDurationError> {
         Ok(Self::Every {
             every: EveryDuration::new(every)?,
+            starts_at: None,
+        })
+    }
+
+    /// An interval whose occurrences are `starts_at + k * every` for `k >= 0`.
+    pub fn every_from(every: Duration, starts_at: DateTime<Utc>) -> Result<Self, ScheduleError> {
+        Ok(Self::Every {
+            every: EveryDuration::new(every)?,
+            starts_at: Some(EveryStartsAt::new(starts_at)?),
         })
     }
 
@@ -150,6 +172,36 @@ impl TryFrom<u64> for EveryDuration {
 
     fn try_from(value: u64) -> Result<Self, Self::Error> {
         Self::from_secs(value)
+    }
+}
+
+/// Instant that fixes the phase of an interval schedule.
+///
+/// Any instant a protobuf `Timestamp` can carry is valid, including one far in
+/// the past: it only defines which slots `starts_at + k * every` exist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct EveryStartsAt(DateTime<Utc>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum EveryStartsAtError {
+    #[error("every starts_at {actual} must be between 0001-01-01T00:00:00Z and 9999-12-31T23:59:59.999999999Z")]
+    OutOfRange { actual: DateTime<Utc> },
+}
+
+impl EveryStartsAt {
+    const MIN_SECONDS: i64 = -62_135_596_800;
+    const MAX_SECONDS: i64 = 253_402_300_799;
+
+    pub fn new(starts_at: DateTime<Utc>) -> Result<Self, EveryStartsAtError> {
+        if !(Self::MIN_SECONDS..=Self::MAX_SECONDS).contains(&starts_at.timestamp()) {
+            return Err(EveryStartsAtError::OutOfRange { actual: starts_at });
+        }
+
+        Ok(Self(starts_at))
+    }
+
+    pub fn as_datetime(self) -> DateTime<Utc> {
+        self.0
     }
 }
 
@@ -762,7 +814,10 @@ impl From<&Schedule> for ScheduleEventSchedule {
     fn from(value: &Schedule) -> Self {
         match value {
             Schedule::At { at } => Self::At { at: *at },
-            Schedule::Every { every } => Self::Every { every: *every },
+            Schedule::Every { every, starts_at } => Self::Every {
+                every: *every,
+                starts_at: *starts_at,
+            },
             Schedule::Cron { expr, timezone } => Self::Cron {
                 expr: expr.clone(),
                 timezone: timezone.clone(),

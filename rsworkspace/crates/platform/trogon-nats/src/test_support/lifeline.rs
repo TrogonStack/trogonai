@@ -12,18 +12,22 @@
 //! on exit, the lifeline included.
 //!
 //! Containers a process other than the test starts join the lifeline the same way: the Docker worker under test
-//! takes the lifeline id in `SANDBOX_DOCKER_TEST_LIFELINE_CONTAINER` and puts its workloads in that PID namespace
-//! (`killed_run_workloads` in `trogon-sandbox-docker-worker` kills a run and checks this).
+//! takes the lifeline id in [`trogon_std::docker::TEST_LIFELINE_CONTAINER_ENV`] and puts its workloads in that PID
+//! namespace (`killed_run_workloads` in `trogon-sandbox-docker-worker` kills a run and checks this).
 //!
 //! Some containers cannot share the lifeline's PID namespace: a restored process needs one of its own, and a warm-pool
-//! container is reset by killing every process but its PID 1, which there would end the lifeline. They carry the
+//! container is reset by killing every process but its PID 1, which there would end the lifeline. Nor can a container
+//! a test stops while an exec runs in it, such as an open terminal: without its own PID namespace the exec outlives
+//! the container's first process, and Podman 4.9 does not remove a container with a running exec. They carry the
 //! lifeline's label instead, and so does every tied container. The next test process on the host to start a
 //! lifeline removes every labelled container whose lifeline no longer runs ([`reclaim`]), the containers Docker did
 //! not remove on its own included.
 //!
 //! Observed: rootless Podman leaves the lifeline as an exited container after a SIGKILL (still there 15 s later)
-//! although it was started to be removed on exit; Docker removes it. The lifeline carries [`LISTENER_LABEL`], so
-//! the reclaim removes such exited lifelines too.
+//! although it was started to be removed on exit; Docker removes it. Podman 4.9 refuses the removal while a tied
+//! container still shares the PID namespace and then reports the lifeline as `stopped` for good, a state bollard cannot
+//! decode. The lifeline carries [`LISTENER_LABEL`], so the reclaim has the engine prune such lifelines
+//! ([`prune_lifelines`]).
 //!
 //! The testcontainers 0.27 watchdog panics on a tied container, which Docker already removes, and so never ends
 //! the process on SIGTERM, SIGINT or SIGQUIT. The lifeline ends it `WATCHDOG_GRACE` after the signal instead.
@@ -43,27 +47,28 @@ use futures::StreamExt;
 use testcontainers_modules::testcontainers::bollard::{
     Docker,
     errors::Error as DockerError,
-    models::{ContainerStateStatusEnum, ContainerSummary, ContainerSummaryStateEnum},
-    query_parameters::{KillContainerOptions, ListContainersOptionsBuilder, RemoveContainerOptionsBuilder},
+    models::{ContainerState, ContainerStateStatusEnum, ContainerSummary},
+    query_parameters::{ListContainersOptionsBuilder, PruneContainersOptionsBuilder},
 };
 use testcontainers_modules::testcontainers::{
-    ContainerAsync, ContainerRequest, GenericImage, Image, ImageExt, TestcontainersError,
+    ContainerAsync, ContainerRequest, GenericImage, Image, ImageExt,
     core::{IntoContainerPort, client::docker_client_instance},
     runners::AsyncRunner,
 };
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::sync::OnceCell;
+use trogon_std::docker::{TEST_LIFELINE_LABEL, is_missing_container};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use super::{
-    NATS_IMAGE_TAG, START_ATTEMPTS, START_RETRY_PAUSE, START_TIMEOUT, failed_start, is_transient_docker_failure,
-    published_port, start_failure,
+    ContainerStartError, NATS_IMAGE_TAG, START_TIMEOUT, failed_start, kill_then_remove, published_port, start_failure,
+    start_retries::start_with_retries,
 };
 
-/// Names the lifeline a container is tied to, or that removes it once it ends; see the module docs.
-/// `trogon_sandbox_providers::TEST_LIFELINE_LABEL` names the same label for the containers a Docker worker creates.
-pub const LABEL: &str = "org.trogonai.test-lifeline";
+#[cfg(test)]
+mod tests;
+
 /// Marks a lifeline container itself.
 pub(super) const LISTENER_LABEL: &str = "org.trogonai.test-lifeline.listener";
 /// At most one reclaim per user on a host in this interval, so a run of many short test processes lists the engine
@@ -72,7 +77,13 @@ const RECLAIM_INTERVAL: Duration = Duration::from_secs(30);
 /// What one reclaim may take; anything left over goes at the next.
 const RECLAIM_LIMIT: Duration = Duration::from_secs(20);
 const RECLAIM_REMOVALS_AT_ONCE: usize = 8;
-const PORT: u16 = 9999;
+/// How long the engine may go on giving an answer that passes; see [`settled`].
+const SETTLE_LIMIT: Duration = Duration::from_secs(5);
+/// Keeps the reclaim from a lifeline another process has created and not started yet.
+pub(super) const RECLAIMED_LIFELINE_AGE: &str = "10m";
+/// The start time both engines report for a container that never started.
+const NEVER: &str = "0001-01-01T00:00:00Z";
+pub(super) const PORT: u16 = 9999;
 /// Seconds the lifeline waits for its process to connect; well past the readiness budget below.
 const ACCEPT_TIMEOUT_SECS: &str = "60";
 const READY: &[u8; 6] = b"ready\n";
@@ -102,20 +113,25 @@ pub async fn process_lifeline() -> &'static str {
 /// The `--label` value that ties a container started outside the fixtures here to this process's lifeline for the
 /// reclaim, where it cannot share the lifeline's PID namespace.
 pub async fn process_lifeline_label() -> String {
-    format!("{LABEL}={}", process_lifeline().await)
+    format!("{TEST_LIFELINE_LABEL}={}", process_lifeline().await)
 }
 
 /// Starts a container of any image tied to the process lifeline, so it goes with the test process however that
-/// process ends, and Docker removes it once it stops. A test that starts its own container calls `.start_tied()`
-/// where it would call `.start()`. Not for a container that is stopped and started again: Docker would remove it at
-/// the first stop.
-pub trait StartTied<I: Image>: Into<ContainerRequest<I>> + Send {
-    fn start_tied(self) -> impl Future<Output = Result<ContainerAsync<I>, TestcontainersError>> + Send {
-        async move { tie(self.into(), true).await.start().await }
-    }
+/// process ends, and Docker removes it once it stops. A test that starts its own container calls
+/// `start_tied(|| request)` where it would call `request.start()`. Not for a container that is stopped and started
+/// again: Docker would remove it at the first stop.
+///
+/// `build` makes the request of one attempt: a start that meets a taken host port or another Docker server error is
+/// repeated like the brokers' are, and testcontainers cannot repeat a request it was given.
+pub async fn start_tied<I: Image>(
+    build: impl Fn() -> ContainerRequest<I>,
+) -> Result<ContainerAsync<I>, ContainerStartError> {
+    start_with_retries("start a tied test container", || async {
+        let request = tie(build(), true).await;
+        failed_start::start_or_remove(request, |request| request.start()).await
+    })
+    .await
 }
-
-impl<I: Image, R: Into<ContainerRequest<I>> + Send> StartTied<I> for R {}
 
 /// Joins the request to the process lifeline. With `remove_on_exit`, Docker also removes the container once it
 /// stops, which a container that is stopped and started again must not ask for.
@@ -129,7 +145,7 @@ pub(super) async fn tie<I: Image>(request: ContainerRequest<I>, remove_on_exit: 
         request
     };
     request
-        .with_label(LABEL, lifeline)
+        .with_label(TEST_LIFELINE_LABEL, lifeline)
         .with_host_config_modifier(move |host| {
             if let Some(previous) = &previous {
                 previous(host);
@@ -146,51 +162,43 @@ async fn start() -> Lifeline {
     lifeline
 }
 
-async fn start_listener() -> Lifeline {
+pub(super) fn listener_request() -> ContainerRequest<GenericImage> {
     // The pinned NATS image is already pulled for the brokers, and its busybox `nc` accepts one client, then
     // runs a shell that writes `ready` to it and reads until it goes. `-w` bounds the wait for that client, so a
     // process that dies before it connects does not leave the lifeline listening.
-    let build = || {
-        GenericImage::new("nats", NATS_IMAGE_TAG)
-            .with_entrypoint("nc")
-            .with_exposed_port(PORT.tcp())
-            .with_label(LISTENER_LABEL, "true")
-            .with_cmd([
-                "-w",
-                ACCEPT_TIMEOUT_SECS,
-                "-l",
-                "-p",
-                &PORT.to_string(),
-                "-e",
-                "sh",
-                "-c",
-                "echo ready; exec cat >/dev/null",
-            ])
-            .with_startup_timeout(START_TIMEOUT)
-            .with_host_config_modifier(|host| {
-                host.auto_remove = Some(true);
-                for mapping in host
-                    .port_bindings
-                    .as_mut()
-                    .into_iter()
-                    .flat_map(|bindings| bindings.values_mut().flatten().flatten())
-                {
-                    mapping.host_ip = Some("127.0.0.1".to_owned());
-                }
-            })
-    };
-    // Retried like the brokers: a loaded CI daemon answers some creates and starts with a server error.
-    let mut attempt = 1;
-    let container = loop {
-        match failed_start::start_or_remove(build(), |request| request.start()).await {
-            Ok(container) => break container,
-            Err(error) if attempt < START_ATTEMPTS && is_transient_docker_failure(&error) => {
-                tokio::time::sleep(START_RETRY_PAUSE * attempt).await;
-                attempt += 1;
-            }
-            Err(error) => panic!("{}", start_failure("start the test process lifeline container", &error)),
-        }
-    };
+    GenericImage::new("nats", NATS_IMAGE_TAG)
+        .with_entrypoint("nc")
+        .with_exposed_port(PORT.tcp())
+        .with_label(LISTENER_LABEL, "true")
+        .with_cmd([
+            "-w",
+            ACCEPT_TIMEOUT_SECS,
+            "-l",
+            "-p",
+            &PORT.to_string(),
+            "-e",
+            "sh",
+            "-c",
+            "echo ready; exec cat >/dev/null",
+        ])
+        .with_startup_timeout(START_TIMEOUT)
+        .with_host_config_modifier(|host| host.auto_remove = Some(true))
+}
+
+/// Retried like the brokers: the daemon of a loaded host answers some creates and starts with a server error.
+pub(super) async fn start_listener_container(
+    build: impl Fn() -> ContainerRequest<GenericImage>,
+) -> ContainerAsync<GenericImage> {
+    const WHAT: &str = "start the test process lifeline container";
+    start_with_retries(WHAT, || {
+        failed_start::start_or_remove(build(), |request| request.start())
+    })
+    .await
+    .unwrap_or_else(|error| panic!("{}", start_failure(WHAT, error.attempts, &error.source)))
+}
+
+async fn start_listener() -> Lifeline {
+    let container = start_listener_container(listener_request).await;
     let host = container.get_host().await.expect("get lifeline container host");
     let port = published_port(&container, PORT).await;
     let connection = tokio::time::timeout(READY_TIMEOUT, async {
@@ -254,35 +262,43 @@ fn claim_reclaim() -> Option<std::fs::File> {
     Some(marker)
 }
 
-/// Removes every container labelled with a lifeline that no longer runs, and every lifeline that exited. A lifeline
+/// Removes every container labelled with a lifeline that no longer runs, and the lifelines that ended. A lifeline
 /// runs as long as its test process, and nothing is labelled with it before it runs, so this never touches a live
 /// process's containers, whatever version of this code started them.
 pub(super) async fn reclaim() -> Result<(), Box<dyn std::error::Error>> {
-    let docker = docker_client_instance().await?;
-    let labelled = labelled_with(&docker, LABEL).await?;
+    Ok(reclaim_from(&docker_client_instance().await?).await?)
+}
+
+async fn reclaim_from(docker: &Docker) -> Result<(), DockerError> {
+    let labelled = labelled_with(docker, TEST_LIFELINE_LABEL).await?;
     let mut ended = HashSet::new();
     for owner in labelled
         .iter()
-        .filter_map(|container| label(container, LABEL))
+        .filter_map(|container| label(container, TEST_LIFELINE_LABEL))
         .collect::<HashSet<_>>()
     {
-        if lifeline_ended(&docker, owner).await? {
+        if lifeline_ended(docker, owner).await? {
             ended.insert(owner);
         }
     }
     let owned = labelled
         .iter()
-        .filter(|container| label(container, LABEL).is_some_and(|owner| ended.contains(owner)));
-    remove_all(&docker, owned).await;
+        .filter(|container| label(container, TEST_LIFELINE_LABEL).is_some_and(|owner| ended.contains(owner)));
+    remove_all(docker, owned).await;
     // After the containers tied to them: Podman refuses to remove a container whose PID namespace another one shares.
-    let listeners = labelled_with(&docker, LISTENER_LABEL).await?;
-    let exited = listeners.iter().filter(|listener| {
-        matches!(
-            listener.state,
-            Some(ContainerSummaryStateEnum::EXITED | ContainerSummaryStateEnum::DEAD)
-        )
-    });
-    remove_all(&docker, exited).await;
+    prune_lifelines(docker, LISTENER_LABEL, Some(RECLAIMED_LIFELINE_AGE)).await?;
+    Ok(())
+}
+
+/// Has the engine remove the containers with `label` that do not run and are older than `age`. Not a listing and
+/// removals from here: one lifeline in a state bollard cannot decode fails the whole listing.
+pub(super) async fn prune_lifelines(docker: &Docker, label: &str, age: Option<&str>) -> Result<(), DockerError> {
+    let mut filters = HashMap::from([("label".to_owned(), vec![label.to_owned()])]);
+    if let Some(age) = age {
+        filters.insert("until".to_owned(), vec![age.to_owned()]);
+    }
+    let options = PruneContainersOptionsBuilder::default().filters(&filters).build();
+    settled(|| docker.prune_containers(Some(options.clone()))).await?;
     Ok(())
 }
 
@@ -310,7 +326,7 @@ async fn labelled_with(docker: &Docker, key: &str) -> Result<Vec<ContainerSummar
             .all(true)
             .filters(&filters)
             .build();
-        match docker.list_containers(Some(options)).await {
+        match settled(|| docker.list_containers(Some(options.clone()))).await {
             Ok(listed) => containers.extend(listed),
             Err(DockerError::DockerResponseServerError { .. }) if state == "dead" => {}
             Err(error) => return Err(error),
@@ -325,41 +341,69 @@ fn label<'a>(container: &'a ContainerSummary, key: &str) -> Option<&'a str> {
 
 async fn lifeline_ended(docker: &Docker, id: &str) -> Result<bool, DockerError> {
     match docker.inspect_container(id, None).await {
-        Ok(inspected) => Ok(matches!(
-            inspected.state.and_then(|state| state.status),
-            Some(
-                ContainerStateStatusEnum::EXITED | ContainerStateStatusEnum::DEAD | ContainerStateStatusEnum::REMOVING
-            )
-        )),
-        Err(error) if missing(&error) => Ok(true),
+        Ok(inspected) => Ok(inspected.state.as_ref().is_some_and(ended)),
+        Err(error) if gone(&error, id) || stopped(&error) => Ok(true),
         Err(error) => Err(error),
     }
 }
 
-/// Kills first: rootless Podman's forced removal waits out the stop timeout of a process that ignores SIGTERM.
-async fn remove(docker: &Docker, id: &str) -> Result<(), DockerError> {
-    // 409: not running, or already being removed.
-    let done = |result: Result<(), DockerError>| match result {
-        Err(DockerError::DockerResponseServerError { status_code: 409, .. }) => Ok(()),
-        Err(error) if missing(&error) => Ok(()),
-        other => other,
-    };
-    done(docker.kill_container(id, None::<KillContainerOptions>).await)?;
-    let options = RemoveContainerOptionsBuilder::default().force(true).v(true).build();
-    done(docker.remove_container(id, Some(options)).await)
-}
-
-/// Docker answers 404 for a container it does not have. Podman can answer 500 for one removed meanwhile, and for one
-/// stuck in `removing` with no store entry ("container not known").
-fn missing(error: &DockerError) -> bool {
-    match error {
-        DockerError::DockerResponseServerError { status_code: 404, .. } => true,
-        DockerError::DockerResponseServerError {
-            status_code: 500,
-            message,
-        } => message.contains("no such container") || message.contains("container not known"),
+/// A container that is `created` has ended if it ever started: a reboot makes Podman 4.9 report every container it had
+/// not seen exit as `created` again, with its start time kept. One that is about to start has no start time.
+fn ended(state: &ContainerState) -> bool {
+    match state.status {
+        Some(
+            ContainerStateStatusEnum::EXITED | ContainerStateStatusEnum::DEAD | ContainerStateStatusEnum::REMOVING,
+        ) => true,
+        Some(ContainerStateStatusEnum::CREATED) => state
+            .started_at
+            .as_deref()
+            .is_some_and(|started| !started.is_empty() && started != NEVER),
         _ => false,
     }
+}
+
+/// Podman 4.9 reports a container that stops as `stopping`, then `stopped` until its cleanup has run. Docker has no
+/// such states, so bollard rejects the whole reply.
+pub(super) fn stopped(error: &DockerError) -> bool {
+    matches!(error, DockerError::JsonDataError { message, .. }
+        if message.contains("variant `stopping`") || message.contains("variant `stopped`"))
+}
+
+/// Asks again while a container in the reply is still stopping ([`stopped`]), or while Docker answers 409 because
+/// another prune runs.
+pub(super) async fn settled<T, F>(ask: impl Fn() -> F) -> Result<T, DockerError>
+where
+    F: Future<Output = Result<T, DockerError>>,
+{
+    let passes = |error: &DockerError| {
+        stopped(error) || matches!(error, DockerError::DockerResponseServerError { status_code: 409, .. })
+    };
+    let deadline = tokio::time::Instant::now() + SETTLE_LIMIT;
+    loop {
+        match ask().await {
+            Err(error) if passes(&error) && tokio::time::Instant::now() < deadline => {
+                tokio::time::sleep(RETRY_PAUSE).await;
+            }
+            reply => return reply,
+        }
+    }
+}
+
+async fn remove(docker: &Docker, id: &str) -> Result<(), DockerError> {
+    match kill_then_remove(docker, id).await {
+        // 409: already being removed.
+        Err(DockerError::DockerResponseServerError { status_code: 409, .. }) => Ok(()),
+        Err(error) if gone(&error, id) => Ok(()),
+        removed => removed,
+    }
+}
+
+/// Also counts a container Podman keeps in `removing` with no store entry ("container not known"), which the reclaim
+/// can do nothing about.
+pub(super) fn gone(error: &DockerError, id: &str) -> bool {
+    is_missing_container(error, id)
+        || matches!(error, DockerError::DockerResponseServerError { status_code: 500, message }
+            if message.contains("container not known"))
 }
 
 /// Docker can accept a connection on the published port before `nc` listens and then close it, so only a

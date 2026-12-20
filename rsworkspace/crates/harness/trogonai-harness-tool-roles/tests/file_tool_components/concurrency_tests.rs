@@ -26,9 +26,7 @@ use crate::support::{Fixture, ReadHook, tool};
 #[test]
 fn reads_listings_and_searches_run_beside_each_other() {
     let reading = ["read_file", "list_files", "grep_files", "glob_files"];
-    let Some(registry) = Fixture::new(MemoryFileSystem::new()).registry_of(&reading) else {
-        return;
-    };
+    let registry = Fixture::new(MemoryFileSystem::new()).registry_of(&reading);
     for name in reading {
         let served = tool(&registry, name);
         assert!(served.runs_in_parallel(), "{name} runs beside its peers");
@@ -38,9 +36,7 @@ fn reads_listings_and_searches_run_beside_each_other() {
 
 #[test]
 fn no_file_tool_that_changes_a_file_runs_beside_another_call() {
-    let Some(registry) = Fixture::new(MemoryFileSystem::new()).registry_of(&FILE_TOOLS) else {
-        return;
-    };
+    let registry = Fixture::new(MemoryFileSystem::new()).registry_of(&FILE_TOOLS);
     let mut changing = Vec::new();
     for name in FILE_TOOLS {
         let served = tool(&registry, name);
@@ -143,9 +139,7 @@ fn run_as_one_step(files: MemoryFileSystem, batch: &[(&str, Value, &str)]) {
     let mut names: Vec<_> = batch.iter().map(|(name, _, _)| *name).collect();
     names.sort_unstable();
     names.dedup();
-    let Some(registry) = fixture.registry_of(&names) else {
-        return;
-    };
+    let registry = fixture.registry_of(&names);
     let capacity = names
         .iter()
         .map(|name| tool(&registry, name).parallel_capacity().get())

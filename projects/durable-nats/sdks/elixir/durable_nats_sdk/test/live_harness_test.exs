@@ -140,6 +140,59 @@ defmodule DurableNats.LiveHarnessTest do
     GenServer.stop(pid)
   end
 
+  test "engine start recovers when its port is taken by another listener", %{tmp_dir: tmp} do
+    record_path = Path.join(tmp, "stolen/run.json")
+    {:ok, attempts} = Agent.start_link(fn -> [] end)
+
+    open_port = fn _exe, args, _opts ->
+      address = args |> Enum.drop_while(&(&1 != "--http-addr")) |> Enum.at(1)
+      first? = Agent.get_and_update(attempts, fn seen -> {seen == [], [address | seen]} end)
+
+      script =
+        if first? do
+          # Another process holds the port, so the engine exits on its failed bind.
+          [_host, port] = String.split(address, ":")
+
+          {:ok, _thief} =
+            :gen_tcp.listen(String.to_integer(port), [:binary, {:ip, {127, 0, 0, 1}}])
+
+          "echo address already in use; exit 1"
+        else
+          "echo 'Server started. NATS transport + Connect-RPC HTTP on x.'; exec sleep 30"
+        end
+
+      Port.open({:spawn_executable, "/bin/sh"}, [
+        {:args, ["-c", script]},
+        :binary,
+        :exit_status,
+        :stderr_to_stdout
+      ])
+    end
+
+    runtime =
+      runtime(
+        %{
+          "DURABLE_NATS_E2E_BINARY" => "/bin/echo",
+          "DURABLE_NATS_LIVE_RECORD" => record_path
+        },
+        cmd: quiet_docker(),
+        open_port: open_port
+      )
+
+    {:ok, pid} =
+      GenServer.start(LiveHarness, runtime: runtime, mode: :broker_only, run_id: "stolen")
+
+    engine = %LiveHarness.Engine{harness: pid}
+    assert :ok = LiveHarness.start_engine(engine)
+
+    assert [second, first] = Agent.get(attempts, & &1)
+    assert first != second
+    assert %{"http_addr" => ^second, "engine_pid" => engine_pid} = Record.read(record_path)
+
+    System.cmd("kill", [Integer.to_string(engine_pid)])
+    GenServer.stop(pid)
+  end
+
   test "record identity is written before each docker create", %{tmp_dir: tmp} do
     record_path = Path.join(tmp, "order/run.json")
     {:ok, events} = Agent.start_link(fn -> [] end)

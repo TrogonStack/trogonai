@@ -923,3 +923,6 @@ mod native_contention_tests;
 
 #[path = "support/external_inbox_unavailable_confirmation.rs"]
 mod unavailable_confirmation_tests;
+
+#[path = "support/external_inbox_failed_call.rs"]
+mod failed_call_tests;
