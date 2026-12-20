@@ -26,6 +26,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use durable_nats_tracing::operation;
 use tokio::sync::Mutex;
 
 use crate::error::{malformed_reply, ClientError, Result};
@@ -553,7 +554,7 @@ impl DurableEngine {
         };
         let mut latest = None;
         loop {
-            let page = client.search(query.clone()).await?;
+            let page = operation("search checkpoints", client.search(query.clone())).await?;
             for marker in page.promises {
                 if let Some(seq) = journal_sequence(parent_id, &marker.id) {
                     latest = Some(seq.max(latest.unwrap_or(0)));
@@ -571,7 +572,8 @@ impl DurableEngine {
             return self.load_cache(parent_id, cache).await;
         };
         // Fetch through the normal validated read path before omitting a prefix.
-        let marker = client.get(&format!("{parent_id}/{seq}")).await?;
+        let marker =
+            operation("read checkpoint", client.get(&format!("{parent_id}/{seq}"))).await?;
         if journal_sequence(parent_id, &marker.id) != Some(seq)
             || !marker.is_resolved()
             || !query
@@ -604,19 +606,20 @@ impl DurableEngine {
         let promises = crate::promises::PromiseClient::new(self.transport.clone());
         loop {
             let child_id = format!("{}/{}", parent_id, seq);
-            match promises.get(&child_id).await {
-                Ok(p) => {
-                    cache.insert(p).await;
-                    seq += 1;
-                }
-                Err(ClientError::ServerError { code: 404, .. }) => break,
-                Err(e) if e.is_ambiguous_reply() => return Err(e),
-                Err(e) => {
-                    return Err(ClientError::Transient(format!(
+            let entry = operation("read journal entry", async {
+                match promises.get(&child_id).await {
+                    Ok(p) => Ok(Some(p)),
+                    Err(ClientError::ServerError { code: 404, .. }) => Ok(None),
+                    Err(e) if e.is_ambiguous_reply() => Err(e),
+                    Err(e) => Err(ClientError::Transient(format!(
                         "journal load failed at {child_id}: {e}"
-                    )))
+                    ))),
                 }
-            }
+            })
+            .await?;
+            let Some(p) = entry else { break };
+            cache.insert(p).await;
+            seq += 1;
         }
         cache.set_journal_len(seq).await;
         Ok(seq)

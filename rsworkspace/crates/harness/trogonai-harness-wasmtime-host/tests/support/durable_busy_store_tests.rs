@@ -202,8 +202,7 @@ async fn host_binding_reports_a_busy_store_as_unavailable_and_keeps_the_claim() 
 )]
 #[tokio::test]
 async fn guest_worker_keeps_its_claim_through_a_store_that_is_busy_once_at_each_step() {
-    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT)
-        .expect("official trogonai-durable-bound-embed.wasm");
+    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT);
     let directory = Directory::new();
     let storage = native_store(&directory.0);
     let first = claim(storage.as_ref(), None, "first").await;

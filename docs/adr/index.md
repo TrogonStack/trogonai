@@ -113,3 +113,4 @@ future implementation work.
 - [ADR#0113: Trogon Plans Occurrences and JetStream Provides One-Shot Timers (Draft)](./0113-scheduler-recurrence-and-jetstream-wakeups.md)
 - [ADR#0114: Native Model Protocol Passthrough Is the Default (Draft)](./0114-native-model-protocol-passthrough.md)
 - [ADR#0115: Rex Terminal Server NATS Binding (Draft)](./0115-rex-nats-binding.md)
+- [ADR#0116: A Team owns membership and refers to Agents by identity (Draft)](./0116-team-membership-and-agent-identity.md)

@@ -1963,3 +1963,5 @@ async fn with_sign_in_the_session_route_never_offers_token_entry() {
     assert_eq!(session.status(), StatusCode::UNAUTHORIZED);
     assert!(!session.text().await.unwrap().contains("tokenEntry"));
 }
+
+mod proxy;

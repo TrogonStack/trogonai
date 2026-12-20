@@ -102,7 +102,7 @@ impl Drop for Collect {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn typed_turn_retries_and_dropped_stream_reconnect_keep_exact_order() -> anyhow::Result<()> {
-    let path = support::required_component("trogonai-embed.wasm").expect("component required");
+    let path = support::required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, path)?;
     let calls = Arc::new(AtomicUsize::new(0));
@@ -244,7 +244,7 @@ async fn typed_turn_retries_and_dropped_stream_reconnect_keep_exact_order() -> a
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn configuration_that_carries_a_credential_is_refused() -> anyhow::Result<()> {
-    let path = support::required_component("trogonai-embed.wasm").expect("component required");
+    let path = support::required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, path)?;
     let mut store = store(&engine, HostState::in_memory());
@@ -272,7 +272,7 @@ async fn configuration_that_carries_a_credential_is_refused() -> anyhow::Result<
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn typed_unsupported_backend_refuses_child_creation_without_child_provider_execution() -> anyhow::Result<()> {
-    let path = support::required_component("trogonai-embed.wasm").expect("component required");
+    let path = support::required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, path)?;
     let calls = Arc::new(AtomicUsize::new(0));
@@ -416,7 +416,7 @@ async fn typed_unsupported_backend_refuses_child_creation_without_child_provider
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn native_typed_child_completion_is_delivered_once_across_parent_retry_and_replay() -> anyhow::Result<()> {
-    let path = support::required_component("trogonai-embed.wasm").expect("component required");
+    let path = support::required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, path)?;
     let calls = Arc::new(AtomicUsize::new(0));
@@ -736,7 +736,7 @@ async fn native_typed_sensitive_child_cancel() -> anyhow::Result<()> {
 async fn native_typed_sensitive_child(
     choice: Option<embed::exports::trogonstack::trogonai::agent::PermissionChoice>,
 ) -> anyhow::Result<()> {
-    let path = support::required_component("trogonai-embed.wasm").expect("component required");
+    let path = support::required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, path)?;
     let calls = Arc::new(AtomicUsize::new(0));
@@ -1186,7 +1186,7 @@ impl HostProviderBackend for OrdinaryLifecycleProvider {
 #[tokio::test]
 async fn native_typed_ordinary_create_configure_queue_and_resume_use_host_application_authority() -> anyhow::Result<()>
 {
-    let path = support::required_component("trogonai-embed.wasm").expect("component required");
+    let path = support::required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, path)?;
     let disk = NativeWorkspace::create()?;
@@ -1353,7 +1353,7 @@ async fn retained_embed_mutation(action: &str) -> anyhow::Result<()> {
     let root = workspace.to_string_lossy().into_owned();
     let provider = retained_mutation::MutationProvider::shared(action == "allow_always");
     let engine = engine()?;
-    let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm").unwrap())?;
+    let component = Component::from_file(&engine, support::required_component("trogonai-embed.wasm"))?;
     let capabilities = NativeCapabilityOptions::default()
         .with_tool_roles(support::file_tool_roles(std::path::Path::new(&root)).await?)
         .with_workspace_info(
