@@ -2102,8 +2102,6 @@ pub mod event_envelope {
     use super::*;
     #[doc(inline)]
     pub use super::__buffa::oneof::event_envelope::Data;
-    #[doc(inline)]
-    pub use super::__buffa::view::oneof::event_envelope::Data as DataView;
 }
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]

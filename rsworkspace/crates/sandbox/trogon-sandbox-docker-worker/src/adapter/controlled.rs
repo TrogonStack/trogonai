@@ -1,4 +1,6 @@
 use super::command_custody::{Absence, NativeIdentity, Owner, Phase, Record, Stored};
+use super::command_runtime::RuntimeMount;
+use super::supervised_exec::{Controller, Launch, Ready, prepare};
 use super::{DockerWorkerProvider, ExecStdin, ExecutionState, OutputRetention};
 use anyhow::{Context, ensure};
 use std::collections::BTreeMap;
@@ -8,17 +10,18 @@ use trogon_sandbox_contract::{
     KillCommandResponse, LaunchKey, LeaseError, ProcessName, ProviderDispatchPayload, RunCommandRequest,
     RunCommandResponse, RunCommandStartedResponse, StdinMode, UnixSignal,
 };
-use trogon_sandbox_protocol::{VerifiedVerbScope, global_verifier};
+use trogon_sandbox_protocol::{MAX_CUSTODY_ATTEMPTS, VerifiedVerbScope, failed_launch_retry, global_verifier};
+use trogon_sandbox_providers::BoundedDocker;
 
 #[derive(Clone)]
 pub(super) struct ControlledExecution {
     pub owner: Owner,
     pub launch_key: LaunchKey,
-    pub controller: super::supervised_exec::Controller,
+    pub controller: Controller,
 }
 
 enum NativeCommandSupport {
-    Ready(super::command_runtime::RuntimeMount),
+    Ready(RuntimeMount),
     IncompatibleIsolation,
 }
 
@@ -36,7 +39,7 @@ fn incompatible_isolation() -> LeaseError {
     )
 }
 
-struct PreparationGuard(Option<super::supervised_exec::Controller>);
+struct PreparationGuard(Option<Controller>);
 impl Drop for PreparationGuard {
     fn drop(&mut self) {
         if let Some(controller) = &self.0 {
@@ -45,7 +48,7 @@ impl Drop for PreparationGuard {
     }
 }
 
-fn native_identity(ready: &super::supervised_exec::Ready, digest: &str) -> Result<NativeIdentity, LeaseError> {
+fn native_identity(ready: &Ready, digest: &str) -> Result<NativeIdentity, LeaseError> {
     Ok(NativeIdentity {
         helper_pid: ready.helper.pid,
         helper_start_time: ready.helper.start_time,
@@ -246,7 +249,7 @@ impl DockerWorkerProvider {
             .ok_or_else(custody_error)?;
         tokio::time::timeout(Duration::from_secs(15), async {
             runtime.verify_mount(&self.docker, &owner.container_id, &mount).await.map_err(|_| custody_error())?;
-            let inspected = self.docker.inspect_container(&owner.container_id, None).await.map_err(|_| custody_error())?;
+            let inspected = self.docker.bounded_inspect_container(&owner.container_id, None).await.map_err(|_| custody_error())?;
             if inspected.id.as_deref() != Some(owner.container_id.as_str()) {
                 return Err(custody_error());
             }
@@ -356,11 +359,11 @@ impl DockerWorkerProvider {
         request: &RunCommandRequest,
         owner: Owner,
         key: &LaunchKey,
-        mount: super::command_runtime::RuntimeMount,
+        mount: RuntimeMount,
     ) -> Result<RunCommandStartedResponse, LeaseError> {
         let fingerprint = super::launch_fingerprint::launch_fingerprint(request).map_err(|_| custody_error())?;
         let mut reserved = None;
-        for _ in 0..16 {
+        for _ in 0..MAX_CUSTODY_ATTEMPTS {
             if let Some(stored) = self
                 .command_custody
                 .load(&owner, key)
@@ -372,6 +375,9 @@ impl DockerWorkerProvider {
                 }
                 if stored.record.fingerprint.as_deref() != Some(fingerprint.as_str()) {
                     return Err(invalid("launch key was retained for another command"));
+                }
+                if stored.record.phase == Phase::Failed {
+                    return Err(failed_launch_retry());
                 }
                 if matches!(stored.record.phase, Phase::Running | Phase::Preserved) {
                     let execution_id = stored.record.execution_id.ok_or_else(custody_error)?;
@@ -403,7 +409,7 @@ impl DockerWorkerProvider {
                     .find(|(id, meta)| {
                         meta.lease_id == request.lease_id
                             && meta.name.as_ref().map(ProcessName::as_str) == Some(name)
-                            && matches!(executions.get(*id), Some(ExecutionState::Running { .. }))
+                            && executions.get(*id).is_some_and(|state| state.exit_code().is_none())
                     })
                     .map(|(id, _)| id.clone())
             } else {
@@ -435,19 +441,44 @@ impl DockerWorkerProvider {
             }
         }
         let reserved = reserved.ok_or_else(custody_error)?;
+        let execution_id = reserved.record.execution_id.clone().ok_or_else(custody_error)?;
+        let (controller, launch) = prepare(&execution_id, request.clone()).map_err(|_| custody_error())?;
+        let mut guard = PreparationGuard(Some(controller.clone()));
+        match self
+            .launch_reserved(request, &mount, &reserved, &controller, launch)
+            .await
+        {
+            Ok(started) => {
+                guard.0 = None;
+                Ok(started)
+            }
+            Err(error) => Err(self
+                .end_failed_launch(reserved, &execution_id, &controller, error)
+                .await),
+        }
+    }
+
+    /// Starts the supervisor of a reserved launch, binds it, and releases its command last. Its caller ends the launch
+    /// when any step fails.
+    async fn launch_reserved(
+        &self,
+        request: &RunCommandRequest,
+        mount: &RuntimeMount,
+        reserved: &Stored,
+        controller: &Controller,
+        launch: Launch,
+    ) -> Result<RunCommandStartedResponse, LeaseError> {
+        let owner = &reserved.record.owner;
+        let key = &reserved.record.launch_key;
+        let execution_id = reserved.record.execution_id.clone().ok_or_else(custody_error)?;
         let mut preparing = reserved.record.clone();
         preparing.phase = Phase::Preparing;
-        let preparing = self
-            .command_custody
-            .replace(&reserved, preparing)
+        self.command_custody
+            .replace(reserved, preparing)
             .await
             .map_err(|_| custody_error())?
             .ok_or_else(custody_error)?;
-        let execution_id = preparing.record.execution_id.clone().ok_or_else(custody_error)?;
-        let (controller, launch) =
-            super::supervised_exec::prepare(&execution_id, request.clone()).map_err(|_| custody_error())?;
-        let mut guard = PreparationGuard(Some(controller.clone()));
-        require_fresh_assigned_launch(&owner)?;
+        require_fresh_assigned_launch(owner)?;
         let started = self
             .start_detached(
                 &request.lease_id,
@@ -484,10 +515,10 @@ impl DockerWorkerProvider {
         let ready = controller.ready().await.map_err(|_| custody_error())?;
         let native = native_identity(&ready, &mount.digest)?;
         let mut bound = None;
-        for _ in 0..16 {
+        for _ in 0..MAX_CUSTODY_ATTEMPTS {
             let current = self
                 .command_custody
-                .load(&owner, key)
+                .load(owner, key)
                 .await
                 .map_err(|_| custody_error())?
                 .ok_or_else(custody_error)?;
@@ -517,7 +548,6 @@ impl DockerWorkerProvider {
             },
         );
         if bound.record.cancel_requested {
-            let _ = self.cancel_controlled_record(bound).await;
             return Err(invalid("the command launch was canceled"));
         }
         let mut running = bound.record.clone();
@@ -531,9 +561,8 @@ impl DockerWorkerProvider {
         {
             return Err(custody_error());
         }
-        require_fresh_assigned_launch(&owner)?;
+        require_fresh_assigned_launch(owner)?;
         controller.release().await.map_err(|_| custody_error())?;
-        guard.0 = None;
         Ok(started)
     }
 
@@ -555,7 +584,7 @@ impl DockerWorkerProvider {
     }
 
     async fn cancel_by_owner(&self, owner: Owner, key: &LaunchKey) -> CancelCommandLaunchResponse {
-        for _ in 0..16 {
+        for _ in 0..MAX_CUSTODY_ATTEMPTS {
             let stored = match self.command_custody.load(&owner, key).await {
                 Ok(Some(stored)) => stored,
                 Ok(None) => match self
@@ -587,7 +616,7 @@ impl DockerWorkerProvider {
             } else {
                 let mut next = stored.record.clone();
                 next.cancel_requested = true;
-                if next.phase == Phase::Reserved {
+                if matches!(next.phase, Phase::Reserved | Phase::Failed) {
                     next.phase = Phase::Canceled;
                 }
                 match self.command_custody.replace(&stored, next).await {
@@ -607,13 +636,17 @@ impl DockerWorkerProvider {
                 return pending("original bootstrap has not established exact native custody");
             }
             let _gate = self.authority_gate(&owner.lease_id).lock_owned().await;
-            return self.cancel_controlled_record(stored).await;
+            // A launch holds the gate until it is settled, so its record may have ended while this waited.
+            return match self.command_custody.load(&owner, key).await {
+                Ok(Some(stored)) => self.cancel_controlled_record(stored).await,
+                _ => pending("command custody became unavailable"),
+            };
         }
         pending("command custody changed concurrently")
     }
 
     async fn cancel_controlled_record(&self, mut stored: Stored) -> CancelCommandLaunchResponse {
-        for _ in 0..16 {
+        for _ in 0..MAX_CUSTODY_ATTEMPTS {
             if !self.owner_is_held(&stored.record.owner).await {
                 return pending("command registration or native container changed");
             }

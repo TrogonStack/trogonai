@@ -38,6 +38,8 @@ class JournalScopeTests(unittest.TestCase):
             "projects/scheduler-journal-rust-proof/results.py",
             "projects/scheduler-journal-rust-proof/mutations/payload.patch",
             "projects/scheduler-journal-rust-proof/toolchain.json",
+            "projects/scheduler-journal-native-checks/verify.py",
+            "projects/scheduler-journal-native-checks/mutations/encode-payload.patch",
             "projects/scheduler-proof/setup.py",
             ".config/mise/tasks/verification/journal-source-proof",
             ".config/mise/config.toml",
@@ -149,6 +151,17 @@ class RequiredProofResultTests(unittest.TestCase):
         self.assertIn("runs-on: ubuntu-latest", workflow)
         self.assertIn("steps.scope.outputs.run == 'true'", workflow)
         self.assertNotIn("secrets: inherit", workflow)
+
+    def test_native_codec_checks_are_selected_and_uploaded_separately(self):
+        workflow = (ROOT / ".github/workflows/ci-journal-source-proof.yml").read_text()
+        self.assertIn("mise run --skip-tools github:workflows:ci-journal-source-proof:native-check", workflow)
+        self.assertIn("name: journal-native-checks-${{ github.run_attempt }}", workflow)
+        self.assertIn("path: projects/scheduler-journal-native-checks/.evidence/native-tests.json", workflow)
+        native_upload = workflow.split("name: journal-native-checks-${{ github.run_attempt }}", 1)[1]
+        self.assertIn("include-hidden-files: true", native_upload)
+        self.assertIn("if-no-files-found: error", native_upload)
+        self.assertNotIn("continue-on-error: true", workflow)
+        self.assertNotIn("factory.json", workflow)
 
     def test_result_rejects_a_failed_cancelled_or_skipped_proof(self):
         result = ROOT / ".config/mise/tasks/github/workflows/ci-bazel/result"

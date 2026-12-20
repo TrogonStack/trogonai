@@ -192,6 +192,7 @@ const pythonTasks = new Set([
   '.config/mise/tasks/github/workflows/ci-bazel-fork-coverage/compare',
   '.config/mise/tasks/github/workflows/ci-bazel-fork-coverage/publish',
   '.config/mise/tasks/github/workflows/ci-cargo/bazel-manual-tests',
+  '.config/mise/tasks/github/workflows/ci-cargo/find-component-cache',
   '.config/mise/tasks/github/workflows/ci-sandbox-ratchets/file-sizes',
   '.config/mise/tasks/github/workflows/ci-sandbox-ratchets/ignored-tests',
 ]);
@@ -235,6 +236,82 @@ test('the Cargo-only matrix runs every shard of the manual tests task and no oth
   assert.ok(shards.length > 0);
   const { jobs } = load('.github/workflows/ci-cargo.yml');
   assert.deepEqual([...jobs['manual-tests'].strategy.matrix.shard].sort(), [...shards, 'rest'].sort());
+});
+
+// Evaluating with no `runner`, `env` or `steps` context fails a rule that reads
+// one, so a job saves on whichever runner it lands (#3683).
+async function assertOnlyMainPushSaves(saveIf, context, savesOnMain, id) {
+  const runs = [
+    ['push', 'refs/heads/main', savesOnMain],
+    ['pull_request', 'refs/pull/1/merge', false],
+    ['merge_group', 'refs/heads/gh-readonly-queue/main/pr-1', false],
+    ['push', 'refs/heads/feature', false],
+    ['workflow_dispatch', 'refs/heads/main', false],
+  ];
+  for (const [event_name, ref, saves] of runs) {
+    const value = await evaluate(saveIf, { ...context, github: { event_name, ref } });
+    assert.equal(value.coerceString(), String(saves), `${id}: ${event_name} ${ref}`);
+  }
+}
+
+test('each Cargo-only job keeps its rust-cache key and save rule through setup-cargo-only', async () => {
+  const action = load('.github/actions/setup-cargo-only/action.yml');
+  assert.deepEqual(Object.fromEntries(Object.entries(action.inputs).map(([name, input]) => [name, input.default])), {
+    key: undefined, 'add-job-id-key': 'true', save: 'false',
+  });
+  const cache = action.runs.steps.find((step) => step.uses?.startsWith('Swatinem/rust-cache@'));
+  const { 'save-if': saveIf } = cache.with;
+  assert.deepEqual(cache.with, {
+    'prefix-key': 'v1-cargo',
+    key: '${{ inputs.key }}',
+    'add-job-id-key': '${{ inputs.add-job-id-key }}',
+    workspaces: 'rsworkspace -> target',
+    'save-if': saveIf,
+  });
+  // A composite action reads every input as a string.
+  await assertOnlyMainPushSaves(saveIf, { inputs: { save: 'true' } }, true, 'save: true');
+  await assertOnlyMainPushSaves(saveIf, { inputs: { save: 'false' } }, false, 'save: false');
+  const { jobs } = load('.github/workflows/ci-cargo.yml');
+  const expected = {
+    'wasm-components': { key: 'wasm-components' },
+    'component-tests': { key: 'component-tests', 'add-job-id-key': false },
+    'manual-tests': { key: 'manual-tests-${{ matrix.shard }}' },
+    demo: { key: 'component-tests', 'add-job-id-key': false, save: false },
+  };
+  for (const [id, inputs] of Object.entries(expected)) {
+    const setup = jobs[id].steps.filter((step) => step.uses === './.github/actions/setup-cargo-only');
+    assert.equal(setup.length, 1, id);
+    assert.deepEqual(setup[0].with, inputs, id);
+    assert.equal(jobs[id].steps.some((step) => step.uses?.startsWith('Swatinem/rust-cache@')), false, id);
+  }
+});
+
+test('Dylint saves its rust-cache from a push to main only', async () => {
+  const { jobs } = load('.github/workflows/ci-dylint.yml');
+  const cache = jobs.dylint.steps.find((step) => step.uses?.startsWith('Swatinem/rust-cache@'));
+  await assertOnlyMainPushSaves(cache.with['save-if'], {}, true, 'dylint');
+});
+
+test('only a main push that found no harness components uploads them, under the key the build restores', async () => {
+  const { steps } = load('.github/workflows/ci-cargo.yml').jobs['wasm-components'];
+  const at = (predicate) => steps.findIndex(predicate);
+  const find = at((step) => step.run?.endsWith('ci-cargo:find-component-cache'));
+  const download = at((step) => step.uses?.startsWith('actions/download-artifact@'));
+  const build = at((step) => step.run?.endsWith('ci-cargo:wasm-components'));
+  const verify = at((step) => step.run?.endsWith('ci-cargo:verify-component-provenance'));
+  const upload = at((step) => step.with?.name?.startsWith('harness-components-') && step.uses.startsWith('actions/upload-artifact@'));
+  assert.ok(find >= 0 && find < download && download < build && build < verify && verify < upload);
+  assert.equal(steps[find].id, 'component-cache');
+  assert.equal(steps[download].id, 'component-download');
+  assert.equal(steps[download]['continue-on-error'], true);
+  assert.equal(steps[upload]['continue-on-error'], true);
+  for (const field of ['name', 'path']) assert.equal(steps[upload].with[field], steps[download].with[field]);
+  assert.equal(steps[upload].with.path, `${steps[build].env.TROGONAI_COMPONENT_CACHE}/\${{ steps.component-cache.outputs.key }}`);
+  const found = (key, outcome) => ({ steps: { 'component-cache': { outputs: { key } }, 'component-download': { outcome } } });
+  await assertOnlyMainPushSaves(steps[upload].if, found('abc', 'skipped'), true, 'miss');
+  await assertOnlyMainPushSaves(steps[upload].if, found('abc', 'failure'), true, 'failed download');
+  await assertOnlyMainPushSaves(steps[upload].if, found('abc', 'success'), false, 'hit');
+  await assertOnlyMainPushSaves(steps[upload].if, found('', 'skipped'), false, 'no key');
 });
 
 test('every Cargo-only job that loads the Wasm components verifies their provenance first', () => {

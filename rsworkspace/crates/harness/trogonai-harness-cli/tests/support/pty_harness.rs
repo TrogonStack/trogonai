@@ -109,6 +109,7 @@ pub struct Shepherd {
     pub child: std::process::Child,
     pub stderr_buffer: Arc<Mutex<String>>,
     _stderr_reader: std::thread::JoinHandle<()>,
+    kill_at: Arc<Mutex<Instant>>,
     _watchdog: std::thread::JoinHandle<()>,
 }
 
@@ -172,8 +173,17 @@ pub fn spawn_shepherd_with_environment(
         }
     });
 
+    let kill_at = Arc::new(Mutex::new(Instant::now() + child_timeout));
+    let watched = Arc::clone(&kill_at);
     let watchdog = std::thread::spawn(move || {
-        std::thread::sleep(child_timeout);
+        loop {
+            let until = *watched.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::sleep(left);
+        }
         if let Some(pid) = rustix::process::Pid::from_raw(i32::try_from(child_pid).expect("a pid fits in an i32")) {
             let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
         }
@@ -183,11 +193,20 @@ pub fn spawn_shepherd_with_environment(
         child,
         stderr_buffer,
         _stderr_reader: stderr_reader,
+        kill_at,
         _watchdog: watchdog,
     }
 }
 
 impl Shepherd {
+    /// Holds the watchdog off for at least `window` from now. A step with its
+    /// own bound calls this, so a scenario that started late cannot have the
+    /// TUI killed in the middle of it.
+    pub fn hold_watchdog(&self, window: Duration) {
+        let mut kill_at = self.kill_at.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *kill_at = (*kill_at).max(Instant::now() + window);
+    }
+
     pub fn force_kill(&self) {
         if let Some(pid) = rustix::process::Pid::from_raw(i32::try_from(self.child.id()).unwrap_or(0)) {
             let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
@@ -440,7 +459,8 @@ impl AcceptancePty {
         let slave_path = ptsname(&master, Vec::new()).expect("the master names its slave");
         let shepherd =
             spawn_shepherd_with_environment(test_name, profile.home(), slave, Some(args), environment, watchdog);
-        let pid = wait_for_sentinel(&shepherd.stderr_buffer, SPAWNED_SENTINEL, CHILD_TIMEOUT)
+        let left = || deadline.saturating_duration_since(Instant::now());
+        let pid = wait_for_sentinel(&shepherd.stderr_buffer, SPAWNED_SENTINEL, left())
             .unwrap_or_else(|| {
                 shepherd.force_kill();
                 panic!(
@@ -450,7 +470,7 @@ impl AcceptancePty {
             })
             .parse()
             .expect("the sentinel carries the native child PID");
-        if !wait_for_raw_mode(&probe, CHILD_TIMEOUT) {
+        if !wait_for_raw_mode(&probe, left()) {
             let output = read_master_for(&master, Duration::from_millis(100));
             panic!(
                 "the native TUI must own raw input: stderr={} terminal={}",
@@ -550,6 +570,9 @@ impl AcceptancePty {
             "the native TUI exited before the shutdown gesture: {}",
             self.shepherd.stderr_buffer.lock().expect("stderr")
         );
+        // The wait below is bounded on its own; the margin covers the gesture.
+        let wait = budget + Duration::from_secs(5);
+        self.shepherd.hold_watchdog(wait + Duration::from_secs(1));
         let started = Instant::now();
         send_ctrl_c(&self.master);
         read_master_for(&self.master, Duration::from_millis(200));
@@ -562,9 +585,7 @@ impl AcceptancePty {
         {
             send_ctrl_c(&self.master);
         }
-        let status = self
-            .shepherd
-            .wait_for_exit_while_draining(&self.master, budget + Duration::from_secs(5));
+        let status = self.shepherd.wait_for_exit_while_draining(&self.master, wait);
         let elapsed = started.elapsed();
         if status.is_none() {
             self.shepherd.force_kill();
@@ -596,6 +617,11 @@ impl AcceptancePty {
             "the native TUI exited before the shutdown gesture: {}",
             self.shepherd.stderr_buffer.lock().expect("stderr")
         );
+        // A clean exit is checked here; how fast it is, only by the tests
+        // that call `exit_within`. The old 5 s stays the floor so a scenario
+        // that reaches shutdown near its watchdog still gets time to exit.
+        let wait = self.remaining().max(Duration::from_secs(5));
+        self.shepherd.hold_watchdog(wait + Duration::from_secs(1));
         send_ctrl_c(&self.master);
         read_master_for(&self.master, Duration::from_millis(200));
         if self
@@ -607,12 +633,7 @@ impl AcceptancePty {
         {
             send_ctrl_c(&self.master);
         }
-        // A clean exit is checked here; how fast it is, only by the tests
-        // that call `exit_within`. The old 5 s stays the floor so a scenario
-        // that reaches shutdown near its watchdog still gets time to exit.
-        let status = self
-            .shepherd
-            .wait_for_exit_while_draining(&self.master, self.remaining().max(Duration::from_secs(5)));
+        let status = self.shepherd.wait_for_exit_while_draining(&self.master, wait);
         if status.is_none() {
             self.shepherd.force_kill();
         }

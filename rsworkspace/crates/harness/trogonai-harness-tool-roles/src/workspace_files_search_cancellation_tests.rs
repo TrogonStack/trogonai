@@ -258,11 +258,10 @@ struct Receipt {
     fresh_content: String,
 }
 
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-grep-tool.wasm")]
 #[test]
 fn built_grep_cancels_a_discovered_candidate_open_and_joins_its_scan_before_returning() {
-    let Some(artifact) = support::required_component("trogonai-grep-tool.wasm") else {
-        return;
-    };
+    let artifact = support::required_component("trogonai-grep-tool.wasm");
     let engine = crate::engine().unwrap();
     let component = load_tool_component(&engine, &artifact).unwrap();
     let root = FixtureRoot::new();

@@ -4,8 +4,8 @@ use acp_nats::nats::{ParsedAgentSubject, parse_agent_subject};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     ArchiveSessionResponse, AuthState, AuthStatusResponse, AuthenticateResponse, InitializeRequest, InitializeResponse,
-    LogoutResponse, NewSessionResponse, PromptResponse, SessionOptionsResponse, SessionStatus, SessionStatusResponse,
-    SetSessionTitleResponse, StopReason, UnarchiveSessionResponse,
+    LogoutResponse, NewSessionResponse, PromptResponse, QuotaStatusResponse, SessionOptionsResponse, SessionStatus,
+    SessionStatusResponse, SetSessionTitleResponse, StopReason, UnarchiveSessionResponse,
 };
 use agent_client_protocol::{Error as AcpError, ErrorCode};
 use std::sync::Mutex;
@@ -74,6 +74,14 @@ impl AgentHandler for MockAgent {
             .unwrap()
             .push(("auth/status".into(), serde_json::to_value(args).unwrap()));
         Ok(AuthStatusResponse::new(AuthState::Unauthenticated))
+    }
+
+    async fn quota_status(&self, args: QuotaStatusRequest) -> agent_client_protocol::Result<QuotaStatusResponse> {
+        self.schema_calls
+            .lock()
+            .unwrap()
+            .push(("quota/status".into(), serde_json::to_value(args).unwrap()));
+        Ok(QuotaStatusResponse::new(Vec::new()))
     }
 
     async fn session_options(
@@ -1535,6 +1543,12 @@ fn schema_1_15_requests() -> Vec<(&'static str, &'static str, serde_json::Value,
             serde_json::json!({"state":"unauthenticated"}),
         ),
         (
+            "acp.v1.global.agent.quota.status",
+            "quota/status",
+            serde_json::json!({"_meta":{"probe":"quota"}}),
+            serde_json::json!({"pools":[]}),
+        ),
+        (
             "acp.v1.session.s1.agent.archive",
             "session/archive",
             serde_json::json!({"sessionId":"s1","_meta":{"probe":"archive"}}),
@@ -1593,7 +1607,10 @@ async fn session_options_dispatch_preserves_request_and_response() {
 
 #[tokio::test]
 async fn schema_1_15_durable_dispatch_preserves_request_and_response() {
-    for (subject, method, params, result) in schema_1_15_requests().into_iter().skip(1) {
+    let session_requests = schema_1_15_requests()
+        .into_iter()
+        .filter(|(subject, ..)| subject.starts_with("acp.v1.session."));
+    for (subject, method, params, result) in session_requests {
         let nats = MockNatsClient::new();
         let agent = MockAgent::new();
         let msg = make_js_msg(subject, &params, None);

@@ -16,7 +16,7 @@ secrecy = { workspace = true }
 serde_json = { workspace = true }
 sigstore = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["process"] }
+tokio = { workspace = true, features = ["process", "time"] }
 tracing = { workspace = true }
 trogon-sandbox-contract = { workspace = true }
 trogon-sandbox-oci = { workspace = true }

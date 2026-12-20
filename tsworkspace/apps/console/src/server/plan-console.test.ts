@@ -2,7 +2,7 @@ import { EventEmitter, once } from 'node:events';
 import { chmodSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { browser, deployment, fixture, json, personal } from './testing/local-backend';
 
@@ -18,6 +18,8 @@ const catalog = { models: [{ slug: 'example' }, { slug: 'hidden', visibility: 'h
 const event =
   'data: {"type":"response.output_text.done","text":"answer"}\n\n' +
   'data: {"type":"response.completed","response":{"output":[]}}\n\n';
+
+afterEach(() => void vi.restoreAllMocks());
 
 const locked = { state: 'locked', requestId: '0123456789abcdef01234567' };
 
@@ -732,4 +734,43 @@ it('never sends a prompt after a browser has gone away during discovery', async 
   json(pending, catalog);
   await call('status');
   expect(calls.map((c) => c.path)).not.toContain('/auth/chatgpt/test');
+});
+
+// Replaces the clock behind every deadline, so a test decides which ones pass.
+function deadlines() {
+  const timers: { after: number; controller: AbortController }[] = [];
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((after) => {
+    const controller = new AbortController();
+    timers.push({ after, controller });
+    return controller.signal;
+  });
+  return (elapsed: number) => {
+    for (const { after, controller } of timers) if (after <= elapsed) controller.abort();
+  };
+}
+
+it('confirms a disconnect whose credential store is slow', async () => {
+  const pass = deadlines();
+  const { call } = await fixture((_, res) => {
+    pass(40_000);
+    setImmediate(() => res.writeHead(204).end());
+  });
+  expect((await call('disconnect', models)).status).toBe(204);
+});
+
+it('says why a disconnect was not confirmed', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const pass = deadlines();
+  const replies = [
+    () => pass(45_000),
+    (res: ServerResponse) => res.writeHead(503).end(),
+    (res: ServerResponse) => res.destroy(),
+  ];
+  const { call } = await fixture((_, res) => replies.shift()?.(res));
+  for (const error of ['timeout', 'failed', 'unavailable']) {
+    const response = await call('disconnect', models);
+    expect(response.status).toBe(503);
+    expect(response.data).toEqual({ error });
+    expect(log).toHaveBeenLastCalledWith('Could not confirm /auth/chatgpt/disconnect: ' + error);
+  }
 });

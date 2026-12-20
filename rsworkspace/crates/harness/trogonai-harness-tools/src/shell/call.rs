@@ -129,12 +129,9 @@ async fn call_interact(
     if let Some(wiring) = terminal.as_deref_mut() {
         ensure_owned_tty_indexed(&ctx, wiring, session_id).await?;
     }
-    let yield_time_ms = effective_interact_yield_time(
-        input.chars.as_deref().is_some_and(|text| !text.is_empty()),
-        input.yield_time_ms,
-    );
+    let yield_time_ms = effective_interact_yield_time(input.sends_input(), input.yield_time_ms);
     if ctx.runtime.is_tombstone(session_id) {
-        if input.chars.as_deref().is_some_and(|text| !text.is_empty()) {
+        if input.sends_input() {
             return Err(ShellCallError::Runtime(runtime_failure(
                 &ManagedExecutionError::InvalidBackend,
             )));
@@ -151,7 +148,7 @@ async fn call_interact(
         let wiring = terminal.ok_or_else(|| ShellCallError::Unavailable(unavailable()))?;
         return call_tty_interact(input, ctx, wiring, yield_time_ms).await;
     }
-    if input.chars.as_deref().is_some_and(|text| !text.is_empty()) {
+    if input.sends_input() {
         return Err(ShellCallError::Runtime(runtime_failure(
             &ManagedExecutionError::InvalidBackend,
         )));

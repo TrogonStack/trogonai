@@ -130,6 +130,7 @@ fn a_captured_run_and_wait_publish_command_metadata() {
             reload: false,
             session_id: None,
             chars: None,
+            keys: Vec::new(),
             force: false,
         },
         Arc::clone(&runtime),
@@ -154,6 +155,7 @@ fn a_captured_run_and_wait_publish_command_metadata() {
             reload: false,
             session_id: Some(session_id),
             chars: None,
+            keys: Vec::new(),
             force: false,
         },
         runtime,
@@ -179,6 +181,7 @@ fn tty_run_is_unavailable_until_terminal_wiring_lands() {
             reload: false,
             session_id: None,
             chars: None,
+            keys: Vec::new(),
             force: false,
         },
         ShellExecutionContext {
@@ -294,6 +297,7 @@ fn a_captured_run_wired_to_spill_writes_past_its_allowance_to_artifacts() {
             reload: false,
             session_id: None,
             chars: None,
+            keys: Vec::new(),
             force: false,
         },
         ShellExecutionContext {
@@ -353,6 +357,7 @@ fn run_clipped(replay: Arc<dyn ReplaySpoolStore>, output: &[u8]) -> serde_json::
             reload: false,
             session_id: None,
             chars: None,
+            keys: Vec::new(),
             force: false,
         },
         ShellExecutionContext {

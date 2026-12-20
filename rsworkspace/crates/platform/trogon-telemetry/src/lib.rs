@@ -16,6 +16,7 @@ pub use service_name::ServiceName;
 /// process-wide tracing subscriber that might forward unrelated application logs.
 /// Like init_logger, this must be called once and paired with shutdown_otel.
 pub fn init_embedded(service: ServiceName, env: &impl ReadEnv, metric_interval: Duration) -> anyhow::Result<()> {
+    trogon_std::install_default_crypto_provider();
     let enabled = |key| env.var(key).is_ok_and(|s| !s.is_empty());
     let resource = opentelemetry_sdk::Resource::builder_empty()
         .with_service_name(service.as_str())
@@ -252,6 +253,7 @@ fn try_init_otel<A>(
 where
     A: IntoIterator<Item = ResourceAttribute>,
 {
+    trogon_std::install_default_crypto_provider();
     let resource = resource::build(service_name, resource_attributes, env);
 
     let tracer_provider = trace::init_provider(&resource)?;

@@ -37,6 +37,7 @@ pub struct Lease {
     pub env: Value,
     pub ttl_seconds: u32,
     pub privileged: bool,
+    pub platform: Value,
     pub tenant: String,
     pub mounts: Value,
 }
@@ -49,6 +50,7 @@ impl Lease {
             env: json!({}),
             ttl_seconds: 60,
             privileged: false,
+            platform: json!({}),
             tenant: "acme".to_owned(),
             mounts: json!([]),
         }
@@ -87,6 +89,12 @@ impl Lease {
         self
     }
 
+    /// Names a Linux guest of `architecture`.
+    pub fn guest(mut self, architecture: &str) -> Self {
+        self.platform = json!({ "guest": { "os": "linux", "architecture": architecture } });
+        self
+    }
+
     pub fn tenant(mut self, tenant: &str) -> Self {
         tenant.clone_into(&mut self.tenant);
         self
@@ -108,6 +116,7 @@ impl Lease {
                 "env": self.env,
                 "mounts": self.mounts,
                 "privileged": self.privileged,
+                "platform": self.platform,
                 "boot_mode": "entrypoint_default",
             },
             "ttl_seconds": self.ttl_seconds,
