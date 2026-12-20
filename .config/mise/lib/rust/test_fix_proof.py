@@ -115,7 +115,7 @@ def binary_output(sections, binary="unittests src/lib.rs"):
 
 
 class FixProofVerdictTests(unittest.TestCase):
-    def verdict(self, without_fix):
+    def verdict(self, without_fix, test_filter=""):
         task = runpy.run_path(str(TASK))
         run = task["Run"]
         outputs = iter([run(0, ""), run(0, without_fix.replace("... FAILED", "... ok")), run(0, ""), run(101, without_fix)])
@@ -127,7 +127,7 @@ class FixProofVerdictTests(unittest.TestCase):
         ):
             source = Path(directory) / "example.rs"
             source.write_text("let value = 1;\n")
-            code = task["main"](["trogon-nats", "request", f"{source}:1"])
+            code = task["main"](["trogon-nats", test_filter, f"{source}:1"])
         names = {task[name]: name for name in ("PROVEN", "NOT_PROVEN", "USAGE", "INCONCLUSIVE")}
         return names[code], printed.getvalue()
 
@@ -179,24 +179,20 @@ class FixProofVerdictTests(unittest.TestCase):
                 self.assertEqual(self.verdict(binary_output({name: section}))[0], "INCONCLUSIVE")
 
     def test_a_container_the_docker_command_could_not_start_proves_nothing(self):
-        errors = {
-            "docker run": '"docker run failed: docker: Error response from daemon: driver failed programming external connectivity\\n"',
-            "podman run": '"docker run failed: Error: netavark: unable to append rule\\n"',
-            "Zot not started": '"the Zot registry did not start: start test container (attempts made: 1): busy"',
-            "Zot start timed out": '"the Zot registry did not start within 600s: the container engine is still pulling"',
-            "zot not ready": '"zot did not become ready on port 41000"',
-            "registry not ready": '"the registry did not become ready at 127.0.0.1:41000"',
-            "S3 store not ready": '"the S3 store did not become ready on port 41000"',
-            "stub server": '"start the stub server"',
-            "conformance probe": '"the probe kept no container id, so its allocation is unknown"',
-            "SpiceDB": "SpiceDB test server failed to start",
-            "SpiceDB that exited": "SpiceDB port unavailable\n\nStack backtrace:\n   0: anyhow::error",
-            "composed SpiceDB": 'secure composed Docker failed at "preflight": "owned fixture command docker failed: '
-            'status=Some(125); stdout=; stderr=docker: Error response from daemon: busy"; cleanup_errors=[]',
+        error = "container fixture failed: start the S3 store: docker exit status: 125: no such image"
+        sections = {
+            "returned": f"a log line\nError: {error}",
+            "engine error on several lines": f"Error: {error}\n    Error: netavark: unable to append rule",
+            "with a backtrace": f"Error: {error}\n\nStack backtrace:\n   0: anyhow::error",
+            "under anyhow context": f"Error: prepare the stack\n\nCaused by:\n    {error}",
+            "quoted in a report": f'Error: secure composed Docker failed at "preflight": "{error}"; cleanup_errors=[]',
+            "in another error type": f"Error: Container({error})",
+            "from a child run": f'Error: "the child failed: ---- child stdout ----\\nError: {error}"',
+            "unwrapped": panicked_at("crates/a/tests/a.rs", f"called `Result::unwrap()` on an `Err` value: {error}"),
         }
-        for name, error in errors.items():
+        for name, section in sections.items():
             with self.subTest(name):
-                self.assertEqual(self.verdict(binary_output({name: f"a log line\nError: {error}"}))[0], "INCONCLUSIVE")
+                self.assertEqual(self.verdict(binary_output({name: section}))[0], "INCONCLUSIVE")
 
     def test_an_engine_error_from_the_code_under_test_still_proves_the_fix(self):
         errors = {
@@ -208,7 +204,7 @@ class FixProofVerdictTests(unittest.TestCase):
             "SpiceDB refused the schema": "SpiceDB schema was not provisioned",
         }
         sections = {name: f"Error: {error}" for name, error in errors.items()}
-        sections["after a logged start"] = 'Error: "docker run failed: busy"\nError: "refused"'
+        sections["after a logged start"] = 'Error: container fixture failed: busy\nError: "refused"'
         sections["an assertion that quotes a start"] = panicked_at("crates/a/tests/a.rs", 'left: "docker run failed: busy"')
         for name, section in sections.items():
             with self.subTest(name):
@@ -245,33 +241,34 @@ class FixProofVerdictTests(unittest.TestCase):
             self.assertIn("(attempts made: {attempts})", source)
             self.assertTrue(task["FIXTURE_ERROR"].search(f"{name} {{"))
 
-    def test_the_docker_command_helpers_still_return_the_errors_the_task_looks_for(self):
-        pattern = runpy.run_path(str(TASK))["DOCKER_CLI_ERROR"]
-        crates = ROOT / "rsworkspace/crates"
-        sandbox = "sandbox/trogon-sandbox"
-        helpers = {
-            f"{sandbox}-docker-worker/tests/zot_support/mod.rs": [
-                '"the Zot registry did not start: ',
-                '"the Zot registry did not start within ',
-                '"zot did not become ready ',
-            ],
-            f"{sandbox}-snapshot-builder/src/security/attach/tests.rs": ['"docker run failed: ', '"the registry did not become ready '],
-            f"{sandbox}-snapshot-builder/tests/end_to_end.rs": ['"docker run failed: ', '"the registry did not become ready '],
-            f"{sandbox}-snapshot-builder/tests/cosign_sign.rs": ['"docker run failed: ', '"the registry did not become ready '],
-            f"{sandbox}-volumes/tests/s3_roundtrip.rs": ['"docker run failed: ', '"the S3 store did not become ready '],
-            f"{sandbox}-docker-worker/tests/egress_sidecar.rs": ['"start the stub server"'],
-            f"{sandbox}-conformance/tests/owned_runtime.rs": ['"the probe kept no container id'],
-            "board/board-server/tests/identity.rs": ["SpiceDB test server failed to start", "SpiceDB port unavailable"],
-        }
-        for path, errors in helpers.items():
-            source = (crates / path).read_text()
-            for error in errors:
-                with self.subTest(path, error=error):
-                    self.assertIn(error, source)
-                    self.assertTrue(pattern.match(error))
-        composed = crates / f"{sandbox}-docker-worker/tests"
-        self.assertIn('"secure composed Docker failed at {}: {};', (composed / "composed_named_cancellation.rs").read_text())
-        self.assertIn('"owned fixture command {} failed: ', (composed / "composed_named_support/process_support.rs").read_text())
+    def test_the_docker_command_helper_still_prints_the_marker_the_task_looks_for(self):
+        marker = "container fixture failed: "
+        helper = ROOT / "rsworkspace/crates/platform/trogon-std/src/container_fixture.rs"
+        self.assertIn(f'"{marker}', helper.read_text())
+        self.assertTrue(runpy.run_path(str(TASK))["FIXTURE_ERROR"].search(marker))
+
+    def test_a_child_run_of_the_same_test_is_not_counted_as_another_test(self):
+        child = binary_output({"killed_run": ASSERTION_PANIC}).split("\n\n", 1)[1]
+        outer = binary_output({"killed_run": ASSERTION_PANIC})
+        header, results = outer.split("running 1 tests\n")
+        verdict, printed = self.verdict(f"{header}running 1 tests\n{child}{results}", "killed_run")
+        self.assertEqual(verdict, "PROVEN")
+        self.assertIn("PROVEN: 1 of 1 test(s) fail without the fix", printed)
+
+    def test_only_the_tests_the_outer_run_ran_are_counted(self):
+        tests_with = runpy.run_path(str(TASK))["tests_with"]
+        output = (
+            "     Running tests/kill.rs (target/debug/deps/kill-0123456789abcdef)\n"
+            "test killed_run_child ... ignored, run by killed_run\n"
+            "test killed_run_child ... FAILED\n"
+            "test helper_child ... FAILED\n"
+            "test killed_run ... FAILED\n"
+            "test killed_run ... ok\n"
+            "     Running tests/other.rs (target/debug/deps/other-0123456789abcdef)\n"
+            "test killed_run ... FAILED\n"
+        )
+        self.assertEqual(tests_with(output, "ok", "killed_run"), ["tests/kill.rs: killed_run"])
+        self.assertEqual(tests_with(output, "FAILED", "killed_run"), ["tests/other.rs: killed_run"])
 
     def test_test_output_stays_captured_so_each_failure_has_its_section(self):
         task = runpy.run_path(str(TASK))

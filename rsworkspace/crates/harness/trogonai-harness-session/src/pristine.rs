@@ -13,7 +13,6 @@ use trogonai_harness_host::private_state::LeafName;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::trace_log;
 
-use crate::loaded_writable::LoadedWritableSession;
 use crate::log_markers::OpenMode;
 use crate::native_writable::NativeWritableSession;
 use crate::store::SessionStore;
@@ -48,28 +47,7 @@ impl SessionStore {
         session: NativeWritableSession,
         tracer: &Tracer,
     ) -> PristineDiscardDisposition {
-        match session {
-            // Nothing starts a root session in the event-log format any more, so one offered here
-            // was left by an older runtime. It is kept where it is.
-            NativeWritableSession::EventLog(_) => {
-                trace_log!(
-                    tracer,
-                    TRACE_SCOPE,
-                    "event=pristine_session_discard disposition=retained reason=event_log_format"
-                );
-                PristineDiscardDisposition::Retained
-            }
-            NativeWritableSession::Conversation(session) => {
-                self.discard_pristine_conversation_session(session, tracer).await
-            }
-        }
-    }
-
-    async fn discard_pristine_conversation_session(
-        &self,
-        session: LoadedWritableSession,
-        tracer: &Tracer,
-    ) -> PristineDiscardDisposition {
+        let session = session.into_conversation();
         if !matches!(self.root().mode(), OpenMode::Writable)
             || self.workspace_root() != &session.state().workspace_root
             || !session.is_pristine_started()

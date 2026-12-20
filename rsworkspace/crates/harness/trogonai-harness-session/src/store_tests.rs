@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use futures_executor::block_on;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer, MemoryFileSystem};
+use trogonai_harness_host::private_state::LeafName;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::{CancelToken, Clock, Entropy, Mode};
@@ -14,6 +15,7 @@ use trogonai_harness_types::time::UnixMillis;
 use trogonai_harness_types::{ModelId, Profile};
 
 use crate::durable_state::DurableSessionPreferences;
+use crate::event_log_session::write_event_log_session;
 use crate::latest_publish::HeldCommitWait;
 use crate::log::Options;
 use crate::start::start_writable_session;
@@ -259,14 +261,20 @@ fn a_session_written_as_a_log_reads_back_as_the_session_it_holds() {
     let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
     let store = store(&home, OpenMode::Writable);
     let harness = Harness::new();
-    let started = block_on(store.root().start_writable_session(
-        DurableSessionState::new(session("s1"), workspace(), UnixMillis::new(100), preferences()),
-        &Options::default(),
-        &harness.host(),
-    ))
-    .expect("a fresh session");
-    let id = started.state().id.clone();
-    drop(started);
+    let id = session("s1");
+    let directory = block_on(
+        store
+            .root()
+            .require_writable()
+            .expect("a writable root")
+            .child(&LeafName::from_static("s1")),
+    )
+    .expect("a session directory");
+    block_on(write_event_log_session(
+        &directory,
+        &DurableSessionState::new(id.clone(), workspace(), UnixMillis::new(100), preferences()),
+        harness.host().entropy,
+    ));
 
     let detail =
         block_on(store.load_read_only_detail(&id, &resume(false), &harness.host())).expect("the session reads");

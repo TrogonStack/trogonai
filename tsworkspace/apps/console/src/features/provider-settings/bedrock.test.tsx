@@ -37,7 +37,7 @@ function button(name: string) {
 }
 
 async function openBedrock(response: Response) {
-  const context = setup('bedrock');
+  const context = await setup('bedrock');
   context.request.mockResolvedValueOnce(response);
   expect(button('Amazon Bedrock')).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByText('us-east-1')).toBeInTheDocument();
