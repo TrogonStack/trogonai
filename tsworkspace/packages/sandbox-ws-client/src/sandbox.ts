@@ -1414,6 +1414,18 @@ export class Sandbox {
     return new Terminal(this.client, opened.terminalId, opened.events, opened.persistent);
   }
 
+  async attachTerminal(terminalId: string, opts: TerminalAttachOptions = {}): Promise<Terminal> {
+    if (!this.client.attachTerminal) {
+      throw new SandboxWsError('unsupported', 'this client cannot attach to terminals');
+    }
+    const opened = await this.client.attachTerminal({
+      lease_id: this.sandboxId,
+      terminal_id: terminalId,
+      ...(opts.resumeFrom !== undefined ? { resume_from: opts.resumeFrom } : {}),
+    });
+    return new Terminal(this.client, opened.terminalId, opened.events, opened.persistent);
+  }
+
   get fs(): FileSystem {
     return new FileSystem(this.client, this.sandboxId, this.tracking);
   }
@@ -3301,6 +3313,11 @@ export class Drive {
   }
 }
 
+export interface TerminalAttachOptions {
+  /** Last sequence already displayed. Omit when starting with an empty screen. */
+  resumeFrom?: number;
+}
+
 export interface TerminalOptions {
   /** Keep the shell running after this connection ends. Defaults to false. */
   persistent?: boolean;
@@ -3337,6 +3354,7 @@ function base64ToBytes(encoded: string): Uint8Array {
  * slow reader lost frames. The stream ends after the `exit` chunk.
  */
 export class Terminal implements AsyncIterable<TerminalChunk> {
+  private detaching: Promise<void> | undefined;
   private closing: Promise<void> | undefined;
 
   constructor(
@@ -3346,19 +3364,37 @@ export class Terminal implements AsyncIterable<TerminalChunk> {
     readonly persistent = false,
   ) {}
 
+  /** Detach this handle without ending the persistent shell. */
+  detach(): Promise<void> {
+    if (!this.persistent || !this.client.terminalDetach) {
+      return Promise.reject(new SandboxWsError('unsupported', 'this terminal cannot detach'));
+    }
+    if (this.closing) {
+      return Promise.reject(new SandboxWsError('invalid_request', 'terminal is closing'));
+    }
+    this.detaching ??= this.client.terminalDetach(this.terminalId).catch((error: unknown) => {
+      this.detaching = undefined;
+      throw error;
+    });
+    return this.detaching;
+  }
+
   async write(data: string | Uint8Array): Promise<void> {
     const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
     for (let offset = 0; offset < bytes.length; offset += MAX_TERMINAL_INPUT_BYTES) {
+      if (this.detaching) throw new SandboxWsError('invalid_request', 'terminal is detached');
       await this.client.terminalInput(this.terminalId, bytes.subarray(offset, offset + MAX_TERMINAL_INPUT_BYTES));
     }
   }
 
   async resize(cols: number, rows: number): Promise<void> {
+    if (this.detaching) throw new SandboxWsError('invalid_request', 'terminal is detached');
     await this.client.terminalResize(this.terminalId, cols, rows);
   }
 
   /** Ends the terminal. Safe to call more than once. */
   close(): Promise<void> {
+    if (this.detaching) return Promise.reject(new SandboxWsError('invalid_request', 'terminal is detached'));
     this.closing ??= this.client.terminalClose(this.terminalId).catch((error: unknown) => {
       this.closing = undefined;
       throw error;

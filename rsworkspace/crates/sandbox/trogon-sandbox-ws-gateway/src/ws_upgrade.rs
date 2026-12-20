@@ -7,7 +7,7 @@ use axum::response::Response;
 use crate::constants::WS_TOKEN_PROTOCOL_PREFIX;
 use crate::session_token::session_token_hash;
 use crate::ws_token::extract_ws_token;
-use crate::{AppState, HttpError, handle_socket};
+use crate::{AppState, HttpError};
 
 /// Authenticates a socket request by its session token and serves the socket.
 pub async fn ws_upgrade(
@@ -15,6 +15,10 @@ pub async fn ws_upgrade(
     upgrade: WebSocketUpgrade,
     request: Request,
 ) -> Result<Response, HttpError> {
+    let directory = request
+        .extensions()
+        .get::<crate::terminal_directory::TerminalDirectory>()
+        .cloned();
     let token = extract_ws_token(request.headers()).ok_or(HttpError::MissingToken)?;
     let session = state
         .sessions
@@ -26,7 +30,7 @@ pub async fn ws_upgrade(
     let sessions = Arc::clone(&state.sessions);
     let preview = state.preview.clone();
     let protocol = format!("{WS_TOKEN_PROTOCOL_PREFIX}{token}");
-    Ok(upgrade
-        .protocols([protocol])
-        .on_upgrade(move |socket| handle_socket(socket, session, backend, sessions, preview)))
+    Ok(upgrade.protocols([protocol]).on_upgrade(move |socket| {
+        crate::handle_socket::serve_socket(socket, session, backend, sessions, preview, directory)
+    }))
 }

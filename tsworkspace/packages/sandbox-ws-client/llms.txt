@@ -39,6 +39,7 @@ Always release the lease in a `finally`. Native Node 22 does not parse `await us
 
 - `await sandbox.terminal()` opens a shell that closes when its socket disconnects.
 - `await sandbox.terminal({ persistent: true })` requests a shell that survives a socket disconnect within the live lease. The SDK requires the gateway to confirm persistence. Save the lease ID and `terminal.terminalId` before disconnecting. Use `await terminal.close()` to end the shell.
+- Use `await terminal.detach()` to drop the attachment without ending the process. Reconnect to the original sandbox and call `await sandbox.attachTerminal(terminalId, { resumeFrom: lastDisplayedSeq })`. Omit `resumeFrom` on a fresh screen. Iterate the returned terminal for replay and live output. Clear stale screen state on `resync` and indicate an output gap.
 
 ## Lease
 
