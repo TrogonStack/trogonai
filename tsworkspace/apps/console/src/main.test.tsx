@@ -41,10 +41,12 @@ async function openConsole(path: string, verify: () => Promise<void>) {
 }
 
 it('opens the live directory independently of the demo and all query parameters', async () => {
+  const { stubProviderFetch } = await import('./features/provider-settings/test-support');
+  stubProviderFetch(vi.fn());
   vi.doMock('./lib/local-console', () => ({ localConsole: false }));
   await openConsole('/provider-settings?project=other&demo=true&return_to=https://other.test', async () => {
     expect(await screen.findByRole('heading', { name: 'Provider settings' })).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Project ID' })).toHaveValue('');
+    expect(await screen.findByRole('textbox', { name: 'Project ID' })).toHaveValue('');
     const signIn = screen.getByRole('button', { name: 'Sign in' });
     expect(signIn).toBeEnabled();
     expect(signIn.closest('form')).toHaveAttribute('action', '/auth/login');

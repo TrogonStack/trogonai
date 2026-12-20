@@ -28,6 +28,7 @@ use trogon_sandbox_contract::{
     BootMode, OciImageRef, ProviderKind, SandboxId, SandboxImage, SandboxSpec, WorkerDispatchProtocol, WorkerHeartbeat,
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
+use trogon_std::{ContainerFixtureError, docker_ran, docker_stdout};
 
 const ENABLE: &str = "SANDBOX_LOCAL_CONFORMANCE";
 const WORKER_PID: &str = "SANDBOX_CONFORMANCE_WORKER_PID";
@@ -186,8 +187,12 @@ async fn docker_probe(image: &str, egress: bool) -> Sendable<String> {
     let id = std::fs::read_to_string(&cid_path)
         .ok()
         .map(|id| id.trim().to_owned())
-        .filter(|id| docker_id(id))
-        .ok_or("the probe kept no container id, so its allocation is unknown")?;
+        .filter(|id| docker_id(id));
+    let Some(id) = id else {
+        let output = output.map_err(|error| ContainerFixtureError::new(format_args!("start the probe: {error}")))?;
+        docker_stdout("start the probe", Ok(output))?;
+        return Err(ContainerFixtureError::new("the probe kept no container id, so its allocation is unknown").into());
+    };
     if !matches!(docker_absent(&id).await, Ok(true)) {
         let removal = docker(&["container", "rm", "--force", "--", &id]).await;
         return Err(format!(
@@ -197,6 +202,7 @@ async fn docker_probe(image: &str, egress: bool) -> Sendable<String> {
         .into());
     }
     let output = output?;
+    docker_ran("start the probe", &output)?;
     if !output.status.success() || output.stdout != PROBE_PASSED {
         return Err("the cached image passes the closed port, open listener and unrestricted endpoint controls".into());
     }

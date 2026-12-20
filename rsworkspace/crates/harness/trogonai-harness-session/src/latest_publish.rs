@@ -16,8 +16,7 @@ use crate::latest_pointer::{
     CommitWait, ConditionalLatestReplacement, InitialIndexEffect, LatestCache, LatestCandidate, LatestError,
     read_latest_snapshot_token,
 };
-use crate::layout::WorkspaceRoot;
-use crate::listing::latest_workspace_summary;
+use crate::listing::latest_workspace_summary_except;
 use crate::log::{CommitLifecycleError, CommitPreparation, SessionOpenError};
 use crate::store::SessionStore;
 use crate::writable::SessionHost;
@@ -226,7 +225,7 @@ pub async fn publish_recovered_latest_pointer(
     let sessions = store.root().sessions().ok_or(LatestError::BoundaryUnavailable)?.clone();
     for _ in 0..RECOVERY_ATTEMPTS {
         let observed_snapshot = read_latest_snapshot_token(&sessions, &state.workspace_root).await?;
-        let discovered_latest = successor(store, &state.workspace_root, host).await;
+        let discovered_latest = successor(store, state, host).await;
         let effect = InitialIndexEffect::ReplaceLatestIfCurrent(ConditionalLatestReplacement {
             expected_current_id: recovered_id.clone(),
             discovered_latest,
@@ -240,15 +239,18 @@ pub async fn publish_recovered_latest_pointer(
     Err(LatestError::BaselineChanged)
 }
 
-/// Whichever session a project would be resumed into next, if any would.
+/// Whichever session a project would be resumed into next if not for the copy.
+///
+/// The copy is left out because a scan dates a session by when its log was last
+/// written. A copy made a moment ago would be found first every time and hide
+/// the session somebody really did leave off in.
 async fn successor(
     store: &SessionStore,
-    workspace_root: &WorkspaceRoot,
+    copy: &DurableSessionState,
     host: &SessionHost<'_>,
 ) -> Option<LatestCandidate> {
-    latest_workspace_summary(store, workspace_root, host)
+    latest_workspace_summary_except(store, &copy.workspace_root, &copy.id, host)
         .await
-        .ok()
         .map(|summary| LatestCandidate {
             session_id: summary.id,
             updated_at: summary.updated_at_ms,

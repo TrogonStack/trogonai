@@ -1,0 +1,35 @@
+edition = "2024";
+
+package trogonai.teams.v1alpha1;
+
+import "trogonai/agents/agents/v1alpha1/identity.proto";
+import "trogonai/teams/v1alpha1/identity.proto";
+
+// Each concrete payload carries its own scope and resulting team revision.
+// The event store writes the selected payload under its full message name.
+message TeamEvent {
+  oneof event {
+    TeamCreated team_created = 1;
+    MemberAdded member_added = 2;
+    MemberRemoved member_removed = 3;
+  }
+}
+
+// A new team starts empty at revision one.
+message TeamCreated {
+  TeamScope scope = 1;
+  uint64 revision = 2;
+}
+
+// Membership follows the Agent identity. Each Session pins its own revision.
+message MemberAdded {
+  TeamScope scope = 1;
+  uint64 revision = 2;
+  trogonai.agents.agents.v1alpha1.AgentId agent_id = 3;
+}
+
+message MemberRemoved {
+  TeamScope scope = 1;
+  uint64 revision = 2;
+  trogonai.agents.agents.v1alpha1.AgentId agent_id = 3;
+}

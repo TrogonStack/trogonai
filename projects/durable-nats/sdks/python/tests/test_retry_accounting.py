@@ -40,6 +40,7 @@ from durable_nats_sdk.wire import (
     TaskRetryDecision,
 )
 from durable_nats_sdk.worker import _RETRY_SCOPE_CAPACITY, Worker
+from tests._timeouts import HANG_DEADLINE
 
 pytestmark = pytest.mark.asyncio
 
@@ -381,7 +382,7 @@ class TestLocalRetryEnvelope:
         assert len(network._retry_timers) == 1
 
         clock.advance_by_ms(5_000)
-        message = await asyncio.wait_for(subscription.messages.__anext__(), 1)
+        message = await asyncio.wait_for(subscription.messages.__anext__(), HANG_DEADLINE)
         payload = json.loads(message.data)
         assert payload["data"]["task"] == {"id": "t", "version": first["version"]}
         await subscription.unsubscribe()

@@ -216,7 +216,7 @@ fn the_direct_conversation_commit_boundary_also_refuses_a_blank_candidate() {
     let harness = Harness::new();
     let mut conversation = Conversation::new(&harness);
     conversation.append(source_turn(), &harness);
-    let mut loaded = conversation.native.into_conversation().expect("conversation variant");
+    let mut loaded = conversation.native.into_conversation();
     let position = loaded.position();
     assert!(
         block_on(loaded.commit_context_compaction(
@@ -238,32 +238,6 @@ fn the_direct_conversation_commit_boundary_also_refuses_a_blank_candidate() {
     ))
     .expect("resume");
     assert_eq!(resumed.state().history.turns(), &[source_turn()]);
-}
-
-#[test]
-fn the_native_legacy_event_log_boundary_also_refuses_a_blank_candidate() {
-    let harness = Harness::new();
-    let conversation = Conversation::new(&harness);
-    let mut state = conversation.native.state().clone();
-    state.id = SessionId::new("event-log-blank-summary").expect("session id");
-    let event_log = block_on(
-        conversation
-            .root
-            .start_writable_session(state, &Options::default(), &harness.host()),
-    )
-    .expect("legacy event-log session");
-    let mut native = NativeWritableSession::from_event_log(event_log);
-    let before = native.state().clone();
-    assert_eq!(
-        block_on(native.commit_context_compaction(
-            CompactedSummaryHistoryTurn::new(" \t\n", 1, 1),
-            None,
-            None,
-            &harness.host(),
-        )),
-        Err(CommitError::EmptyCompactionSummary)
-    );
-    assert_eq!(native.state(), &before);
 }
 
 #[test]

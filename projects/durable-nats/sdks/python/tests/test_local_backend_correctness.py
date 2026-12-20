@@ -14,6 +14,7 @@ import pytest
 from durable_nats_sdk.durable import _make_envelope
 from durable_nats_sdk.local_network import LocalNetwork
 from durable_nats_sdk.network import ServerError, publish_subject
+from tests._timeouts import HANG_DEADLINE
 
 pytestmark = pytest.mark.asyncio
 
@@ -336,7 +337,7 @@ async def test_register_callback_already_settled_suspended_awaiter_wakes():
         "awaiter": awaiter_id,
     }))
 
-    await asyncio.wait_for(collect_task, timeout=30.0)
+    await asyncio.wait_for(collect_task, timeout=HANG_DEADLINE)
     await sub.unsubscribe()
 
     assert len(received) == 1
@@ -387,7 +388,7 @@ async def test_task_suspend_already_settled_awaited_suspended_awaiter_wakes():
         "actions": [{"awaiter": awaiter_id, "awaited": awaited_id}],
     }))
 
-    await asyncio.wait_for(collect_task, timeout=30.0)
+    await asyncio.wait_for(collect_task, timeout=HANG_DEADLINE)
     await sub.unsubscribe()
 
     assert len(received) == 1

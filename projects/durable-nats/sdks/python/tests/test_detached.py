@@ -14,6 +14,7 @@ import pytest
 
 from durable_nats_sdk.client import Client
 from durable_nats_sdk.context import Context
+from tests._timeouts import HANG_DEADLINE
 from tests.test_local_backend import _run_local
 
 pytestmark = pytest.mark.asyncio
@@ -55,7 +56,7 @@ async def test_detached_parent_completes_before_child():
     assert not child_done.is_set(), "Child should still be running when parent returns"
 
     # Wait for child to finish
-    await asyncio.wait_for(child_done.wait(), timeout=30.0)
+    await asyncio.wait_for(child_done.wait(), timeout=HANG_DEADLINE)
     assert child_done.is_set()
 
 
