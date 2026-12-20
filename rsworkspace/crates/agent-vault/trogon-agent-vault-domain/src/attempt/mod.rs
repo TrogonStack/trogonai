@@ -4,8 +4,9 @@ mod commands;
 mod state;
 
 pub use commands::{
-    CardCharge, CompleteContactFill, CompleteEnvironmentSecretBind, CompleteLoginSignIn, CompletePaymentCardCharge,
-    CompleteUseError, EnvironmentBinding, RequestVaultItemUse, RequestVaultItemUseError, UseOutcome,
+    CardCharge, ClaimVaultUseAttempt, ClaimVaultUseAttemptError, CompleteContactFill, CompleteEnvironmentSecretBind,
+    CompleteLoginSignIn, CompletePaymentCardCharge, CompleteUseError, EnvironmentBinding, RequestVaultItemUse,
+    RequestVaultItemUseError, UseOutcome,
 };
 pub use state::{AttemptState, AttemptStatus, EvolveError, event_attempt_id, evolve};
 

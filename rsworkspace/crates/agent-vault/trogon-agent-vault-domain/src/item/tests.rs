@@ -3,8 +3,8 @@ use trogonai_proto::agent_vault::{VaultItemEventCase, v1alpha1};
 
 use super::*;
 use crate::domain::{
-    CardExpiry, CardRejectionReason, ItemId, ItemKind, Label, LastFour, ProcessorTokenRef, SecretRef, SecretVersion,
-    SecretWriteFailure, UsageHint, Websites, WriteAbortReason,
+    CardEffect, CardExpiry, CardRejectionReason, DispatchId, ItemId, ItemKind, Label, LastFour, ProcessorTokenRef,
+    SecretRef, SecretVersion, SecretWriteFailure, UsageHint, Websites, WriteAbortReason,
 };
 use crate::test_support::*;
 
@@ -874,4 +874,128 @@ fn event_item_id_routes_every_event_to_its_item() {
 fn lifecycle_names_are_stable() {
     assert_eq!(ItemLifecycle::DestructionScheduled.as_str(), "destruction_scheduled");
     assert_eq!(ItemLifecycle::Destroyed.as_str(), "destroyed");
+}
+
+// Claims.
+
+fn claim_effect(id: &ItemId, effect: CardEffect, dispatch: &str, claims_seen: u32) -> ClaimPaymentCardEffect {
+    ClaimPaymentCardEffect {
+        item_id: id.clone(),
+        effect,
+        dispatch_id: DispatchId::parse(dispatch).unwrap(),
+        claims_seen,
+    }
+}
+
+#[test]
+fn a_processor_claims_each_card_call_when_it_is_due() {
+    let id = item(3);
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given([card_reserved(&id)])
+        .when(claim_effect(&id, CardEffect::Tokenize, "worker-a", 0))
+        .then([effect_dispatched(&id, CardEffect::Tokenize, "worker-a", 1)]);
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given([card_reserved(&id), tokenized(&id)])
+        .when(claim_effect(&id, CardEffect::Verify, "worker-a", 0))
+        .then([effect_dispatched(&id, CardEffect::Verify, "worker-a", 1)]);
+    let mut destroying = active_card(&id);
+    destroying.extend([disabled(&id), destruction_scheduled(&id)]);
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given(destroying)
+        .when(claim_effect(&id, CardEffect::Forget, "worker-a", 0))
+        .then([effect_dispatched(&id, CardEffect::Forget, "worker-a", 1)]);
+}
+
+#[test]
+fn a_second_claim_of_the_same_call_is_refused_unless_it_saw_the_first() {
+    let id = item(3);
+    let history = [
+        card_reserved(&id),
+        effect_dispatched(&id, CardEffect::Tokenize, "worker-a", 1),
+    ];
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given(history.clone())
+        .when(claim_effect(&id, CardEffect::Tokenize, "worker-b", 0))
+        .then_error(ItemCommandError::EffectClaimMoved {
+            item_id: id.clone(),
+            effect: "tokenize",
+            expected: 0,
+            actual: 1,
+        });
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given(history)
+        .when(claim_effect(&id, CardEffect::Tokenize, "worker-b", 1))
+        .then([effect_dispatched(&id, CardEffect::Tokenize, "worker-b", 2)]);
+}
+
+#[test]
+fn the_claim_count_restarts_for_the_next_call() {
+    let id = item(3);
+    let state = item_with([
+        card_reserved(&id),
+        effect_dispatched(&id, CardEffect::Tokenize, "worker-a", 1),
+        tokenized(&id),
+    ]);
+    assert_eq!(state.claims_of(CardEffect::Tokenize), 1);
+    assert_eq!(state.claims_of(CardEffect::Verify), 0);
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given([
+            card_reserved(&id),
+            effect_dispatched(&id, CardEffect::Tokenize, "worker-a", 1),
+            tokenized(&id),
+        ])
+        .when(claim_effect(&id, CardEffect::Verify, "worker-a", 0))
+        .then([effect_dispatched(&id, CardEffect::Verify, "worker-a", 1)]);
+}
+
+#[test]
+fn reject_claiming_a_call_that_is_not_due() {
+    let id = item(3);
+    let not_due = |effect: CardEffect| ItemCommandError::EffectNotDue {
+        item_id: id.clone(),
+        effect: effect.as_str(),
+    };
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given([card_reserved(&id), tokenized(&id)])
+        .when(claim_effect(&id, CardEffect::Tokenize, "w", 0))
+        .then_error(not_due(CardEffect::Tokenize));
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given([card_reserved(&id)])
+        .when(claim_effect(&id, CardEffect::Verify, "w", 0))
+        .then_error(not_due(CardEffect::Verify));
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given(active_card(&id))
+        .when(claim_effect(&id, CardEffect::Forget, "w", 0))
+        .then_error(not_due(CardEffect::Forget));
+    let login = item(1);
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given([login_reserved(&login)])
+        .when(claim_effect(&login, CardEffect::Tokenize, "w", 0))
+        .then_error(ItemCommandError::EffectNotDue {
+            item_id: login.clone(),
+            effect: "tokenize",
+        });
+    TestCase::<ClaimPaymentCardEffect>::new()
+        .given_no_history()
+        .when(claim_effect(&id, CardEffect::Tokenize, "w", 0))
+        .then_error(ItemCommandError::NotFound { item_id: id.clone() });
+}
+
+#[test]
+fn evolve_refuses_a_claim_that_is_not_due_or_out_of_order() {
+    let id = item(3);
+    let reserved = item_with([card_reserved(&id)]);
+    assert_eq!(
+        reserved
+            .clone()
+            .evolve(&effect_dispatched(&id, CardEffect::Tokenize, "w", 2))
+            .unwrap_err(),
+        EvolveError::ClaimOutOfOrder
+    );
+    assert_eq!(
+        reserved
+            .evolve(&effect_dispatched(&id, CardEffect::Forget, "w", 1))
+            .unwrap_err(),
+        EvolveError::ClaimOutOfOrder
+    );
 }

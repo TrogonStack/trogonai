@@ -13,7 +13,7 @@ macro_rules! proto_reason {
         { $($variant:ident => $proto_variant:ident),+ $(,)? }
     ) => {
         $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
         pub enum $name {
             $($variant),+
         }

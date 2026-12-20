@@ -1,7 +1,9 @@
 //! Agent Vault application service (ADR#0116).
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
+pub mod adapters;
 pub mod authorization;
+pub mod claims;
 pub mod config_admins;
 pub mod constants;
 pub mod error;
@@ -19,6 +21,7 @@ pub mod request;
 pub mod secret_store;
 pub mod serve;
 pub mod service;
+mod snapshot;
 pub mod store;
 pub mod subjects;
 mod tail;

@@ -2,6 +2,7 @@
 //! the edge, so a decider only ever sees values that already hold their rules.
 
 mod card;
+mod effect;
 mod ids;
 mod kinds;
 mod names;
@@ -9,6 +10,7 @@ mod reasons;
 mod text;
 
 pub use card::{CardExpiry, CardExpiryError, Currency, Money, MoneyError};
+pub use effect::{CardEffect, DispatchId, IdempotencyKey};
 pub use ids::{
     AgentId, AttemptId, GrantId, ItemId, PrincipalId, ProfileId, ProjectId, SessionId, UuidIdError, VaultId,
 };

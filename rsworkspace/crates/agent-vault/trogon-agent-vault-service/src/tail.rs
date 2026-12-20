@@ -4,7 +4,9 @@
 //! append. It replays `agent_vault.events.>` through the decider Projector
 //! before every read and every processor pass, so a restarted process sees
 //! history it did not write and two processes see each other's events. The
-//! checkpoint lives in memory: a new process catches up from the first event.
+//! checkpoint lives in memory. Without a snapshot bucket a new process catches
+//! up from the first event; with one it starts from the saved projection and
+//! its checkpoint (see [`crate::snapshot`]).
 
 use std::future::Future;
 use std::pin::Pin;
@@ -21,6 +23,7 @@ use trogonai_proto::agent_vault::{VaultUseAttemptEventCase, VaultUseGrantEventCa
 use crate::constants::{ATTEMPT_SUBJECT_PREFIX, GRANT_SUBJECT_PREFIX, ITEM_SUBJECT_PREFIX, VAULT_SUBJECT_PREFIX};
 use crate::error::ServiceError;
 use crate::projection::Projection;
+use crate::snapshot::SnapshotStore;
 
 pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -49,31 +52,92 @@ impl ProjectionCheckpointStore for MemoryCheckpoint {
     }
 }
 
+/// What the gate guards: whether the saved projection was looked at, and how
+/// many events were applied since it was last saved.
+#[derive(Default)]
+struct TailState {
+    restored: bool,
+    since_save: usize,
+}
+
 /// The JetStream tail of the events stream.
 pub(crate) struct JetStreamTail {
     projector: Projector<MemoryCheckpoint>,
+    events: jetstream::stream::Stream,
+    snapshots: Option<SnapshotStore>,
     /// One catch-up at a time, so two readers never apply an event twice.
-    gate: tokio::sync::Mutex<()>,
+    gate: tokio::sync::Mutex<TailState>,
 }
 
 impl JetStreamTail {
     pub(crate) fn new(events: jetstream::stream::Stream) -> Self {
         Self {
-            projector: Projector::new(events, "agent-vault-service", MemoryCheckpoint::default()),
-            gate: tokio::sync::Mutex::new(()),
+            projector: Projector::new(events.clone(), "agent-vault-service", MemoryCheckpoint::default()),
+            events,
+            snapshots: None,
+            gate: tokio::sync::Mutex::new(TailState::default()),
         }
+    }
+
+    /// Saves the projection to `kv` every `every` applied events, and starts
+    /// from the saved copy when there is one.
+    pub(crate) fn with_snapshots(mut self, kv: async_nats::jetstream::kv::Store, every: usize) -> Self {
+        self.snapshots = Some(SnapshotStore::new(kv, every.max(1)));
+        self
+    }
+
+    /// Replaces the projection with the saved one, unless it is missing,
+    /// unreadable, or ahead of a stream that was recreated.
+    async fn restore(&self, projection: &Mutex<Projection>) {
+        let Some(snapshots) = &self.snapshots else { return };
+        let Some((checkpoint, restored)) = snapshots.load().await else {
+            return;
+        };
+        let last = match self.events.clone().get_info().await {
+            Ok(info) => info.state.last_sequence,
+            Err(error) => {
+                tracing::warn!(%error, "could not read the events stream; rebuilding from the first event");
+                return;
+            }
+        };
+        if checkpoint > last {
+            tracing::warn!(
+                checkpoint,
+                last,
+                "the saved projection is ahead of the stream; rebuilding"
+            );
+            return;
+        }
+        *projection.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = restored;
+        self.projector.checkpoint_store().0.store(checkpoint, Ordering::SeqCst);
     }
 }
 
 impl ProjectionTail for JetStreamTail {
     fn refresh<'a>(&'a self, projection: &'a Mutex<Projection>) -> BoxFuture<'a, Result<usize, ServiceError>> {
         Box::pin(async move {
-            let _one_at_a_time = self.gate.lock().await;
+            let mut state = self.gate.lock().await;
+            if !state.restored {
+                state.restored = true;
+                self.restore(projection).await;
+            }
             let outcome = self
                 .projector
                 .catch_up(Apply { projection })
                 .await
                 .map_err(|error: CatchUpError<NeverFails, TailError>| ServiceError::Storage(error.to_string()))?;
+            state.since_save += outcome.events_applied;
+            if let Some(snapshots) = &self.snapshots
+                && state.since_save >= snapshots.every
+            {
+                state.since_save = 0;
+                // The gate is held, so nothing folds while this is written.
+                let bytes = {
+                    let guard = projection.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    snapshots.encode(outcome.checkpoint.as_u64(), &guard)
+                };
+                snapshots.put(bytes).await;
+            }
             Ok(outcome.events_applied)
         })
     }

@@ -54,6 +54,9 @@ pub mod vault_item_event {
         VaultItemDestroyed(
             ::buffa::alloc::boxed::Box<super::super::super::VaultItemDestroyed>,
         ),
+        PaymentCardEffectDispatched(
+            ::buffa::alloc::boxed::Box<super::super::super::PaymentCardEffectDispatched>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::LoginReserved> for Event {
@@ -228,6 +231,17 @@ pub mod vault_item_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::PaymentCardEffectDispatched> for Event {
+        fn from(v: super::super::super::PaymentCardEffectDispatched) -> Self {
+            Self::PaymentCardEffectDispatched(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::PaymentCardEffectDispatched>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::PaymentCardEffectDispatched) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -283,6 +297,9 @@ pub mod vault_item_event {
                 }
                 Self::VaultItemDestroyed(v) => {
                     map.serialize_entry("vaultItemDestroyed", &**v)?;
+                }
+                Self::PaymentCardEffectDispatched(v) => {
+                    map.serialize_entry("paymentCardEffectDispatched", &**v)?;
                 }
             }
             map.end()

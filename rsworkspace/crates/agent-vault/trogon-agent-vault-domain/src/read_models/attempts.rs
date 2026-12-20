@@ -5,7 +5,7 @@ use crate::attempt::{AttemptState, AttemptStatus, evolve as evolve_attempt};
 use crate::domain::{UseFailureReason, UseKind};
 
 /// The non-secret detail of a successful use.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UseDetail {
     LoginSignedIn {
         website: String,
@@ -22,7 +22,7 @@ pub enum UseDetail {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AttemptOutcome {
     Pending,
     Succeeded(UseDetail),
@@ -31,7 +31,7 @@ pub enum AttemptOutcome {
 
 /// The outcome of one use attempt. The password, card number and variable value
 /// are not in the events, so they cannot be in the view.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VaultUseAttemptView {
     state: AttemptState,
     detail: Option<UseDetail>,
@@ -49,7 +49,7 @@ impl VaultUseAttemptView {
                 .map_err(|_| ReadModelError::UnknownValue)
         };
         match event.event.as_ref().ok_or(ReadModelError::MissingId)? {
-            Case::VaultUseAttemptStarted(_) => {}
+            Case::VaultUseAttemptStarted(_) | Case::VaultUseAttemptDispatched(_) => {}
             Case::LoginSignedIn(e) => {
                 self.detail = Some(UseDetail::LoginSignedIn {
                     website: e.website.clone(),

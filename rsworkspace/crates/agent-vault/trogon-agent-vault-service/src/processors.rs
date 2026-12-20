@@ -7,12 +7,12 @@
 use std::sync::Arc;
 
 use trogon_agent_vault_domain::attempt::{
-    CardCharge, CompleteContactFill, CompleteEnvironmentSecretBind, CompleteLoginSignIn, CompletePaymentCardCharge,
-    EnvironmentBinding, UseOutcome,
+    CardCharge, ClaimVaultUseAttempt, CompleteContactFill, CompleteEnvironmentSecretBind, CompleteLoginSignIn,
+    CompletePaymentCardCharge, EnvironmentBinding, UseOutcome,
 };
 use trogon_agent_vault_domain::domain::{
-    AttemptId, ItemId, ItemKind, ProcessorTokenRef, ProfileId, SecretRef, SecretWriteFailure, UseFailureReason,
-    UseKind, VariableName, Website,
+    AttemptId, CardEffect, IdempotencyKey, ItemId, ItemKind, ProcessorTokenRef, ProfileId, SecretRef,
+    SecretWriteFailure, UseFailureReason, UseKind, VariableName, Website,
 };
 use trogon_agent_vault_domain::item::{
     CardVerification, DestroyVaultItem, ItemState, RecordPaymentCardVerification, SecretWrite, StoreVaultItemSecret,
@@ -21,6 +21,7 @@ use trogon_agent_vault_domain::item::{
 use trogon_agent_vault_domain::read_models::ItemWork;
 use trogon_decider_runtime::CommandPrincipal;
 
+use crate::claims::ClaimStep;
 use crate::constants::ADMISSION_GRACE;
 use crate::error::ServiceError;
 use crate::plaintext::CaptureHandle;
@@ -107,14 +108,20 @@ impl<S: VaultStore> AgentVaultService<S> {
         let capture = item.capture_ref().and_then(|raw| CaptureHandle::parse(raw.as_str()));
         let tokenization = match capture {
             None => Tokenization::ProcessorUnavailable,
-            Some(handle) => match processors.card_capture.tokenize(&handle).await {
-                Ok(card) => Tokenization::Tokenized {
-                    token_ref: card.token_ref,
-                    last_four: card.last_four,
-                    expiry: card.expiry,
-                },
-                Err(_) => Tokenization::ProcessorUnavailable,
-            },
+            Some(handle) => {
+                if !self.claim_effect(item_id, CardEffect::Tokenize).await? {
+                    return Ok(());
+                }
+                let key = IdempotencyKey::for_card_effect(item_id, CardEffect::Tokenize);
+                match processors.card_capture.tokenize(&handle, &key).await {
+                    Ok(card) => Tokenization::Tokenized {
+                        token_ref: card.token_ref,
+                        last_four: card.last_four,
+                        expiry: card.expiry,
+                    },
+                    Err(_) => Tokenization::ProcessorUnavailable,
+                }
+            }
         };
         self.run_item(
             &TokenizePaymentCard {
@@ -136,7 +143,11 @@ impl<S: VaultStore> AgentVaultService<S> {
         else {
             return Ok(());
         };
-        let verification = match processors.payments.verify(&token).await {
+        if !self.claim_effect(item_id, CardEffect::Verify).await? {
+            return Ok(());
+        }
+        let key = IdempotencyKey::for_card_effect(item_id, CardEffect::Verify);
+        let verification = match processors.payments.verify(&token, &key).await {
             Ok(CardCheck::Verified) => CardVerification::Verified,
             Ok(CardCheck::Rejected(reason)) => CardVerification::Rejected(reason),
             Err(error) => return Err(port_error(error)),
@@ -195,20 +206,55 @@ impl<S: VaultStore> AgentVaultService<S> {
             return Err(ServiceError::Internal("attempt state is incomplete".into()));
         };
         let item = self.item_state(&item_id).await?;
-        let grant = self.grant_state(&grant_id).await?;
         let vault_id = item.vault_id();
-        let outcome = if !item.is_active() {
-            Outcome::Failed(UseFailureReason::ItemUnavailable)
-        } else if !grant.is_live() {
-            Outcome::Failed(UseFailureReason::GrantRevoked)
+        let service = self.service_principal()?;
+        let claim_key = format!("attempt:{attempt_id}");
+        // Before any claim the grant and the item are judged. Once a call is
+        // claimed it is finished, never re-judged: the provider may already
+        // have acted on it.
+        let verdict = if attempt.claim_number() == 0 {
+            let grant = self.grant_state(&grant_id).await?;
+            if !item.is_active() {
+                Some(Outcome::Failed(UseFailureReason::ItemUnavailable))
+            } else if !grant.is_live() {
+                Some(Outcome::Failed(UseFailureReason::GrantRevoked))
+            } else {
+                None
+            }
         } else {
-            match self.perform(&item, use_kind, &attempt, processors).await {
-                Ok(outcome) => outcome,
-                Err(PortError::Unavailable(_)) => return Ok(Verdict::Retry),
-                Err(PortError::Rejected(_)) => Outcome::Failed(UseFailureReason::ProcessorUnavailable),
+            None
+        };
+        let outcome = match verdict {
+            Some(outcome) => outcome,
+            None => {
+                let holder = attempt.dispatch_id();
+                let seen = match self.claim_step(&claim_key, attempt.claim_number(), holder.as_ref()) {
+                    ClaimStep::Mine => None,
+                    ClaimStep::Wait => return Ok(Verdict::Retry),
+                    ClaimStep::Claim { seen } => Some(seen),
+                };
+                if let Some(claims_seen) = seen {
+                    let claim = ClaimVaultUseAttempt {
+                        attempt_id: attempt_id.clone(),
+                        dispatch_id: self.claim_instance(),
+                        claims_seen,
+                    };
+                    let won = store::run(&self.0.store, &claim, &service, None).await;
+                    match won {
+                        // The work queue does not depend on claims, so nothing is folded.
+                        Ok(_) => {}
+                        Err(error) if error.is_refusal("ATTEMPT_CLAIM_MOVED") => return Ok(Verdict::Retry),
+                        Err(error) if error.is_refusal("ATTEMPT_ALREADY_COMPLETED") => return Ok(Verdict::Done),
+                        Err(error) => return Err(error),
+                    }
+                }
+                match self.perform(&item, use_kind, &attempt, processors).await {
+                    Ok(outcome) => outcome,
+                    Err(PortError::Unavailable(_)) => return Ok(Verdict::Retry),
+                    Err(PortError::Rejected(_)) => Outcome::Failed(UseFailureReason::ProcessorUnavailable),
+                }
             }
         };
-        let service = self.service_principal()?;
         let result = self
             .complete(
                 attempt_id,
@@ -218,6 +264,7 @@ impl<S: VaultStore> AgentVaultService<S> {
                 agent.as_str(),
             )
             .await;
+        self.claim_settled(&claim_key);
         match result {
             Err(error) if error.is_refusal("ATTEMPT_ALREADY_COMPLETED") => Ok(Verdict::Done),
             Err(error) => Err(error),
@@ -241,6 +288,7 @@ impl<S: VaultStore> AgentVaultService<S> {
                 .ok_or_else(|| PortError::Rejected("item has no profile".into()))?;
             self.ports().profiles.get(&id).await
         };
+        let key = IdempotencyKey::for_attempt(&attempt_id_of(attempt)?);
         let secret_ref = || item.secret_ref.as_deref().and_then(|raw| SecretRef::parse(raw).ok());
         Ok(match use_kind {
             UseKind::LoginSignIn => {
@@ -274,7 +322,7 @@ impl<S: VaultStore> AgentVaultService<S> {
                 ) else {
                     return Ok(Outcome::Failed(UseFailureReason::SecretUnavailable));
                 };
-                match processors.sandbox.bind(&secret_ref, &name, &session).await {
+                match processors.sandbox.bind(&secret_ref, &name, &session, &key).await {
                     Ok(lease_id) => Outcome::EnvironmentBound(EnvironmentBinding {
                         variable_name: name,
                         lease_id,
@@ -293,7 +341,7 @@ impl<S: VaultStore> AgentVaultService<S> {
                 let Some(amount) = attempt.charge() else {
                     return Ok(Outcome::Failed(UseFailureReason::ProcessorUnavailable));
                 };
-                match processors.payments.charge(&token, &amount).await {
+                match processors.payments.charge(&token, &amount, &key).await {
                     Ok(charge_ref) => Outcome::CardCharged(CardCharge { charge_ref, amount }),
                     Err(reason) => Outcome::Failed(reason),
                 }
@@ -421,6 +469,12 @@ impl<S: VaultStore> AgentVaultService<S> {
         }
         Ok(())
     }
+}
+
+fn attempt_id_of(attempt: &trogon_agent_vault_domain::attempt::AttemptState) -> Result<AttemptId, PortError> {
+    attempt
+        .attempt_id()
+        .ok_or_else(|| PortError::Rejected("attempt has no id".into()))
 }
 
 type VaultIdParse = trogon_agent_vault_domain::domain::VaultId;

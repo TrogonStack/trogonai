@@ -8,8 +8,8 @@ use trogonai_proto::agent_vault::v1alpha1;
 use super::state::{CardStage, ItemLifecycle, ItemState};
 use crate::constants::COMMAND_SNAPSHOT_CADENCE;
 use crate::domain::{
-    CaptureRef, CardExpiry, CardRejectionReason, ItemId, ItemKind, Label, LastFour, ProcessorTokenRef, ProfileId,
-    SecretRef, SecretVersion, SecretWriteFailure, UsageHint, Websites, WriteAbortReason,
+    CaptureRef, CardEffect, CardExpiry, CardRejectionReason, DispatchId, ItemId, ItemKind, Label, LastFour,
+    ProcessorTokenRef, ProfileId, SecretRef, SecretVersion, SecretWriteFailure, UsageHint, Websites, WriteAbortReason,
 };
 use crate::evidence::AdmissionEvidence;
 
@@ -214,6 +214,15 @@ pub enum ItemCommandError {
     ForeignToken { item_id: ItemId },
     #[error("item '{item_id}' secret version must be {expected}")]
     SecretVersionOutOfOrder { item_id: ItemId, expected: u32 },
+    #[error("item '{item_id}' has no {effect} call due")]
+    EffectNotDue { item_id: ItemId, effect: &'static str },
+    #[error("item '{item_id}' {effect} call is at claim {actual}, not {expected}")]
+    EffectClaimMoved {
+        item_id: ItemId,
+        effect: &'static str,
+        expected: u32,
+        actual: u32,
+    },
 }
 
 impl ItemCommandError {
@@ -228,6 +237,8 @@ impl ItemCommandError {
             Self::CardOutOfOrder { .. } => "CARD_OUT_OF_ORDER",
             Self::ForeignToken { .. } => "CARD_FOREIGN_TOKEN",
             Self::SecretVersionOutOfOrder { .. } => "SECRET_VERSION_OUT_OF_ORDER",
+            Self::EffectNotDue { .. } => "CARD_EFFECT_NOT_DUE",
+            Self::EffectClaimMoved { .. } => "CARD_EFFECT_CLAIM_MOVED",
         }
     }
 }
@@ -336,6 +347,48 @@ pub enum Tokenization {
     },
     ProcessorUnavailable,
 }
+
+/// Claims one outward call for a payment card (tokenize, verify or forget) for
+/// one processor instance, before the call is made.
+///
+/// The first claim of an effect carries `claims_seen: 0`; a takeover of a claim
+/// that went quiet carries the claim number it observed, so of several instances
+/// racing for it only one append wins. Time is not decided here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimPaymentCardEffect {
+    pub item_id: ItemId,
+    pub effect: CardEffect,
+    pub dispatch_id: DispatchId,
+    pub claims_seen: u32,
+}
+
+impl ClaimPaymentCardEffect {
+    fn decide_item(&self, state: &ItemState) -> Result<Decision<Self>, ItemCommandError> {
+        existing(state, &self.item_id)?;
+        if !state.effect_due(self.effect) {
+            return Err(ItemCommandError::EffectNotDue {
+                item_id: self.item_id.clone(),
+                effect: self.effect.as_str(),
+            });
+        }
+        let actual = state.claims_of(self.effect);
+        if actual != self.claims_seen {
+            return Err(ItemCommandError::EffectClaimMoved {
+                item_id: self.item_id.clone(),
+                effect: self.effect.as_str(),
+                expected: self.claims_seen,
+                actual,
+            });
+        }
+        Ok(Decision::event(item_event(v1alpha1::PaymentCardEffectDispatched {
+            item_id: self.item_id.to_proto().into(),
+            effect: self.effect.to_proto(),
+            dispatch_id: self.dispatch_id.as_str().to_string(),
+            claim_number: self.claims_seen + 1,
+        })))
+    }
+}
+item_decider!(ClaimPaymentCardEffect, ItemCommandError);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenizePaymentCard {

@@ -10,15 +10,16 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use trogon_agent_vault_domain::attempt::RequestVaultItemUse;
 use trogon_agent_vault_domain::domain::{
-    AgentId, AttemptId, CaptureRef, Currency, GrantId, ItemId, ItemKind, Label, Money, PrincipalId, ProfileId,
-    ProjectId, SecretRef, SecretVersion, SecretWriteFailure, SessionId, UsageHint, VariableName, VaultId, Websites,
+    AgentId, AttemptId, CaptureRef, CardEffect, Currency, GrantId, IdempotencyKey, ItemId, ItemKind, Label, Money,
+    PrincipalId, ProfileId, ProjectId, SecretRef, SecretVersion, SecretWriteFailure, SessionId, UsageHint,
+    VariableName, VaultId, Websites,
 };
 use trogon_agent_vault_domain::evidence::{AdmissionEvidence, GrantEvidence, UseEvidence};
 use trogon_agent_vault_domain::grant::{GrantState, GrantVaultUse, RevokeVaultUseGrant};
 use trogon_agent_vault_domain::item::{
-    ActivateVaultItem, AddContact, AddEnvironmentSecret, AddLogin, AddPaymentCard, CompleteVaultItemDestruction,
-    DestroyVaultItem, DisableVaultItem, EnableVaultItem, ItemLifecycle, ItemState, ReplaceVaultItemSecret,
-    ReviseVaultItemHint, SecretWrite, StoreVaultItemSecret,
+    ActivateVaultItem, AddContact, AddEnvironmentSecret, AddLogin, AddPaymentCard, ClaimPaymentCardEffect,
+    CompleteVaultItemDestruction, DestroyVaultItem, DisableVaultItem, EnableVaultItem, ItemLifecycle, ItemState,
+    ReplaceVaultItemSecret, ReviseVaultItemHint, SecretWrite, StoreVaultItemSecret,
 };
 use trogon_agent_vault_domain::vault::{
     Admission, AdmitVaultItem, CloseAgentVault, Closer, OpenAgentVault, ReleaseVaultItem, VaultState,
@@ -27,6 +28,7 @@ use trogon_decider_runtime::CommandPrincipal;
 use trogon_identity_types::{PrincipalId as IdentityPrincipalId, PrincipalKind};
 use uuid::Uuid;
 
+use crate::claims::{ClaimBook, ClaimStep};
 use crate::error::ServiceError;
 use crate::plaintext::Plaintext;
 use crate::ports::{PaymentProcessor, PortError, Profile, ProfileStore, ProjectAdministration, VaultSecretStore};
@@ -53,6 +55,8 @@ pub(crate) struct Inner<S> {
     /// When set, the projection follows the events stream and the service
     /// does not fold its own appends.
     pub tail: Option<Box<dyn ProjectionTail>>,
+    /// Which calls this instance holds, and how long others have held theirs.
+    pub claims: Mutex<ClaimBook>,
 }
 
 pub struct AgentVaultService<S>(pub(crate) Arc<Inner<S>>);
@@ -110,6 +114,7 @@ impl<S: VaultStore> AgentVaultService<S> {
             ports,
             projection: Mutex::new(Projection::default()),
             tail: None,
+            claims: Mutex::new(ClaimBook::new()),
         }))
     }
 
@@ -123,6 +128,26 @@ impl<S: VaultStore> AgentVaultService<S> {
             ports,
             projection: Mutex::new(Projection::default()),
             tail: Some(Box::new(JetStreamTail::new(events))),
+            claims: Mutex::new(ClaimBook::new()),
+        }))
+    }
+
+    /// Like [`Self::following`], and the projection is saved to `projection`
+    /// every `every` applied events, so a restart resumes from the saved
+    /// checkpoint instead of the first event.
+    pub fn following_with_snapshots(
+        store: S,
+        ports: Ports,
+        events: async_nats::jetstream::stream::Stream,
+        projection: async_nats::jetstream::kv::Store,
+        every: usize,
+    ) -> Self {
+        Self(Arc::new(Inner {
+            store,
+            ports,
+            projection: Mutex::new(Projection::default()),
+            tail: Some(Box::new(JetStreamTail::new(events).with_snapshots(projection, every))),
+            claims: Mutex::new(ClaimBook::new()),
         }))
     }
 
@@ -133,6 +158,54 @@ impl<S: VaultStore> AgentVaultService<S> {
             Some(tail) => tail.refresh(&self.0.projection).await,
             None => Ok(0),
         }
+    }
+
+    /// Names this instance and sets how long a claim held by another one may
+    /// go without an outcome before this one takes the call over.
+    pub fn set_claim_policy(
+        &self,
+        instance: trogon_agent_vault_domain::domain::DispatchId,
+        timeout: std::time::Duration,
+    ) {
+        self.0
+            .claims
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .configure(instance, timeout);
+    }
+
+    /// Appends this instance's claim on `attempt_id`, having seen
+    /// `claims_seen` claims. The processors do this before an outward call;
+    /// it is public so a test can stand in for a second instance.
+    pub async fn claim_attempt(&self, attempt_id: &AttemptId, claims_seen: u32) -> Result<(), ServiceError> {
+        let service = self.service_principal()?;
+        let claim = trogon_agent_vault_domain::attempt::ClaimVaultUseAttempt {
+            attempt_id: attempt_id.clone(),
+            dispatch_id: self.claim_instance(),
+            claims_seen,
+        };
+        store::run(&self.0.store, &claim, &service, None).await.map(|_| ())
+    }
+
+    pub(crate) fn claim_instance(&self) -> trogon_agent_vault_domain::domain::DispatchId {
+        self.claims().instance()
+    }
+
+    pub(crate) fn claim_step(
+        &self,
+        key: &str,
+        current: u32,
+        holder: Option<&trogon_agent_vault_domain::domain::DispatchId>,
+    ) -> ClaimStep {
+        self.claims().step(key, current, holder)
+    }
+
+    pub(crate) fn claim_settled(&self, key: &str) {
+        self.claims().settled(key);
+    }
+
+    fn claims(&self) -> MutexGuard<'_, ClaimBook> {
+        self.0.claims.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub(crate) fn ports(&self) -> &Ports {
@@ -622,6 +695,33 @@ impl<S: VaultStore> AgentVaultService<S> {
     /// Destroys what the item left outside the event store, records it, and
     /// releases the item from its vault. Every step checks first, so a repeat
     /// after a crash does the rest and nothing twice.
+    /// Claims `effect` for this instance, true when it may make the call.
+    /// False means another instance holds it, or won the claim just now.
+    pub(crate) async fn claim_effect(&self, item_id: &ItemId, effect: CardEffect) -> Result<bool, ServiceError> {
+        let item = self.item_state(item_id).await?;
+        let key = format!("item:{item_id}:{}", effect.as_str());
+        let holder = item.claim_holder(effect);
+        let seen = match self.claim_step(&key, item.claims_of(effect), holder.as_ref()) {
+            ClaimStep::Mine => return Ok(true),
+            ClaimStep::Wait => return Ok(false),
+            ClaimStep::Claim { seen } => seen,
+        };
+        let service = self.service_principal()?;
+        let claim = ClaimPaymentCardEffect {
+            item_id: item_id.clone(),
+            effect,
+            dispatch_id: self.claim_instance(),
+            claims_seen: seen,
+        };
+        match self.run_item(&claim, &service).await {
+            Ok(()) => Ok(true),
+            Err(error) if error.is_refusal("CARD_EFFECT_CLAIM_MOVED") || error.is_refusal("CARD_EFFECT_NOT_DUE") => {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub(crate) async fn finish_destruction(
         &self,
         vault_id: &VaultId,
@@ -641,7 +741,11 @@ impl<S: VaultStore> AgentVaultService<S> {
                         .as_deref()
                         .and_then(|raw| trogon_agent_vault_domain::domain::ProcessorTokenRef::parse(raw).ok())
                     {
-                        payments.forget(&token).await.map_err(port_error)?;
+                        if !self.claim_effect(item_id, CardEffect::Forget).await? {
+                            return Ok(());
+                        }
+                        let key = IdempotencyKey::for_card_effect(item_id, CardEffect::Forget);
+                        payments.forget(&token, &key).await.map_err(port_error)?;
                     }
                 }
                 if let Some(secret_ref) = item.secret_ref.as_deref().and_then(|raw| SecretRef::parse(raw).ok()) {

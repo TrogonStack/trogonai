@@ -2,7 +2,8 @@
 // source: trogonai/agent_vault/v1alpha1/vault_use_attempt_event.proto
 
 /// Every event of a VaultUseAttempt stream (stream id: attempt_id). One attempt is one
-/// use of one item, and ends in exactly one outcome event.
+/// use of one item, and ends in exactly one outcome event, after any
+/// number of dispatch claims.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize)]
 #[serde(default)]
@@ -126,6 +127,16 @@ impl ::buffa::Message for VaultUseAttemptEvent {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                __buffa::oneof::vault_use_attempt_event::Event::VaultUseAttemptDispatched(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -216,6 +227,16 @@ impl ::buffa::Message for VaultUseAttemptEvent {
                 ) => {
                     ::buffa::types::put_len_delimited_header(
                         9u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::vault_use_attempt_event::Event::VaultUseAttemptDispatched(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        10u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -428,6 +449,28 @@ impl ::buffa::Message for VaultUseAttemptEvent {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.event = ::core::option::Option::Some(
                         __buffa::oneof::vault_use_attempt_event::Event::PaymentCardChargeFailed(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::vault_use_attempt_event::Event::VaultUseAttemptDispatched(
+                        ref mut existing,
+                    ),
+                ) = self.event
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.event = ::core::option::Option::Some(
+                        __buffa::oneof::vault_use_attempt_event::Event::VaultUseAttemptDispatched(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -678,6 +721,30 @@ impl<'de> ::serde::Deserialize<'de> for VaultUseAttemptEvent {
                                 }
                                 __oneof_event = Some(
                                     __buffa::oneof::vault_use_attempt_event::Event::PaymentCardChargeFailed(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "vaultUseAttemptDispatched" | "vault_use_attempt_dispatched" => {
+                            let v: ::core::option::Option<VaultUseAttemptDispatched> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            VaultUseAttemptDispatched,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_event.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'event'",
+                                        ),
+                                    );
+                                }
+                                __oneof_event = Some(
+                                    __buffa::oneof::vault_use_attempt_event::Event::VaultUseAttemptDispatched(
                                         ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );

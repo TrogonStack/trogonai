@@ -5,14 +5,14 @@
 //! the deciders, never here: the authorizer sees no stream state.
 
 use trogon_agent_vault_domain::attempt::{
-    CompleteContactFill, CompleteEnvironmentSecretBind, CompleteLoginSignIn, CompletePaymentCardCharge,
-    RequestVaultItemUse,
+    ClaimVaultUseAttempt, CompleteContactFill, CompleteEnvironmentSecretBind, CompleteLoginSignIn,
+    CompletePaymentCardCharge, RequestVaultItemUse,
 };
 use trogon_agent_vault_domain::grant::{GrantVaultUse, RevokeVaultUseGrant};
 use trogon_agent_vault_domain::item::{
-    ActivateVaultItem, AddContact, AddEnvironmentSecret, AddLogin, AddPaymentCard, CompleteVaultItemDestruction,
-    DestroyVaultItem, DisableVaultItem, EnableVaultItem, RecordPaymentCardVerification, ReplaceVaultItemSecret,
-    ReviseVaultItemHint, StoreVaultItemSecret, TokenizePaymentCard,
+    ActivateVaultItem, AddContact, AddEnvironmentSecret, AddLogin, AddPaymentCard, ClaimPaymentCardEffect,
+    CompleteVaultItemDestruction, DestroyVaultItem, DisableVaultItem, EnableVaultItem, RecordPaymentCardVerification,
+    ReplaceVaultItemSecret, ReviseVaultItemHint, StoreVaultItemSecret, TokenizePaymentCard,
 };
 use trogon_agent_vault_domain::vault::{AdmitVaultItem, CloseAgentVault, Closer, OpenAgentVault, ReleaseVaultItem};
 use trogon_decider_runtime::{AuthorizationDeniedError, CommandAuthorizer, CommandPrincipal};
@@ -78,7 +78,7 @@ roles! {
     PersonOrService: ReleaseVaultItem, DestroyVaultItem;
     Service: StoreVaultItemSecret, ReplaceVaultItemSecret, TokenizePaymentCard, RecordPaymentCardVerification,
         ActivateVaultItem, CompleteVaultItemDestruction, CompleteLoginSignIn, CompleteEnvironmentSecretBind,
-        CompleteContactFill, CompletePaymentCardCharge;
+        CompleteContactFill, CompletePaymentCardCharge, ClaimVaultUseAttempt, ClaimPaymentCardEffect;
 }
 
 /// The denial reason a person-facing refusal carries.

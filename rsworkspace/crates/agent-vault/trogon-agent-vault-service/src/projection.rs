@@ -7,6 +7,8 @@
 //! service folds what its own commands append.
 
 use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
 use trogon_agent_vault_domain::read_models::{
@@ -16,13 +18,14 @@ use trogon_agent_vault_domain::read_models::{
 use trogonai_proto::agent_vault::{AgentVaultEventCase, VaultItemEventCase, v1alpha1};
 
 /// What one vault's read models hold.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(crate) struct VaultViews {
     pub summary: AgentVaultSummary,
     pub items: VaultItemList,
     pub grants: VaultUseGrantList,
 }
 
+#[derive(Serialize, Deserialize)]
 pub(crate) struct AttemptEntry {
     pub vault_id: String,
     pub agent_id: String,
@@ -42,7 +45,73 @@ pub(crate) struct Projection {
     attempt_owner: BTreeMap<String, (String, String)>,
 }
 
+/// The persisted form of a projection, borrowed for writing. Instants cannot
+/// be written, so an admission is saved without its age and restarts its
+/// grace period when read back; the stalled-write timers start over.
+#[derive(Serialize)]
+pub(crate) struct DocumentRef<'a> {
+    vaults: &'a BTreeMap<String, VaultViews>,
+    details: &'a BTreeMap<String, VaultItemDetail>,
+    item_vault: &'a BTreeMap<String, String>,
+    attempts: &'a BTreeMap<String, AttemptEntry>,
+    todo: &'a VaultUseTodo,
+    pending_admissions: BTreeMap<&'a str, &'a str>,
+    grant_vault: &'a BTreeMap<String, String>,
+    attempt_owner: &'a BTreeMap<String, (String, String)>,
+}
+
+/// The persisted form of a projection, read back.
+#[derive(Deserialize)]
+pub(crate) struct Document {
+    vaults: BTreeMap<String, VaultViews>,
+    details: BTreeMap<String, VaultItemDetail>,
+    item_vault: BTreeMap<String, String>,
+    attempts: BTreeMap<String, AttemptEntry>,
+    todo: VaultUseTodo,
+    pending_admissions: BTreeMap<String, String>,
+    grant_vault: BTreeMap<String, String>,
+    attempt_owner: BTreeMap<String, (String, String)>,
+}
+
+impl From<Document> for Projection {
+    fn from(doc: Document) -> Self {
+        let now = Instant::now();
+        Self {
+            vaults: doc.vaults,
+            details: doc.details,
+            item_vault: doc.item_vault,
+            attempts: doc.attempts,
+            todo: doc.todo,
+            pending_admissions: doc
+                .pending_admissions
+                .into_iter()
+                .map(|(item, vault)| (item, (vault, now)))
+                .collect(),
+            stalled: BTreeMap::new(),
+            grant_vault: doc.grant_vault,
+            attempt_owner: doc.attempt_owner,
+        }
+    }
+}
+
 impl Projection {
+    pub fn document(&self) -> DocumentRef<'_> {
+        DocumentRef {
+            vaults: &self.vaults,
+            details: &self.details,
+            item_vault: &self.item_vault,
+            attempts: &self.attempts,
+            todo: &self.todo,
+            pending_admissions: self
+                .pending_admissions
+                .iter()
+                .map(|(item, (vault, _))| (item.as_str(), vault.as_str()))
+                .collect(),
+            grant_vault: &self.grant_vault,
+            attempt_owner: &self.attempt_owner,
+        }
+    }
+
     pub fn vault(&self, vault_id: &str) -> Option<&VaultViews> {
         self.vaults.get(vault_id)
     }

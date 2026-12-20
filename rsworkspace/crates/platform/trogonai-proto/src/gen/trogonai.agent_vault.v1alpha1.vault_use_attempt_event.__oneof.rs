@@ -29,6 +29,9 @@ pub mod vault_use_attempt_event {
         PaymentCardChargeFailed(
             ::buffa::alloc::boxed::Box<super::super::super::PaymentCardChargeFailed>,
         ),
+        VaultUseAttemptDispatched(
+            ::buffa::alloc::boxed::Box<super::super::super::VaultUseAttemptDispatched>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::VaultUseAttemptStarted> for Event {
@@ -126,6 +129,17 @@ pub mod vault_use_attempt_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::VaultUseAttemptDispatched> for Event {
+        fn from(v: super::super::super::VaultUseAttemptDispatched) -> Self {
+            Self::VaultUseAttemptDispatched(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::VaultUseAttemptDispatched>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::VaultUseAttemptDispatched) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -160,6 +174,9 @@ pub mod vault_use_attempt_event {
                 }
                 Self::PaymentCardChargeFailed(v) => {
                     map.serialize_entry("paymentCardChargeFailed", &**v)?;
+                }
+                Self::VaultUseAttemptDispatched(v) => {
+                    map.serialize_entry("vaultUseAttemptDispatched", &**v)?;
                 }
             }
             map.end()

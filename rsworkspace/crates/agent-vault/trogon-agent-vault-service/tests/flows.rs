@@ -721,3 +721,71 @@ async fn an_agent_reads_only_its_own_attempt() {
         .expect_err("denied");
     assert!(matches!(denied, ServiceError::Denied(_)), "{denied:?}");
 }
+
+fn dispatch(id: &str) -> trogon_agent_vault_domain::domain::DispatchId {
+    trogon_agent_vault_domain::domain::DispatchId::parse(id).unwrap()
+}
+
+async fn card_attempt(h: &Harness) -> (String, trogon_agent_vault_domain::domain::AttemptId) {
+    let alice = person("alice");
+    let bot = agent("bot");
+    let vault = h.open(&alice).await;
+    let item = h.card(&alice, &vault).await;
+    h.pass().await;
+    h.service.grant_use(&alice, &vault, &item, "bot").await.unwrap();
+    let amount = ChargeAmount {
+        amount_minor: 900,
+        currency: "USD".into(),
+    };
+    let attempt = h
+        .service
+        .request_use(&bot, &vault, &item, "s", Some(amount))
+        .await
+        .unwrap()
+        .to_string();
+    let id = trogon_agent_vault_domain::domain::AttemptId::parse(&attempt).unwrap();
+    (attempt, id)
+}
+
+#[tokio::test]
+async fn a_call_is_claimed_before_the_port_is_called() {
+    let h = Harness::new();
+    let (attempt, id) = card_attempt(&h).await;
+    h.pass().await;
+    let state = h.service.attempt_state(&id).await.unwrap();
+    assert_eq!(state.claim_number(), 1);
+    assert_eq!(h.fakes.cards.charge_calls(), 1);
+    assert_eq!(
+        h.fakes.cards.keys().last().map(String::as_str),
+        Some(format!("agent-vault:attempt:{attempt}").as_str())
+    );
+}
+
+#[tokio::test]
+async fn a_call_claimed_by_another_instance_is_left_alone_until_it_times_out() {
+    let h = Harness::new();
+    let (attempt, id) = card_attempt(&h).await;
+    let other = h.restarted();
+    other.set_claim_policy(dispatch("other-instance"), std::time::Duration::from_secs(3600));
+    other.claim_attempt(&id, 0).await.unwrap();
+    h.pass().await;
+    assert_eq!(h.fakes.cards.charge_calls(), 0, "the holder has not timed out");
+    assert_eq!(h.service.attempt_state(&id).await.unwrap().claim_number(), 1);
+
+    h.service
+        .set_claim_policy(dispatch("this-instance"), std::time::Duration::ZERO);
+    h.pass().await;
+    h.pass().await;
+    assert_eq!(h.fakes.cards.charge_calls(), 1, "the quiet claim is taken over once");
+    let state = h.service.attempt_state(&id).await.unwrap();
+    assert_eq!(state.claim_number(), 2);
+    assert_eq!(
+        h.fakes.cards.keys().last().map(String::as_str),
+        Some(format!("agent-vault:attempt:{attempt}").as_str()),
+        "the takeover retries with the same key"
+    );
+    assert_eq!(
+        state.status(),
+        Some(trogon_agent_vault_domain::attempt::AttemptStatus::Succeeded)
+    );
+}

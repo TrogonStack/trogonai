@@ -132,6 +132,7 @@ event_codec!(
         VaultItemWriteAborted,
         VaultItemDestructionScheduled,
         VaultItemDestroyed,
+        PaymentCardEffectDispatched,
     ]
 );
 
@@ -154,6 +155,7 @@ event_codec!(
         ContactFillFailed,
         PaymentCardCharged,
         PaymentCardChargeFailed,
+        VaultUseAttemptDispatched,
     ]
 );
 

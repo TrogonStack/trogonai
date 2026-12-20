@@ -1,0 +1,15 @@
+edition = "2024";
+
+package trogonai.agent_vault.types.v1alpha1;
+
+// An outward call a processor makes for a payment card item. One instance claims
+// the call on the item stream before it makes it.
+enum PaymentCardEffect {
+  PAYMENT_CARD_EFFECT_UNSPECIFIED = 0;
+  // Trade the capture reference for a processor token.
+  PAYMENT_CARD_EFFECT_TOKENIZE = 1;
+  // Ask the processor to verify the token.
+  PAYMENT_CARD_EFFECT_VERIFY = 2;
+  // Drop the token because the item is being destroyed.
+  PAYMENT_CARD_EFFECT_FORGET = 3;
+}

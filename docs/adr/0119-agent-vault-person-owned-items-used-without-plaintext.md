@@ -182,6 +182,43 @@ for tests and local runs. Production adapters (the browser fill runtime, the
 sandbox lease binder, a payment processor) are separate later changes that
 implement those ports without touching the domain.
 
+### 10. A claim event makes each external effect idempotent
+
+A processor never calls a port from a bare read of the projection. It first
+appends a claim event to the stream it works on, with a `StreamUnchanged`
+precondition: `VaultUseAttemptDispatched` on the attempt stream and
+`PaymentCardEffectDispatched` on the item stream (card tokenize, verify and
+forget). Each claim carries a `dispatch_id` (the processor instance) and a
+claim number. Only the instance whose append wins calls the port; a loser
+re-decides, is refused, and skips.
+
+The port call carries an idempotency key derived from the stream, not from the
+instance: `agent-vault:attempt:<attempt id>` for a charge or a sandbox bind and
+`agent-vault:item:<item id>:<effect>` for a card effect. A claimed effect with
+no outcome after the claim timeout (60 seconds, measured by the service, since
+the domain holds no clock) is claimed again by the next instance with the next
+claim number and the same key, so a provider that honours the key charges once.
+The first claim stays authoritative until then. Once an attempt is claimed, the
+grant and item pre-checks are not repeated: the attempt was judged when it was
+claimed and is finished, not re-judged. A `Complete*` command still refuses a
+second outcome.
+
+Login sign-in and contact fill carry no key: they have no external effect that
+a repeat could duplicate.
+
+### 11. The projection is persisted with its read position
+
+The service projection is saved as one value in the `AGENT_VAULT_PROJECTION`
+key-value bucket, created by `provision`, holding the read models and the
+checkpoint (the last applied stream sequence) together. One put is atomic, so a
+value is always consistent with its own checkpoint. A restart loads it and
+replays only the events after the checkpoint. A missing, unreadable or
+version-mismatched value, or a checkpoint ahead of the stream, falls back to a
+full replay. The value is gzip-compressed JSON and a bucket value is capped near
+1 MiB; a save that does not fit is logged and skipped, which leaves replay as
+the fallback. Decider snapshots stay off: each stream holds a handful of events,
+so replaying one costs less than reading and writing a snapshot.
+
 ## Consequences
 
 - Every add touches two streams, so an add that fails between admission and
@@ -193,5 +230,8 @@ implement those ports without touching the domain.
   for bulk import (out of scope).
 - Evidence-carrying commands accept a bounded stale-read window that the
   processor re-check closes before any trusted use.
+- The attempt and item streams gain two claim events, one per effect owner. A
+  charge or a bind that dies between claim and outcome waits out the timeout
+  before another instance takes it over.
 - The research model gains two vault-stream events. The event model documents
   remain the reference for everything else.

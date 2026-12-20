@@ -4,8 +4,8 @@ use trogon_decider::Evolve;
 use trogonai_proto::agent_vault::v1alpha1;
 
 use crate::domain::{
-    AgentId, AttemptId, Currency, GrantId, ItemId, ItemKind, Money, PrincipalId, ProfileId, ProjectId, SessionId,
-    UseFailureReason, UseKind, VariableName, VaultId,
+    AgentId, AttemptId, CardEffect, Currency, GrantId, ItemId, ItemKind, Money, PrincipalId, ProfileId, ProjectId,
+    SessionId, UseFailureReason, UseKind, VariableName, VaultId,
 };
 use crate::evidence::{AdmissionEvidence, GrantEvidence, UseEvidence};
 use crate::grant::GrantState;
@@ -197,6 +197,15 @@ pub fn verified(item_id: &ItemId) -> v1alpha1::VaultItemEvent {
     })
 }
 
+pub fn effect_dispatched(item_id: &ItemId, effect: CardEffect, dispatch: &str, claim: u32) -> v1alpha1::VaultItemEvent {
+    item_event(v1alpha1::PaymentCardEffectDispatched {
+        item_id: item_id.to_proto().into(),
+        effect: effect.to_proto(),
+        dispatch_id: dispatch.to_string(),
+        claim_number: claim,
+    })
+}
+
 pub fn activated(item_id: &ItemId) -> v1alpha1::VaultItemEvent {
     item_event(v1alpha1::VaultItemActivated {
         item_id: item_id.to_proto().into(),
@@ -282,6 +291,20 @@ pub fn started(attempt_id: &AttemptId, item_id: &ItemId, kind: UseKind) -> v1alp
         session_id: session().to_proto().into(),
         use_kind: kind.to_proto(),
         charge: (kind == UseKind::CardCharge).then(|| usd(1250).to_proto()).into(),
+    })
+}
+
+pub fn dispatched(
+    attempt_id: &AttemptId,
+    item_id: &ItemId,
+    dispatch: &str,
+    claim: u32,
+) -> v1alpha1::VaultUseAttemptEvent {
+    attempt_event(v1alpha1::VaultUseAttemptDispatched {
+        attempt_id: attempt_id.to_proto().into(),
+        item_id: item_id.to_proto().into(),
+        dispatch_id: dispatch.to_string(),
+        claim_number: claim,
     })
 }
 

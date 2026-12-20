@@ -20,7 +20,7 @@ pub enum ItemWork {
 
 /// The processors' work queue: items waiting on a step, and started attempts
 /// waiting on an outcome. A retry reuses the same item or attempt identity.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VaultUseTodo {
     items: ItemTable,
     order: Vec<String>,

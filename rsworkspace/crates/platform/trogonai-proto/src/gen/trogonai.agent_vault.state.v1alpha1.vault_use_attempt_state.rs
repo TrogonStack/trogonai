@@ -95,6 +95,25 @@ pub struct VaultUseAttemptState {
         super::super::types::v1alpha1::Money,
         ::buffa::Inline<super::super::types::v1alpha1::Money>,
     >,
+    /// The claim number of the latest dispatch; unset until the attempt is claimed.
+    ///
+    /// Field 10: `claim_number`
+    #[serde(
+        rename = "claimNumber",
+        alias = "claim_number",
+        with = "::buffa::json_helpers::opt_uint32",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub claim_number: ::core::option::Option<u32>,
+    /// The processor instance that holds the latest claim.
+    ///
+    /// Field 11: `dispatch_id`
+    #[serde(
+        rename = "dispatchId",
+        alias = "dispatch_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub dispatch_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for VaultUseAttemptState {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -108,6 +127,8 @@ impl ::core::fmt::Debug for VaultUseAttemptState {
             .field("use_kind", &self.use_kind)
             .field("status", &self.status)
             .field("charge", &self.charge)
+            .field("claim_number", &self.claim_number)
+            .field("dispatch_id", &self.dispatch_id)
             .finish()
     }
 }
@@ -137,6 +158,23 @@ impl VaultUseAttemptState {
         value: impl Into<::buffa::EnumValue<VaultUseAttemptStatus>>,
     ) -> Self {
         self.status = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::claim_number`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_claim_number(mut self, value: u32) -> Self {
+        self.claim_number = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::dispatch_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_dispatch_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.dispatch_id = Some(value.into());
         self
     }
 }
@@ -222,6 +260,12 @@ impl ::buffa::Message for VaultUseAttemptState {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(v) = self.claim_number {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(v) as u64;
+        }
+        if let Some(ref v) = self.dispatch_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -292,6 +336,12 @@ impl ::buffa::Message for VaultUseAttemptState {
                 buf,
             );
             self.charge.write_to(__cache, buf);
+        }
+        if let Some(v) = self.claim_number {
+            ::buffa::types::put_uint32_field(10u32, v, buf);
+        }
+        if let Some(ref v) = self.dispatch_id {
+            ::buffa::types::put_string_field(11u32, v, buf);
         }
     }
     fn merge_field(
@@ -400,6 +450,27 @@ impl ::buffa::Message for VaultUseAttemptState {
                     ctx,
                 )?;
             }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.claim_number = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint32(buf)?,
+                );
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .dispatch_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -416,6 +487,8 @@ impl ::buffa::Message for VaultUseAttemptState {
         self.use_kind = ::core::option::Option::None;
         self.status = ::core::option::Option::None;
         self.charge = ::buffa::MessageField::none();
+        self.claim_number = ::core::option::Option::None;
+        self.dispatch_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for VaultUseAttemptState {

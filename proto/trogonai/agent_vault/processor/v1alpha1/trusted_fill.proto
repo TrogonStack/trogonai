@@ -1,0 +1,71 @@
+edition = "2024";
+
+package trogonai.agent_vault.processor.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/agent_vault/types/v1alpha1/vault_use_failure_reason.proto";
+
+// Asks a trusted-fill worker to sign in to a website with a stored login. The
+// worker resolves `secret_ref` against the Secret Store itself, so the request
+// holds no password. `username` is the login identifier from the item profile;
+// it is not a secret.
+message TrustedFillSignInRequest {
+  string secret_ref = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  string username = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 512
+    }
+  ];
+  string website = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 2048
+    }
+  ];
+}
+
+// Asks a trusted-fill worker to fill a contact form with the item profile's
+// contact fields. Contact fields are personal data but not secrets.
+message TrustedFillContactRequest {
+  string full_name = 1;
+  string email = 2;
+  string phone = 3;
+  string address = 4;
+}
+
+// One request to the trusted-fill worker subject. It never carries a password,
+// a card number or an environment value.
+message TrustedFillRequest {
+  oneof action {
+    TrustedFillSignInRequest sign_in = 1;
+    TrustedFillContactRequest fill_contact = 2;
+  }
+}
+
+message TrustedFillDone {}
+
+message TrustedFillFailed {
+  trogonai.agent_vault.types.v1alpha1.VaultUseFailureReason reason = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+}
+
+message TrustedFillReply {
+  oneof outcome {
+    TrustedFillDone done = 1;
+    TrustedFillFailed failed = 2;
+  }
+}

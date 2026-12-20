@@ -25,4 +25,8 @@ message VaultUseAttemptState {
   VaultUseAttemptStatus status = 8;
   // The amount of a card charge; unset for every other use.
   trogonai.agent_vault.types.v1alpha1.Money charge = 9;
+  // The claim number of the latest dispatch; unset until the attempt is claimed.
+  uint32 claim_number = 10;
+  // The processor instance that holds the latest claim.
+  string dispatch_id = 11;
 }

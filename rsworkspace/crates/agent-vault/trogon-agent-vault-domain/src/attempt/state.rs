@@ -6,7 +6,7 @@ use trogonai_proto::agent_vault::{
     VaultUseAttemptEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1,
 };
 
-use crate::domain::{AgentId, AttemptId, GrantId, ItemId, Money, ProjectId, SessionId, UseKind};
+use crate::domain::{AgentId, AttemptId, DispatchId, GrantId, ItemId, Money, ProjectId, SessionId, UseKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AttemptStatus {
@@ -44,7 +44,7 @@ impl AttemptStatus {
 
 /// Replayed state of one `VaultUseAttempt` stream.
 #[repr(transparent)]
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AttemptState(state::VaultUseAttemptState);
 
 impl AttemptState {
@@ -94,6 +94,19 @@ impl AttemptState {
         self.0.charge.as_option().and_then(|money| Money::try_from(money).ok())
     }
 
+    /// How many times the call has been claimed. Zero until the first claim.
+    pub fn claim_number(&self) -> u32 {
+        self.0.claim_number.unwrap_or(0)
+    }
+
+    /// The processor instance that holds the latest claim.
+    pub fn dispatch_id(&self) -> Option<DispatchId> {
+        self.0
+            .dispatch_id
+            .as_deref()
+            .and_then(|raw| DispatchId::parse(raw).ok())
+    }
+
     pub fn use_kind(&self) -> Option<UseKind> {
         self.0.use_kind.as_ref().and_then(|kind| UseKind::try_from(kind).ok())
     }
@@ -141,6 +154,8 @@ pub enum EvolveError {
     NotStarted,
     #[error("vault use attempt already has an outcome")]
     AlreadyCompleted,
+    #[error("vault use attempt claim {got} does not follow claim {current}")]
+    ClaimOutOfOrder { current: u32, got: u32 },
     #[error("vault use attempt event names another attempt")]
     ForeignAttempt,
     #[error("a card charge started without an amount, or another use started with one")]
@@ -191,6 +206,32 @@ pub fn evolve(
             state.status = Some(EnumValue::from(AttemptStatus::Started.to_proto_enum()));
             return Ok(state);
         }
+        Case::VaultUseAttemptDispatched(e) => {
+            let attempt_id = e
+                .attempt_id
+                .as_option()
+                .ok_or(EvolveError::MissingField("attempt_id"))?;
+            match AttemptState(state.clone()).status() {
+                None => return Err(EvolveError::NotStarted),
+                Some(AttemptStatus::Started) => {}
+                Some(_) => return Err(EvolveError::AlreadyCompleted),
+            }
+            if state.attempt_id.as_option() != Some(attempt_id) {
+                return Err(EvolveError::ForeignAttempt);
+            }
+            if DispatchId::parse(e.dispatch_id.as_str()).is_err() {
+                return Err(EvolveError::MissingField("dispatch_id"));
+            }
+            if e.claim_number != AttemptState(state.clone()).claim_number().wrapping_add(1) {
+                return Err(EvolveError::ClaimOutOfOrder {
+                    current: AttemptState(state.clone()).claim_number(),
+                    got: e.claim_number,
+                });
+            }
+            state.claim_number = Some(e.claim_number);
+            state.dispatch_id = Some(e.dispatch_id.clone());
+            return Ok(state);
+        }
         Case::LoginSignedIn(e) => (&e.attempt_id, K::LoginSignIn, AttemptStatus::Succeeded),
         Case::LoginSignInFailed(e) => (&e.attempt_id, K::LoginSignIn, AttemptStatus::Failed),
         Case::EnvironmentSecretBound(e) => (&e.attempt_id, K::EnvironmentBind, AttemptStatus::Succeeded),
@@ -222,6 +263,7 @@ pub fn event_attempt_id(event: &v1alpha1::VaultUseAttemptEvent) -> Option<&types
     use VaultUseAttemptEventCase as Case;
     match event.event.as_ref()? {
         Case::VaultUseAttemptStarted(e) => e.attempt_id.as_option(),
+        Case::VaultUseAttemptDispatched(e) => e.attempt_id.as_option(),
         Case::LoginSignedIn(e) => e.attempt_id.as_option(),
         Case::LoginSignInFailed(e) => e.attempt_id.as_option(),
         Case::EnvironmentSecretBound(e) => e.attempt_id.as_option(),

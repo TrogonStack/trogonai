@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use trogon_agent_vault_domain::domain::{
-    CardExpiry, CardRejectionReason, LastFour, LeaseId, Money, ProcessorChargeRef, ProcessorTokenRef, SecretRef,
-    SessionId, UseFailureReason, VariableName, Website,
+    CardExpiry, CardRejectionReason, IdempotencyKey, LastFour, LeaseId, Money, ProcessorChargeRef, ProcessorTokenRef,
+    SecretRef, SessionId, UseFailureReason, VariableName, Website,
 };
 
 use crate::plaintext::CaptureHandle;
@@ -34,6 +34,7 @@ struct CardInner {
     verify_calls: AtomicUsize,
     charge_calls: AtomicUsize,
     forgotten: Mutex<Vec<String>>,
+    keys: Mutex<Vec<String>>,
     tokenize_failure: Mutex<Option<PortError>>,
     verdict: Mutex<CardCheck>,
     charge_failure: Mutex<Option<UseFailureReason>>,
@@ -47,6 +48,7 @@ impl Default for FakeCardProcessor {
                 verify_calls: AtomicUsize::new(0),
                 charge_calls: AtomicUsize::new(0),
                 forgotten: Mutex::default(),
+                keys: Mutex::default(),
                 tokenize_failure: Mutex::default(),
                 verdict: Mutex::new(CardCheck::Verified),
                 charge_failure: Mutex::default(),
@@ -87,11 +89,21 @@ impl FakeCardProcessor {
     pub fn forgotten(&self) -> Vec<String> {
         lock(&self.inner.forgotten).clone()
     }
+
+    /// The idempotency key of every outward call, in call order.
+    pub fn keys(&self) -> Vec<String> {
+        lock(&self.inner.keys).clone()
+    }
 }
 
 impl CardCaptureProcessor for FakeCardProcessor {
-    fn tokenize<'a>(&'a self, handle: &'a CaptureHandle) -> BoxFuture<'a, Result<TokenizedCard, PortError>> {
+    fn tokenize<'a>(
+        &'a self,
+        handle: &'a CaptureHandle,
+        key: &'a IdempotencyKey,
+    ) -> BoxFuture<'a, Result<TokenizedCard, PortError>> {
         async move {
+            lock(&self.inner.keys).push(key.as_str().to_owned());
             self.inner.tokenize_calls.fetch_add(1, Ordering::SeqCst);
             if let Some(error) = lock(&self.inner.tokenize_failure).clone() {
                 return Err(error);
@@ -108,8 +120,13 @@ impl CardCaptureProcessor for FakeCardProcessor {
 }
 
 impl PaymentProcessor for FakeCardProcessor {
-    fn verify<'a>(&'a self, _token: &'a ProcessorTokenRef) -> BoxFuture<'a, Result<CardCheck, PortError>> {
+    fn verify<'a>(
+        &'a self,
+        _token: &'a ProcessorTokenRef,
+        key: &'a IdempotencyKey,
+    ) -> BoxFuture<'a, Result<CardCheck, PortError>> {
         async move {
+            lock(&self.inner.keys).push(key.as_str().to_owned());
             self.inner.verify_calls.fetch_add(1, Ordering::SeqCst);
             Ok(*lock(&self.inner.verdict))
         }
@@ -120,8 +137,10 @@ impl PaymentProcessor for FakeCardProcessor {
         &'a self,
         token: &'a ProcessorTokenRef,
         _amount: &'a Money,
+        key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<ProcessorChargeRef, UseFailureReason>> {
         async move {
+            lock(&self.inner.keys).push(key.as_str().to_owned());
             self.inner.charge_calls.fetch_add(1, Ordering::SeqCst);
             if let Some(reason) = *lock(&self.inner.charge_failure) {
                 return Err(reason);
@@ -132,8 +151,13 @@ impl PaymentProcessor for FakeCardProcessor {
         .boxed()
     }
 
-    fn forget<'a>(&'a self, token: &'a ProcessorTokenRef) -> BoxFuture<'a, Result<(), PortError>> {
+    fn forget<'a>(
+        &'a self,
+        token: &'a ProcessorTokenRef,
+        key: &'a IdempotencyKey,
+    ) -> BoxFuture<'a, Result<(), PortError>> {
         async move {
+            lock(&self.inner.keys).push(key.as_str().to_owned());
             lock(&self.inner.forgotten).push(token.as_str().to_owned());
             Ok(())
         }
@@ -204,6 +228,7 @@ pub struct FakeSandboxBinding {
 #[derive(Default)]
 struct BindInner {
     calls: AtomicUsize,
+    keys: Mutex<Vec<String>>,
     failure: Mutex<Option<UseFailureReason>>,
 }
 
@@ -219,6 +244,11 @@ impl FakeSandboxBinding {
     pub fn calls(&self) -> usize {
         self.inner.calls.load(Ordering::SeqCst)
     }
+
+    /// The idempotency key of every bind, in call order.
+    pub fn keys(&self) -> Vec<String> {
+        lock(&self.inner.keys).clone()
+    }
 }
 
 impl SandboxBindingProcessor for FakeSandboxBinding {
@@ -227,8 +257,10 @@ impl SandboxBindingProcessor for FakeSandboxBinding {
         _secret_ref: &'a SecretRef,
         variable_name: &'a VariableName,
         session_id: &'a SessionId,
+        key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<LeaseId, UseFailureReason>> {
         async move {
+            lock(&self.inner.keys).push(key.as_str().to_owned());
             let call = self.inner.calls.fetch_add(1, Ordering::SeqCst);
             if let Some(reason) = *lock(&self.inner.failure) {
                 return Err(reason);

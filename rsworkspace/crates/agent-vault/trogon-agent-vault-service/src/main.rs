@@ -6,19 +6,27 @@
 //! a NATS key-value bucket, and project administrators come from
 //! `--project-admin`. `--in-memory-ports` swaps all three for process memory.
 //!
-//! No production card, payment, trusted-fill or sandbox processor exists yet.
-//! Processors therefore run only with `--fake-processors`, in a build with the
+//! Processors run on real adapters by default: a Stripe-compatible HTTP API
+//! for cards and payments (`AGENT_VAULT_STRIPE_BASE_URL`, and the API key in
+//! the environment variable named by `AGENT_VAULT_STRIPE_API_KEY_ENV`), and
+//! NATS request-reply workers for trusted fill and sandbox binding.
+//! `--fake-processors` keeps the fakes for local runs, in a build with the
 //! `fake-processors` feature. `serve` and `processors` share nothing but NATS,
-//! so the processors may run in another process or on several instances.
+//! so the processors may run in another process or on several instances;
+//! `serve --no-processors` answers requests only.
 
 use std::process::ExitCode;
 
 use anyhow::{Context as _, Result};
 use clap::{Args, Parser, Subcommand};
+use trogon_agent_vault_service::adapters::sandbox_binding::{NatsSandboxBinding, SANDBOX_BIND_SUBJECT};
+use trogon_agent_vault_service::adapters::stripe::{StripeConfig, StripeProcessor};
+use trogon_agent_vault_service::adapters::trusted_fill::{NatsTrustedFill, TRUSTED_FILL_SUBJECT};
 use trogon_agent_vault_service::config_admins::ConfigProjectAdministration;
 use trogon_agent_vault_service::host;
 use trogon_agent_vault_service::kv_profiles::KvProfileStore;
 use trogon_agent_vault_service::memory::InMemoryPorts;
+use trogon_agent_vault_service::processors::Processors;
 use trogon_agent_vault_service::secret_store::CredentialSecretStore;
 use trogon_agent_vault_service::service::{AgentVaultService, Ports};
 use trogon_agent_vault_service::store::VaultStore;
@@ -55,10 +63,27 @@ struct ServeArgs {
     /// They are lost on exit.
     #[arg(long, env = "AGENT_VAULT_IN_MEMORY_PORTS")]
     in_memory_ports: bool,
-    /// Run the processors on fake adapters. Only a build with the
-    /// `fake-processors` feature can; no production processor exists yet.
+    /// Run the processors on fake adapters instead of the real ones. Only a
+    /// build with the `fake-processors` feature can.
     #[arg(long, env = "AGENT_VAULT_FAKE_PROCESSORS")]
     fake_processors: bool,
+    /// Answer requests without running the processors in this process; run
+    /// them with the `processors` subcommand.
+    #[arg(long, env = "AGENT_VAULT_NO_PROCESSORS", conflicts_with = "fake_processors")]
+    no_processors: bool,
+    /// Base URL of the Stripe-compatible card and payment API.
+    #[arg(long, env = "AGENT_VAULT_STRIPE_BASE_URL", default_value = "https://api.stripe.com/")]
+    stripe_base_url: String,
+    /// Name of the environment variable that holds the card and payment API
+    /// key. The key itself is read from that variable and never printed.
+    #[arg(long, env = "AGENT_VAULT_STRIPE_API_KEY_ENV", default_value = "STRIPE_API_KEY")]
+    stripe_api_key_env: String,
+    /// NATS subject of the trusted-fill worker.
+    #[arg(long, env = "AGENT_VAULT_TRUSTED_FILL_SUBJECT", default_value = TRUSTED_FILL_SUBJECT)]
+    trusted_fill_subject: String,
+    /// NATS subject of the sandbox binding worker.
+    #[arg(long, env = "AGENT_VAULT_SANDBOX_BIND_SUBJECT", default_value = SANDBOX_BIND_SUBJECT)]
+    sandbox_bind_subject: String,
     /// `project=principal`: a principal that administers a project. Repeatable.
     #[arg(long = "project-admin", env = "AGENT_VAULT_PROJECT_ADMINS", value_delimiter = ',')]
     project_admins: Vec<String>,
@@ -103,7 +128,13 @@ fn build_service(
 ) -> Result<AgentVaultService<impl VaultStore>> {
     let store = JetStreamStore::builder(js.clone(), topology.events.clone(), topology.snapshots.clone())
         .with_subject_resolver(AgentVaultSubjects::new()?);
-    Ok(AgentVaultService::following(store, ports, topology.events.clone()))
+    Ok(AgentVaultService::following_with_snapshots(
+        store,
+        ports,
+        topology.events.clone(),
+        topology.projection.clone(),
+        trogon_agent_vault_service::constants::PROJECTION_SAVE_EVERY,
+    ))
 }
 
 #[tokio::main]
@@ -151,9 +182,9 @@ async fn run(cli: Cli) -> Result<()> {
             let topology = topology::open(&js).await?;
             let service = build_service(&js, &topology, build_ports(&args, &topology)?)?;
             let endpoints = host::endpoints(&service)?;
-            let server = serve::AgentVaultServer::bind(nats, endpoints).await?;
+            let server = serve::AgentVaultServer::bind(nats.clone(), endpoints).await?;
             let stop = tokio_util::sync::CancellationToken::new();
-            let processors = start_processors(&service, &args, &stop)?;
+            let processors = start_processors(&service, &args, &nats, &stop)?;
             server.run(shutdown).await;
             stop.cancel();
             if let Some(handle) = processors {
@@ -164,8 +195,8 @@ async fn run(cli: Cli) -> Result<()> {
             let topology = topology::open(&js).await?;
             let service = build_service(&js, &topology, build_ports(&args, &topology)?)?;
             let stop = tokio_util::sync::CancellationToken::new();
-            let Some(handle) = start_processors(&service, &args, &stop)? else {
-                anyhow::bail!("the processors subcommand needs --fake-processors; no production processor exists yet");
+            let Some(handle) = start_processors(&service, &args, &nats, &stop)? else {
+                anyhow::bail!("the processors subcommand cannot run with --no-processors");
             };
             shutdown.await;
             stop.cancel();
@@ -176,16 +207,42 @@ async fn run(cli: Cli) -> Result<()> {
 }
 
 #[cfg(feature = "fake-processors")]
+fn fake_processors() -> Result<Processors> {
+    Ok(trogon_agent_vault_service::fake_processors::FakeProcessors::new().processors())
+}
+
+#[cfg(not(feature = "fake-processors"))]
+fn fake_processors() -> Result<Processors> {
+    anyhow::bail!("--fake-processors needs a build with the `fake-processors` feature")
+}
+
+fn real_processors(args: &ServeArgs, nats: &async_nats::Client) -> Result<Processors> {
+    let config = StripeConfig::from_env(&args.stripe_base_url, &args.stripe_api_key_env)
+        .context("card and payment processor configuration")?;
+    let stripe = std::sync::Arc::new(StripeProcessor::new(config).map_err(|error| anyhow::anyhow!("{error}"))?);
+    Ok(Processors {
+        card_capture: stripe.clone(),
+        payments: stripe,
+        trusted_fill: std::sync::Arc::new(NatsTrustedFill::new(nats.clone()).with_subject(&args.trusted_fill_subject)),
+        sandbox: std::sync::Arc::new(NatsSandboxBinding::new(nats.clone()).with_subject(&args.sandbox_bind_subject)),
+    })
+}
+
 fn start_processors<S: trogon_agent_vault_service::store::VaultStore>(
     service: &AgentVaultService<S>,
     args: &ServeArgs,
+    nats: &async_nats::Client,
     stop: &tokio_util::sync::CancellationToken,
 ) -> Result<Option<tokio::task::JoinHandle<()>>> {
-    if !args.fake_processors {
-        tracing::warn!("processors are not running; started use attempts and reserved cards will not progress");
+    if args.no_processors {
+        tracing::warn!("processors are not running here; started use attempts and reserved cards will not progress");
         return Ok(None);
     }
-    let processors = trogon_agent_vault_service::fake_processors::FakeProcessors::new().processors();
+    let processors = if args.fake_processors {
+        fake_processors()?
+    } else {
+        real_processors(args, nats)?
+    };
     let service = service.clone();
     let stop = stop.clone();
     Ok(Some(tokio::spawn(async move {
@@ -202,17 +259,4 @@ fn start_processors<S: trogon_agent_vault_service::store::VaultStore>(
             }
         }
     })))
-}
-
-#[cfg(not(feature = "fake-processors"))]
-fn start_processors<S: trogon_agent_vault_service::store::VaultStore>(
-    _service: &AgentVaultService<S>,
-    args: &ServeArgs,
-    _stop: &tokio_util::sync::CancellationToken,
-) -> Result<Option<tokio::task::JoinHandle<()>>> {
-    if args.fake_processors {
-        anyhow::bail!("no production processor exists yet; only a build with the `fake-processors` feature runs them");
-    }
-    tracing::warn!("processors are not running; started use attempts and reserved cards will not progress");
-    Ok(None)
 }

@@ -3,7 +3,8 @@ use trogonai_proto::agent_vault::v1alpha1;
 
 use super::*;
 use crate::domain::{
-    AttemptId, ItemId, ItemKind, LeaseId, ProcessorChargeRef, UseFailureReason, UseKind, VariableName, Website,
+    AttemptId, DispatchId, ItemId, ItemKind, LeaseId, ProcessorChargeRef, UseFailureReason, UseKind, VariableName,
+    Website,
 };
 use crate::evidence::{EvidenceError, UseEvidence};
 use crate::test_support::*;
@@ -522,4 +523,136 @@ fn failure_reasons_apply_to_the_right_uses() {
     assert!(R::ProcessorUnavailable.applies_to(UseKind::CardCharge));
     assert!(R::SecretUnavailable.applies_to(UseKind::EnvironmentBind));
     assert!(!R::SecretUnavailable.applies_to(UseKind::CardCharge));
+}
+
+// Claims.
+
+fn claim(a: &AttemptId, dispatch: &str, claims_seen: u32) -> ClaimVaultUseAttempt {
+    ClaimVaultUseAttempt {
+        attempt_id: a.clone(),
+        dispatch_id: DispatchId::parse(dispatch).unwrap(),
+        claims_seen,
+    }
+}
+
+#[test]
+fn a_processor_claims_a_started_attempt() {
+    let a = attempt(1);
+    let id = item(1);
+    TestCase::<ClaimVaultUseAttempt>::new()
+        .given([started(&a, &id, UseKind::LoginSignIn)])
+        .when(claim(&a, "worker-a", 0))
+        .then([dispatched(&a, &id, "worker-a", 1)]);
+}
+
+#[test]
+fn a_second_claim_that_did_not_see_the_first_is_refused() {
+    let a = attempt(1);
+    let id = item(1);
+    TestCase::<ClaimVaultUseAttempt>::new()
+        .given([
+            started(&a, &id, UseKind::LoginSignIn),
+            dispatched(&a, &id, "worker-a", 1),
+        ])
+        .when(claim(&a, "worker-b", 0))
+        .then_error(ClaimVaultUseAttemptError::ClaimMoved {
+            attempt_id: a.clone(),
+            expected: 0,
+            actual: 1,
+        });
+}
+
+#[test]
+fn a_processor_takes_over_a_claim_it_saw_go_quiet() {
+    let a = attempt(1);
+    let id = item(1);
+    TestCase::<ClaimVaultUseAttempt>::new()
+        .given([
+            started(&a, &id, UseKind::LoginSignIn),
+            dispatched(&a, &id, "worker-a", 1),
+        ])
+        .when(claim(&a, "worker-b", 1))
+        .then([dispatched(&a, &id, "worker-b", 2)]);
+}
+
+#[test]
+fn a_takeover_of_a_claim_that_already_moved_is_refused() {
+    let a = attempt(1);
+    let id = item(1);
+    TestCase::<ClaimVaultUseAttempt>::new()
+        .given([
+            started(&a, &id, UseKind::LoginSignIn),
+            dispatched(&a, &id, "worker-a", 1),
+            dispatched(&a, &id, "worker-b", 2),
+        ])
+        .when(claim(&a, "worker-c", 1))
+        .then_error(ClaimVaultUseAttemptError::ClaimMoved {
+            attempt_id: a.clone(),
+            expected: 1,
+            actual: 2,
+        });
+}
+
+#[test]
+fn reject_claiming_an_attempt_that_has_an_outcome_or_no_stream() {
+    let a = attempt(1);
+    let id = item(1);
+    TestCase::<ClaimVaultUseAttempt>::new()
+        .given([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)])
+        .when(claim(&a, "worker-a", 0))
+        .then_error(ClaimVaultUseAttemptError::AlreadyCompleted {
+            attempt_id: a.clone(),
+            status: "succeeded",
+        });
+    TestCase::<ClaimVaultUseAttempt>::new()
+        .given_no_history()
+        .when(claim(&a, "worker-a", 0))
+        .then_error(ClaimVaultUseAttemptError::NotFound { attempt_id: a.clone() });
+}
+
+#[test]
+fn a_claimed_attempt_still_completes_once() {
+    let a = attempt(1);
+    let id = item(1);
+    let state: AttemptState = fold([
+        started(&a, &id, UseKind::LoginSignIn),
+        dispatched(&a, &id, "worker-a", 1),
+    ]);
+    assert_eq!(state.claim_number(), 1);
+    assert_eq!(state.dispatch_id().unwrap().as_str(), "worker-a");
+    TestCase::<CompleteLoginSignIn>::new()
+        .given([
+            started(&a, &id, UseKind::LoginSignIn),
+            dispatched(&a, &id, "worker-a", 1),
+        ])
+        .when(CompleteLoginSignIn {
+            attempt_id: a.clone(),
+            outcome: UseOutcome::Succeeded(website()),
+        })
+        .then([signed_in(&a, &id)]);
+}
+
+#[test]
+fn evolve_refuses_a_claim_out_of_order_or_after_an_outcome() {
+    let a = attempt(1);
+    let id = item(1);
+    let started_state: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn)]);
+    assert_eq!(
+        started_state
+            .clone()
+            .evolve(&dispatched(&a, &id, "worker-a", 2))
+            .unwrap_err(),
+        EvolveError::ClaimOutOfOrder { current: 0, got: 2 }
+    );
+    assert_eq!(
+        AttemptState::default()
+            .evolve(&dispatched(&a, &id, "worker-a", 1))
+            .unwrap_err(),
+        EvolveError::NotStarted
+    );
+    let done: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)]);
+    assert_eq!(
+        done.evolve(&dispatched(&a, &id, "worker-a", 1)).unwrap_err(),
+        EvolveError::AlreadyCompleted
+    );
 }

@@ -8,7 +8,7 @@ use crate::item::{CardStage, ItemLifecycle, ItemState, event_item_id, evolve as 
 use crate::vault::{VaultState, evolve as evolve_vault};
 
 /// The item states of many streams, keyed by item id, in first-seen order.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ItemTable {
     order: Vec<String>,
     states: BTreeMap<String, ItemState>,
@@ -106,7 +106,7 @@ fn counts<'a>(rows: impl Iterator<Item = &'a ItemRow>) -> ItemCounts {
 }
 
 /// The vault's item list: every active or disabled item, with tab counts.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VaultItemList {
     table: ItemTable,
 }
@@ -131,7 +131,7 @@ impl VaultItemList {
 }
 
 /// One item's page.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VaultItemDetail {
     table: ItemTable,
 }
@@ -150,7 +150,7 @@ impl VaultItemDetail {
 }
 
 /// The header and tab counts of one vault.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentVaultSummary {
     vault: VaultState,
     table: ItemTable,

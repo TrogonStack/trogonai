@@ -2,7 +2,7 @@
 
 use std::fmt::Display;
 
-use trogon_agent_vault_domain::attempt::{CompleteUseError, RequestVaultItemUseError};
+use trogon_agent_vault_domain::attempt::{ClaimVaultUseAttemptError, CompleteUseError, RequestVaultItemUseError};
 use trogon_agent_vault_domain::evidence::EvidenceError;
 use trogon_agent_vault_domain::grant::{GrantVaultUseError, RevokeVaultUseGrantError};
 use trogon_agent_vault_domain::item::{AddItemError, ItemCommandError};
@@ -30,6 +30,7 @@ refusals!(
     AddItemError,
     ItemCommandError,
     CompleteUseError,
+    ClaimVaultUseAttemptError,
     RequestVaultItemUseError,
     GrantVaultUseError,
     RevokeVaultUseGrantError,

@@ -108,6 +108,7 @@ and contact fields stay in the mutable profile identified by `profile_id`.
 ### VaultUseAttempt
 
 - `VaultUseAttemptStarted`: `{ attempt_id, grant_id, item_id, agent_id, project_id, session_id, use_kind, charge }`
+- `VaultUseAttemptDispatched`: `{ attempt_id, dispatch_id, claim_number }`
 - `LoginSignedIn`: `{ attempt_id, item_id, website }`
 - `LoginSignInFailed`: `{ attempt_id, item_id, reason }`
 - `EnvironmentSecretBound`: `{ attempt_id, item_id, variable_name, lease_id }`
@@ -116,6 +117,11 @@ and contact fields stay in the mutable profile identified by `profile_id`.
 - `ContactFillFailed`: `{ attempt_id, item_id, reason }`
 - `PaymentCardCharged`: `{ attempt_id, item_id, processor_charge_ref, amount, currency }`
 - `PaymentCardChargeFailed`: `{ attempt_id, item_id, reason }`
+
+`VaultUseAttemptDispatched` is the claim a processor appends before it calls a
+port. Claim numbers rise by one; the next claim is accepted only when the caller
+has seen the current number, and a stale claim is refused. The attempt's
+idempotency key is `agent-vault:attempt:<attempt_id>` for every claim.
 
 `charge` on `VaultUseAttemptStarted` is the amount and currency the agent asked
 to charge. It is present only for `card_charge` and absent for every other
@@ -361,6 +367,8 @@ The handler sends it to the Secret Store and never copies it onto an event.
 | `StoreVaultItemSecret` | Secret Store | `VaultItemSecretStored` or `VaultItemWriteAborted` |
 | `ActivateVaultItem` | Secret Store / contact path | `VaultItemActivated` |
 | `TokenizePaymentCard` | Card Capture Processor | `PaymentCardTokenized` |
+| `ClaimVaultUseAttempt` | Any processor | `VaultUseAttemptDispatched` |
+| `ClaimPaymentCardEffect` | Card Capture / Payment Processor / Secret Store | `PaymentCardEffectDispatched` |
 | `RecordPaymentCardVerification` | Payment Processor | `PaymentCardVerified` or `PaymentCardRejected` |
 | `CompleteLoginSignIn` | Trusted Fill Processor | `LoginSignedIn` or `LoginSignInFailed` |
 | `CompleteEnvironmentSecretBind` | Sandbox Binding Processor | `EnvironmentSecretBound` or `EnvironmentSecretBindFailed` |
@@ -371,6 +379,14 @@ The handler sends it to the Secret Store and never copies it onto an event.
 Processor todo pattern: a reserved item or started attempt is work. Success
 appends the success fact. Failure appends the failure fact. Retry keeps the
 same attempt or write identity.
+
+Claim before act: before a port call, the processor appends the claim event
+with a `StreamUnchanged` precondition. Only the winner calls the port, with an
+idempotency key derived from the attempt (`agent-vault:attempt:<id>`) or the
+item and effect (`agent-vault:item:<id>:<effect>`). A claim with no outcome
+after the claim timeout (60 seconds in the service) is claimed again with the
+same key. `PaymentCardEffectDispatched` is `{ item_id, effect, dispatch_id,
+claim_number }` on the item stream, for tokenize, verify and forget.
 
 ## 8. Read models
 

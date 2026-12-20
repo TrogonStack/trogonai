@@ -6,6 +6,7 @@ import "buf/validate/validate.proto";
 import "trogonai/agent_vault/v1alpha1/contact_reserved.proto";
 import "trogonai/agent_vault/v1alpha1/environment_secret_reserved.proto";
 import "trogonai/agent_vault/v1alpha1/login_reserved.proto";
+import "trogonai/agent_vault/v1alpha1/payment_card_effect_dispatched.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_rejected.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_reserved.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_tokenized.proto";
@@ -42,5 +43,6 @@ message VaultItemEvent {
     VaultItemWriteAborted vault_item_write_aborted = 14;
     VaultItemDestructionScheduled vault_item_destruction_scheduled = 15;
     VaultItemDestroyed vault_item_destroyed = 16;
+    PaymentCardEffectDispatched payment_card_effect_dispatched = 17;
   }
 }

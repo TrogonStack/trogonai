@@ -6,6 +6,7 @@ import "trogonai/agent_vault/state/v1alpha1/payment_card_stage.proto";
 import "trogonai/agent_vault/state/v1alpha1/vault_item_lifecycle.proto";
 import "trogonai/agent_vault/types/v1alpha1/card_expiry.proto";
 import "trogonai/agent_vault/types/v1alpha1/item_id.proto";
+import "trogonai/agent_vault/types/v1alpha1/payment_card_effect.proto";
 import "trogonai/agent_vault/types/v1alpha1/profile_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/project_id.proto";
 import "trogonai/agent_vault/types/v1alpha1/vault_id.proto";
@@ -33,4 +34,10 @@ message VaultItemState {
   trogonai.agent_vault.types.v1alpha1.CardExpiry expiry = 17;
   // The capture reference a card was reserved with, until it is tokenized.
   string capture_ref = 18;
+  // The outward call the latest claim is for; unset until a call is claimed. The
+  // claim number counts claims of that effect only.
+  trogonai.agent_vault.types.v1alpha1.PaymentCardEffect claim_effect = 19;
+  uint32 claim_number = 20;
+  // The processor instance that holds the latest claim.
+  string claim_dispatch_id = 21;
 }

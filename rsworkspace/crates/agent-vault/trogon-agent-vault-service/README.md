@@ -17,6 +17,8 @@ request-reply host with a protobuf codec.
   repeat.
 - `ports`, `memory`, `fake_processors`: the outside-world ports, their
   in-memory implementations, and fakes behind the `fake-processors` feature.
+- `adapters`: the production processors: `stripe` (card capture and payment),
+  `trusted_fill` and `sandbox_binding` (NATS request-reply workers).
 - `secret_store`, `kv_profiles`, `config_admins`: the OpenBao-backed secret
   store, the key-value profile store and the configured administrators.
 - `tail`: the stream-following projection feed.
@@ -40,7 +42,8 @@ request-reply host with a protobuf codec.
 ```sh
 trogon-agent-vault-service provision
 trogon-agent-vault-service serve [--project-admin project=principal]...
-trogon-agent-vault-service processors --fake-processors
+trogon-agent-vault-service processors
+trogon-agent-vault-service processors --fake-processors   # local runs, `fake-processors` build
 ```
 
 By default `serve` uses OpenBao for secrets (`OPENBAO_ADDR`, `OPENBAO_TOKEN`,
@@ -49,11 +52,54 @@ optional `OPENBAO_ALLOW_PLAINTEXT`, read by name from the environment), the
 (or `AGENT_VAULT_PROJECT_ADMINS`, comma separated) for project administrators.
 `--in-memory-ports` swaps all three for process memory.
 
-No production card, payment, trusted-fill or sandbox processor exists, so the
-processors run only with `--fake-processors`, in a build with the
-`fake-processors` feature. Without it nothing finishes a reserved card or a
-started use. `processors` runs them in a separate process from `serve`; the two
-share only NATS.
+`serve` and `processors` run the real processors by default. `--fake-processors`
+(build feature `fake-processors`) swaps in the fakes for local runs.
+`serve --no-processors` answers requests only; `processors` then runs them in a
+separate process. The two share only NATS.
+
+Processor configuration (flag or environment variable):
+
+- `--stripe-base-url` / `AGENT_VAULT_STRIPE_BASE_URL`: the Stripe-compatible
+  API, default `https://api.stripe.com/`.
+- `--stripe-api-key-env` / `AGENT_VAULT_STRIPE_API_KEY_ENV`: the NAME of the
+  environment variable that holds the API key, default `STRIPE_API_KEY`. The
+  key is read from it at start, held in `trogon_std::SecretString` and sent
+  only as the bearer credential. It is never logged or put in an error.
+- `--trusted-fill-subject` / `AGENT_VAULT_TRUSTED_FILL_SUBJECT`, default
+  `agent_vault.processor.trusted_fill.Execute`.
+- `--sandbox-bind-subject` / `AGENT_VAULT_SANDBOX_BIND_SUBJECT`, default
+  `agent_vault.processor.sandbox_binding.Bind`.
+
+## Processor adapters
+
+- Card capture and payment (`adapters::stripe`): a capture handle is a
+  PaymentMethod id (`pm_...`) or a SetupIntent id (`seti_...`) from the hosted
+  card form. Tokenize reads the method for last four and expiry; the token
+  reference is the PaymentMethod id. Verify reads the method (missing is
+  `Inactive`, not a card is `UnsupportedCard`, past expiry is `Expired`).
+  Charge creates a confirmed off-session PaymentIntent and sends the port's
+  idempotency key as `Idempotency-Key`; a `402` or an unfinished intent is
+  `CardDeclined`, a missing method is `ItemUnavailable`, anything else is
+  `ProcessorUnavailable`. Forget detaches the method; an unknown or never
+  attached method succeeds.
+- Trusted fill (`adapters::trusted_fill`): the repository has no browser or
+  site-automation component an agent can drive (the harness tools and MCP
+  crates have none; the `browser` code in the workspace is the product's own
+  sign-in flow). So the adapter is a NATS request to a trusted-fill worker on
+  the subject above, contract `proto/trogonai/agent_vault/processor/v1alpha1/trusted_fill.proto`.
+  The request carries the `SecretRef` the worker resolves itself, the login
+  username, the website and the contact fields, never a password. No worker is
+  implemented here; with none subscribed every sign-in fails `FillIncomplete`.
+- Sandbox binding (`adapters::sandbox_binding`): the sandbox crates bind a
+  masked secret (`SecretBinding`, target `Env`) only in the sandbox spec when a
+  lease is created, and the credential broker
+  (`trogon-sandbox-credential-broker`, client `trogon-sandbox-credential-client`)
+  issues pull tokens keyed by provider and tenant, not by lease. No request
+  attaches a masked environment variable to a running lease. So the adapter is
+  a NATS request to the sandbox side on the subject above, contract
+  `sandbox_binding.proto`, carrying the `SecretRef`, variable name, session id
+  and idempotency key. No such responder is implemented here; with none
+  subscribed every bind fails `LeaseUnavailable`.
 
 ## Secret store mapping
 
@@ -67,12 +113,25 @@ domain `SecretVersion`. A dedicated source kind is a follow-up.
 
 ## Durability
 
-A service built with `AgentVaultService::following` derives its projection only
-from `AGENT_VAULT_EVENTS`. It replays from the first event on start and again
-before every read and every processor pass, so a restarted process, or a second
-instance, sees the same items and pending work. Processor work is the
-projection's todo list, so a restart resumes it. A started attempt is guarded by
-the stream write precondition: only one outcome is ever recorded.
+A service built with `AgentVaultService::following_with_snapshots` keeps its
+projection in the `AGENT_VAULT_PROJECTION` bucket (created by `provision`): one
+gzip-compressed JSON value holding the read models and the checkpoint, written
+as a single put so the two never disagree. A restart loads it and replays only
+the events after the checkpoint; the tail saves again after it has applied 200
+more events. A missing, corrupt or version-mismatched value, or a checkpoint
+ahead of the stream, falls back to a full replay. The value must fit the
+bucket's payload limit (about 1 MiB compressed); a save that does not fit is
+logged and skipped, and replay remains the fallback. Instants are not saved:
+pending admissions restart their timers on load. `AgentVaultService::following`
+still replays from sequence 1.
+
+Processor work is the projection's todo list, so a restart resumes it. Before a
+port call a processor appends a claim event (`VaultUseAttemptDispatched`,
+`PaymentCardEffectDispatched`) with a stream write precondition; only the
+winner calls the port, with a key derived from the attempt or the item and
+effect. A claim with no outcome after 60 seconds is claimed again with the same
+key. Decider snapshots are off: each stream has a handful of events, so replay
+is cheaper than a snapshot.
 
 ## What is real and what is not
 
@@ -80,22 +139,31 @@ the stream write precondition: only one outcome is ever recorded.
   the compensation flows, the NATS host, the codec, the restart-safe
   projection, the OpenBao secret store adapter, the profile bucket and the
   config-backed project administrators.
-- Fake only: the card, trusted-fill and sandbox-binding processors.
+- Real adapters, tested against a mock HTTP API and a NATS server: the card
+  and payment processor, and the trusted-fill and sandbox-binding clients.
+- Not built: the trusted-fill worker and the sandbox-side responder those two
+  clients talk to. The card adapter has not run against a live Stripe account.
 - `trogon-secrets-client` is release-side only: it releases secrets to a
   holder and cannot write, version or destroy them, so it cannot back
   `VaultSecretStore`.
 
 ## Limits
 
-- No exactly-once for external effects. Two processor instances can both read
-  an attempt as started and both call a port before either appends the outcome.
-  Only one outcome is recorded, because the domain has no claim event.
-- The projection is rebuilt from sequence 1 on every start; there is no
-  persisted checkpoint, so start up time grows with the stream.
+- The trusted-fill request carries the login username and the contact fields
+  from the profile, because the port hands the adapter a `Profile`, not a
+  profile id. They are personal data, not secrets.
+- The card adapter charges a PaymentMethod as an off-session PaymentIntent,
+  passing the customer the method is attached to. A method with no customer is
+  charged once without one.
+- External effects are at-least-once toward the provider, exactly-once only
+  where the provider honours the idempotency key. A takeover after the claim
+  timeout reuses the key; sign-in and contact fill carry none.
+- Attempt claims are not folded into the in-memory projection used without a
+  tail; they are folded when the projection follows the stream.
 - Project administrators are static configuration, not a live project
   directory; none exists in the repository.
-- No snapshots are taken. No decider declares a snapshot policy, so the
-  `AGENT_VAULT_SNAPSHOTS` bucket the store builder requires stays empty.
+- No decider snapshots are taken, so the `AGENT_VAULT_SNAPSHOTS` bucket the
+  store builder requires stays empty.
 - An aborted card needs an owner destroy.
 - The generated request types derive `Debug` and hold plaintext strings. The
   codec moves each value into `Plaintext` right after decoding and never

@@ -1,5 +1,5 @@
 //! The JetStream topology the service runs on: the event stream, the snapshot
-//! bucket and the profile bucket.
+//! bucket, the profile bucket and the projection bucket.
 
 use async_nats::jetstream::{self, kv, stream};
 use trogon_decider_nats::{
@@ -7,7 +7,9 @@ use trogon_decider_nats::{
     InvalidDuplicateWindowError, apply_duplicate_window, ensure_bucket, ensure_stream,
 };
 
-use crate::constants::{EVENTS_DUPLICATE_WINDOW, EVENTS_STREAM, EVENTS_SUBJECTS, PROFILE_BUCKET, SNAPSHOT_BUCKET};
+use crate::constants::{
+    EVENTS_DUPLICATE_WINDOW, EVENTS_STREAM, EVENTS_SUBJECTS, PROFILE_BUCKET, PROJECTION_BUCKET, SNAPSHOT_BUCKET,
+};
 
 /// The handles every Agent Vault process opens.
 #[derive(Clone)]
@@ -15,6 +17,7 @@ pub struct AgentVaultTopology {
     pub events: stream::Stream,
     pub snapshots: kv::Store,
     pub profiles: kv::Store,
+    pub projection: kv::Store,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -69,10 +72,20 @@ pub async fn open(js: &jetstream::Context) -> Result<AgentVaultTopology, Topolog
         },
     )
     .await?;
+    let projection = ensure_bucket(
+        js,
+        kv::Config {
+            bucket: PROJECTION_BUCKET.to_owned(),
+            history: 1,
+            ..Default::default()
+        },
+    )
+    .await?;
     Ok(AgentVaultTopology {
         events,
         snapshots,
         profiles,
+        projection,
     })
 }
 

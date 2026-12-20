@@ -1,6 +1,7 @@
-//! Attempt-stream commands. A use is requested once (`NoStream`); its outcome is
-//! recorded once against the started stream (`StreamUnchanged`), so a processor
-//! that retries cannot record two outcomes.
+//! Attempt-stream commands. A use is requested once (`NoStream`); a processor
+//! claims it before calling a provider (`StreamUnchanged`), so only one instance
+//! calls; its outcome is recorded once against the stream (`StreamUnchanged`),
+//! so a processor that retries cannot record two outcomes.
 
 use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
 use trogonai_proto::agent_vault::v1alpha1;
@@ -8,7 +9,8 @@ use trogonai_proto::agent_vault::v1alpha1;
 use super::state::{AttemptState, AttemptStatus};
 use crate::constants::COMMAND_SNAPSHOT_CADENCE;
 use crate::domain::{
-    AttemptId, LeaseId, Money, ProcessorChargeRef, SessionId, UseFailureReason, UseKind, VariableName, Website,
+    AttemptId, DispatchId, LeaseId, Money, ProcessorChargeRef, SessionId, UseFailureReason, UseKind, VariableName,
+    Website,
 };
 use crate::evidence::UseEvidence;
 
@@ -89,6 +91,86 @@ impl Decider for RequestVaultItemUse {
             session_id: command.session_id.to_proto().into(),
             use_kind: use_kind.to_proto(),
             charge: command.charge.as_ref().map(Money::to_proto).into(),
+        })))
+    }
+}
+
+/// Claims the call of a started attempt for one processor instance.
+///
+/// The first claim carries `claims_seen: 0`. A takeover of a claim that went
+/// quiet carries the claim number it observed, so of several instances racing
+/// for the same takeover only one append wins. Time is not decided here: the
+/// service decides when a claim has gone quiet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimVaultUseAttempt {
+    pub attempt_id: AttemptId,
+    pub dispatch_id: DispatchId,
+    pub claims_seen: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ClaimVaultUseAttemptError {
+    #[error("attempt '{attempt_id}' has no stream")]
+    NotFound { attempt_id: AttemptId },
+    #[error("attempt '{attempt_id}' already has an outcome: {status}")]
+    AlreadyCompleted {
+        attempt_id: AttemptId,
+        status: &'static str,
+    },
+    #[error("attempt '{attempt_id}' is at claim {actual}, not {expected}")]
+    ClaimMoved {
+        attempt_id: AttemptId,
+        expected: u32,
+        actual: u32,
+    },
+}
+
+impl ClaimVaultUseAttemptError {
+    pub const fn reason_code(&self) -> &'static str {
+        match self {
+            Self::NotFound { .. } => "ATTEMPT_NOT_FOUND",
+            Self::AlreadyCompleted { .. } => "ATTEMPT_ALREADY_COMPLETED",
+            Self::ClaimMoved { .. } => "ATTEMPT_CLAIM_MOVED",
+        }
+    }
+}
+
+impl Decider for ClaimVaultUseAttempt {
+    type StreamId = AttemptId;
+    type State = AttemptState;
+    type Event = v1alpha1::VaultUseAttemptEvent;
+    type DecideError = ClaimVaultUseAttemptError;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+    const SNAPSHOT_CADENCE: SnapshotCadence = COMMAND_SNAPSHOT_CADENCE;
+
+    fn stream_id(&self) -> &Self::StreamId {
+        &self.attempt_id
+    }
+
+    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let (Some(status), Some(item_id)) = (state.status(), state.item_id()) else {
+            return Err(ClaimVaultUseAttemptError::NotFound {
+                attempt_id: command.attempt_id.clone(),
+            });
+        };
+        if status != AttemptStatus::Started {
+            return Err(ClaimVaultUseAttemptError::AlreadyCompleted {
+                attempt_id: command.attempt_id.clone(),
+                status: status.as_str(),
+            });
+        }
+        if state.claim_number() != command.claims_seen {
+            return Err(ClaimVaultUseAttemptError::ClaimMoved {
+                attempt_id: command.attempt_id.clone(),
+                expected: command.claims_seen,
+                actual: state.claim_number(),
+            });
+        }
+        Ok(Decision::event(attempt_event(v1alpha1::VaultUseAttemptDispatched {
+            attempt_id: command.attempt_id.to_proto().into(),
+            item_id: item_id.to_proto().into(),
+            dispatch_id: command.dispatch_id.as_str().to_string(),
+            claim_number: command.claims_seen + 1,
         })))
     }
 }

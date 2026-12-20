@@ -11,10 +11,12 @@ import "trogonai/agent_vault/v1alpha1/login_sign_in_failed.proto";
 import "trogonai/agent_vault/v1alpha1/login_signed_in.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_charge_failed.proto";
 import "trogonai/agent_vault/v1alpha1/payment_card_charged.proto";
+import "trogonai/agent_vault/v1alpha1/vault_use_attempt_dispatched.proto";
 import "trogonai/agent_vault/v1alpha1/vault_use_attempt_started.proto";
 
 // Every event of a VaultUseAttempt stream (stream id: attempt_id). One attempt is one
-// use of one item, and ends in exactly one outcome event.
+// use of one item, and ends in exactly one outcome event, after any
+// number of dispatch claims.
 message VaultUseAttemptEvent {
   oneof event {
     option (buf.validate.oneof).required = true;
@@ -28,5 +30,6 @@ message VaultUseAttemptEvent {
     ContactFillFailed contact_fill_failed = 7;
     PaymentCardCharged payment_card_charged = 8;
     PaymentCardChargeFailed payment_card_charge_failed = 9;
+    VaultUseAttemptDispatched vault_use_attempt_dispatched = 10;
   }
 }

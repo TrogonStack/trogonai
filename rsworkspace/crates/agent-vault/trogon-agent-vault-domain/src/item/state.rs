@@ -4,7 +4,9 @@ use buffa::{EnumValue, MessageField};
 use trogon_decider::{Evolve, StateSnapshot};
 use trogonai_proto::agent_vault::{VaultItemEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1};
 
-use crate::domain::{CaptureRef, ItemId, ItemKind, ProcessorTokenRef, ProjectId, SecretVersion, VaultId};
+use crate::domain::{
+    CaptureRef, CardEffect, DispatchId, ItemId, ItemKind, ProcessorTokenRef, ProjectId, SecretVersion, VaultId,
+};
 
 /// Where an item is in its life (ADR#0116 and the event model's section 10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -83,7 +85,7 @@ impl CardStage {
 /// Replayed state of one `VaultItem` stream. Holds references and descriptive
 /// text only; no secret material is ever in it.
 #[repr(transparent)]
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ItemState(state::VaultItemState);
 
 impl ItemState {
@@ -143,6 +145,45 @@ impl ItemState {
 
     pub fn holds_token(&self, token: &ProcessorTokenRef) -> bool {
         self.0.processor_token_ref.as_deref() == Some(token.as_str())
+    }
+
+    /// Whether the outward call of `effect` is due: the item is in the state that
+    /// call exists to move forward.
+    pub fn effect_due(&self, effect: CardEffect) -> bool {
+        if self.kind() != Some(ItemKind::PaymentCard) {
+            return false;
+        }
+        match (effect, self.lifecycle()) {
+            (CardEffect::Tokenize, Some(ItemLifecycle::Reserved)) => self.card_stage().is_none(),
+            (CardEffect::Verify, Some(ItemLifecycle::Reserved)) => self.card_stage() == Some(CardStage::Tokenized),
+            (CardEffect::Forget, Some(ItemLifecycle::DestructionScheduled)) => self.0.processor_token_ref.is_some(),
+            _ => false,
+        }
+    }
+
+    /// How many times `effect` has been claimed. Zero until its first claim.
+    pub fn claims_of(&self, effect: CardEffect) -> u32 {
+        let latest = self
+            .0
+            .claim_effect
+            .as_ref()
+            .and_then(|raw| CardEffect::try_from(raw).ok());
+        if latest == Some(effect) {
+            self.0.claim_number.unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    /// The processor instance that holds the latest claim of `effect`.
+    pub fn claim_holder(&self, effect: CardEffect) -> Option<DispatchId> {
+        if self.claims_of(effect) == 0 {
+            return None;
+        }
+        self.0
+            .claim_dispatch_id
+            .as_deref()
+            .and_then(|raw| DispatchId::parse(raw).ok())
     }
 
     pub fn usage_hint(&self) -> Option<&str> {
@@ -205,6 +246,8 @@ pub enum EvolveError {
     CardOutOfOrder,
     #[error("payment card event names another token")]
     ForeignToken,
+    #[error("payment card effect claim does not apply now, or does not follow the last claim")]
+    ClaimOutOfOrder,
 }
 
 impl Evolve<v1alpha1::VaultItemEvent> for ItemState {
@@ -310,6 +353,7 @@ pub fn evolve(
         Case::PaymentCardTokenized(e) => &e.item_id,
         Case::PaymentCardVerified(e) => &e.item_id,
         Case::PaymentCardRejected(e) => &e.item_id,
+        Case::PaymentCardEffectDispatched(e) => &e.item_id,
         Case::VaultItemActivated(e) => &e.item_id,
         Case::VaultItemHintRevised(e) => &e.item_id,
         Case::VaultItemDisabled(e) => &e.item_id,
@@ -395,6 +439,18 @@ pub fn evolve(
             }
             state.card_stage = Some(EnumValue::from(CardStage::Rejected.to_proto_enum()));
         }
+        Case::PaymentCardEffectDispatched(e) => {
+            let effect = CardEffect::try_from(&e.effect).map_err(|_| EvolveError::MissingField("effect"))?;
+            if DispatchId::parse(e.dispatch_id.as_str()).is_err() {
+                return Err(EvolveError::MissingField("dispatch_id"));
+            }
+            if !current.effect_due(effect) || e.claim_number != current.claims_of(effect).wrapping_add(1) {
+                return Err(EvolveError::ClaimOutOfOrder);
+            }
+            state.claim_effect = Some(effect.to_proto());
+            state.claim_number = Some(e.claim_number);
+            state.claim_dispatch_id = Some(e.dispatch_id.clone());
+        }
         Case::VaultItemActivated(_) => {
             require(ItemLifecycle::Reserved)?;
             state.lifecycle = Some(EnumValue::from(ItemLifecycle::Active.to_proto_enum()));
@@ -451,6 +507,7 @@ pub fn event_item_id(event: &v1alpha1::VaultItemEvent) -> Option<&types::ItemId>
         Case::PaymentCardTokenized(e) => e.item_id.as_option(),
         Case::PaymentCardVerified(e) => e.item_id.as_option(),
         Case::PaymentCardRejected(e) => e.item_id.as_option(),
+        Case::PaymentCardEffectDispatched(e) => e.item_id.as_option(),
         Case::VaultItemActivated(e) => e.item_id.as_option(),
         Case::VaultItemHintRevised(e) => e.item_id.as_option(),
         Case::VaultItemDisabled(e) => e.item_id.as_option(),

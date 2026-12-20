@@ -8,7 +8,7 @@ use crate::domain::{AgentId, GrantId, ItemId, ProjectId, UseKind, VaultId};
 
 /// Replayed state of one `VaultUseGrant` stream.
 #[repr(transparent)]
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GrantState(state::VaultUseGrantState);
 
 impl GrantState {

@@ -10,7 +10,7 @@ use crate::domain::{ItemId, ItemKind, PrincipalId, ProjectId, VariableName, Vaul
 /// owns it and which items it admitted. The membership and uniqueness boundary
 /// of ADR#0116, section 4.
 #[repr(transparent)]
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VaultState(state::AgentVaultState);
 
 impl VaultState {

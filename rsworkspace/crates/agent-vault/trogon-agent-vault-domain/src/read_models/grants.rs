@@ -16,7 +16,7 @@ pub struct GrantRow {
 }
 
 /// Who may use which item, and who no longer may.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VaultUseGrantList {
     order: Vec<String>,
     states: BTreeMap<String, GrantState>,

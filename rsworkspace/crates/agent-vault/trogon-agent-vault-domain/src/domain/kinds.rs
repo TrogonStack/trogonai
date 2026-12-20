@@ -27,6 +27,8 @@ pub enum KindError {
     UnknownItemKind { value: i32 },
     #[error("use kind {value} is unspecified or unknown")]
     UnknownUseKind { value: i32 },
+    #[error("card effect {value} is unspecified or unknown")]
+    UnknownCardEffect { value: i32 },
 }
 
 impl ItemKind {

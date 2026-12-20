@@ -150,6 +150,36 @@ pub struct VaultItemState {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub capture_ref: ::core::option::Option<::buffa::alloc::string::String>,
+    /// The outward call the latest claim is for; unset until a call is claimed. The
+    /// claim number counts claims of that effect only.
+    ///
+    /// Field 19: `claim_effect`
+    #[serde(
+        rename = "claimEffect",
+        alias = "claim_effect",
+        with = "::buffa::json_helpers::opt_enum",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub claim_effect: ::core::option::Option<
+        ::buffa::EnumValue<super::super::types::v1alpha1::PaymentCardEffect>,
+    >,
+    /// Field 20: `claim_number`
+    #[serde(
+        rename = "claimNumber",
+        alias = "claim_number",
+        with = "::buffa::json_helpers::opt_uint32",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub claim_number: ::core::option::Option<u32>,
+    /// The processor instance that holds the latest claim.
+    ///
+    /// Field 21: `claim_dispatch_id`
+    #[serde(
+        rename = "claimDispatchId",
+        alias = "claim_dispatch_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub claim_dispatch_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for VaultItemState {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -172,6 +202,9 @@ impl ::core::fmt::Debug for VaultItemState {
             .field("last_four", &self.last_four)
             .field("expiry", &self.expiry)
             .field("capture_ref", &self.capture_ref)
+            .field("claim_effect", &self.claim_effect)
+            .field("claim_number", &self.claim_number)
+            .field("claim_dispatch_id", &self.claim_dispatch_id)
             .finish()
     }
 }
@@ -299,6 +332,35 @@ impl VaultItemState {
         self.capture_ref = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::claim_effect`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_claim_effect(
+        mut self,
+        value: impl Into<
+            ::buffa::EnumValue<super::super::types::v1alpha1::PaymentCardEffect>,
+        >,
+    ) -> Self {
+        self.claim_effect = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::claim_number`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_claim_number(mut self, value: u32) -> Self {
+        self.claim_number = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::claim_dispatch_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_claim_dispatch_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.claim_dispatch_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(VaultItemState);
 impl ::buffa::MessageName for VaultItemState {
@@ -399,6 +461,15 @@ impl ::buffa::Message for VaultItemState {
         if let Some(ref v) = self.capture_ref {
             size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.claim_effect {
+            size += 2u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
+        if let Some(v) = self.claim_number {
+            size += 2u64 + ::buffa::types::uint32_encoded_len(v) as u64;
+        }
+        if let Some(ref v) = self.claim_dispatch_id {
+            size += 2u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -486,6 +557,15 @@ impl ::buffa::Message for VaultItemState {
         }
         if let Some(ref v) = self.capture_ref {
             ::buffa::types::put_string_field(18u32, v, buf);
+        }
+        if let Some(ref v) = self.claim_effect {
+            ::buffa::types::put_int32_field(19u32, v.to_i32(), buf);
+        }
+        if let Some(v) = self.claim_number {
+            ::buffa::types::put_uint32_field(20u32, v, buf);
+        }
+        if let Some(ref v) = self.claim_dispatch_id {
+            ::buffa::types::put_string_field(21u32, v, buf);
         }
     }
     fn merge_field(
@@ -692,6 +772,36 @@ impl ::buffa::Message for VaultItemState {
                     buf,
                 )?;
             }
+            19u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.claim_effect = ::core::option::Option::Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
+                );
+            }
+            20u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.claim_number = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint32(buf)?,
+                );
+            }
+            21u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .claim_dispatch_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -717,6 +827,9 @@ impl ::buffa::Message for VaultItemState {
         self.last_four = ::core::option::Option::None;
         self.expiry = ::buffa::MessageField::none();
         self.capture_ref = ::core::option::Option::None;
+        self.claim_effect = ::core::option::Option::None;
+        self.claim_number = ::core::option::Option::None;
+        self.claim_dispatch_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for VaultItemState {

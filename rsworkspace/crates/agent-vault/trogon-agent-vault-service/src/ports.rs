@@ -7,7 +7,7 @@
 
 use futures::future::BoxFuture;
 use trogon_agent_vault_domain::domain::{
-    CardExpiry, CardRejectionReason, ItemId, LastFour, LeaseId, Money, PrincipalId, ProcessorChargeRef,
+    CardExpiry, CardRejectionReason, IdempotencyKey, ItemId, LastFour, LeaseId, Money, PrincipalId, ProcessorChargeRef,
     ProcessorTokenRef, ProfileId, ProjectId, SecretRef, SecretVersion, SessionId, UseFailureReason, VariableName,
     Website,
 };
@@ -100,8 +100,17 @@ pub struct TokenizedCard {
 }
 
 /// The processor's hosted capture: trades a handle for a token reference.
+///
+/// Every outward call below takes the [`IdempotencyKey`] of the work. The key
+/// is derived from the item or attempt, so a call repeated after a crash
+/// between the claim and the outcome carries the same key; a provider that
+/// deduplicates by it does the work once.
 pub trait CardCaptureProcessor: Send + Sync {
-    fn tokenize<'a>(&'a self, handle: &'a CaptureHandle) -> BoxFuture<'a, Result<TokenizedCard, PortError>>;
+    fn tokenize<'a>(
+        &'a self,
+        handle: &'a CaptureHandle,
+        key: &'a IdempotencyKey,
+    ) -> BoxFuture<'a, Result<TokenizedCard, PortError>>;
 }
 
 /// What the processor said about a tokenized card.
@@ -113,14 +122,23 @@ pub enum CardCheck {
 
 /// Charges and verifies tokenized cards.
 pub trait PaymentProcessor: Send + Sync {
-    fn verify<'a>(&'a self, token: &'a ProcessorTokenRef) -> BoxFuture<'a, Result<CardCheck, PortError>>;
+    fn verify<'a>(
+        &'a self,
+        token: &'a ProcessorTokenRef,
+        key: &'a IdempotencyKey,
+    ) -> BoxFuture<'a, Result<CardCheck, PortError>>;
     fn charge<'a>(
         &'a self,
         token: &'a ProcessorTokenRef,
         amount: &'a Money,
+        key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<ProcessorChargeRef, UseFailureReason>>;
     /// Drops a token whose item is destroyed. Forgetting an unknown token succeeds.
-    fn forget<'a>(&'a self, token: &'a ProcessorTokenRef) -> BoxFuture<'a, Result<(), PortError>>;
+    fn forget<'a>(
+        &'a self,
+        token: &'a ProcessorTokenRef,
+        key: &'a IdempotencyKey,
+    ) -> BoxFuture<'a, Result<(), PortError>>;
 }
 
 /// Acts on a website for the agent without handing it the credential.
@@ -141,5 +159,6 @@ pub trait SandboxBindingProcessor: Send + Sync {
         secret_ref: &'a SecretRef,
         variable_name: &'a VariableName,
         session_id: &'a SessionId,
+        key: &'a IdempotencyKey,
     ) -> BoxFuture<'a, Result<LeaseId, UseFailureReason>>;
 }

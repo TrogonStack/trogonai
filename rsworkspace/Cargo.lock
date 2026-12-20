@@ -12367,6 +12367,7 @@ version = "0.1.0"
 dependencies = [
  "buffa",
  "buffa-types",
+ "serde",
  "thiserror 2.0.21",
  "trogon-decider",
  "trogon-decider-runtime",
@@ -12384,7 +12385,9 @@ dependencies = [
  "buffa-types",
  "bytes",
  "clap",
+ "flate2",
  "futures",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -12404,7 +12407,9 @@ dependencies = [
  "trogon-secret-store",
  "trogon-std",
  "trogonai-proto",
+ "url",
  "uuid",
+ "wiremock",
  "zeroize",
 ]
 
@@ -17622,7 +17627,17 @@ dependencies = [
  "getrandom 0.4.4",
  "js-sys",
  "sha1_smol",
+ "uuid-rng-internal",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "uuid-rng-internal"
+version = "1.26.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee9ad27c58031a66157ac3b5c93e65068357eeeaceaa658a6163d4e5befb4a06"
+dependencies = [
+ "getrandom 0.4.4",
 ]
 
 [[package]]
