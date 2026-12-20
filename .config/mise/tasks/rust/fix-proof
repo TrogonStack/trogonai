@@ -51,9 +51,9 @@ A failure counts as a fixture failure when a panic comes from
 trogon_nats::test_support (its own tests excluded), or when a panic message
 or returned error is one of its container start errors. This holds for a fix
 to the fixture itself too: its test must assert on the result, not panic
-inside the fixture. So does a test that returns the start error of a helper
-that runs the docker command itself (see DOCKER_CLI_ERROR). An engine error
-from the code under test still counts as proof.
+inside the fixture. So does a test that returns or unwraps
+trogon_std::ContainerFixtureError, the error of a container started with the
+docker command. An engine error from the code under test still counts as proof.
 
 Set FIX_PROOF_TIMEOUT (seconds, default 600) to change how long the test
 run may take once it is built.
@@ -82,20 +82,8 @@ PANIC = re.compile(r"^thread '.*' (?:\(\d+\) )?panicked at (.+):\d+:\d+:$", re.M
 FIXTURE_PATH = re.compile(r"(?:^|/)crates/platform/trogon-nats/src/test_support(?:\.rs$|/(?!(?:.*/)?tests(?:\.rs$|/)))")
 # The fixtures also return start errors, which a test unwraps in its own file. This is how those errors print:
 # the two type names with {:?}, and the attempt count every one of them carries with {}.
-FIXTURE_ERROR = re.compile(r"\b(?:ContainerStartError|ConfiguredFixtureStartupError) \{|\(attempts made: \d+\)")
-# Helpers that start a container with the docker command return their own error, so there is no panic to locate.
-# A test returns that error unchanged, so it has to come first: the code under test can also fail with "docker run
-# failed", but its text is inside another error. Left out on purpose: "SpiceDB schema was not provisioned", because the
-# schema itself can be what the fix changes.
-DOCKER_CLI_ERROR = re.compile(
-    r'"docker run failed: '  # the registry and S3 store helpers of the sandbox tests
-    r'|"the Zot registry did not start(?:: | within )'  # trogon-sandbox-docker-worker zot_support
-    r'|"(?:zot|the registry|the S3 store) did not become ready '
-    r'|"start the stub server"'  # trogon-sandbox-docker-worker egress_sidecar
-    r'|"the probe kept no container id'  # trogon-sandbox-conformance owned_runtime
-    r"|SpiceDB (?:test server failed to start|port unavailable)"  # board-server identity
-    r'|secure composed Docker failed at "\w+": "owned fixture command docker failed: '  # its only container is SpiceDB
-)
+# A test that runs the docker command itself returns trogon_std::ContainerFixtureError, which prints its marker both ways.
+FIXTURE_ERROR = re.compile(r"\b(?:ContainerStartError|ConfiguredFixtureStartupError) \{|\(attempts made: \d+\)|container fixture failed: ")
 # A stop signal never raises in the handler, which could fire anywhere, even
 # halfway through restoring the files. It records the signal and kills the
 # running cargo; prove() then stops at the next safe point.
@@ -255,18 +243,25 @@ def test(crate: str, selection: list[str], test_filter: str, timeout: float, ign
     )
 
 
-def tests_with(output: str, outcome: str) -> list[str]:
-    """Tests with this outcome, named by test binary too, since two binaries can share a test name."""
-    found, binary = [], ""
+def tests_with(output: str, outcome: str, test_filter: str) -> list[str]:
+    """Tests with this outcome, named by test binary too, since two binaries can share a test name.
+
+    A test that runs its own binary as a child and lets it print to stdout puts the child's result lines here too. The
+    outer test prints its own result after the child's, so the last one counts. A child test that the outer run does
+    not run itself either does not match the filter or is reported as ignored.
+    """
+    outcomes, binary = {}, ""
     for line in output.splitlines():
         running = RUNNING.match(line)
         if running:
             binary = running.group(1)
             continue
-        result = re.match(rf"^test (.+?) \.\.\. {outcome}$", line)
-        if result:
-            found.append(f"{binary}: {result.group(1)}" if binary else result.group(1))
-    return found
+        result = re.match(r"^test (.+?) \.\.\. (ok|FAILED|ignored)(?:$|, )", line)
+        if result and test_filter in result.group(1):
+            name = f"{binary}: {result.group(1)}" if binary else result.group(1)
+            if outcomes.get(name) != "ignored":
+                outcomes[name] = result.group(2)
+    return [name for name, last in outcomes.items() if last == outcome]
 
 
 def compile_errors(output: str) -> str:
@@ -307,7 +302,7 @@ def failed_in_fixture(section: str) -> bool:
         paths, messages = panics[::2], panics[1::2]
         return any(FIXTURE_PATH.search(path) for path in paths) or any(FIXTURE_ERROR.search(text) for text in messages)
     _, _, returned = f"\n{section}".rpartition("\nError: ")
-    return bool(FIXTURE_ERROR.search(returned) or DOCKER_CLI_ERROR.match(returned))
+    return bool(FIXTURE_ERROR.search(returned))
 
 
 def comment_out(target: Target) -> None:
@@ -404,7 +399,7 @@ def prove(
     print(f"fix-proof: running tests matching '{test_filter}' with the fix")
     with_fix = test(crate, selection, test_filter, timeout, ignored)
     stop_if_asked()
-    passed = tests_with(with_fix.output, "ok")
+    passed = tests_with(with_fix.output, "ok", test_filter)
     if with_fix.timed_out or with_fix.code != 0:
         report("ERROR: the tests do not pass with the fix", failures(with_fix.output) or with_fix.output[-2000:])
         return USAGE
@@ -457,8 +452,8 @@ def prove(
             "behaviour it checks. Give the test its own deadline and assert on the result.",
         )
         return INCONCLUSIVE
-    failed = tests_with(without_fix.output, "FAILED")
-    still_passing = tests_with(without_fix.output, "ok")
+    failed = tests_with(without_fix.output, "FAILED", test_filter)
+    still_passing = tests_with(without_fix.output, "ok", test_filter)
     missing = [name for name in passed if name not in still_passing and name not in failed]
     if missing:
         report(

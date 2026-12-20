@@ -28,6 +28,7 @@ from durable_nats_sdk.network import (
 )
 from durable_nats_sdk.worker import Worker
 
+from tests._timeouts import HANG_DEADLINE
 from tests.test_retry import _make_task
 
 pytestmark = pytest.mark.asyncio
@@ -43,7 +44,7 @@ def _execute(task_id: str, version: int = 0) -> bytes:
     ).encode()
 
 
-async def _wait_until(predicate, timeout: float = 2.0) -> None:
+async def _wait_until(predicate, timeout: float = HANG_DEADLINE) -> None:
     async def poll() -> None:
         while not predicate():
             await asyncio.sleep(0.005)
@@ -51,12 +52,12 @@ async def _wait_until(predicate, timeout: float = 2.0) -> None:
     await asyncio.wait_for(poll(), timeout)
 
 
-async def _wait_task(task: asyncio.Task[Any], timeout: float = 2.0) -> None:
+async def _wait_task(task: asyncio.Task[Any], timeout: float = HANG_DEADLINE) -> None:
     await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout)
 
 
 async def _cancel_and_wait(
-    task: asyncio.Task[Any] | None, timeout: float = 2.0
+    task: asyncio.Task[Any] | None, timeout: float = HANG_DEADLINE
 ) -> None:
     if task is None:
         return
@@ -78,7 +79,7 @@ async def _wait_for_ready(
     worker: Worker,
     state: WorkerReadinessState,
     transport: WorkerTransport | None = None,
-    timeout: float = 2.0,
+    timeout: float = HANG_DEADLINE,
 ) -> WorkerReadiness:
     async def poll() -> WorkerReadiness:
         while True:
@@ -203,13 +204,13 @@ async def test_five_states_are_reachable() -> None:
         await network._subs["workers.readiness-states-draining"][0].push(
             _execute("readiness-drain")
         )
-        await asyncio.wait_for(entered.wait(), 1.0)
+        await asyncio.wait_for(entered.wait(), HANG_DEADLINE)
         stopping = asyncio.create_task(worker.stop())
         draining = await _wait_for_ready(worker, WorkerReadinessState.DRAINING)
         assert draining.transport is None
         release.set()
-        assert (await asyncio.wait_for(stopping, 1.0)).outcome == "drained"
-        await asyncio.wait_for(start_task, 1.0)
+        assert (await asyncio.wait_for(stopping, HANG_DEADLINE)).outcome == "drained"
+        await asyncio.wait_for(start_task, HANG_DEADLINE)
 
         closed = await worker.readiness()
         assert closed.state is WorkerReadinessState.CLOSED
@@ -283,13 +284,13 @@ async def test_application_owned_network_survives_worker_stop() -> None:
     await _wait_for_ready(worker, WorkerReadinessState.HEALTHY)
 
     assert (await worker.stop()).outcome == "drained"
-    await asyncio.wait_for(start_task, 1.0)
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
     assert network.delivery_state == "connected"
 
     # The application can still use the connection in both directions.
     sub = await network.subscribe("app.after.stop")
     await sub.push(b"still-open")
-    message = await asyncio.wait_for(sub.messages.__anext__(), 1.0)
+    message = await asyncio.wait_for(sub.messages.__anext__(), HANG_DEADLINE)
     assert message.data == b"still-open"
     await sub.unsubscribe()
 
@@ -316,7 +317,7 @@ async def test_direct_worker_network_is_application_owned() -> None:
     await _wait_for_ready(worker, WorkerReadinessState.HEALTHY)
 
     assert (await worker.stop()).outcome == "drained"
-    await asyncio.wait_for(start_task, 1.0)
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
     assert network.delivery_state == "connected"
 
 
@@ -372,15 +373,15 @@ async def test_draining_finishes_admitted_task_and_rejects_new_delivery() -> Non
     stopping: asyncio.Task[Any] | None = None
     try:
         await subscription.push(_execute("drain-active"))
-        await asyncio.wait_for(entered.wait(), 1.0)
+        await asyncio.wait_for(entered.wait(), HANG_DEADLINE)
         stopping = asyncio.create_task(worker.stop())
         await _wait_until(lambda: worker._stop_requested)
         assert (await worker.readiness()).state is WorkerReadinessState.DRAINING
 
         await subscription.push(_execute("drain-late"))
         release.set()
-        assert (await asyncio.wait_for(stopping, 1.0)).outcome == "drained"
-        await asyncio.wait_for(start_task, 1.0)
+        assert (await asyncio.wait_for(stopping, HANG_DEADLINE)).outcome == "drained"
+        await asyncio.wait_for(start_task, HANG_DEADLINE)
 
         assert started == ["drain-active"]
         assert network.fulfill_calls.count("drain-active") == 1
@@ -402,7 +403,7 @@ async def test_unrecoverable_delivery_loss_ends_closed() -> None:
     for subscription in network._subs.get("workers.readiness-closed", []):
         subscription._closed = True
 
-    await asyncio.wait_for(start_task, 2.0)
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
     closed = await worker.readiness()
     assert closed.state is WorkerReadinessState.CLOSED
     assert closed.reason is WorkerClosedReason.CONNECTION_CLOSED
@@ -753,7 +754,7 @@ async def test_closed_connection_unsubscribe_task_is_retained() -> None:
     worker._subscription = subscription
 
     worker._on_connection_state("closed")
-    await asyncio.wait_for(subscription.started.wait(), 1.0)
+    await asyncio.wait_for(subscription.started.wait(), HANG_DEADLINE)
 
     assert len(worker._unsubscribe_tasks) == 1
 
@@ -772,10 +773,10 @@ async def test_sdk_owned_connection_stays_open_until_last_worker_stops() -> None
     first = client.worker()
     second = client.worker()
 
-    assert (await asyncio.wait_for(first.stop(), 1.0)).outcome == "drained"
+    assert (await asyncio.wait_for(first.stop(), HANG_DEADLINE)).outcome == "drained"
     assert inner.delivery_state == "connected"
 
-    assert (await asyncio.wait_for(second.stop(), 1.0)).outcome == "drained"
+    assert (await asyncio.wait_for(second.stop(), HANG_DEADLINE)).outcome == "drained"
     assert inner.delivery_state == "closed"
 
 
@@ -799,16 +800,16 @@ async def test_stop_deadline_finalizes_closed_after_handler_finishes() -> None:
         await network._subs["workers.readiness-deadline-finalizer"][0].push(
             _execute("readiness-deadline-finalizer")
         )
-        await asyncio.wait_for(entered.wait(), 1.0)
+        await asyncio.wait_for(entered.wait(), HANG_DEADLINE)
 
-        result = await asyncio.wait_for(worker.stop(timeout=0), 1.0)
+        result = await asyncio.wait_for(worker.stop(timeout=0), HANG_DEADLINE)
 
         assert result.outcome == "deadline"
         assert worker._drain_finalizer is not None
         assert (await worker.readiness()).state is WorkerReadinessState.DRAINING
 
         release.set()
-        await asyncio.wait_for(start_task, 1.0)
+        await asyncio.wait_for(start_task, HANG_DEADLINE)
         closed = await _wait_for_ready(worker, WorkerReadinessState.CLOSED)
         assert closed.reason is WorkerClosedReason.STOPPED
     finally:
@@ -843,7 +844,7 @@ async def test_discovery_failure_during_start_closes_with_start_failed() -> None
     )
 
     with pytest.raises(EngineUnavailableError):
-        await asyncio.wait_for(worker.start(), 1.0)
+        await asyncio.wait_for(worker.start(), HANG_DEADLINE)
 
     readiness = await worker.readiness()
     assert readiness.state is WorkerReadinessState.CLOSED
@@ -878,7 +879,7 @@ async def test_stop_cancels_deliveries_waiting_for_an_admission_slot() -> None:
 
     subscription.unsubscribe = noop_unsubscribe
     await subscription.push(_execute("readiness-active"))
-    await asyncio.wait_for(active_entered.wait(), 1.0)
+    await asyncio.wait_for(active_entered.wait(), HANG_DEADLINE)
     await subscription.push(_execute("readiness-queued"))
     await _wait_until(lambda: bool(worker._queued_tasks))
 
@@ -887,7 +888,7 @@ async def test_stop_cancels_deliveries_waiting_for_an_admission_slot() -> None:
         await _wait_until(lambda: worker._stop_requested)
         release_active.set()
 
-        assert (await asyncio.wait_for(stopping, 1.0)).outcome == "drained"
+        assert (await asyncio.wait_for(stopping, HANG_DEADLINE)).outcome == "drained"
         assert started == ["readiness-active"]
         assert network._tasks["readiness-queued"]["state"] == "pending"
     finally:
@@ -917,11 +918,11 @@ async def test_sdk_owned_worker_cannot_restart_after_connection_closed() -> None
     worker.register("noop", lambda ctx: None)
     start_task = asyncio.create_task(worker.start())
     await _wait_until(lambda: bool(inner._subs.get("workers.readiness-no-restart")))
-    assert (await asyncio.wait_for(worker.stop(), 1.0)).outcome == "drained"
-    await asyncio.wait_for(start_task, 1.0)
+    assert (await asyncio.wait_for(worker.stop(), HANG_DEADLINE)).outcome == "drained"
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
 
     with pytest.raises(RuntimeError, match="cannot be restarted"):
-        await asyncio.wait_for(worker.start(), 1.0)
+        await asyncio.wait_for(worker.start(), HANG_DEADLINE)
 
     readiness = await worker.readiness()
     assert readiness.state is WorkerReadinessState.CLOSED
@@ -935,15 +936,15 @@ async def test_application_owned_worker_restarts_on_the_open_network() -> None:
     first = asyncio.create_task(worker.start())
     await _wait_until(lambda: bool(network._subs.get("workers.readiness-restart")))
     await _wait_for_ready(worker, WorkerReadinessState.HEALTHY)
-    assert (await asyncio.wait_for(worker.stop(), 1.0)).outcome == "drained"
-    await asyncio.wait_for(first, 1.0)
+    assert (await asyncio.wait_for(worker.stop(), HANG_DEADLINE)).outcome == "drained"
+    await asyncio.wait_for(first, HANG_DEADLINE)
     assert (await worker.readiness()).state is WorkerReadinessState.CLOSED
 
     second = asyncio.create_task(worker.start())
     try:
         await _wait_for_ready(worker, WorkerReadinessState.HEALTHY)
     finally:
-        await asyncio.wait_for(worker.stop(), 1.0)
+        await asyncio.wait_for(worker.stop(), HANG_DEADLINE)
         await _wait_task(second)
 
 
@@ -961,8 +962,8 @@ async def test_client_requests_fail_after_last_worker_stop() -> None:
     await _wait_until(
         lambda: bool(inner._subs.get("workers.readiness-client-after-stop"))
     )
-    assert (await asyncio.wait_for(worker.stop(), 1.0)).outcome == "drained"
-    await asyncio.wait_for(start_task, 1.0)
+    assert (await asyncio.wait_for(worker.stop(), HANG_DEADLINE)).outcome == "drained"
+    await asyncio.wait_for(start_task, HANG_DEADLINE)
 
     with pytest.raises(RuntimeError, match="client has been closed"):
         await client.promises.get("anything")

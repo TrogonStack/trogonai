@@ -1,8 +1,11 @@
+import {terminalPanel} from "/board/inspect-terminal.js";
 import {renderMarkdown} from "/markdown.js";
 import {reactionCatalog} from "/board/inspect-emojis.js";
 import {adoptToken, mountSession, sessionFetch} from "/session.js";
 
 const byId = id => document.getElementById(id);
+const terminal = terminalPanel(async (threadId, signal) =>
+  request("/threads/" + encodeURIComponent(threadId), "GET", undefined, signal));
 const credentials = byId("credentials");
 const workspace = byId("workspace");
 const search = byId("search");
@@ -671,6 +674,7 @@ function runReference(value) {
 }
 
 function renderTaskMetadata(task) {
+  terminal.update(session?.board, hasLiveLease(task) ? currentThread : undefined);
   const metadata = byId("task-metadata");
   metadata.replaceChildren();
   if (!task) return;
@@ -2114,6 +2118,7 @@ enableNotifications.addEventListener("click", async () => {
 });
 byId("disconnect").addEventListener("click", () => location.reload());
 window.addEventListener("pagehide", () => {
+  terminal.update();
   invalidateExternalRequest();
   clearMediaPreviews();
   clearTimeout(taskLeaseTimer);
