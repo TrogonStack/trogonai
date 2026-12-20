@@ -36,8 +36,7 @@ impl DockerApi {
             stdout: StdMutex::new(Vec::new()),
             inspection_observed: Notify::new(),
             marker_attempts: AtomicUsize::new(0),
-            pid_attempts: AtomicUsize::new(0),
-            exit_during_pid_signal: AtomicBool::new(false),
+            starting: StdMutex::default(),
             slow_collector: AtomicBool::new(false),
             signal_exit_reads: AtomicUsize::new(0),
             signal_reply: StdMutex::new(signal_reply),
@@ -163,26 +162,15 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
         if command.first().and_then(|value| value.as_str()) == Some("held-command") {
             return json_reply(&mut stream, "201 Created", serde_json::json!({"Id":"held"})).await;
         }
-        let is_pid = command.first().and_then(|value| value.as_str()) == Some("kill");
-        if is_pid {
-            remote.pid_attempts.fetch_add(1, Ordering::SeqCst);
-            if remote.exit_during_pid_signal.load(Ordering::SeqCst) {
-                *locked(&remote.inspection_exit) = Some(143);
-                remote.release.cancel();
-            }
-        } else {
-            if !command
-                .iter()
-                .any(|arg| arg.as_str().is_some_and(|arg| arg.contains("/proc/[0-9]*/environ")))
-            {
-                return Err("the marker lookup must read the process environments".into());
-            }
-            remote.marker_attempts.fetch_add(1, Ordering::SeqCst);
-            if remote.slow_collector.load(Ordering::SeqCst)
-                && command.last().and_then(|arg| arg.as_str()) == Some("KILL")
-            {
-                *locked(&remote.inspection_exit) = Some(137);
-            }
+        if !command
+            .iter()
+            .any(|arg| arg.as_str().is_some_and(|arg| arg.contains("/proc/[0-9]*/environ")))
+        {
+            return Err("the marker lookup must read the process environments".into());
+        }
+        remote.marker_attempts.fetch_add(1, Ordering::SeqCst);
+        if remote.slow_collector.load(Ordering::SeqCst) && command.last().and_then(|arg| arg.as_str()) == Some("KILL") {
+            *locked(&remote.inspection_exit) = Some(137);
         }
         match remote.signal_reply() {
             SignalReply::ApiError => {
@@ -223,23 +211,21 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
                 stream.write_all(&output).await?;
             }
             remote.running.store(false, Ordering::SeqCst);
-        } else if matches!(remote.signal_reply(), SignalReply::Success) && !remote.slow_collector.load(Ordering::SeqCst)
-        {
+        } else if remote.scan_matches() && !remote.slow_collector.load(Ordering::SeqCst) {
             remote.release.cancel();
         }
         Ok(())
     } else if path.ends_with("/exec/held/json") {
         let native_exit = *locked(&remote.inspection_exit);
         remote.inspection_observed.notify_one();
-        json_reply(
-            &mut stream,
-            "200 OK",
+        let starting = locked(&remote.starting).pop_front();
+        let state = starting.unwrap_or_else(|| {
             serde_json::json!({
                 "ID":"held", "Running":native_exit.is_none() && remote.running.load(Ordering::SeqCst),
                 "Pid":4242, "ExitCode":native_exit.unwrap_or(137),
-            }),
-        )
-        .await
+            })
+        });
+        json_reply(&mut stream, "200 OK", state).await
     } else if path.ends_with("/exec/signal/json") {
         remote.signal_exit_reads.fetch_add(1, Ordering::SeqCst);
         json_reply(
@@ -247,7 +233,7 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
             "200 OK",
             serde_json::json!({
                 "ID":"signal", "Running":false,
-                "ExitCode":if matches!(remote.signal_reply(), SignalReply::Success) {0} else {1},
+                "ExitCode":if remote.scan_matches() {0} else {1},
             }),
         )
         .await

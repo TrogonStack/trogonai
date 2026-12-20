@@ -144,19 +144,6 @@ impl WasiHttpHooks for CollectorGrant {
     }
 }
 
-/// Makes the workspace's TLS provider the process default, unless one is set.
-///
-/// The exporter's HTTPS goes through `wasmtime-wasi-http`, which builds its
-/// client from the process default. Two providers are compiled in (`ureq`
-/// brings `ring`, the workspace `aws-lc-rs`), so rustls will not pick one on
-/// its own and the first HTTPS export panicked.
-fn install_tls_provider() {
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        // Losing a race to another installer leaves a default all the same.
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    }
-}
-
 /// Where and how the exporter sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExporterConfig {
@@ -529,7 +516,11 @@ impl OtlpExport {
     ) -> Result<Arc<Self>, OtlpExportError> {
         let code = code.into();
         CollectorGrant::for_endpoints(config.endpoints()).map_err(OtlpExportError::Endpoint)?;
-        install_tls_provider();
+        // The exporter's HTTPS goes through `wasmtime-wasi-http`, which builds
+        // its client from the process default. Two providers are compiled in
+        // (`ureq` brings `ring`, the workspace `aws-lc-rs`), so without one
+        // installed rustls panics on the first HTTPS export.
+        trogon_std::install_default_crypto_provider();
         let engine = exporter_engine()?;
         let (queue, records) = tokio::sync::mpsc::channel(BUFFERED_RECORDS);
         let counts = Arc::new(ExportCounts::default());

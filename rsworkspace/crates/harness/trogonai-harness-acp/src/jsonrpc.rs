@@ -207,7 +207,9 @@ impl ProviderFailure {
         }
     }
 
-    const fn reason(self) -> &'static str {
+    /// The same failure in words, without the provider's own message.
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
         match self {
             Self::HttpError => "the model provider answered with an HTTP error the turn could not go on from",
             Self::ProviderError => "the model provider reported a failure of its own",

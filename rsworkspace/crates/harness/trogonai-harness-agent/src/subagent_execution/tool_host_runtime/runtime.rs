@@ -54,6 +54,7 @@ use trogonai_harness_subagent::tool_host::{
     map_create_save_error, reservation_was_committed,
 };
 use trogonai_harness_types::SessionId;
+use trogonai_harness_workspace::worktree::IsolationUnavailableError;
 
 /// Typed startup outcome for a reserved child identity.
 pub enum ChildStartupOutcome<'a> {
@@ -233,6 +234,13 @@ pub struct Runtime<'call> {
     /// What isolating a child in a git worktree of its own takes, when the
     /// host offers it.
     pub(super) worktrees: super::worktrees::ChildWorktrees<'call>,
+    /// Why a create's worktree could not be made, by the operation it was
+    /// for, until whoever answers that operation takes it.
+    ///
+    /// A [`Failure`] carries only a code, so without this a model would read
+    /// `isolation_unavailable` and nothing about why, such as a git too old
+    /// for what the worktree needs.
+    isolation_refusals: RefCell<Vec<(OperationId, IsolationUnavailableError)>>,
 }
 
 impl<'call> Runtime<'call> {
@@ -288,6 +296,7 @@ impl<'call> Runtime<'call> {
             recovery_waiters: RefCell::default(),
             running: super::running::RunningChildren::new(trogonai_harness_config::MaxRunningSubagents::default()),
             worktrees: super::worktrees::ChildWorktrees::unavailable(backend.workspace_root),
+            isolation_refusals: RefCell::default(),
         }
     }
 
@@ -789,6 +798,29 @@ enum Reservation {
 }
 
 impl Runtime<'_> {
+    /// The refusal of a create whose worktree could not be made, keeping why
+    /// for [`Self::take_isolation_refusal`] under the create's operation.
+    fn isolation_unavailable(&self, context: &Context, why: IsolationUnavailableError) -> Failure {
+        trace_log!(
+            self.host.tracer,
+            TRACE_SCOPE,
+            "child isolation unavailable code={}",
+            why.code()
+        );
+        if let Some(operation_id) = &context.operation_id {
+            self.isolation_refusals.borrow_mut().push((operation_id.clone(), why));
+        }
+        Failure::execute(FailureCode::IsolationUnavailable)
+    }
+
+    /// Why `operation_id`'s create could not be isolated, if it could not;
+    /// each reason is handed out once.
+    pub(super) fn take_isolation_refusal(&self, operation_id: &OperationId) -> Option<IsolationUnavailableError> {
+        let mut refusals = self.isolation_refusals.borrow_mut();
+        let index = refusals.iter().position(|(id, _)| id == operation_id)?;
+        Some(refusals.swap_remove(index).1)
+    }
+
     /// Starts a child, reserving its name before anything else can.
     ///
     /// The reservation is written down before the child is started, so that an
@@ -821,7 +853,7 @@ impl Runtime<'_> {
                 .worktrees
                 .plan_for(create.configuration.isolation)
                 .await
-                .map_err(|_| Failure::execute(FailureCode::IsolationUnavailable))?,
+                .map_err(|why| self.isolation_unavailable(context, why))?,
         };
         let command = Command::Create(create.clone());
         let mut store = self
@@ -930,7 +962,7 @@ impl Runtime<'_> {
                     .worktrees
                     .provision(plan, &child_id)
                     .await
-                    .map_err(|_| Failure::execute(FailureCode::IsolationUnavailable))?;
+                    .map_err(|why| self.isolation_unavailable(context, why))?;
                 context.created_child_worktree = Some(worktree);
                 Some(root)
             }

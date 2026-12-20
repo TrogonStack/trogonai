@@ -18,7 +18,8 @@ use trogonai_proto::scheduler::schedules::queries_v1::{
 };
 
 use crate::{
-    GetSchedule, Schedule, ScheduleId, ScheduleOwner, SchedulerError, get_schedule_for_owner, list_schedules_for_owner,
+    GetSchedule, Schedule, ScheduleEventSchedule, ScheduleId, ScheduleOwner, SchedulerError, get_schedule_for_owner,
+    list_schedules_for_owner,
 };
 
 /// Failures binding a query endpoint or sending its reply.
@@ -174,6 +175,10 @@ fn summary(row: Schedule) -> ScheduleSummary {
         completed: row.completed,
         next_occurrence_at: row.next_occurrence_at.as_ref().map(timestamp_from_datetime).into(),
         last_occurrence_at: row.last_occurrence_at.as_ref().map(timestamp_from_datetime).into(),
+        every_starts_at: match &row.schedule {
+            ScheduleEventSchedule::Every { starts_at, .. } => starts_at.as_ref().map(timestamp_from_datetime).into(),
+            _ => Default::default(),
+        },
     }
 }
 

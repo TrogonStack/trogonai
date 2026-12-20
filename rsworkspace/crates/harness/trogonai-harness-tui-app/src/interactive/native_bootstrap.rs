@@ -49,11 +49,16 @@ use trogonai_harness_render::transcript_runtime::TranscriptRuntime;
 /// alongside the rest of startup instead of being joined right after it.
 pub(super) struct PendingCredential {
     task: BackgroundTask<StartupCredentialOutcome>,
+    /// A resumed session's interrupted response continues, or asks for sign-in, once the read settles.
+    pub(super) recovery_waits: bool,
 }
 
 impl PendingCredential {
     pub(super) const fn new(task: BackgroundTask<StartupCredentialOutcome>) -> Self {
-        Self { task }
+        Self {
+            task,
+            recovery_waits: false,
+        }
     }
 
     /// Installs the resolution and writes its notices once it finishes.
@@ -66,7 +71,7 @@ impl PendingCredential {
                 app.install_resolved_credential(outcome)?;
                 Ok(None)
             }
-            Err(task) => Ok(Some(Self { task })),
+            Err(task) => Ok(Some(Self { task, ..self })),
         }
     }
 
