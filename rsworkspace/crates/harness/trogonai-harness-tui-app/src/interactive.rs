@@ -6716,6 +6716,8 @@ impl NativeAppRuntimeComposition<'_> {
         let waits = self.awaiting_prompt_credential();
         self.set_recovery_waits(waits);
         if waits {
+            // Reserved now, or a prompt sent during the wait could take the same number.
+            self.tracer.keep_turn(checkpoint.turn_id);
             return;
         }
         match self.has_interrupted_durable_input() {

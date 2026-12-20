@@ -8585,10 +8585,10 @@ fn notices(runtime: &NativeAppRuntimeComposition<'_>, notice: &str) -> usize {
 /// while the stored key is still being read.
 fn resume_a_paused_session_while_the_key_is_loading(runtime: &NativeAppRuntimeComposition<'_>) {
     block_on(runtime.start_fresh_writable()).expect("a writable session starts");
-    let paused = state_pausing_at(
-        runtime,
-        paused_checkpoint(trogonai_harness_types::ModelRecoveryCause::NetworkInterrupted),
-    );
+    let mut checkpoint = paused_checkpoint(trogonai_harness_types::ModelRecoveryCause::NetworkInterrupted);
+    // The number this process would give its next prompt, as a fresh launch can.
+    checkpoint.turn_id = runtime.tracer.next_turn().saturating_add(1);
+    let paused = state_pausing_at(runtime, checkpoint);
     block_on(
         runtime
             .writable
@@ -8681,6 +8681,7 @@ fn a_prompt_sent_while_a_resumed_response_waits_for_the_key_runs_after_it() {
         let drafts = runtime.worker.lock().unwrap().queued_prompt_drafts();
         let prompts: Vec<_> = drafts.iter().map(|draft| draft.prompt.as_str()).collect();
         assert_eq!(prompts, ["finish the migration", "then push it"]);
+        assert_ne!(drafts[0].turn_id, drafts[1].turn_id);
     });
 }
 
