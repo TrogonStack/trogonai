@@ -523,7 +523,7 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
 
         report["phase"] = "real_spicedb".into();
         let lifeline_label = trogon_nats::test_support::process_lifeline_label().await;
-        let created = successful(
+        let created = container_fixture(
             Command::new("docker").env("SPICEDB_GRPC_PRESHARED_KEY", &token).args([
                 "run",
                 "--detach",
@@ -543,7 +543,6 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
                 "--grpc-addr",
                 "0.0.0.0:50051",
             ]),
-            None,
         )
         .await?;
         let cid = std::str::from_utf8(&created)?.trim().to_owned();
@@ -556,7 +555,7 @@ async fn actual_docker_named_cancellation_uses_the_secure_composed_sdk_stack() -
                 && spice.state.as_ref().and_then(|state| state.running) == Some(true),
             "SpiceDB positive control must belong to the identical native Docker daemon"
         );
-        let port = successful(Command::new("docker").args(["port", &cid, "50051/tcp"]), None).await?;
+        let port = container_fixture(Command::new("docker").args(["port", &cid, "50051/tcp"])).await?;
         let address = std::str::from_utf8(&port)?.trim().to_owned();
         ensure!(address.starts_with("127.0.0.1:"), "real SpiceDB must bind only loopback");
         let schema_path =

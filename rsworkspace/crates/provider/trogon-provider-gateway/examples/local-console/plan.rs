@@ -74,7 +74,7 @@ impl Plan {
                 view.approval = None;
                 saved.registration(host).await.map_err(|_| constants::DOWN)?;
                 if saved
-                    .legacy_revision(host, storage)
+                    .removal(host, storage)
                     .await
                     .map_err(|_| constants::DOWN)?
                     .is_some()
@@ -158,11 +158,7 @@ impl Plan {
             return Ok(conflict("reconnect"));
         }
         saved.registration(host).await.map_err(|_| constants::DOWN)?;
-        let legacy = saved
-            .legacy_revision(host, storage)
-            .await
-            .map_err(|_| constants::DOWN)?
-            .is_some();
+        let removal = saved.removal(host, storage).await.map_err(|_| constants::DOWN)?;
         match op {
             "ledger" => {
                 form.only(&["slot", "connectionId", "cursor"])?;
@@ -174,35 +170,27 @@ impl Plan {
                     ));
                 }
                 let (_, ledger) = self.ledger.as_ref().ok_or(constants::DOWN)?;
-                return tokio::time::timeout(
-                    Duration::from_secs(10),
-                    Box::pin(async {
-                        if legacy {
-                            ledger.legacy(&saved.id, form.get("cursor")).await
-                        } else {
-                            ledger.read(&saved.id, form.get("cursor")).await
-                        }
-                    }),
-                )
-                .await
-                .map_err(|_| constants::DOWN)?;
+                let legacy = removal.is_some_and(|removal| removal.legacy);
+                return ledger.view(legacy, &saved.id, form.get("cursor")).await;
             }
             "models" | "disconnect" => form.only(&["slot", "connectionId"])?,
             "test" => form.only(&["slot", "connectionId", "model", "prompt"])?,
             _ => return Err(constants::BAD),
         }
-        if legacy {
+        let deadline = saved.until;
+        if removal.is_some() {
             if op != "disconnect" {
                 return Ok(conflict("reconnect"));
             }
-            Box::pin(saved.remove_legacy(host, storage, link))
-                .await
-                .map_err(|_| constants::DOWN)?;
-            self.ledger = None;
-            return Ok(Code::NO_CONTENT.into_response());
+            // An attempt that failed before it closed the executor still holds it, and finishes below.
+            if self.runtime.active.is_none() {
+                saved.remove(host, storage, link).await?;
+                self.ledger = None;
+                return Ok(Code::NO_CONTENT.into_response());
+            }
+        } else {
+            self.ensure(host, link, saved).await?;
         }
-        let deadline = saved.until;
-        self.ensure(host, link, saved).await?;
         if deadline <= now().map_err(|_| constants::DOWN)? {
             return Ok(conflict("reconnect"));
         }

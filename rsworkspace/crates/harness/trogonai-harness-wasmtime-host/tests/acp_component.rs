@@ -56,7 +56,7 @@ use wasmtime_wasi::p2::pipe::{MemoryInputPipe, MemoryOutputPipe};
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core.wasm")]
 #[tokio::test]
 async fn built_core_without_workspace_metadata_persists_in_the_default_store_scope() -> anyhow::Result<()> {
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let input = QueuedInput::default();
     let control = input.control();
     let output = MemoryOutputPipe::new(512 * 1024);
@@ -156,7 +156,7 @@ async fn built_core_without_workspace_metadata_persists_in_the_default_store_sco
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core.wasm")]
 #[tokio::test]
 async fn built_core_persists_lists_and_removes_without_guest_secret_bytes() -> anyhow::Result<()> {
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let stores = HostStores::in_memory();
     let scope = StoreScope::isolated(WorkspaceRoot::new("/workspace").expect("workspace"));
     let backend = Arc::new(ScenarioBackend::new());
@@ -256,7 +256,7 @@ async fn built_core_persists_lists_and_removes_without_guest_secret_bytes() -> a
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core.wasm")]
 #[tokio::test]
 async fn built_core_completes_a_provider_prompt_with_usage() -> anyhow::Result<()> {
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let backend = Arc::new(ScenarioBackend::new());
     let provider = provider_service(backend.clone());
     let stores = HostStores::in_memory();
@@ -371,7 +371,7 @@ async fn built_core_completes_a_provider_prompt_with_usage() -> anyhow::Result<(
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core.wasm")]
 #[tokio::test]
 async fn built_core_runs_under_the_definition_parts_its_host_serves() -> anyhow::Result<()> {
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let definitions = tempfile::tempdir()?;
     std::fs::write(
         definitions.path().join("safety.md"),
@@ -410,7 +410,7 @@ async fn built_core_runs_under_the_definition_parts_its_host_serves() -> anyhow:
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core-builtin.wasm")]
 #[tokio::test]
 async fn core_composed_with_the_shipped_definition_runs_it_with_no_host_source() -> anyhow::Result<()> {
-    let path = required_component("trogonai-core-builtin.wasm").expect("component required");
+    let path = required_component("trogonai-core-builtin.wasm");
 
     let (system_prompt, request) = first_request_under(&path, NativeCapabilityOptions::default(), None).await?;
 
@@ -464,7 +464,7 @@ async fn first_request_under(
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core.wasm")]
 #[tokio::test]
 async fn built_core_retries_a_typed_midstream_provider_failure_through_the_host_clock() -> anyhow::Result<()> {
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let backend = Arc::new(ScenarioBackend::with_scenario(Scenario::MidstreamFailure));
     let input = QueuedInput::default();
     let control = input.control();
@@ -534,7 +534,7 @@ fn has_provider_unavailable_retry(frames: &[serde_json::Value], attempt: u64) ->
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core.wasm")]
 #[tokio::test]
 async fn built_core_cancels_a_pending_provider_stream() -> anyhow::Result<()> {
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let backend = Arc::new(ScenarioBackend::with_scenario(Scenario::Pending));
     let input = QueuedInput::default();
     let control = input.control();
@@ -589,7 +589,7 @@ async fn built_core_cancels_a_pending_provider_stream() -> anyhow::Result<()> {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core.wasm")]
 #[tokio::test]
 async fn built_core_opens_its_session_in_the_permission_mode_its_configuration_states() -> anyhow::Result<()> {
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let input = [
         serde_json::json!({"jsonrpc":"2.0","id":"initialize","method":"initialize","params":{"protocolVersion":1}}),
         serde_json::json!({"jsonrpc":"2.0","id":"new","method":"session/new","params":{}}),
@@ -627,7 +627,7 @@ async fn built_core_opens_its_session_in_the_permission_mode_its_configuration_s
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core.wasm")]
 #[tokio::test]
 async fn built_core_refuses_a_configuration_whose_permission_mode_names_no_mode() -> anyhow::Result<()> {
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let error = run_core_configured(
         &path,
         HostStores::in_memory(),
@@ -646,7 +646,7 @@ async fn built_core_refuses_a_configuration_whose_permission_mode_names_no_mode(
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core.wasm")]
 #[tokio::test]
 async fn built_core_checks_its_configuration_permission_rules_when_a_connection_initializes() -> anyhow::Result<()> {
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let input = [
         serde_json::json!({"jsonrpc":"2.0","id":"initialize","method":"initialize","params":{"protocolVersion":1}}),
         serde_json::json!({"jsonrpc":"2.0","id":"new","method":"session/new","params":{}}),
@@ -694,7 +694,7 @@ async fn built_core_checks_its_configuration_permission_rules_when_a_connection_
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core.wasm")]
 #[tokio::test]
 async fn built_core_refuses_a_configuration_with_a_malformed_permission_rule() -> anyhow::Result<()> {
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let error = run_core_configured(
         &path,
         HostStores::in_memory(),
@@ -848,7 +848,7 @@ impl NativeWorkspaceExecutor for RecordingWorkspace {
 #[tokio::test]
 async fn persistent_shell_approval_built_core_refuses_an_unavailable_shell_before_workspace_execution()
 -> anyhow::Result<()> {
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let prepared = PreparedCoreComponent::from_file(&path)?;
     let backend = Arc::new(ScenarioBackend::with_scenario(Scenario::WorkspaceThenUnsupportedShell));
     let workspace = Arc::new(RecordingWorkspace::default());
@@ -1233,7 +1233,7 @@ fn assert_component_search_refusals(backend: &ScenarioBackend, calls: &Mutex<Vec
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core.wasm")]
 #[tokio::test]
 async fn file_search_built_core_records_absent_search_with_an_approved_native_read() -> anyhow::Result<()> {
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let PreparedCoreComponent { engine, component } = PreparedCoreComponent::from_file(&path)?;
     let fixture = FileSearchFixture::new()?;
     let backend = Arc::new(ScenarioBackend::with_scenario(Scenario::FileReadThenUnsupportedSearch));
@@ -1359,7 +1359,7 @@ impl wasmtime::component::StreamConsumer<HostState> for FileSearchForward {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn file_search_built_embed_records_absent_search_with_an_approved_native_read() -> anyhow::Result<()> {
-    let path = required_component("trogonai-embed.wasm").expect("component required");
+    let path = required_component("trogonai-embed.wasm");
     let engine = engine()?;
     let component = Component::from_file(&engine, path)?;
     let fixture = FileSearchFixture::new()?;
@@ -1467,7 +1467,7 @@ async fn file_search_built_embed_records_absent_search_with_an_approved_native_r
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core.wasm")]
 #[tokio::test]
 async fn built_core_matches_native_instruction_text_and_later_targets() -> anyhow::Result<()> {
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let root = temp_workspace();
     let root_text = root.to_str().expect("UTF-8 temp path").to_owned();
     let files = MemoryFileSystem::new()
@@ -2409,7 +2409,7 @@ async fn built_embed_image_turn_reopens_native_disk_through_core() -> anyhow::Re
 }
 
 async fn image_turn_reopens_native_disk(typed: bool) -> anyhow::Result<()> {
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let home = ImageWorkspace::create()?;
     let workspace = ImageWorkspace::create()?;
     let root = workspace.0.to_string_lossy().into_owned();
@@ -2441,7 +2441,7 @@ async fn image_turn_reopens_native_disk(typed: bool) -> anyhow::Result<()> {
         let weak_provider = Arc::downgrade(&provider);
         if typed && !reopen {
             let engine = engine()?;
-            let component = Component::from_file(&engine, required_component("trogonai-embed.wasm").unwrap())?;
+            let component = Component::from_file(&engine, required_component("trogonai-embed.wasm"))?;
             let state = HostState::native(
                 HostStores::in_memory().with_sessions(backend),
                 NativeCapabilityOptions::default().with_workspace_info(
@@ -2674,7 +2674,7 @@ async fn core_native_child(action: &str) -> anyhow::Result<()> {
 }
 
 async fn core_native_child_with_fragment(action: &str, fragmented: bool) -> anyhow::Result<()> {
-    let path = required_component("trogonai-core.wasm").expect("component required");
+    let path = required_component("trogonai-core.wasm");
     let home = ImageWorkspace::create()?;
     let workspace = ImageWorkspace::create()?;
     let root = workspace.0.to_string_lossy().into_owned();
@@ -2855,7 +2855,7 @@ async fn retained_core_mutation(action: &str) -> anyhow::Result<()> {
         permission: core::trogonstack::trogonai::workspace::CommandPermission::Prompt,
     };
     let run = run_core_queued_with_capabilities(
-        PreparedCoreComponent::from_file(&required_component("trogonai-core.wasm").unwrap())?,
+        PreparedCoreComponent::from_file(&required_component("trogonai-core.wasm"))?,
         HostStores::in_memory(),
         StoreScope::isolated(WorkspaceRoot::new(&root_text).expect("absolute root")),
         support::host_provider_service(backend.clone()),

@@ -102,6 +102,14 @@ pub mod web_fetch_artifacts;
 pub mod writable;
 pub mod writable_last;
 
+#[cfg(test)]
+extern crate self as trogonai_harness_session;
+
+/// Writes the old event-log sessions the reading tests open.
+#[cfg(test)]
+#[path = "../tests/support/event_log_session.rs"]
+mod event_log_session;
+
 pub use catalog::{
     ActivityAge, LoadState, ResumeFailure, UNKNOWN_WORKSPACE, filtered_count, summary_at, workspace_path,
 };
@@ -182,9 +190,8 @@ pub use loaded_writable::{
     open_conversation_writable_session,
 };
 pub use migration::{
-    CanonicalError, MigrationCanonical, MigrationPreferenceSource, SchemaV3Import, SourceLength,
-    build_migration_canonical, encode_migration_manifest, legacy_to_durable_state, load_schema_v3_read_only,
-    migrated_source_bytes, migrated_source_schema_version, replay_migration_events, validate_migration_target,
+    MigrationPreferenceSource, SchemaV3Import, SourceLength, legacy_to_durable_state, load_schema_v3_read_only,
+    migrated_source_bytes, migrated_source_schema_version,
 };
 pub use native_embed::{
     NativeEmbedSessionMetadata, NativeEmbedSessionStore, NativeEmbedSessionStoreError, NativeEmbedStoredSession,

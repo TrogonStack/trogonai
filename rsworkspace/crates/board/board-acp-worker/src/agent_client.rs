@@ -11,6 +11,7 @@ use agent_client_protocol::v1::schema::{
     RequestPermissionResponse, SelectedPermissionOutcome, SessionNotification, SessionUpdate, ToolCallUpdateFields,
 };
 use tracing::info;
+use trogon_sandbox_contract::LeaseId;
 
 use crate::live_run::LiveRun;
 use crate::{PermissionError, PermissionIdentity, PermissionResponder};
@@ -55,6 +56,7 @@ pub struct TaskClient {
     permission_epoch: Mutex<Option<u64>>,
     agent_name: OnceLock<String>,
     live_run: Mutex<Option<LiveRun>>,
+    sandbox_lease: Option<LeaseId>,
 }
 
 /// The text of a session's latest turn: the user's message and the agent's
@@ -73,7 +75,15 @@ impl TaskClient {
             broker: None,
             agent_name: OnceLock::new(),
             live_run: Mutex::new(None),
+            sandbox_lease: None,
             permission_epoch: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn in_sandbox(policy: PermissionPolicy, lease: LeaseId) -> Self {
+        Self {
+            sandbox_lease: Some(lease),
+            ..Self::new(policy)
         }
     }
 
@@ -96,7 +106,7 @@ impl TaskClient {
         cwd: &std::path::Path,
     ) -> tokio::sync::watch::Receiver<board_client::trogonai::board::v1::TaskLiveRun> {
         let name = self.agent_name.get().map_or("ACP agent", String::as_str);
-        let (run, updates) = LiveRun::start(session, cwd, name);
+        let (run, updates) = LiveRun::start(session, cwd, name, self.sandbox_lease.clone());
         *self.live_run.lock().unwrap_or_else(PoisonError::into_inner) = Some(run);
         updates
     }

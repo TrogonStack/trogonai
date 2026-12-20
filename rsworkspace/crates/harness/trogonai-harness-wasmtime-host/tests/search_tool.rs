@@ -86,23 +86,17 @@ fn artifact(name: &str) -> &'static str {
     }
 }
 
-fn built(name: &str) -> anyhow::Result<Option<(Engine, Component)>> {
-    let Some(path) = required_component(artifact(name)) else {
-        return Ok(None);
-    };
+fn built(name: &str) -> anyhow::Result<(Engine, Component)> {
+    let path = required_component(artifact(name));
     let engine = engine()?;
     let component =
         load_tool_component(&engine, &path).map_err(|error| anyhow::anyhow!("tool component load refused: {error}"))?;
-    Ok(Some((engine, component)))
+    Ok((engine, component))
 }
 
-async fn search(root: &TempRoot, name: &str, input_json: &str) -> anyhow::Result<Option<ToolRoleRun>> {
-    let Some((engine, component)) = built(name)? else {
-        return Ok(None);
-    };
-    Ok(Some(
-        describe_and_call(&engine, &component, root.state(), call(name, input_json)).await?,
-    ))
+async fn search(root: &TempRoot, name: &str, input_json: &str) -> anyhow::Result<ToolRoleRun> {
+    let (engine, component) = built(name)?;
+    describe_and_call(&engine, &component, root.state(), call(name, input_json)).await
 }
 
 fn content(run: ToolRoleRun) -> String {
@@ -127,9 +121,7 @@ fn cursor_of(text: &str) -> String {
 async fn a_page_that_drops_context_warns_the_caller() -> anyhow::Result<()> {
     let root = TempRoot::new("context-byte-limit");
     root.write("a.txt", &format!("{}\nhit\n{}\n", "a".repeat(64), "b".repeat(64)));
-    let Some((engine, component)) = built(GREP)? else {
-        return Ok(());
-    };
+    let (engine, component) = built(GREP)?;
     let mut state = root.state();
     state.files = state.files.with_search_limits(
         trogonai_harness_wasmtime_host::workspace_search::WorkspaceSearchLimits {
@@ -155,9 +147,7 @@ async fn a_page_that_drops_context_warns_the_caller() -> anyhow::Result<()> {
 #[tokio::test]
 async fn the_grep_and_glob_roles_describe_the_native_tool_contracts() -> anyhow::Result<()> {
     for name in [GREP, GLOB] {
-        let Some(run) = search(&TempRoot::new("describe"), name, r#"{"pattern":"x"}"#).await? else {
-            return Ok(());
-        };
+        let run = search(&TempRoot::new("describe"), name, r#"{"pattern":"x"}"#).await?;
         let definition = run.definition;
         assert_eq!(definition.name, name);
         assert!(matches!(definition.risk, Risk::ReadOnly));
@@ -201,24 +191,18 @@ async fn grep_finds_literal_and_regular_expression_matches_with_their_lines() ->
     root.write("src/a.rs", "fn one() {}\nlet Needle = 1;\n");
     root.write("src/b.txt", "needle_7 here\nnothing\n");
 
-    let Some(run) = search(&root, GREP, r#"{"pattern":"Needle"}"#).await? else {
-        return Ok(());
-    };
+    let run = search(&root, GREP, r#"{"pattern":"Needle"}"#).await?;
     assert_eq!(run.state.files.open_file_count(), 0);
     let text = content(run);
     assert!(text.contains("src/a.rs:2: let Needle = 1;"), "{text}");
     assert!(!text.contains("b.txt"), "{text}");
     assert!(text.contains("[grep] 1 matches for Needle\n"), "{text}");
 
-    let folded = search(&root, GREP, r#"{"pattern":"needle","case_insensitive":true}"#)
-        .await?
-        .expect("built");
+    let folded = search(&root, GREP, r#"{"pattern":"needle","case_insensitive":true}"#).await?;
     let text = content(folded);
     assert!(text.contains("a.rs:2") && text.contains("b.txt:1"), "{text}");
 
-    let regex = search(&root, GREP, r#"{"pattern":"needle_\\d","regex":true}"#)
-        .await?
-        .expect("built");
+    let regex = search(&root, GREP, r#"{"pattern":"needle_\\d","regex":true}"#).await?;
     let text = content(regex);
     assert!(text.contains("src/b.txt:1: needle_7 here"), "{text}");
 
@@ -227,12 +211,11 @@ async fn grep_finds_literal_and_regular_expression_matches_with_their_lines() ->
         GREP,
         r#"{"pattern":"needle","case_insensitive":true,"include":"*.rs","path":"src"}"#,
     )
-    .await?
-    .expect("built");
+    .await?;
     let text = content(filtered);
     assert!(text.contains("a.rs") && !text.contains("b.txt"), "{text}");
 
-    let none = search(&root, GREP, r#"{"pattern":"absent"}"#).await?.expect("built");
+    let none = search(&root, GREP, r#"{"pattern":"absent"}"#).await?;
     assert!(content(none).contains("[grep] no matches for absent"));
     Ok(())
 }
@@ -246,9 +229,7 @@ async fn glob_lists_matching_paths_and_honors_ignore_rules() -> anyhow::Result<(
     root.write("src/c.txt", "");
     root.write("node_modules/pkg/d.rs", "");
 
-    let Some(run) = search(&root, GLOB, r#"{"pattern":"**/*.rs"}"#).await? else {
-        return Ok(());
-    };
+    let run = search(&root, GLOB, r#"{"pattern":"**/*.rs"}"#).await?;
     let text = content(run);
     assert!(
         text.contains("src/a.rs\n") && text.contains("src/deep/b.rs\n"),
@@ -257,9 +238,7 @@ async fn glob_lists_matching_paths_and_honors_ignore_rules() -> anyhow::Result<(
     assert!(!text.contains("c.txt") && !text.contains("node_modules"), "{text}");
     assert_eq!(text, "[glob] 2 matches for **/*.rs\n - src/a.rs\n - src/deep/b.rs\n");
 
-    let scoped = search(&root, GLOB, r#"{"pattern":"*.rs","path":"src/deep"}"#)
-        .await?
-        .expect("built");
+    let scoped = search(&root, GLOB, r#"{"pattern":"*.rs","path":"src/deep"}"#).await?;
     let text = content(scoped);
     assert!(text.contains("src/deep/b.rs\n") && !text.contains("src/a.rs"), "{text}");
     Ok(())
@@ -281,9 +260,7 @@ async fn an_escaped_root_or_a_link_out_of_the_workspace_is_refused() -> anyhow::
     for name in [GREP, GLOB] {
         let pattern = if name == GREP { "marker" } else { "**/*" };
         for path in ["../secret", "/etc", "link"] {
-            let Some(run) = search(&root, name, &format!(r#"{{"pattern":"{pattern}","path":"{path}"}}"#)).await? else {
-                return Ok(());
-            };
+            let run = search(&root, name, &format!(r#"{{"pattern":"{pattern}","path":"{path}"}}"#)).await?;
             match failure(run) {
                 CallError::Denied(_) => {}
                 other => panic!("{name} over {path} must be denied: {other:?}"),
@@ -291,7 +268,7 @@ async fn an_escaped_root_or_a_link_out_of_the_workspace_is_refused() -> anyhow::
         }
     }
 
-    let run = search(&root, GREP, r#"{"pattern":"marker"}"#).await?.expect("built");
+    let run = search(&root, GREP, r#"{"pattern":"marker"}"#).await?;
     assert_eq!(run.state.files.open_file_count(), 0);
     let text = content(run);
     assert!(text.contains("inside.txt:1"), "{text}");
@@ -307,9 +284,7 @@ async fn results_beyond_the_page_are_never_reported_as_complete() -> anyhow::Res
         root.write(&format!("f{n}.txt"), "hit\n");
     }
 
-    let Some(first) = search(&root, GREP, r#"{"pattern":"hit","head_limit":2}"#).await? else {
-        return Ok(());
-    };
+    let first = search(&root, GREP, r#"{"pattern":"hit","head_limit":2}"#).await?;
     let first = content(first);
     assert_eq!(first.matches(".txt:1: hit").count(), 2, "{first}");
     assert!(first.contains("(showing 1-2 of 5)"), "{first}");
@@ -324,8 +299,7 @@ async fn results_beyond_the_page_are_never_reported_as_complete() -> anyhow::Res
         GREP,
         &format!(r#"{{"pattern":"hit","head_limit":2,"cursor":"{cursor}"}}"#),
     )
-    .await?
-    .expect("built");
+    .await?;
     let second = content(second);
     assert!(second.contains("(showing 3-4 of 5)"), "{second}");
     assert!(second.contains("more matches available"), "{second}");
@@ -337,8 +311,7 @@ async fn results_beyond_the_page_are_never_reported_as_complete() -> anyhow::Res
         GREP,
         &format!(r#"{{"pattern":"hit","head_limit":2,"cursor":"{cursor}"}}"#),
     )
-    .await?
-    .expect("built");
+    .await?;
     let last = content(last);
     assert_eq!(last.matches(".txt:1: hit").count(), 1, "{last}");
     assert!(last.contains("(showing 5-5 of 5)"), "{last}");
@@ -353,17 +326,13 @@ async fn the_host_page_ceiling_and_the_result_limit_hold_whatever_the_request_as
     for n in 0..250 {
         root.write(&format!("d/f{n:03}.txt"), "");
     }
-    let Some(run) = search(&root, GLOB, r#"{"pattern":"**/*.txt"}"#).await? else {
-        return Ok(());
-    };
+    let run = search(&root, GLOB, r#"{"pattern":"**/*.txt"}"#).await?;
     let text = content(run);
     // The native listing holds 100 paths and says it was cut short.
     assert_eq!(text.matches("\n - d/").count(), 100, "{text}");
     assert!(text.ends_with("... truncated to first 100 matches\n"), "{text}");
 
-    let Some((engine, component)) = built(GLOB)? else {
-        return Ok(());
-    };
+    let (engine, component) = built(GLOB)?;
     let mut small = call(GLOB, r#"{"pattern":"**/*.txt"}"#);
     small.max_result_bytes = 1024;
     let run = describe_and_call(&engine, &component, root.state(), small).await?;
@@ -385,9 +354,7 @@ async fn a_cursor_from_another_search_or_a_forged_one_is_refused() -> anyhow::Re
     for n in 0..4 {
         root.write(&format!("f{n}.txt"), "hit other\n");
     }
-    let Some(first) = search(&root, GREP, r#"{"pattern":"hit","head_limit":1}"#).await? else {
-        return Ok(());
-    };
+    let first = search(&root, GREP, r#"{"pattern":"hit","head_limit":1}"#).await?;
     let cursor = cursor_of(&content(first));
 
     for input in [
@@ -397,7 +364,7 @@ async fn a_cursor_from_another_search_or_a_forged_one_is_refused() -> anyhow::Re
         r#"{"pattern":"hit","cursor":"s1.1.deadbeef.cafe"}"#.to_owned(),
         r#"{"pattern":"hit","cursor":"nonsense"}"#.to_owned(),
     ] {
-        let run = search(&root, GREP, &input).await?.expect("built");
+        let run = search(&root, GREP, &input).await?;
         match failure(run) {
             CallError::InvalidArguments(message) => {
                 assert!(message.contains("cursor"), "{message}");
@@ -411,8 +378,7 @@ async fn a_cursor_from_another_search_or_a_forged_one_is_refused() -> anyhow::Re
         GREP,
         &format!(r#"{{"pattern":"hit","head_limit":1,"cursor":"{cursor}"}}"#),
     )
-    .await?
-    .expect("built");
+    .await?;
     assert!(run.outcome.is_ok(), "the minting search still accepts its cursor");
     Ok(())
 }
@@ -421,9 +387,7 @@ async fn a_cursor_from_another_search_or_a_forged_one_is_refused() -> anyhow::Re
 #[tokio::test]
 async fn malformed_arguments_and_foreign_tool_names_are_refused() -> anyhow::Result<()> {
     let root = TempRoot::new("arguments");
-    let Some((engine, component)) = built(GREP)? else {
-        return Ok(());
-    };
+    let (engine, component) = built(GREP)?;
     for input in [
         "{",
         "{}",
@@ -456,9 +420,7 @@ async fn a_cancelled_invocation_reaches_the_guest_as_cancelled() -> anyhow::Resu
     let root = TempRoot::new("cancel");
     root.write("a.txt", "hit\n");
     for name in [GREP, GLOB] {
-        let Some((engine, component)) = built(name)? else {
-            return Ok(());
-        };
+        let (engine, component) = built(name)?;
         let state = root.state();
         state.cancellation().cancel();
         let pattern = if name == GREP { "hit" } else { "*" };
@@ -480,9 +442,7 @@ async fn a_cancelled_invocation_reaches_the_guest_as_cancelled() -> anyhow::Resu
 async fn an_interrupted_store_fails_the_call_and_the_host_stays_usable() -> anyhow::Result<()> {
     let root = TempRoot::new("interrupt");
     root.write("a.txt", "hit\n");
-    let Some((engine, component)) = built(GREP)? else {
-        return Ok(());
-    };
+    let (engine, component) = built(GREP)?;
     let state = root.state();
     state.interruption().interrupt();
     let error = describe_and_call(&engine, &component, state, call(GREP, r#"{"pattern":"hit"}"#))
@@ -501,9 +461,7 @@ async fn an_interrupted_store_fails_the_call_and_the_host_stays_usable() -> anyh
 async fn a_guest_that_cannot_grow_inside_its_budget_traps_and_the_host_stays_usable() -> anyhow::Result<()> {
     let root = TempRoot::new("budget");
     root.write("a.txt", "hit\n");
-    let Some((engine, component)) = built(GREP)? else {
-        return Ok(());
-    };
+    let (engine, component) = built(GREP)?;
     let below_initial = ResourceBudget {
         memory_bytes: 64 * 1024,
         ..ResourceBudget::default()
@@ -526,9 +484,7 @@ async fn a_guest_that_cannot_grow_inside_its_budget_traps_and_the_host_stays_usa
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built search tool components")]
 #[tokio::test]
 async fn the_read_role_still_runs_beside_world_detection() -> anyhow::Result<()> {
-    let Some(read) = required_component("trogonai-workspace-read-tool.wasm") else {
-        return Ok(());
-    };
+    let read = required_component("trogonai-workspace-read-tool.wasm");
     let engine = engine()?;
     let component = load_tool_component(&engine, &read)?;
     let root = TempRoot::new("world");
@@ -556,9 +512,7 @@ async fn files_with_matches_lists_each_file_once_and_pages_by_offset() -> anyhow
     root.write("c.txt", "hit\n");
     root.write("d.txt", "miss\n");
 
-    let Some(run) = search(&root, GREP, r#"{"pattern":"hit","mode":"files_with_matches"}"#).await? else {
-        return Ok(());
-    };
+    let run = search(&root, GREP, r#"{"pattern":"hit","mode":"files_with_matches"}"#).await?;
     let text = content(run);
     assert!(text.contains("[grep] 3 files with matches for hit\n"), "{text}");
     for file in ["a.txt", "b.txt", "c.txt"] {
@@ -571,8 +525,7 @@ async fn files_with_matches_lists_each_file_once_and_pages_by_offset() -> anyhow
         GREP,
         r#"{"pattern":"hit","mode":"files_with_matches","head_limit":2}"#,
     )
-    .await?
-    .expect("built");
+    .await?;
     let first = content(paged);
     assert!(first.contains("(showing 1-2 of 3)"), "{first}");
     assert!(
@@ -585,16 +538,13 @@ async fn files_with_matches_lists_each_file_once_and_pages_by_offset() -> anyhow
         GREP,
         r#"{"pattern":"hit","mode":"files_with_matches","head_limit":2,"offset":2}"#,
     )
-    .await?
-    .expect("built");
+    .await?;
     let rest = content(rest);
     assert!(rest.contains("(showing 3-3 of 3)"), "{rest}");
     assert_eq!(rest.matches("\n - ").count() + usize::from(rest.starts_with(" - ")), 1);
     assert!(!rest.contains("more files available"), "{rest}");
 
-    let none = search(&root, GREP, r#"{"pattern":"absent","mode":"files_with_matches"}"#)
-        .await?
-        .expect("built");
+    let none = search(&root, GREP, r#"{"pattern":"absent","mode":"files_with_matches"}"#).await?;
     assert!(content(none).contains("[grep] no files with matches for absent"));
     Ok(())
 }
@@ -606,15 +556,11 @@ async fn count_reports_lines_and_files_without_listing_matches() -> anyhow::Resu
     root.write("a.txt", "hit\nhit\nmiss\n");
     root.write("b.txt", "hit\n");
 
-    let Some(run) = search(&root, GREP, r#"{"pattern":"hit","mode":"count"}"#).await? else {
-        return Ok(());
-    };
+    let run = search(&root, GREP, r#"{"pattern":"hit","mode":"count"}"#).await?;
     let text = content(run);
     assert_eq!(text, "[grep] count 3 matching lines in 2 files for hit\n", "{text}");
 
-    let none = search(&root, GREP, r#"{"pattern":"absent","mode":"count","head_limit":1}"#)
-        .await?
-        .expect("built");
+    let none = search(&root, GREP, r#"{"pattern":"absent","mode":"count","head_limit":1}"#).await?;
     assert_eq!(content(none), "[grep] count 0 matching lines in 0 files for absent\n");
     Ok(())
 }
@@ -626,9 +572,7 @@ async fn offset_skips_results_and_reports_a_page_past_the_end() -> anyhow::Resul
     for n in 0..5 {
         root.write(&format!("f{n}.txt"), "hit\n");
     }
-    let Some(run) = search(&root, GREP, r#"{"pattern":"hit","offset":3}"#).await? else {
-        return Ok(());
-    };
+    let run = search(&root, GREP, r#"{"pattern":"hit","offset":3}"#).await?;
     let text = content(run);
     assert!(text.contains("(showing 4-5 of 5)"), "{text}");
     assert!(
@@ -637,22 +581,17 @@ async fn offset_skips_results_and_reports_a_page_past_the_end() -> anyhow::Resul
     );
     assert!(!text.contains("f2.txt"), "{text}");
 
-    let beyond = search(&root, GREP, r#"{"pattern":"hit","offset":9}"#)
-        .await?
-        .expect("built");
+    let beyond = search(&root, GREP, r#"{"pattern":"hit","offset":9}"#).await?;
     assert!(content(beyond).contains("[grep] no matches for hit at offset 5 (5 total matches)"),);
 
-    let first = search(&root, GREP, r#"{"pattern":"hit","head_limit":2}"#)
-        .await?
-        .expect("built");
+    let first = search(&root, GREP, r#"{"pattern":"hit","head_limit":2}"#).await?;
     let cursor = cursor_of(&content(first));
     let both = search(
         &root,
         GREP,
         &format!(r#"{{"pattern":"hit","offset":1,"cursor":"{cursor}"}}"#),
     )
-    .await?
-    .expect("built");
+    .await?;
     assert!(matches!(failure(both), CallError::InvalidArguments(_)));
     Ok(())
 }
@@ -664,9 +603,7 @@ async fn context_lines_surround_matches_and_are_capped() -> anyhow::Result<()> {
     root.write("a.txt", &lettered(20));
     root.write("b.txt", "first hit\nsecond\nthird\n");
 
-    let Some(run) = search(&root, GREP, r#"{"pattern":"line10","context_lines":2,"path":"a.txt"}"#).await? else {
-        return Ok(());
-    };
+    let run = search(&root, GREP, r#"{"pattern":"line10","context_lines":2,"path":"a.txt"}"#).await?;
     let text = content(run);
     let at = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("{needle} in {text}"));
     assert!(
@@ -678,9 +615,7 @@ async fn context_lines_surround_matches_and_are_capped() -> anyhow::Result<()> {
     );
     assert!(!text.contains("line7") && !text.contains("line13"), "{text}");
 
-    let capped = search(&root, GREP, r#"{"pattern":"line10","context_lines":50,"path":"a.txt"}"#)
-        .await?
-        .expect("built");
+    let capped = search(&root, GREP, r#"{"pattern":"line10","context_lines":50,"path":"a.txt"}"#).await?;
     let text = content(capped);
     assert!(
         text.contains("a.txt:5- line5") && text.contains("a.txt:15- line15"),
@@ -693,8 +628,7 @@ async fn context_lines_surround_matches_and_are_capped() -> anyhow::Result<()> {
         GREP,
         r#"{"pattern":"first hit","context_lines":3,"path":"b.txt"}"#,
     )
-    .await?
-    .expect("built");
+    .await?;
     let text = content(edge);
     assert!(
         text.starts_with(
@@ -708,8 +642,7 @@ async fn context_lines_surround_matches_and_are_capped() -> anyhow::Result<()> {
         GREP,
         r#"{"pattern":"line10","context_lines":2,"mode":"files_with_matches"}"#,
     )
-    .await?
-    .expect("built");
+    .await?;
     let text = content(ignored);
     assert!(!text.contains("line9") && text.contains(" - a.txt\n"), "{text}");
     Ok(())
@@ -724,9 +657,7 @@ async fn matches_with_overlapping_context_show_each_line_once_as_grep_c_does() -
         "one\ntwo\nhit three\nfour\nhit five\nsix\nseven\neight\nnine\nten\nhit eleven\ntwelve\n",
     );
 
-    let Some(run) = search(&root, GREP, r#"{"pattern":"hit","context_lines":2,"path":"a.txt"}"#).await? else {
-        return Ok(());
-    };
+    let run = search(&root, GREP, r#"{"pattern":"hit","context_lines":2,"path":"a.txt"}"#).await?;
     // Line 4 sits in the context of both nearby matches, and line 5 in the
     // context of line 3: each appears once, a match line as a match, and
     // lines stay in file order. Line 8 is in neither window, so the third
@@ -758,9 +689,7 @@ async fn a_cursor_is_bound_to_the_mode_and_the_context_it_was_minted_for() -> an
     for n in 0..4 {
         root.write(&format!("f{n}.txt"), "hit\nafter\n");
     }
-    let Some(minted) = search(&root, GREP, r#"{"pattern":"hit","head_limit":1}"#).await? else {
-        return Ok(());
-    };
+    let minted = search(&root, GREP, r#"{"pattern":"hit","head_limit":1}"#).await?;
     let cursor = cursor_of(&content(minted));
 
     for rebound in [
@@ -773,8 +702,7 @@ async fn a_cursor_is_bound_to_the_mode_and_the_context_it_was_minted_for() -> an
             GREP,
             &format!(r#"{{"pattern":"hit","head_limit":1,{rebound},"cursor":"{cursor}"}}"#),
         )
-        .await?
-        .expect("built");
+        .await?;
         match failure(run) {
             CallError::InvalidArguments(message) => {
                 assert!(message.contains("cursor"), "{message}");
@@ -783,9 +711,7 @@ async fn a_cursor_is_bound_to_the_mode_and_the_context_it_was_minted_for() -> an
         }
     }
 
-    let with_context = search(&root, GREP, r#"{"pattern":"hit","head_limit":1,"context_lines":1}"#)
-        .await?
-        .expect("built");
+    let with_context = search(&root, GREP, r#"{"pattern":"hit","head_limit":1,"context_lines":1}"#).await?;
     let context_cursor = cursor_of(&content(with_context));
     for rebound in [r#""context_lines":0"#, r#""context_lines":2"#] {
         let run = search(
@@ -793,8 +719,7 @@ async fn a_cursor_is_bound_to_the_mode_and_the_context_it_was_minted_for() -> an
             GREP,
             &format!(r#"{{"pattern":"hit","head_limit":1,{rebound},"cursor":"{context_cursor}"}}"#),
         )
-        .await?
-        .expect("built");
+        .await?;
         assert!(matches!(failure(run), CallError::InvalidArguments(_)), "{rebound}");
     }
     let again = search(
@@ -802,8 +727,7 @@ async fn a_cursor_is_bound_to_the_mode_and_the_context_it_was_minted_for() -> an
         GREP,
         &format!(r#"{{"pattern":"hit","head_limit":1,"context_lines":1,"cursor":"{context_cursor}"}}"#),
     )
-    .await?
-    .expect("built");
+    .await?;
     assert!(content(again).contains("f1.txt:1: hit"));
 
     let files = search(
@@ -811,16 +735,14 @@ async fn a_cursor_is_bound_to_the_mode_and_the_context_it_was_minted_for() -> an
         GREP,
         r#"{"pattern":"hit","mode":"files_with_matches","head_limit":1}"#,
     )
-    .await?
-    .expect("built");
+    .await?;
     let files_cursor = cursor_of(&content(files));
     let replayed = search(
         &root,
         GREP,
         &format!(r#"{{"pattern":"hit","head_limit":1,"cursor":"{files_cursor}"}}"#),
     )
-    .await?
-    .expect("built");
+    .await?;
     assert!(matches!(failure(replayed), CallError::InvalidArguments(_)));
 
     let counted = search(
@@ -828,8 +750,7 @@ async fn a_cursor_is_bound_to_the_mode_and_the_context_it_was_minted_for() -> an
         GREP,
         &format!(r#"{{"pattern":"hit","mode":"count","cursor":"{files_cursor}"}}"#),
     )
-    .await?
-    .expect("built");
+    .await?;
     assert!(matches!(failure(counted), CallError::InvalidArguments(_)));
     Ok(())
 }
@@ -838,9 +759,7 @@ async fn a_cursor_is_bound_to_the_mode_and_the_context_it_was_minted_for() -> an
 #[tokio::test]
 async fn the_shaping_arguments_are_validated_like_the_native_tool() -> anyhow::Result<()> {
     let root = TempRoot::new("shaping");
-    let Some((engine, component)) = built(GREP)? else {
-        return Ok(());
-    };
+    let (engine, component) = built(GREP)?;
     for input in [
         r#"{"pattern":"x","mode":"lines"}"#,
         r#"{"pattern":"x","mode":1}"#,
