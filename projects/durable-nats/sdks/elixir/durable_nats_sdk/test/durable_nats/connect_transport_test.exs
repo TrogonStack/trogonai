@@ -31,6 +31,16 @@ defmodule DurableNats.ConnectTransportTest do
       assert ConnectTransport.endpoint("schedule.delete") == {"ScheduleService", "Delete"}
     end
 
+    test "object kinds map to the ObjectService RPCs" do
+      assert ConnectTransport.endpoint("object.invoke") == {"ObjectService", "InvokeObject"}
+      assert ConnectTransport.endpoint("object.get") == {"ObjectService", "GetObject"}
+      assert ConnectTransport.endpoint("object.commit") == {"ObjectService", "CommitObject"}
+      assert ConnectTransport.endpoint("object.turn") == {"ObjectService", "TurnObject"}
+
+      assert ConnectTransport.endpoint("object.turn.commit") ==
+               {"ObjectService", "CommitObjectTurn"}
+    end
+
     test "unknown kind returns nil" do
       assert ConnectTransport.endpoint("debug.ping") == nil
       assert ConnectTransport.endpoint("unknown") == nil

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Run native journal codec generated tests and compiled mutation controls"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+exec mise run --skip-tools check:journal-native

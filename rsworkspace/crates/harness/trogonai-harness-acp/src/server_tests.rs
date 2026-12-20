@@ -1495,6 +1495,31 @@ fn set_config_option_model_commits_and_answers_with_config_options() {
     assert!(frame["result"]["configOptions"].is_array());
 }
 
+#[test]
+fn set_config_option_provider_without_its_key_names_the_provider_and_its_variable() {
+    let sink = Collected::default();
+    let mut state = crate::fixture::server_state_writing(sink.clone());
+    state.active_session = Some(crate::fixture::active_session());
+    let backend = OkCommitBackend;
+    let msg = Message {
+        method: "session/set_config_option".to_string(),
+        params: Some(serde_json::json!({ "configId": "provider", "value": "openrouter" })),
+        ..Message::default()
+    };
+
+    block_on(handle_set_config_option(&mut state, &msg, &backend)).expect("answer delivered");
+
+    let frames = sink.frames();
+    let frame: serde_json::Value = serde_json::from_str(frames[0].trim_end()).expect("valid json frame");
+    assert_eq!(frame["error"]["code"], serde_json::json!(error_code::INVALID_REQUEST));
+    assert_eq!(
+        frame["error"]["message"],
+        serde_json::json!(
+            "Provider openrouter has no key. Set OPENROUTER_API_KEY, or save a key with trogonai-agent setup openrouter."
+        )
+    );
+}
+
 /// The `mode` entry of the full option list a config change answers with.
 fn answered_mode_option(sink: &Collected) -> serde_json::Value {
     let frames = sink.frames();

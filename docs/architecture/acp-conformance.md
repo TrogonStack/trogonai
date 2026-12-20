@@ -7,16 +7,16 @@ This document is the single source of truth for where this repository stands rel
 | Fact | Value |
 | --- | --- |
 | Wire protocol | v1 |
-| Pinned Rust SDK | `agent-client-protocol` 5.6.1 (`rsworkspace/Cargo.toml`) |
-| Bundled schema (effective spec level) | 1.22.0 |
-| Latest upstream SDK at last review | 5.6.1 (2026-11-25) |
-| Latest upstream schema at last review | 1.22.0 (2026-11-23) |
-| Highest adoptable schema | 1.22.0, pinned exactly by SDK 5.6.1 |
-| Last reviewed | 2026-11-28 |
+| Pinned Rust SDK | `agent-client-protocol` 5.9.0 (`rsworkspace/Cargo.toml`) |
+| Bundled schema (effective spec level) | 1.25.0 |
+| Latest upstream SDK at last review | 5.9.0 (2026-12-11) |
+| Latest upstream schema at last review | 1.26.0 (2026-12-16) |
+| Highest adoptable schema | 1.25.0, pinned exactly by SDK 5.9.0 (1.26.0 is tracked in [#3656](https://github.com/TrogonStack/trogonai/issues/3656)) |
+| Last reviewed | 2026-12-19 |
 
 Upstream repositories: [spec/schema](https://github.com/agentclientprotocol/agent-client-protocol), [Rust SDK](https://github.com/agentclientprotocol/rust-sdk).
 
-The SDK's exact schema pin caps our effective spec level. The direct schema dependency must match that pin so Cargo feature unification applies to the same types. SDK 5.6.1 forwards every v1 opt-in flag used here; proxy-chain schema types are enabled by the SDK itself. Pinning it past the SDK's requirement would put two schema crates in the graph, at which point the flags no longer apply to the types the SDK actually re-exports, so schema releases above the SDK's pin are tracked as gaps here rather than adopted early.
+The SDK's exact schema pin caps our effective spec level. The direct schema dependency must match that pin so Cargo feature unification applies to the same types. SDK 5.9.0 forwards every v1 opt-in flag used here; proxy-chain schema types are enabled by the SDK itself. Pinning it past the SDK's requirement would put two schema crates in the graph, at which point the flags no longer apply to the types the SDK actually re-exports, so schema releases above the SDK's pin are tracked as gaps here rather than adopted early.
 
 ## Companion crates
 
@@ -26,16 +26,16 @@ Most companions release in lockstep with the core crate: `-http`, `-conductor`, 
 
 | Crate | Latest | Adopted | Position |
 | --- | --- | --- | --- |
-| `agent-client-protocol` | 5.6.1 | yes (5.6.1) | The core SDK used by the bridge. |
-| `agent-client-protocol-schema` | 1.22.0 | yes (1.22.0) | Capped by the SDK's exact pin, see above. |
-| `agent-client-protocol-derive` | 5.6.1 | transitive | Pulled in by the core crate; no direct dependency. |
-| `agent-client-protocol-http` | 5.6.1 | yes (5.6.1, `server` feature) | Official axum-based Streamable HTTP + WebSocket transport. It now serves all remote traffic: `main` builds `AcpHttpServer` over a per-connection `NatsAgentComponent` (`acp-nats-server/src/component.rs`), which retired the hand-rolled `transport.rs` and `connection.rs` (3,052 lines with their tests). `compat.rs` layers back the three behaviors upstream omits: `Origin` enforcement on every verb (upstream checks it server-side only on the WebSocket upgrade), `Acp-Protocol-Version` validation against the negotiated version (the transport spec says clients SHOULD send it and upstream never reads it), and `X-Accel-Buffering: no` on SSE. Drain is handled inside the component, which selects on a shutdown watch. Client feature deliberately not enabled: it wants reqwest 0.13 against the workspace's `=0.12.28`. Re-evaluated at 5.6.1: no transport behavior changed between 5.0.0 and 5.6.1 (5.5.0 only enforced API documentation). See "Remote transport behavior changes" below. |
-| `agent-client-protocol-polyfill` | 5.6.1 | no | Re-evaluated at 5.6.1: 5.5.0 preserves request-scoped elicitation IDs and 5.6.0 lets MCP servers admit or reject a request by session, neither of which gives the bridge a conductor chain. Earlier position (5.0.0): a conductor-chain proxy exposing request-scoped native MCP servers through loopback HTTP to agents supporting MCP 2026-07-28. This bridge does not host a conductor chain or route native MCP requests, so adopting the polyfill does not close its routing gap. |
-| `agent-client-protocol-rmcp` | 5.6.1 | no | Re-evaluated at 5.6.1: 5.6.0 adds per-session request admission for hosted MCP servers, which still presumes a native SDK MCP host. Earlier position (5.0.0): the default feature set contains no rmcp integration; `rmcp_3` opts into rmcp 3.4.0 server adapters. The workspace already uses rmcp 3.x, but the ACP bridge does not host native SDK MCP servers, so this adapter has no runtime role here. |
-| `agent-client-protocol-conductor` | 5.6.1 | no | Re-evaluated at 5.6.1: releases since 5.0.0 track schema adoption and request-scoped elicitation IDs only. Earlier position (5.0.0): binary and library for stdio proxy chains using `proxy/initialize` and `proxy/successor`. Chain construction and successor handoff remain a different problem from the subject-routed NATS bridge. |
+| `agent-client-protocol` | 5.9.0 | yes (5.9.0) | The core SDK used by the bridge. |
+| `agent-client-protocol-schema` | 1.26.0 | yes (1.25.0) | Capped by the SDK's exact pin, see above. |
+| `agent-client-protocol-derive` | 5.9.0 | transitive | Pulled in by the core crate; no direct dependency. |
+| `agent-client-protocol-http` | 5.9.0 | yes (5.9.0, `server` feature) | Official axum-based Streamable HTTP + WebSocket transport. It now serves all remote traffic: `main` builds `AcpHttpServer` over a per-connection `NatsAgentComponent` (`acp-nats-server/src/component.rs`), which retired the hand-rolled `transport.rs` and `connection.rs` (3,052 lines with their tests). `compat.rs` layers back the three behaviors upstream omits: `Origin` enforcement on every verb (upstream checks it server-side only on the WebSocket upgrade), `Acp-Protocol-Version` validation against the negotiated version (the transport spec says clients SHOULD send it and upstream never reads it), and `X-Accel-Buffering: no` on SSE. Drain is handled inside the component, which selects on a shutdown watch. Client feature deliberately not enabled: it wants reqwest 0.13 against the workspace's `=0.12.28`. Re-evaluated at 5.9.0: 5.7.0 stopped echoing malformed input in parse errors, and the set of methods treated as session-scoped grew; nothing else changed since 5.0.0. See "Remote transport behavior changes" below. |
+| `agent-client-protocol-polyfill` | 5.9.0 | no | Re-evaluated at 5.9.0: 5.8.0 only adopts the ACP error codes for MCP-over-ACP. 5.5.0 preserves request-scoped elicitation IDs and 5.6.0 lets MCP servers admit or reject a request by session, neither of which gives the bridge a conductor chain. Earlier position (5.0.0): a conductor-chain proxy exposing request-scoped native MCP servers through loopback HTTP to agents supporting MCP 2026-07-28. This bridge does not host a conductor chain or route native MCP requests, so adopting the polyfill does not close its routing gap. |
+| `agent-client-protocol-rmcp` | 5.9.0 | no | Re-evaluated at 5.9.0: 5.8.0 only adopts schema 1.24.0. 5.6.0 adds per-session request admission for hosted MCP servers, which still presumes a native SDK MCP host. Earlier position (5.0.0): the default feature set contains no rmcp integration; `rmcp_3` opts into rmcp 3.4.0 server adapters. The workspace already uses rmcp 3.x, but the ACP bridge does not host native SDK MCP servers, so this adapter has no runtime role here. |
+| `agent-client-protocol-conductor` | 5.9.0 | no | Re-evaluated at 5.9.0: releases since 5.0.0 track schema adoption, request-scoped elicitation IDs, and (5.7.0) proxy routers that follow a v1 successor down to v1. Earlier position (5.0.0): binary and library for stdio proxy chains using `proxy/initialize` and `proxy/successor`. Chain construction and successor handoff remain a different problem from the subject-routed NATS bridge. |
 | `agent-client-protocol-tokio` | 0.11.1 | no | Not updated since 2026-04-21 and superseded by the core crate's own runtime-agnostic surface. Treated as dormant; a release would be worth investigating. |
-| `agent-client-protocol-trace-viewer` | 5.6.1 | no | Re-evaluated at 5.6.1 (5.5.0 renders trace labels as plain text): protocol trace inspection remains developer tooling, with no runtime role in the bridge. |
-| `agent-client-protocol-cookbook` | 5.6.1 | no | Published examples and recipes, re-evaluated at 5.6.1. Reference material rather than a bridge runtime dependency. |
+| `agent-client-protocol-trace-viewer` | 5.9.0 | no | Re-evaluated at 5.9.0 (5.5.0 renders trace labels as plain text): protocol trace inspection remains developer tooling, with no runtime role in the bridge. |
+| `agent-client-protocol-cookbook` | 5.9.0 | no | Published examples and recipes, re-evaluated at 5.9.0. Reference material rather than a bridge runtime dependency. |
 
 ### Remote transport behavior changes
 
@@ -55,6 +55,8 @@ Adopting the official transport moved several decisions from this repository to 
 | `initialize.protocolVersion` (SDK 5.0 migration) | backend response could retain legacy version 0 | the explicit v1 connection returns version 1 | SDK version negotiation selects the connection protocol and normalizes the response. Subsequent `Acp-Protocol-Version` headers must match the returned version; the compatibility layer still rejects mismatches. |
 | Session SSE stream (SDK 5.0 migration) | unbounded stream allocation for unknown sessions | bounded pre-load streams plus agent-confirmed sessions | Upstream permits limited unconfirmed streams so clients can subscribe before `session/load` replay. Agent responses confirm sessions; unknown IDs return 404 once those unconfirmed slots are full. Caller headers alone do not establish known sessions. |
 | Concurrent SSE readers (SDK 5.0 migration) | messages broadcast to multiple readers of one logical stream | one active reader per connection or session stream | A duplicate reader receives 409. Different logical streams remain independent, and the accepted reader receives queued responses and updates. |
+| Malformed WebSocket JSON (SDK 5.7) | the parse error's `data` repeated the received text | the error has no `data` | Input can hold credentials, so upstream stopped echoing it. Nothing here reads that field. |
+| Session-scoped method list (SDK 5.9) | later session methods were routed as connection-scoped | `session/archive`, `session/unarchive`, `session/set_title` and `session/status` need `Acp-Session-Id` or `params.sessionId` | Each of these requests already requires `sessionId` in its params, so a valid request is still accepted. |
 
 ## Policy
 
@@ -72,7 +74,7 @@ A green test suite does not earn a status of `implemented`. `half-wired` exists 
 
 ### Agent-side methods (client to agent)
 
-| Spec surface | Spec stage (schema 1.22.0) | Our status | Notes |
+| Spec surface | Spec stage (schema 1.25.0) | Our status | Notes |
 | --- | --- | --- | --- |
 | `initialize` | stable | implemented | |
 | `authenticate` | stable | implemented | terminal authentication shapes are stable |
@@ -94,11 +96,13 @@ A green test suite does not earn a status of `implemented`. `half-wired` exists 
 | `session/delete` | stable (0.13.6) | implemented | routed end to end with tests, span `acp.session.delete` |
 | JSON-RPC request cancellation | stable (1.2.0) | implemented | boundary honors `$/cancel_request`: bridge-side work is dropped and the request answers with `request_cancelled` (tested); prompt-turn cancellation on the runner side remains `session/cancel` per spec |
 | JSON-RPC batches (inbound) | removed from SDK 5.0.0 | not supported | Arrays are rejected with one invalid-request error and no entry dispatch. See the transport behavior changes above. |
-| `auth/status` | unstable (1.15.0) | implemented | Global NATS subject `auth.status` and boundary handler. |
+| `auth/status` | stable (1.23.0) | implemented | Global NATS subject `auth.status` and boundary handler. |
 | `session/status` | unstable (1.15.0) | implemented | Session-scoped status request. |
-| `session/set_title` | unstable (1.15.0) | implemented | Session-scoped title update. |
+| `session/set_title` | stable (1.24.0) | implemented | Session-scoped title update. |
 | `session/archive`, `session/unarchive` | unstable (1.15.0) | implemented | Session-scoped archive operations; list filtering and returned archive metadata also survive typed transport. |
 | `session/options` | unstable (1.17.0) | implemented | `unstable_session_options`. Routed on the global NATS subject `session.options` because `sessionId` is optional (omitted means "a new session"); core request/reply, no JetStream stream, since the method must not create or change a session. Boundary dispatch, bridge handler, and runner dispatch are tested; the request and response round-trip. |
+| `quota/status` | unstable (1.23.0) | implemented | `unstable_quota`. Global NATS subject `quota.status`; core request/reply, no JetStream stream. Boundary dispatch, bridge handler, and runner dispatch are tested; the request and response round-trip. |
+| `session/rewind` | unstable (1.25.0) | watch-only | `unstable_session_rewind` is off. Schema 1.26.0 already makes rewind v2-only, so v1 routing would be deleted at the next bump ([#3656](https://github.com/TrogonStack/trogonai/issues/3656)). |
 | `proxy/initialize`, `proxy/successor` | unstable (1.15.0) | not supported | These install proxy-chain topology and successor handoff. The bridge is an Agent endpoint with per-connection NATS dispatch, not an SDK proxy endpoint; forwarding the requests alone cannot establish a chain. |
 | `ext/*` (extension methods) | stable | implemented | passthrough |
 
@@ -119,7 +123,8 @@ A green test suite does not earn a status of `implemented`. `half-wired` exists 
 | `elicitation/complete` (notification) | stable (1.7.0) | implemented | routed as a `ClientHandler::elicitation_complete` notification |
 | `mcp/message` (request and notification) | unstable (1.10.0 request-scoped revision) | not supported | Native MCP messages bind to a containing request, not a session. The bridge has no request-lifetime MCP host or client destination; preserving the payload alone cannot route it. |
 | `mcp/connect`, `mcp/disconnect` | removed (1.10.0) | removed | Replaced upstream by request-scoped `mcp/message`; the bridge never routed the earlier connection-scoped lifecycle. |
-| `auth/status_update` | unstable (1.15.0) | not supported | This notification can precede any session. Client subjects and `NatsClientProxy` construction require a session ID, so the bridge lacks a connection-scoped client destination. Do not advertise working push status through this bridge. |
+| `auth/status_update` | stable (1.23.0) | not supported | This notification can precede any session. Client subjects and `NatsClientProxy` construction require a session ID, so the bridge lacks a connection-scoped client destination. Do not advertise working push status through this bridge. |
+| `quota/status_update` (notification) | unstable (1.23.0) | not supported | It belongs to the connection and can precede any session, so the bridge lacks a client destination for the same reason as `auth/status_update`. The quota capability allows both methods, so a client behind this bridge must poll `quota/status` for changes. |
 | `ext/*` | stable | implemented | passthrough |
 | `ext/session/prompt_response` (bridge extension, not spec) | n/a | removed | Reverses this row's earlier "deliberately retained" position, on evidence that was not in front of it. The extension was the completion half of the original prompt design (#31): register a session waiter, publish the prompt, and take the answer back as a client-role notification correlated on `meta.prompt_id`. #43 replaced that whole design with request/reply, and the current path uses a JetStream response consumer filtered on `{req_id}`, which is durable across a restart in a way a process-local `oneshot` map is not. What survived #43 was the receive half alone, with `register_waiter` marked `#[cfg(test)]`, so `resolve_waiter` always returned `false` and every notification was logged and dropped. Completing it was not possible either: nothing in the workspace publishes this method, and no subject type exists to publish it with, so the send half had no counterpart to build against. The retained rationale (a response outliving its caller) is real but belongs to the [ADR#0055](../adr/0055-nats-subject-design-jsonrpc-bindings.md) `Jsonrpc-Id` demux, which needs many concurrent waiters per session; this registry allowed exactly one and rejected a second. Now deleted: the registry, its suppression window, the handler, the `ClientMethod` variant, and the orphaned semconv entries. The subject still parses, as a generic `ext.` method, so a publisher that sends it reaches the client's ext handler instead of a decode-and-drop. |
 
@@ -134,23 +139,31 @@ A green test suite does not earn a status of `implemented`. `half-wired` exists 
 | Session config options | stable | implemented | 1.4.0 shape, `ConfigOptionUpdate` round-trip tested |
 | Boolean config options | stable (1.3.0) | implemented | stabilized shape, round-trip tested |
 | `model_config` option category | stable (1.1.0) | implemented | round-trip tested |
-| NES (next edit suggestions) | removed (1.12.0) | removed | Upstream removed the types and flag. Existing elicitation capability coverage remains; there is no NES payload to preserve in schema 1.22.0. |
+| NES (next edit suggestions) | removed (1.12.0) | removed | Upstream removed the types and flag. Existing elicitation capability coverage remains; there is no NES payload left to preserve. |
 | Plan operations | stable (1.20.0) | implemented | `PlanUpdate` and `PlanRemoved` round-trip through the bridge. Schema 1.18.0 removed the `file` plan type in favor of an optional `path` on `markdown` plans; the bridge never constructed `PlanFile`, and `path` round-trips. |
 | Providers | unstable (0.11.7) | implemented | Capability payloads and `providers/list`, `providers/set`, `providers/disable` are representable and routed with `unstable_llm_providers`. |
-| MCP-over-ACP message types | unstable (1.22.0 request attribution) | capabilities implemented | `McpServer::Acp`, capability payloads, and request-scoped `requestId`/`serverId` message envelopes survive typed transport. Requests also preserve the optional `sessionId` and `toolCallId` that identify the work that caused the call. The SDK routes by `serverId`. `mcp/message` requests and notifications remain deliberately unrouted: the bridge has no request-lifetime MCP binding or native MCP server host. Schema 1.10 removed `mcp/connect` and `mcp/disconnect` together with connection IDs. Enabling the flag alone does not implement that lifecycle. |
+| MCP-over-ACP message types | unstable (1.22.0 request attribution) | capabilities implemented | `McpServer::Acp`, capability payloads, and request-scoped `requestId`/`serverId` message envelopes survive typed transport. Requests also preserve the optional `sessionId` and `toolCallId` that identify the work that caused the call. The SDK routes by `serverId`. `mcp/message` requests and notifications remain deliberately unrouted: the bridge has no request-lifetime MCP binding or native MCP server host. Schema 1.10 removed `mcp/connect` and `mcp/disconnect` together with connection IDs. Enabling the flag alone does not implement that lifecycle. Schema 1.24.0 moved its failures to ACP error codes, adding `-32004` (overloaded); the bridge forwards error codes unchanged. |
 | Elicitation enum option descriptions | stable (1.7.0) | implemented | `EnumOption` descriptions on `StringPropertySchema.one_of` round-trip tested |
 | Tool call `name` | stable (1.8.0) | implemented | Nonempty names on `tool_call` and `tool_call_update` survive public wire decode and re-encode. |
 | Session notices and compaction | stable (1.11.0) | implemented | Client `session.notices`/`session.compaction` capabilities and `notice`, `compaction_update`, `compaction_summary_chunk` updates round-trip. |
 | Subagents and session message views | stable (1.20.0) | implemented | The bridge preserves subagent identity, working directories, message references, and the `subagent_update`, `session_message`, `session_message_chunk` variants. Schema 1.17.0 added `session` tool-call content (a `SessionReference` to a child session), which round-trips. |
 | Client system prompt | stable (1.16.0) | implemented | Preserves `systemPrompt` on new/load/fork/resume and its capability. Stabilized in schema 1.16.0, so the `unstable_session_system_prompt` flag no longer exists and was dropped from the workspace feature list. |
-| Archive and status metadata | unstable (1.15.0) | implemented | Archive list filters/metadata and auth/session lifecycle capabilities round-trip. |
-| Auth account descriptions | unstable (1.17.0) | implemented | `AuthAccount.description` round-trips on `auth/status`. |
+| Archive and status metadata | unstable (1.15.0); auth status capability stable (1.23.0), title capability stable (1.24.0) | implemented | Archive list filters/metadata and auth/session lifecycle capabilities round-trip. |
+| Auth account descriptions | stable (1.23.0) | implemented | `AuthAccount.description` round-trips on `auth/status`. |
 | Initial session config options | unstable (1.17.0, fork 1.18.0) | implemented | `unstable_session_options` preserves `configOptions` on `session/new`, `session/load`, `session/resume`, and `session/fork`, plus the agent's `sessionCapabilities.options`. |
 | Prompt suggestions | unstable (1.18.0) | implemented | `unstable_prompt_suggestions` preserves the `prompt_suggestions_update` variant and the client `session.promptSuggestions` capability with its image, audio, and embedded-context sub-capabilities. |
-| `speed` config option category | unstable (1.18.0) | implemented | `unstable_speed_config_category` round-trips the category on setup responses and `session/options`. |
+| `speed` config option category | stable (1.23.0) | implemented | The category round-trips on setup responses and `session/options`. |
 | Session cursors | unstable (1.19.0) | implemented | `unstable_session_cursors` preserves `cursor_update` (every anchor type, capabilities, and an ID-only update) and `cursorId` on `session/fork`. The client `session.cursors` capability round-trips, but upstream models it as an empty struct, so `_meta` inside it is dropped by the schema itself, not by the bridge (pinned by a test). |
+| Session rewind update and capability | unstable (1.25.0) | watch-only | The `session_rewound` update fails decode and the `rewind` member of the cursor capability is stripped. Not adopted because schema 1.26.0 makes both v2-only ([#3656](https://github.com/TrogonStack/trogonai/issues/3656)). |
+| Quota capability and pools | unstable (1.23.0, pool `url` 1.25.0) | implemented | `unstable_quota` preserves `agentCapabilities.quota` on `initialize`, and pools and meters on `quota/status`. A `-32003` (quota exceeded) error on `session/prompt` keeps its pool, meter and reset time. |
 | Agent skills | unstable (1.18.0) | watch-only | `unstable_agent_skills` is enabled per policy, but skill command entries and skill content blocks exist only in the v2 schema module. Nothing reaches the v1 wire. |
 | Protocol v2 | preview | watch-only | the SDK still gates it behind `unstable_protocol_v2`; the freshness workflow surfaces releases, and the boundary stays v1-only. Schema 1.17.0 through 1.19.0 added v2-only surfaces (`replay_complete`, `idempotencyKey` on `session/prompt`, skills, diff and elicitation tightening) that are tracked here and not adopted. |
+
+## SDK 5.9 review
+
+Schema 1.23 stabilized auth status and the `speed` category; 1.24 stabilized session titles. Their v1 routes and round-trip tests apply without the three former feature flags. Schema 1.23 also added the unstable quota surface, 1.24 moved MCP-over-ACP failures to ACP error codes, and 1.25 added unstable session rewind. `unstable_quota` is enabled; the session rewind flag is not, and its matrix row gives the reason. Every other entry in the range is v2-only or documentation. [Schema changelog](https://github.com/agentclientprotocol/agent-client-protocol/blob/v1.25.0/CHANGELOG.md)
+
+SDK 5.7 stopped repeating undecodable input in error data, and its process transport now reports a child that exits during initialization with the child's exit status and stderr, waiting up to a second for the exit. `acp-host` launches agents through that transport and treats any of these errors as a failed run. SDK 5.8 answers `mcp/message` for an unavailable server with `-32002`; the bridge hosts no native MCP server. [SDK changelog](https://github.com/agentclientprotocol/rust-sdk/blob/v5.9.0/src/agent-client-protocol/CHANGELOG.md)
 
 ## SDK 5.6.1 review
 

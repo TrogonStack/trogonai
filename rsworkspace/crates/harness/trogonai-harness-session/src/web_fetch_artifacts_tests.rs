@@ -190,14 +190,17 @@ fn write_five_bytes(store: &mut Store, name: &str) -> Result<Artifact, StoreErro
     block_on(store.write_with_handle(handle, "application/pdf", b"bytes"))
 }
 
+/// Starts a write and drops it at the first place it has to wait.
+fn poll_once_and_drop(store: &mut Store, name: &str) {
+    let handle = ArtifactHandle::parse(name).expect("a handle");
+    let write = pin!(store.write_with_handle(handle, "application/pdf", b"bytes"));
+    assert!(write.poll(&mut Context::from_waker(Waker::noop())).is_pending());
+}
+
 /// Starts a write and drops it while its file is still being flushed.
 fn abandon_a_write(store: &mut Store, store_dir: &MemoryPrivateDir, name: &str) {
     let gate = store_dir.faults().hold_file_sync();
-    {
-        let handle = ArtifactHandle::parse(name).expect("a handle");
-        let write = pin!(store.write_with_handle(handle, "application/pdf", b"bytes"));
-        assert!(write.poll(&mut Context::from_waker(Waker::noop())).is_pending());
-    }
+    poll_once_and_drop(store, name);
     assert!(gate.entered(), "the write was dropped inside its file sync");
     gate.release();
 }
@@ -214,6 +217,44 @@ fn a_write_dropped_before_its_file_landed_gives_its_room_back() {
     assert_eq!(store.quota().used_bytes(), 5);
     assert_eq!(store.quota().file_count(), 1);
     assert_eq!(store_dir.names(), ["artifact-2-bb.pdf"], "the leftover is swept");
+}
+
+#[test]
+fn a_first_write_dropped_while_its_directory_is_made_gives_its_room_back() {
+    // Making each of the two directories syncs its parent, and then both parents are synced again.
+    for held in 1..=4 {
+        let (dir, session_dir) = session();
+        let mut store = opened_for_one_artifact(&session_dir);
+
+        let gate = dir.faults().hold_dir_sync_at(held);
+        poll_once_and_drop(&mut store, "artifact-1-aa.pdf");
+        assert!(gate.entered(), "the write was dropped inside directory sync {held}");
+        gate.release();
+        assert_eq!(store.quota(), Quota::new(ONE_ARTIFACT), "directory sync {held}");
+
+        write_five_bytes(&mut store, "artifact-2-bb.pdf").expect("nothing landed, so the room is free");
+        assert_eq!(store.quota().used_bytes(), 5);
+        assert_eq!(store.quota().file_count(), 1);
+    }
+}
+
+#[test]
+fn a_first_write_dropped_after_its_file_landed_stays_counted() {
+    let (dir, session_dir) = session();
+    let mut store = opened_for_one_artifact(&session_dir);
+
+    // The four syncs that make the directories durable come before the one for the file's own name.
+    let gate = dir.faults().hold_dir_sync_at(5);
+    poll_once_and_drop(&mut store, "artifact-1-aa.pdf");
+    assert!(gate.entered(), "the write was dropped after its rename");
+    gate.release();
+
+    assert_eq!(
+        write_five_bytes(&mut store, "artifact-2-bb.pdf").expect_err("the landed file takes the room"),
+        StoreError::Refused(ArtifactError::QuotaExceeded)
+    );
+    assert_eq!(store.quota().used_bytes(), 5);
+    assert_eq!(store.quota().file_count(), 1);
 }
 
 #[test]

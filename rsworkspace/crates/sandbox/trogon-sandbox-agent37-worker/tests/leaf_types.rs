@@ -78,5 +78,10 @@ fn profile_does_not_overclaim() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(profile.lifecycle.supports_warm_pool, off);
     assert_eq!(profile.isolation.supports_port_preview, CapabilitySupport::Supported);
     assert_eq!(profile.lifecycle.supports_pause_resume, CapabilitySupport::Supported);
+    assert_eq!(profile.placement.template.as_deref(), Some("agent37-base"));
+    assert_eq!(
+        profile.placement.image_kinds,
+        [trogon_sandbox_contract::ImageKind::ProviderImage]
+    );
     Ok(())
 }
