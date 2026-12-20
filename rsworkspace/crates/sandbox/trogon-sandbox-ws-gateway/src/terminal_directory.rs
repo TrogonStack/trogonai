@@ -189,7 +189,7 @@ impl Entry {
         let output = relay(
             self.history.clone(),
             id.as_str().to_owned(),
-            resume_from.map_or(0, |seq| seq + 1),
+            resume_from,
             ctx.events.clone(),
             stop.clone(),
         );
@@ -206,10 +206,11 @@ impl Entry {
 fn relay(
     mut history: watch::Receiver<TerminalHistory>,
     id: String,
-    mut cursor: u64,
+    resume_from: Option<u64>,
     events: EventSender,
     stop: CancellationToken,
 ) -> TerminalSubscription {
+    let mut cursor = history.borrow().start(resume_from);
     let (done, completion) = oneshot::channel();
     tokio::spawn(async move {
         let forward = async {
@@ -237,4 +238,25 @@ fn relay(
         }
     });
     TerminalSubscription::new(completion)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn fresh_attachment_replays_retained_output_without_a_spurious_reset() {
+        let mut history = TerminalHistory::default();
+        for seq in 0..66 {
+            history.push(json!({"type":"data", "seq":seq,"data":"eA=="}));
+        }
+        let (tx, mut rx) = mpsc::channel(128);
+        let (_updates, reader) = watch::channel(history);
+        let stop = CancellationToken::new();
+        let _relay = relay(reader, "term".into(), None, tx, stop.clone());
+        let first = rx.recv().await.map(|(_, frame)| frame);
+        stop.cancel();
+        assert_eq!(first, Some(json!({"type":"data","seq":2,"data":"eA=="})));
+    }
 }

@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { MemorySandboxClient, Sandbox, SandboxWsError, Terminal, leaseId, tenantId } from '../src/index.ts';
+import {
+  MemorySandboxClient,
+  Sandbox,
+  SandboxWsError,
+  Terminal,
+  TerminalCleanupError,
+  leaseId,
+  tenantId,
+} from '../src/index.ts';
 import {
   connectTestClient,
   onRequest,
@@ -105,6 +113,87 @@ describe('Sandbox.terminal', () => {
     client.close();
   });
 
+  it('uses the sent persistence option even if the caller mutates the request', async () => {
+    onRequest(ctx, (frame, socket) => {
+      requests.push(frame);
+      respond(socket, frame, { outcome: 'opened', terminal_id: 'ordinary' });
+    });
+    const client = await connectTestClient(ctx);
+    try {
+      const request = { lease_id: leaseId('lease-1'), cols: 80, rows: 24, persistent: false };
+      const opened = client.openTerminal(request);
+      request.persistent = true;
+      await expect(opened).resolves.toMatchObject({ terminalId: 'ordinary', persistent: false });
+      expect(requests.map((r) => r.tool)).toEqual(['sandbox_terminal_open']);
+      expect(requests[0].payload).toMatchObject({ persistent: false });
+    } finally {
+      client.close();
+    }
+  });
+
+  it('retains the sent lease and terminal ID for a same-socket cleanup retry', async () => {
+    onRequest(ctx, (frame, socket) => {
+      requests.push(frame);
+      if (frame.tool === 'sandbox_terminal_open') {
+        respond(socket, frame, { outcome: 'opened', terminal_id: 'legacy' });
+      } else if (requests.length === 2) {
+        respondError(socket, frame, 'terminal_output_incomplete', 'exit not confirmed');
+      } else {
+        respond(socket, frame, { outcome: 'done' });
+      }
+    });
+    const client = await connectTestClient(ctx);
+    try {
+      const request = { lease_id: leaseId('lease-1'), cols: 80, rows: 24, persistent: true };
+      const opened = client.openTerminal(request);
+      request.persistent = false;
+      request.lease_id = leaseId('lease-2');
+      const error = await opened.catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(TerminalCleanupError);
+      expect(error).toMatchObject({
+        leaseId: 'lease-1',
+        terminalId: 'legacy',
+        outcomeUnknown: true,
+        cause: { message: 'exit not confirmed' },
+      });
+      await client.terminalClose((error as TerminalCleanupError).terminalId);
+      expect(requests.slice(1).map((r) => r.payload)).toEqual([{ terminal_id: 'legacy' }, { terminal_id: 'legacy' }]);
+    } finally {
+      client.close();
+    }
+  });
+
+  it('frees unclaimed slots after a failed open and ignores late exits between opens', async () => {
+    onRequest(ctx, (frame, socket) => {
+      if (frame.tool === 'sandbox_terminal_open' && !requests.length) {
+        requests.push(frame);
+        for (let i = 0; i < 16; i++) {
+          send(socket, { kind: 'event', stream_id: 'old-' + i, event: { type: 'exit', seq: 0 } });
+        }
+        respondError(socket, frame, 'unsupported', 'cannot open');
+      } else if (frame.tool === 'sandbox_terminal_close') {
+        for (let i = 0; i < 16; i++) {
+          send(socket, { kind: 'event', stream_id: 'late-' + i, event: { type: 'exit', seq: 0 } });
+        }
+        respond(socket, frame, { outcome: 'done' });
+      } else {
+        send(socket, { kind: 'event', stream_id: 'fresh', event: { type: 'data', seq: 0, data: b64('$ ') } });
+        respond(socket, frame, { outcome: 'opened', terminal_id: 'fresh' });
+        send(socket, { kind: 'event', stream_id: 'fresh', event: { type: 'exit', seq: 1 } });
+      }
+    });
+    const client = await connectTestClient(ctx);
+    try {
+      const sandbox = sandboxOver(client);
+      await expect(sandbox.terminal()).rejects.toMatchObject({ code: 'unsupported' });
+      await client.terminalClose('old');
+      const term = await sandbox.terminal();
+      expect((await Array.fromAsync(term)).map((chunk) => chunk.type)).toEqual(['data', 'exit']);
+    } finally {
+      client.close();
+    }
+  });
+
   it('requires an explicit persistence receipt and closes a legacy socket-bound shell', async () => {
     onRequest(ctx, (frame, socket) => {
       requests.push(frame);
@@ -130,6 +219,32 @@ describe('Sandbox.terminal', () => {
     const terminal = await sandboxOver(client).terminal({ persistent: true });
     expect(terminal.persistent).toBe(true);
     client.close();
+  });
+
+  it('only lets the new handle close a shell after detach and reattachment', async () => {
+    onRequest(ctx, (frame, socket) => {
+      requests.push(frame);
+      if (frame.tool === 'sandbox_terminal_open' || frame.tool === 'sandbox_terminal_attach') {
+        respond(socket, frame, { outcome: 'opened', terminal_id: 't1', persistent: true });
+      } else {
+        respond(socket, frame, { outcome: 'done' });
+      }
+    });
+    const client = await connectTestClient(ctx);
+    try {
+      const sandbox = sandboxOver(client);
+      const original = await sandbox.terminal({ persistent: true });
+      await original.detach();
+      const resumed = await sandbox.attachTerminal(original.terminalId);
+      await expect(original.close()).rejects.toMatchObject({ code: 'invalid_request' });
+      expect(requests.some(({ tool }) => tool === 'sandbox_terminal_close')).toBe(false);
+      await resumed.close();
+      expect(requests.filter(({ tool }) => tool === 'sandbox_terminal_close').map(({ payload }) => payload)).toEqual([
+        { terminal_id: 't1' },
+      ]);
+    } finally {
+      client.close();
+    }
   });
 
   it('resumes after sequence zero and keeps a replacement stream safe from the old iterator', async () => {
@@ -213,6 +328,26 @@ describe('Sandbox.terminal', () => {
     expect(requests.map((r) => r.tool)).toEqual(['sandbox_terminal_attach', 'sandbox_terminal_detach']);
     expect(requests[0].payload).toEqual({ lease_id: 'lease-1', terminal_id: 't1', read_only: true });
     client.close();
+  });
+
+  it('reports uncertain ownership when the gateway ignores read_only and detach fails', async () => {
+    onRequest(ctx, (frame, socket) => {
+      if (frame.tool === 'sandbox_terminal_attach') {
+        respond(socket, frame, { outcome: 'opened', terminal_id: 't1', persistent: true });
+      } else {
+        respondError(socket, frame, 'backend', 'detach failed');
+      }
+    });
+    const client = await connectTestClient(ctx);
+    try {
+      await expect(sandboxOver(client).attachTerminal('t1', { readOnly: true })).rejects.toMatchObject({
+        code: 'unsupported',
+        outcomeUnknown: true,
+        cause: expect.any(Error),
+      });
+    } finally {
+      client.close();
+    }
   });
 
   it('releases an unexpected writer slot if a gateway ignores read_only', async () => {

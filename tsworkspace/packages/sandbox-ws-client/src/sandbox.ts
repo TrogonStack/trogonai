@@ -3368,7 +3368,10 @@ export class Terminal implements AsyncIterable<TerminalChunk> {
     readonly readOnly = false,
   ) {}
 
-  /** Detach this handle without ending the persistent shell. */
+  /**
+   * Leave the persistent shell running and permanently retire this handle.
+   * To close the shell later, attach again and call close() on the new handle.
+   */
   detach(): Promise<void> {
     if (!this.persistent || !this.client.terminalDetach) {
       return Promise.reject(new SandboxWsError('unsupported', 'this terminal cannot detach'));
