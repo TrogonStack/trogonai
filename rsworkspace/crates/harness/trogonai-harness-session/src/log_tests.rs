@@ -5,6 +5,7 @@ use trogonai_harness_host::Mode;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer};
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::CapturingTraceSink;
+use trogonai_harness_types::ContentHash;
 use trogonai_harness_types::ModelId;
 use trogonai_harness_types::config::{ConversationLanguage, EffortName, ReasoningEffort};
 use trogonai_harness_types::time::UnixMillis;
@@ -216,29 +217,32 @@ impl CrashPoints for StopsAt {
 fn a_run_with_nobody_watching_passes_every_point() {
     let watching = NoCrashPoints;
 
-    assert!(watching.at(Boundary::AfterEventSync).is_ok());
+    assert!(watching.at(Boundary::BeforeStagedSessionLock).is_ok());
     watching.locking(LockKind::Commit);
 }
 
 #[test]
 fn a_watcher_stops_the_run_only_at_the_point_it_named() {
-    let watching = StopsAt::new(Boundary::AfterWatermarkRename);
+    let watching = StopsAt::new(Boundary::BeforeStagedSessionPublish);
 
     watching
-        .at(Boundary::AfterEventSync)
+        .at(Boundary::BeforeStagedSessionLock)
         .expect("a point it does not care about");
     let stopped = watching
-        .at(Boundary::AfterWatermarkRename)
+        .at(Boundary::BeforeStagedSessionPublish)
         .expect_err("the point it named");
 
-    assert_eq!(stopped, InterruptedError(Boundary::AfterWatermarkRename));
-    assert_eq!(stopped.to_string(), "the run was stopped at after_watermark_rename");
+    assert_eq!(stopped, InterruptedError(Boundary::BeforeStagedSessionPublish));
+    assert_eq!(
+        stopped.to_string(),
+        "the run was stopped at before_staged_session_publish"
+    );
     assert_eq!(watching.reached.load(Ordering::Relaxed), 2);
 }
 
 #[test]
 fn a_watcher_is_told_which_lock_is_about_to_be_waited_for() {
-    let watching = StopsAt::new(Boundary::AfterEventAppend);
+    let watching = StopsAt::new(Boundary::BeforeStagedSessionLock);
 
     watching.locking(LockKind::Session);
     watching.locking(LockKind::Commit);
@@ -254,9 +258,6 @@ fn the_settings_a_run_writes_under_are_the_references_own() {
 
     assert_eq!(options.session_lock_deadline, Duration::from_millis(LOCK_DEADLINE_MS));
     assert_eq!(options.commit_lock_deadline, Duration::from_millis(LOCK_DEADLINE_MS));
-    assert_eq!(options.checkpoint_interval, 32);
-    assert_eq!(options.compaction_frame_threshold, 4096);
-    assert_eq!(options.compaction_byte_threshold, 128 * 1024 * 1024);
     assert!(options.resolve_authority_intent);
     assert!(options.crash_points.at(Boundary::LatestBarrierCompleted).is_ok());
 }
@@ -264,23 +265,6 @@ fn the_settings_a_run_writes_under_are_the_references_own() {
 #[test]
 fn every_point_is_spelled_the_way_the_contract_spells_it() {
     let every = [
-        Boundary::AfterEventAppend,
-        Boundary::AfterEventSync,
-        Boundary::AfterCommitIntentSync,
-        Boundary::AfterWatermarkRename,
-        Boundary::AfterTargetNamespaceSync,
-        Boundary::AfterCommitIntentRemove,
-        Boundary::AfterAuthorityIntentSync,
-        Boundary::AfterAuthorityMarkerRename,
-        Boundary::AfterAuthorityNamespaceSync,
-        Boundary::AfterAuthorityIntentRemove,
-        Boundary::AfterCompactionTempSync,
-        Boundary::AfterCompactionWatermarkSync,
-        Boundary::AfterCompactionIntentSync,
-        Boundary::AfterCompactionLogRename,
-        Boundary::AfterCompactionNamespaceSync,
-        Boundary::AfterCompactionLiveConfirmation,
-        Boundary::AfterCompactionIntentRemove,
         Boundary::BeforeRecoveryProposedValidation,
         Boundary::BeforeRecoveryPriorValidation,
         Boundary::BeforeRecoveryLatestPublication,
@@ -295,7 +279,7 @@ fn every_point_is_spelled_the_way_the_contract_spells_it() {
         assert!(point.label().is_ascii() && !point.label().is_empty(), "{point}");
         assert!(seen.insert(point.label()), "two points share a name: {point}");
     }
-    assert_eq!(seen.len(), 24);
+    assert_eq!(seen.len(), 7);
 }
 
 fn named(seed: u8) -> EventIdentifier {

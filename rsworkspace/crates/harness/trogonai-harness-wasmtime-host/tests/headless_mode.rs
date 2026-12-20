@@ -210,25 +210,18 @@ impl Ran {
 }
 
 /// The embed component, compiled once for every in-process run.
-fn component() -> Option<&'static (wasmtime::Engine, Component)> {
-    static COMPONENT: OnceLock<Option<(wasmtime::Engine, Component)>> = OnceLock::new();
-    COMPONENT
-        .get_or_init(|| {
-            let path = support::required_component("trogonai-embed.wasm")?;
-            let engine = engine().expect("async component engine");
-            let component = load_component(&engine, path).expect("valid embedding component");
-            Some((engine, component))
-        })
-        .as_ref()
+fn component() -> &'static (wasmtime::Engine, Component) {
+    static COMPONENT: OnceLock<(wasmtime::Engine, Component)> = OnceLock::new();
+    COMPONENT.get_or_init(|| {
+        let path = support::required_component("trogonai-embed.wasm");
+        let engine = engine().expect("async component engine");
+        let component = load_component(&engine, path).expect("valid embedding component");
+        (engine, component)
+    })
 }
 
-async fn run(
-    script: Script,
-    output: OutputFormat,
-    rules: &[PermissionRule],
-    max_duration: Option<Duration>,
-) -> Option<Ran> {
-    let (engine, component) = component()?;
+async fn run(script: Script, output: OutputFormat, rules: &[PermissionRule], max_duration: Option<Duration>) -> Ran {
+    let (engine, component) = component();
     let executions = Arc::new(AtomicUsize::new(0));
     let requests = Arc::new(AtomicUsize::new(0));
     let state = HostState::with_policy(ToolHost(Arc::clone(&executions)))
@@ -271,13 +264,13 @@ async fn run(
     )
     .await
     .expect("the headless run ends");
-    Some(Ran {
+    Ran {
         exit,
         stdout: String::from_utf8(stdout).expect("utf-8 stdout"),
         stderr: String::from_utf8(stderr).expect("utf-8 stderr"),
         executions: executions.load(Ordering::SeqCst),
         requests: requests.load(Ordering::SeqCst),
-    })
+    }
 }
 
 fn allow(permission: &str) -> PermissionRule {
@@ -291,9 +284,7 @@ fn deny(permission: &str) -> PermissionRule {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn text_output_is_the_assistant_text_and_the_run_exits_0() {
-    let Some(ran) = run(Script::Text, OutputFormat::Text, &[], None).await else {
-        return;
-    };
+    let ran = run(Script::Text, OutputFormat::Text, &[], None).await;
     assert_eq!(ran.exit, HeadlessExit::Success, "stderr={}", ran.stderr);
     assert_eq!(ran.stdout, "hello from the provider\n");
 }
@@ -301,9 +292,7 @@ async fn text_output_is_the_assistant_text_and_the_run_exits_0() {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn json_output_is_one_result_with_every_key_ask_promises() {
-    let Some(ran) = run(Script::Text, OutputFormat::Json, &[], None).await else {
-        return;
-    };
+    let ran = run(Script::Text, OutputFormat::Json, &[], None).await;
     assert_eq!(ran.exit, HeadlessExit::Success, "stderr={}", ran.stderr);
     assert_eq!(ran.stdout.lines().count(), 1, "{}", ran.stdout);
     let result = ran.result();
@@ -330,9 +319,7 @@ async fn json_output_is_one_result_with_every_key_ask_promises() {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn stream_json_is_ordered_envelopes_ending_in_the_result() {
-    let Some(ran) = run(Script::Text, OutputFormat::StreamJson, &[], None).await else {
-        return;
-    };
+    let ran = run(Script::Text, OutputFormat::StreamJson, &[], None).await;
     assert_eq!(ran.exit, HeadlessExit::Success, "stderr={}", ran.stderr);
     let lines: Vec<Value> = ran
         .stdout
@@ -357,9 +344,7 @@ async fn stream_json_is_ordered_envelopes_ending_in_the_result() {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn a_call_nobody_approved_is_denied_and_the_run_still_completes() {
-    let Some(ran) = run(Script::ToolThenText, OutputFormat::Json, &[], None).await else {
-        return;
-    };
+    let ran = run(Script::ToolThenText, OutputFormat::Json, &[], None).await;
     assert_eq!(ran.exit, HeadlessExit::Success, "stderr={}", ran.stderr);
     assert_eq!(ran.executions, 0, "a refused call never runs");
     let result = ran.result();
@@ -371,16 +356,13 @@ async fn a_call_nobody_approved_is_denied_and_the_run_still_completes() {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn an_allow_rule_lets_the_guest_run_the_call_without_asking() {
-    let Some(ran) = run(
+    let ran = run(
         Script::ToolThenText,
         OutputFormat::StreamJson,
         &[allow("record_change")],
         None,
     )
-    .await
-    else {
-        return;
-    };
+    .await;
     assert_eq!(ran.exit, HeadlessExit::Success, "stderr={}", ran.stderr);
     assert_eq!(ran.executions, 1, "{}", ran.stdout);
     assert!(
@@ -394,16 +376,13 @@ async fn an_allow_rule_lets_the_guest_run_the_call_without_asking() {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn a_later_deny_rule_wins_over_an_earlier_allow() {
-    let Some(ran) = run(
+    let ran = run(
         Script::ToolThenText,
         OutputFormat::Json,
         &[allow("record_change"), deny("record_change")],
         None,
     )
-    .await
-    else {
-        return;
-    };
+    .await;
     assert_eq!(ran.exit, HeadlessExit::Success, "stderr={}", ran.stderr);
     assert_eq!(ran.executions, 0);
     assert_eq!(ran.result()["tool_calls"][0]["status"], "error");
@@ -412,16 +391,13 @@ async fn a_later_deny_rule_wins_over_an_earlier_allow() {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn a_run_past_max_duration_is_cancelled_and_exits_124() {
-    let Some(ran) = run(
+    let ran = run(
         Script::Endless,
         OutputFormat::StreamJson,
         &[],
         Some(Duration::from_secs(1)),
     )
-    .await
-    else {
-        return;
-    };
+    .await;
     assert_eq!(ran.exit, HeadlessExit::TimedOut, "stderr={}", ran.stderr);
     let result = ran.result();
     assert_eq!(result["type"], "result");
@@ -435,9 +411,7 @@ async fn a_run_past_max_duration_is_cancelled_and_exits_124() {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[tokio::test]
 async fn a_provider_failure_exits_1_and_says_why() {
-    let Some(ran) = run(Script::Fails, OutputFormat::Json, &[], None).await else {
-        return;
-    };
+    let ran = run(Script::Fails, OutputFormat::Json, &[], None).await;
     assert_eq!(ran.exit, HeadlessExit::Failed, "stdout={}", ran.stdout);
     let result = ran.result();
     assert_eq!(result["exit_code"], 1);
@@ -488,9 +462,7 @@ fn a_flag_the_headless_world_cannot_use_exits_2_in_the_shape_asked_for() {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[test]
 fn a_run_with_no_provider_exits_1_and_says_so() {
-    let Some(path) = support::required_component("trogonai-embed.wasm") else {
-        return;
-    };
+    let path = support::required_component("trogonai-embed.wasm");
     let output = host_binary(&["headless", path.to_str().expect("utf-8 path"), "--json", "--", "hi"]);
     assert_eq!(
         output.status.code(),
@@ -510,12 +482,8 @@ fn a_run_with_no_provider_exits_1_and_says_so() {
 )]
 #[test]
 fn a_provider_component_answers_a_headless_run_with_no_native_host() {
-    let (Some(embed), Some(provider)) = (
-        support::required_component("trogonai-embed.wasm"),
-        support::required_component("trogonai-reference-provider.wasm"),
-    ) else {
-        return;
-    };
+    let embed = support::required_component("trogonai-embed.wasm");
+    let provider = support::required_component("trogonai-reference-provider.wasm");
     let output = host_binary(&[
         "headless",
         embed.to_str().expect("utf-8 path"),
@@ -548,9 +516,7 @@ fn a_provider_component_answers_a_headless_run_with_no_native_host() {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-embed.wasm")]
 #[test]
 fn a_provider_component_that_cannot_load_exits_1_and_says_why() {
-    let Some(embed) = support::required_component("trogonai-embed.wasm") else {
-        return;
-    };
+    let embed = support::required_component("trogonai-embed.wasm");
     let output = host_binary(&[
         "headless",
         embed.to_str().expect("utf-8 path"),

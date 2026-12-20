@@ -37,12 +37,16 @@ use trogon_std::env::{ReadEnv, SystemEnv};
 
 #[cfg(target_os = "linux")]
 use crate::constants::SOCKET_NAME;
-use crate::constants::{CA_FILE_NAME, POLICY_FILE_NAME, READY_POLL, READY_TIMEOUT};
+use crate::constants::{CA_FILE_NAME, POLICY_FILE_NAME, READY_POLL};
 #[cfg(target_os = "linux")]
 use crate::isolation::relay::RelayEgress;
 use crate::network_policy_needs::NetworkPolicyNeeds;
 pub use crate::proxy_env::LeaseProxyToken;
 use crate::proxy_env::{CaCertificate, ProxyCredentials, ProxyEndpoint, ProxyEnvironment};
+
+use self::start_budget::CpuUse;
+
+mod start_budget;
 
 /// The broker a `Transform` rule in the proxy fetches its credentials from.
 #[derive(Debug, Clone)]
@@ -259,7 +263,7 @@ impl LeaseProxy {
     }
 
     async fn wait_until_serving(&mut self) -> anyhow::Result<()> {
-        let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
+        let started = tokio::time::Instant::now();
         loop {
             if let Some(status) = self.child.try_wait()? {
                 anyhow::bail!("the lease proxy exited before serving: {status}");
@@ -267,10 +271,9 @@ impl LeaseProxy {
             if self.is_serving() {
                 return Ok(());
             }
-            anyhow::ensure!(
-                tokio::time::Instant::now() < deadline,
-                "the lease proxy did not start serving within {READY_TIMEOUT:?}"
-            );
+            start_budget::check(started.elapsed(), || {
+                self.child.id().map(CpuUse::of).unwrap_or_default()
+            })?;
             tokio::time::sleep(READY_POLL).await;
         }
     }

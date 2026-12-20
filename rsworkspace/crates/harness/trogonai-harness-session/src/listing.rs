@@ -695,6 +695,19 @@ pub async fn latest_workspace_summary(
     newest(scan)
 }
 
+/// The newest readable session filed under a project, other than `left_out`.
+pub(crate) async fn latest_workspace_summary_except(
+    store: &SessionStore,
+    workspace_root: &WorkspaceRoot,
+    left_out: &SessionId,
+    host: &SessionHost<'_>,
+) -> Option<SessionSummary> {
+    let mut scan = scan(store, DiscoveryMode::GlobalReadOnlyLast, host).await;
+    retain_workspace(&mut scan.summaries, workspace_root);
+    scan.summaries.retain(|summary| summary.id != *left_out);
+    newest(scan).ok()
+}
+
 /// One page of a session's turns, newest turn last.
 ///
 /// # Errors

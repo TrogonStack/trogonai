@@ -274,14 +274,6 @@ impl SessionRuntime {
         self.unversioned_history_len = 0;
     }
 
-    /// Whether anything remains that compaction could fold away.
-    #[must_use]
-    pub fn has_context_to_compact(&self) -> bool {
-        self.history
-            .iter()
-            .any(|turn| !matches!(turn, HistoryTurn::CompactedSummary(_)))
-    }
-
     /// Prepares a turn for commit without appending it yet.
     #[must_use]
     pub fn prepare_history_entry(&self, turn: HistoryTurn) -> HistoryTurn {

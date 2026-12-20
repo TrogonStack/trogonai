@@ -172,7 +172,7 @@ async fn dialogue(
     resume: bool,
     files: Option<MemoryFileSystem>,
 ) -> anyhow::Result<String> {
-    let path = support::required_component("trogonai-term.wasm").expect("component required");
+    let path = support::required_component("trogonai-term.wasm");
     let keys = Keys::default();
     let screen = Screen::default();
     let resumed_root = if resume {
@@ -269,7 +269,7 @@ async fn a_built_terminal_keeps_split_words_and_explicit_newlines_contiguous() -
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-term.wasm")]
 #[tokio::test]
 async fn streaming_terminal_retains_draft_cursor_wrap_resize_and_cancel() -> anyhow::Result<()> {
-    let path = support::required_component("trogonai-term.wasm").expect("component required");
+    let path = support::required_component("trogonai-term.wasm");
     let (send, receive) = tokio::sync::mpsc::unbounded_channel();
     let provider = Arc::new(Answering {
         events: Mutex::new(Some(receive)),
@@ -392,7 +392,7 @@ async fn streaming_terminal_retains_draft_cursor_wrap_resize_and_cancel() -> any
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-term.wasm")]
 #[tokio::test]
 async fn clearing_the_terminal_preserves_committed_conversation_and_the_prompt() -> anyhow::Result<()> {
-    let path = support::required_component("trogonai-term.wasm").expect("component required");
+    let path = support::required_component("trogonai-term.wasm");
     let provider = Arc::new(Answering::default());
     let keys = Keys::default();
     let screen = Screen::default();
@@ -839,7 +839,7 @@ impl trogonai_harness_wasmtime_host::SessionBackend for RefusingSessions {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-term.wasm")]
 #[tokio::test]
 async fn a_refused_quit_commit_never_repaints_after_terminal_release() -> anyhow::Result<()> {
-    let component = support::required_component("trogonai-term.wasm").expect("component required");
+    let component = support::required_component("trogonai-term.wasm");
     let sessions = Arc::new(RefusingSessions {
         refusal: CommitRefusal::History,
         checkpoints: AtomicUsize::new(0),
@@ -924,7 +924,7 @@ async fn a_terminal_session_commit_failure_is_reported_instead_of_claiming_succe
         &screen,
         None,
     );
-    let component = support::required_component("trogonai-term.wasm").expect("component required");
+    let component = support::required_component("trogonai-term.wasm");
     let run = run_terminal_with_state(component, host, Some(br#"{"model":"rust/test1"}"#.to_vec()));
     let person = async {
         screen.wait_for(|text| text.contains('┃')).await?;
@@ -961,7 +961,7 @@ async fn a_terminal_session_commit_failure_is_reported_instead_of_claiming_succe
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-term.wasm")]
 #[tokio::test]
 async fn a_refused_initial_checkpoint_stops_before_provider_work() -> anyhow::Result<()> {
-    let component = support::required_component("trogonai-term.wasm").expect("component required");
+    let component = support::required_component("trogonai-term.wasm");
     let sessions = Arc::new(RefusingSessions {
         refusal: CommitRefusal::Any,
         checkpoints: AtomicUsize::new(0),
