@@ -348,24 +348,41 @@ async fn recovery_honors_the_issuers_earliest_refresh_even_after_a_confirmed_401
     Box::pin(f.stop()).await;
 }
 
-#[test]
-#[ignore = "requires Docker, OpenBao and Node"]
-fn a_disconnect_answers_before_its_containers_are_removed_and_shutdown_removes_them() {
-    const BLOCKING_THREADS: usize = 4;
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+const BLOCKING_THREADS: usize = 4;
+
+fn bounded_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .max_blocking_threads(BLOCKING_THREADS)
         .enable_all()
         .build()
-        .unwrap();
-    runtime.block_on(async {
+        .unwrap()
+}
+
+/// Takes every blocking thread, so no removal can run until the result is dropped.
+fn hold_removals() -> Vec<std::sync::mpsc::Sender<()>> {
+    let (hold, held): (Vec<_>, Vec<_>) = (0..BLOCKING_THREADS).map(|_| std::sync::mpsc::channel()).unzip();
+    for held in held {
+        tokio::task::spawn_blocking(move || held.recv());
+    }
+    hold
+}
+
+/// `tokio::net` would look the name up on a blocking thread, and they may all be taken.
+fn running(servers: &[String; 2]) -> [bool; 2] {
+    servers
+        .each_ref()
+        .map(|address| std::net::TcpStream::connect(address).is_ok())
+}
+
+#[test]
+#[ignore = "requires Docker, OpenBao and Node"]
+fn a_disconnect_answers_before_its_containers_are_removed_and_shutdown_removes_them() {
+    bounded_runtime().block_on(async {
         let mut f = Box::pin(Fixture::enroll()).await;
-        let bus = f.connection()._bus.as_ref().unwrap().address().to_owned();
-        // With every blocking thread taken, no removal can run until `hold` is dropped.
-        let (hold, held): (Vec<_>, Vec<_>) = (0..BLOCKING_THREADS).map(|_| std::sync::mpsc::channel::<()>()).unzip();
-        for held in held {
-            tokio::task::spawn_blocking(move || held.recv());
-        }
+        let servers = f.connection().servers.as_ref().unwrap();
+        let servers = servers.each_ref().map(|server| server.address().to_owned());
+        let hold = hold_removals();
         let form = Form::parse(f.account.as_bytes()).unwrap();
         let reply = tokio::time::timeout(
             Duration::from_secs(60),
@@ -375,11 +392,44 @@ fn a_disconnect_answers_before_its_containers_are_removed_and_shutdown_removes_t
         .expect("the disconnect waits for the removals")
         .unwrap();
         assert_eq!(reply.status(), Code::NO_CONTENT);
-        assert_eq!(f.host.removals.len(), 2);
-        // `tokio::net` would look the name up on a blocking thread, and they are all taken.
-        std::net::TcpStream::connect(&bus).unwrap();
+        assert_eq!(running(&servers), [true; 2]);
         drop(hold);
         Box::pin(f.stop()).await;
-        assert!(std::net::TcpStream::connect(&bus).is_err());
+        assert_eq!(running(&servers), [false; 2]);
+    });
+}
+
+#[test]
+#[ignore = "requires Docker, OpenBao and Node"]
+fn a_failed_enrollment_answers_before_its_containers_are_removed_and_shutdown_removes_them() {
+    trogon_std::tls::install_default_crypto_provider();
+    bounded_runtime().block_on(async {
+        let home = tempfile::Builder::new().prefix("recovery").tempdir_in("/tmp").unwrap();
+        let (_issuer, provider, listener) = issuer::Provider::start().await;
+        // An isolated connection refuses to start against a live provider.
+        let host = Host::start(home.path().to_owned(), 8443, provider.clone(), false)
+            .await
+            .unwrap();
+        let key = SecretString::new(local_stack_tests::rotated_access()).unwrap();
+        let enrollment = Box::pin(connection::Enrollment::start(
+            &host.tenant,
+            provider,
+            Authorization::Router(key),
+        ))
+        .await;
+        let servers = enrollment.servers.each_ref().map(|server| server.address().to_owned());
+        let hold = hold_removals();
+        let result = tokio::time::timeout(
+            Duration::from_secs(60),
+            Box::pin(enrollment.activate(&host.tenant, host.person.clone(), host.simulated, host.removals.clone())),
+        )
+        .await
+        .expect("the failed enrollment waits for the removals");
+        assert!(result.is_err());
+        assert_eq!(running(&servers), [true; 2]);
+        drop(hold);
+        host.shutdown().await;
+        assert_eq!(running(&servers), [false; 2]);
+        listener.abort();
     });
 }
