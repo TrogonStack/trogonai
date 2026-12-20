@@ -30,6 +30,7 @@ from durable_nats_sdk.errors import EffectInterruptedError
 from durable_nats_sdk.local_network import LocalNetwork
 from durable_nats_sdk.retry import ExponentialRetry
 from durable_nats_sdk.worker import Worker
+from tests._timeouts import HANG_DEADLINE
 
 pytestmark = pytest.mark.asyncio
 
@@ -510,7 +511,7 @@ async def test_detached_release_is_not_cleanup() -> None:
     worker.register("gated_release", gated_release)
 
     await worker._execute_task(run_id, 0)
-    await asyncio.wait_for(started.wait(), timeout=30)
+    await asyncio.wait_for(started.wait(), timeout=HANG_DEADLINE)
 
     assert await _root_value(network, run_id) == {
         "status": "cancelled",
@@ -526,7 +527,7 @@ async def test_detached_release_is_not_cleanup() -> None:
     assert provider.invocations == ["reserve", "charge", "release"]
 
     finish.set()
-    await asyncio.wait_for(finished.wait(), timeout=30)
+    await asyncio.wait_for(finished.wait(), timeout=HANG_DEADLINE)
     assert (await _wait_until_settled(network, f"{run_id}/2")).is_resolved
     assert provider.calls[-1] == f"release {run_id}/release"
     assert provider.events == ["reserve", "charge", "release"]
