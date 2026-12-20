@@ -100,10 +100,15 @@ test('a superseded run ends without waiting for a self-hosted runner', () => {
   assert.equal(gate.if, '${{ always() }}');
   assert.equal(gate['runs-on'], 'ubuntu-latest');
   assert.ok(gate.steps.every((step) => !step.run || step.run === 'mise run --skip-tools github:workflows:ci-bazel:result'));
-  // Every job that may ask for a self-hosted runner is cancelled with the run.
-  for (const [id, job] of Object.entries(bazel.jobs)) {
-    if (job.uses || !String(job['runs-on']).includes('sunny-go-')) continue;
-    assert.doesNotMatch(job.if ?? '', /always\(\)|cancelled\(\)|failure\(\)/, id);
+  // Every other job, in this workflow or one it calls, is cancelled with the
+  // run, whichever runner it waits for.
+  const called = Object.values(bazel.jobs).filter((job) => job.uses?.startsWith('./'))
+    .map((job) => yaml.load(fs.readFileSync(path.join(root, job.uses), 'utf8')));
+  for (const workflow of [bazel, ...called]) {
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      if (id === 'result' && workflow === bazel) continue;
+      assert.doesNotMatch(String(job.if ?? ''), /always\(\)|cancelled\(\)|failure\(\)/, `${workflow.name}: ${id}`);
+    }
   }
 });
 

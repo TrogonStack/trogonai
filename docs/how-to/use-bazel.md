@@ -1,7 +1,9 @@
 # Build and test with Bazel
 
-On a pull request, the required `Bazel result` check loads all Bazel packages
-with `bazel query //...` and runs the workflow linter. Source compilation,
+On a pull request, the `Bazel PR validation` job loads all Bazel packages with
+`bazel query //...`, runs the workflow linter and builds the crates whose
+manifests changed. The required `Bazel result` check passes only when that job,
+Dylint and the journal source proof succeed. Other source compilation,
 workspace tests, Rust lint and coverage run on pushes to `main`.
 
 For full verification before merge, add the `ci:full` label to the PR. Adding it

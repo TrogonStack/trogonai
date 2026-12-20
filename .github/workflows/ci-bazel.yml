@@ -32,8 +32,8 @@ env:
 
 jobs:
   # Trusted runs send the job that does their Bazel work straight to the
-  # sunny-go self-hosted runners: verify on full runs, and the result job's
-  # package and workflow validation on the rest. The organization's hosted
+  # sunny-go self-hosted runners: verify on full runs, and validate's package
+  # and workflow validation on the rest. The organization's hosted
   # queue is the bottleneck on the Free plan, and a selection job in front
   # would itself wait in that line, so nothing is placed by asking which
   # runner is idle. A job waits for a self-hosted slot instead of a hosted
@@ -85,7 +85,7 @@ jobs:
           install_args: bazel buf go kubeconform node rust github:nats-io/nats-server github:bytecodealliance/wasm-tools github:open-telemetry/weaver github:rhysd/actionlint cargo:protoc-gen-buffa cargo:protoc-gen-buffa-packaging cargo:cargo-deny
           cache_save: ${{ env.CACHE_WRITER == 'true' }}
 
-      # The result job checks this on a pull request without ci:full.
+      # The validate job checks this on a pull request without ci:full.
       - name: Check standalone lockfiles
         run: mise run --skip-tools github:workflows:ci-bazel:standalone-locks
 
