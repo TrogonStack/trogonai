@@ -1,7 +1,7 @@
 """Preview unresolved requirement work without executing or assigning it."""
 
 import repository_requirements as requirements
-from repository_explain import _LIMIT as CHECK_SCOPE
+from repository_explain import _LIMIT as CHECK_SCOPE, show_target, target
 from repository_project import Project, digest, encode
 
 SCOPE = (
@@ -89,11 +89,21 @@ def describe(repo: Project, only: str | None) -> dict:
             closure.update(repo.graph.select(check["id"]))
         for check_id in sorted(closure):
             spec = repo.graph.checks[check_id]
+            declared = target(spec)
+            if spec["method"] == "lean" and declared["statement_binding"] == "unpinned":
+                _entry(
+                    engineering, "pin-statement", check_id, name,
+                    check=check_id, method="lean", target=declared,
+                    scope=(
+                        "Pin complete expected proposition text, including hypotheses. "
+                        "This does not establish requirement equivalence or implementation correspondence."
+                    ),
+                )
             if check_id not in retained:
                 _entry(
                     engineering, "run-check", check_id, name,
                     check=check_id, method=spec["method"], scope=CHECK_SCOPE[spec["method"]],
-                    objective=spec["objective"],
+                    objective=spec["objective"], target=declared,
                     argv=["trogon", "verify", "check", "--only", check_id],
                 )
             edge = repo.graph.edges.get(check_id)
@@ -150,6 +160,8 @@ def show(report: dict):
                 print(" ", key.replace("_", " ").capitalize(), item[key])
         for key, value in item.get("rule", {}).items():
             print(" ", key.capitalize(), value)
+        if "target" in item:
+            show_target(item["target"])
         if "argv" in item:
             print("  Suggested command", " ".join(item["argv"]))
         for key in ("required", "alternatives"):

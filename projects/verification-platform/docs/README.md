@@ -33,6 +33,8 @@
 | Run the TLA+ guard model and interpret the control traces | [Transaction checks](reference/event-model/validation.md#jetstream-transaction-checks) |
 | Field origins, rejection tests, negative controls and operational limits | [System acceptance review](reference/event-model/validation.md) |
 
+[Inspect exact verification targets](reference/check-targets.md) to compare a requirement with the configured proposition, model control or scenario inventory.
+
 ## Use the existing checks
 
 - [Collect and recheck local evidence](how-to/evidence.md) including the retained JetStream trace and the omitted-suffix control.

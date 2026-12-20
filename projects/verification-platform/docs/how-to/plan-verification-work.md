@@ -35,6 +35,7 @@ The engineering group proposes work to:
 
 - Define a missing check or link a missing implementation.
 - Run a check whose current full-run evidence is absent.
+- Pin a missing Lean statement so its hypotheses can be reviewed independently.
 - Establish an assumption instead of treating its text as proof.
 - Supply a missing implication between a consumer and its premises.
 - Prove correspondence between the agreed rule, checks and original code.

@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from repository_explain import _LIMIT as CHECK_SCOPE, _summarize
+from repository_explain import _LIMIT as CHECK_SCOPE, _summarize, show_target, target
 from repository_project import Project, digest, git, read, require, unique
 
 MANIFEST = Path(".config/trogon/requirements.json")
@@ -199,13 +199,15 @@ def describe(repo: Project, only: str | None) -> dict:
                 "objective": spec["objective"],
                 "scope": CHECK_SCOPE[spec["method"]],
                 "status": "retained" if name in evidence else "not-run",
+                "target": target(spec),
             }
             if name in evidence:
                 packet = packets[name]
-                result, control = _summarize(spec, packet["observation"])
+                result, control = _summarize(packet["check"], packet["observation"])
                 item.update(
                     {
                         **{key: evidence[name][key] for key in ("digest", "inventory", "controls")},
+                        "target": target(packet["check"]),
                         "observation": packet["observation"],
                         "toolchain": packet["tools"]["toolchain"],
                         "result": result,
@@ -280,6 +282,7 @@ def show(report: dict):
         for check in row["checks"]:
             print("  Check", check["id"], check["method"], check["status"], check["objective"])
             print("   ", check["scope"])
+            show_target(check["target"])
             if check["status"] == "retained":
                 print("    Result", check["result"])
                 print("    Control result", check["control_result"])
