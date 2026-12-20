@@ -13,4 +13,7 @@ message ScheduleSummary {
   google.protobuf.Timestamp next_occurrence_at = 4;
   // Absent until an occurrence has been recorded.
   google.protobuf.Timestamp last_occurrence_at = 5;
+  // Cadence anchor of an interval schedule created with a start time. Absent
+  // for every other schedule, including intervals anchored at planning time.
+  google.protobuf.Timestamp every_starts_at = 6;
 }

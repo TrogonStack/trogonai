@@ -36,19 +36,14 @@ impl StagedDir {
         self.staging.store(false, Ordering::Release);
         self.inner.sync().await
     }
-
-    /// The handle a rename into this directory has to be given, since the host only renames
-    /// between its own directories.
-    fn unwrap(dir: &dyn PrivateDirHandle) -> &dyn PrivateDirHandle {
-        match (dir as &dyn std::any::Any).downcast_ref::<Self>() {
-            Some(staged) => staged.inner.as_ref(),
-            None => dir,
-        }
-    }
 }
 
 #[async_trait]
 impl PrivateDirHandle for StagedDir {
+    fn wrapped_dir(&self) -> Option<&dyn PrivateDirHandle> {
+        Some(self.inner.as_ref())
+    }
+
     async fn stat(&self) -> Result<Stat, HostFailureError> {
         self.inner.stat().await
     }
@@ -139,7 +134,7 @@ impl PrivateDirHandle for StagedDir {
         into: &dyn PrivateDirHandle,
         to: &LeafName,
     ) -> Result<(), HostFailureError> {
-        self.inner.rename_child_into(from, Self::unwrap(into), to).await
+        self.inner.rename_child_into(from, into, to).await
     }
 
     async fn remove_child(&self, name: &LeafName) -> Result<(), HostFailureError> {

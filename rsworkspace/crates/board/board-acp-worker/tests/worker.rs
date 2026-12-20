@@ -13,23 +13,31 @@ use acp_nats::{AcpPrefix, AcpSessionId, AgentHandler, Bridge, ClientHandler, Con
 use acp_nats_agent::AgentSideNatsConnection;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
-    AuthenticateRequest, AuthenticateResponse, CancelNotification, ContentBlock, ContentChunk, InitializeRequest,
+    AuthenticateRequest, AuthenticateResponse, CancelNotification, ContentBlock, ContentChunk, Diff, InitializeRequest,
     InitializeResponse, LoadSessionRequest, LoadSessionResponse, NewSessionRequest, NewSessionResponse,
     PermissionOption, PermissionOptionKind, PromptRequest, PromptResponse, RequestPermissionOutcome,
-    RequestPermissionRequest, SessionNotification, SessionUpdate, StopReason, TextContent, ToolCallUpdate,
-    ToolCallUpdateFields,
+    RequestPermissionRequest, ResourceLink, SessionNotification, SessionUpdate, StopReason, Terminal, TextContent,
+    ToolCall, ToolCallContent, ToolCallLocation, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
-use board_acp_worker::{PermissionPolicy, TaskClient, Turn, run_one};
+use board_acp_worker::{
+    BoardPermissionResponder, PermissionError, PermissionIdentity, PermissionPolicy, PermissionResponder, TaskClient,
+    Turn, run_one,
+};
 use board_client::tasks::{self, RunTarget};
 use board_client::trogonai::board::v1 as api;
+use buffa::Message;
 use tokio_util::sync::CancellationToken;
 use trogon_nats::jetstream::NatsJetStreamClient;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::time::SystemClock;
 use ulid::Ulid;
 
-use support::{board, board_with_router, expire_claim, ready_task, settings, thread, try_expire_claim};
+use support::{BoardFixture, board, board_with_router, expire_claim, ready_task, settings, thread, try_expire_claim};
 
+#[path = "worker/live_run_tests.rs"]
+mod live_run_tests;
+#[path = "worker/permission_tests.rs"]
+mod permission_tests;
 mod support;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -136,9 +144,32 @@ impl AgentHandler for FakeAgent {
         if text.text.contains("hang") {
             std::future::pending::<()>().await;
         }
+        if text.text.contains("report live run") {
+            let terminal = ToolCallContent::Terminal(Terminal::new("term-7"));
+            let diff = ToolCallContent::Diff(Diff::new("/workspace/guide.md", "Rollback"));
+            let result = ContentBlock::ResourceLink(ResourceLink::new("Report", "https://example.org/report"));
+            for update in [
+                SessionUpdate::ToolCall(ToolCall::new("check", "Check the guide").content(vec![terminal])),
+                SessionUpdate::ToolCall(ToolCall::new("edit", "Update the guide")),
+                SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                    "edit",
+                    ToolCallUpdateFields::new().content(vec![diff, result.into()]),
+                )),
+            ] {
+                client
+                    .session_notification(SessionNotification::new(args.session_id.clone(), update))
+                    .await?;
+            }
+        }
         let ask = RequestPermissionRequest::new(
             args.session_id.clone(),
-            ToolCallUpdate::new("call-1", ToolCallUpdateFields::new()),
+            ToolCallUpdate::new(
+                "call-1",
+                ToolCallUpdateFields::new()
+                    .title("Update the rollback guide".to_owned())
+                    .kind(ToolKind::Edit)
+                    .locations(vec![ToolCallLocation::new("/workspace/guide.md").line(7_u32)]),
+            ),
             vec![
                 PermissionOption::new("yes", "Allow once", PermissionOptionKind::AllowOnce),
                 PermissionOption::new("no", "Reject once", PermissionOptionKind::RejectOnce),
@@ -190,6 +221,14 @@ where
     F: FnOnce(Arc<Bridge<async_nats::Client, SystemClock, NatsJetStreamClient>>, Arc<TaskClient>) -> Fut,
     Fut: Future<Output = ()>,
 {
+    with_client(seen, TaskClient::new(policy), body).await;
+}
+
+async fn with_client<F, Fut>(seen: Arc<Seen>, client: TaskClient, body: F)
+where
+    F: FnOnce(Arc<Bridge<async_nats::Client, SystemClock, NatsJetStreamClient>>, Arc<TaskClient>) -> Fut,
+    Fut: Future<Output = ()>,
+{
     let server = Box::pin(JetStreamTestServer::start()).await;
     let prefix = AcpPrefix::new(format!("w{}", Ulid::generate().to_string().to_lowercase())).unwrap();
     let js = server.jetstream().await;
@@ -223,7 +262,7 @@ where
                 &opentelemetry::global::meter("board-acp-worker-test"),
                 Config::new(prefix.clone(), NatsConfig::from_url(server.address())),
             ));
-            let client = Arc::new(TaskClient::new(policy));
+            let client = Arc::new(client);
             let client_task =
                 tokio::task::spawn_local(acp_nats::client::run(nats.clone(), client.clone(), bridge.clone()));
             initialize(&bridge).await;
@@ -286,26 +325,36 @@ async fn a_ready_task_is_answered_by_the_agent_and_completed() {
     assert_eq!(selected.option_id.to_string(), "no");
 }
 
+// Live-run writes and renewals can race the answer. Intercept the actual
+// result command regardless of how many other updates passed the gateway.
+async fn result_request(request: axum::extract::Request) -> (axum::extract::Request, bool) {
+    if !request.uri().path().ends_with("/ChangeTask") {
+        return (request, false);
+    }
+    let (parts, body) = request.into_parts();
+    let bytes = axum::body::to_bytes(body, 1024 * 1024).await.unwrap();
+    let command = api::ChangeTaskRequest::decode(&mut bytes.as_ref()).unwrap();
+    let result = matches!(
+        command.action,
+        Some(api::change_task_request::Action::CompleteWithReply(_))
+    );
+    (axum::extract::Request::from_parts(parts, bytes.into()), result)
+}
+
 #[tokio::test]
 async fn worker_loss_after_first_result_write_leaves_one_answer_after_expiry() {
     // Hold the first successful result response at the gateway. Dropping run_one
-    // here kills the worker before it can send any follow-up command. The
-    // worker's first write is the agent session it records, which passes.
+    // here kills the worker before it can send any follow-up command.
     let (signal, committed) = tokio::sync::oneshot::channel();
     let signal = Arc::new(Mutex::new(Some(signal)));
-    let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let fixture = Box::pin(board_with_router(|router| {
         router.layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
-                let (signal, writes) = (signal.clone(), writes.clone());
+                let signal = signal.clone();
                 async move {
-                    let path = request.uri().path();
-                    let write = path.ends_with("/WriteMessage") || path.ends_with("/ChangeTask");
+                    let (request, result) = result_request(request).await;
                     let response = next.run(request).await;
-                    let result = write
-                        && response.status().is_success()
-                        && writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0;
-                    if result {
+                    if result && response.status().is_success() {
                         let first = signal.lock().unwrap().take();
                         if let Some(signal) = first {
                             signal.send(()).unwrap();
@@ -345,19 +394,16 @@ async fn worker_loss_after_first_result_write_leaves_one_answer_after_expiry() {
 /// history the session's load replays.
 #[tokio::test]
 async fn a_turn_that_ended_before_the_worker_was_lost_is_answered_from_the_history() {
-    // Hold the worker's second write, its answer, before it reaches Board.
-    // The first is the agent session it records, which passes.
+    // Hold the answer before it reaches Board.
     let (signal, held) = tokio::sync::oneshot::channel();
     let signal = Arc::new(Mutex::new(Some(signal)));
-    let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let fixture = Box::pin(board_with_router(|router| {
         router.layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
-                let (signal, writes) = (signal.clone(), writes.clone());
+                let signal = signal.clone();
                 async move {
-                    let path = request.uri().path();
-                    let write = path.ends_with("/WriteMessage") || path.ends_with("/ChangeTask");
-                    if write && writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+                    let (request, result) = result_request(request).await;
+                    if result {
                         let first = signal.lock().unwrap().take();
                         if let Some(signal) = first {
                             signal.send(()).unwrap();
@@ -459,6 +505,7 @@ async fn a_truncated_turn_keeps_its_partial_reply_and_fails_the_task() {
             assert!(matches!(turn, Turn::Failed { ref task, .. } if *task == id), "{turn:?}");
             let state = thread(&fixture, &id).await;
             assert_eq!(state.task.as_option().unwrap().state, "failed");
+            assert!(state.task.as_option().unwrap().live_run.as_option().is_none());
             assert_eq!(state.messages.len(), 2);
             assert_eq!(
                 state.messages[1].content.as_option().unwrap().markdown,
@@ -486,7 +533,9 @@ async fn a_turn_without_an_answer_fails_the_task() {
         .await
         .unwrap();
         assert!(matches!(turn, Turn::Failed { ref task, .. } if *task == id), "{turn:?}");
-        assert_eq!(thread(&fixture, &id).await.task.as_option().unwrap().state, "failed");
+        let state = thread(&fixture, &id).await;
+        assert_eq!(state.task.as_option().unwrap().state, "failed");
+        assert!(state.task.as_option().unwrap().live_run.as_option().is_none());
     })
     .await;
     let outcome = seen.permission.lock().unwrap().take().unwrap();
@@ -527,6 +576,189 @@ async fn a_task_cancelled_mid_turn_stops_the_worker_and_the_agent() {
         .expect("the worker cancels the agent's turn after losing the claim");
     })
     .await;
+}
+
+async fn pending_permission(fixture: &BoardFixture, id: &str) -> api::TaskPermission {
+    loop {
+        let state = thread(fixture, id).await;
+        let task = state.task.as_option().unwrap();
+        if let Some(permission) = task.permission.as_option() {
+            assert_eq!(permission.epoch, task.lease.as_option().unwrap().epoch);
+            assert!(!permission.request_id.is_empty());
+            assert_ne!(permission.expires_at_ms, 0);
+            assert_eq!(Some(permission.session.as_str()), task.session.as_deref());
+            assert!(permission.response_option_id.is_empty());
+            assert!(!permission.response_cancelled);
+            return permission.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn approve(fixture: &BoardFixture, id: &str, permission: &api::TaskPermission) -> api::ChangeTaskRequest {
+    api::ChangeTaskRequest {
+        board_id: fixture.board.clone(),
+        thread_id: id.to_owned(),
+        action: Some(api::change_task_request::Action::AnswerPermission(Box::new(
+            api::AnswerPermission {
+                request_id: permission.request_id.clone(),
+                epoch: permission.epoch,
+                session: permission.session.clone(),
+                tool_call: permission.tool_call.clone(),
+                option_id: "yes".into(),
+                ..Default::default()
+            },
+        ))),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn a_supervised_approval_reaches_the_waiting_acp_call() {
+    let fixture = board().await;
+    let id = ready_task(&fixture, "Check the guide and report live run details").await;
+    let seen = Arc::new(Seen::default());
+    let responder = BoardPermissionResponder::new(fixture.client.clone(), fixture.board.clone(), WAIT);
+    let client = TaskClient::with_broker(PermissionPolicy::Deny, Arc::new(responder));
+    with_client(seen.clone(), client, |bridge, client| {
+        Box::pin(async move {
+            let stop = CancellationToken::new();
+            let settings = settings(&fixture, Duration::from_secs(60));
+            let worker = run_one(&fixture.client, bridge.as_ref(), &client, &settings, &stop);
+            let reviewer = async {
+                let permission = tokio::time::timeout(WAIT / 2, pending_permission(&fixture, &id))
+                    .await
+                    .expect("the worker should publish the permission before the review deadline");
+                assert_eq!(permission.tool_call, "call-1");
+                assert_eq!(
+                    permission.operation,
+                    "Action: Edit\nUpdate the rollback guide\n/workspace/guide.md:7"
+                );
+                let deadline = tokio::time::Instant::now() + WAIT / 3;
+                loop {
+                    let state = thread(&fixture, &id).await;
+                    let task = state.task.as_option().unwrap();
+                    let run = task.live_run.as_option();
+                    if tokio::time::Instant::now() >= deadline
+                        || run.is_some_and(|run| {
+                            !run.terminal.is_empty() && !run.diff.is_empty() && !run.result.is_empty()
+                        })
+                    {
+                        let run = run.expect("a pending turn should publish live-run metadata");
+                        assert_eq!(run.terminal, "term-7");
+                        assert_eq!(run.diff, "/workspace/guide.md");
+                        assert_eq!(run.result, "https://example.org/report");
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                let options: Vec<_> = permission
+                    .options
+                    .iter()
+                    .map(|o| (o.option_id.as_str(), o.label.as_str(), o.kind.as_str()))
+                    .collect();
+                assert_eq!(
+                    options,
+                    [
+                        ("yes", "Allow once", "allow_once"),
+                        ("no", "Reject once", "reject_once")
+                    ]
+                );
+                fixture
+                    .client
+                    .change_task(approve(&fixture, &id, &permission))
+                    .await
+                    .unwrap();
+            };
+            let turn = tokio::time::timeout(WAIT, async {
+                tokio::pin!(worker);
+                tokio::select! {
+                    result = &mut worker => panic!("turn ended before review: {result:?}"),
+                    () = reviewer => worker.await,
+                }
+            })
+            .await
+            .expect("the supervised turn should finish after approval");
+            assert_eq!(turn.unwrap(), Turn::Completed { task: id.clone() });
+            let state = thread(&fixture, &id).await;
+            let task = state.task.as_option().unwrap();
+            assert!(task.permission.as_option().is_none());
+            assert!(task.live_run.as_option().is_none());
+        })
+    })
+    .await;
+    let outcome = seen.permission.lock().unwrap().take().unwrap();
+    assert!(matches!(outcome, RequestPermissionOutcome::Selected(ref s) if s.option_id.to_string() == "yes"));
+}
+
+#[tokio::test]
+async fn a_supervised_permission_timeout_clears_the_request_and_rejects_late_approval() {
+    abandon_permission(PermissionError::TimedOut).await;
+}
+
+#[tokio::test]
+async fn a_supervised_permission_cancellation_clears_the_request_and_rejects_late_approval() {
+    abandon_permission(PermissionError::Cancelled).await;
+}
+
+async fn abandon_permission(expected: PermissionError) {
+    let fixture = board().await;
+    let id = ready_task(&fixture, "wait for a supervised permission").await;
+    let task = tasks::claim_task(
+        &fixture.client,
+        &fixture.board,
+        RunTarget::Thread(id.clone()),
+        60_000,
+        "permission-claim",
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .0;
+    tasks::record_session(&fixture.client, &fixture.board, &task, "session-1")
+        .await
+        .unwrap();
+
+    let timeout = Duration::from_secs(2);
+    let responder = BoardPermissionResponder::new(fixture.client.clone(), fixture.board.clone(), timeout);
+    responder.bind_task(&task.id);
+    let request = responder.request(
+        PermissionIdentity {
+            epoch: task.epoch(),
+            session: "session-1".into(),
+            tool_call: "call-1".into(),
+        },
+        vec![PermissionOption::new(
+            "yes",
+            "Allow once",
+            PermissionOptionKind::AllowOnce,
+        )],
+    );
+    let observe = async {
+        let permission = pending_permission(&fixture, &id).await;
+        if expected == PermissionError::Cancelled {
+            responder.cancel();
+        }
+        permission
+    };
+    let start = tokio::time::Instant::now();
+    let (outcome, permission) = tokio::time::timeout(WAIT, async { tokio::join!(request, observe) })
+        .await
+        .expect("the permission should be recorded and settle");
+    if expected == PermissionError::TimedOut {
+        assert!(start.elapsed() >= timeout);
+    }
+    assert_eq!(outcome, Err(expected));
+    let state = thread(&fixture, &id).await;
+    let current = state.task.as_option().unwrap();
+    assert!(current.permission.as_option().is_none());
+    assert_eq!(current.lease.as_option().unwrap().epoch, task.epoch());
+    let late = fixture
+        .client
+        .change_task(approve(&fixture, &id, &permission))
+        .await
+        .unwrap_err();
+    assert_eq!(late.code, connectrpc::ErrorCode::FailedPrecondition);
 }
 
 /// Issue #2509. The harness gives each MCP tool call the idempotency key

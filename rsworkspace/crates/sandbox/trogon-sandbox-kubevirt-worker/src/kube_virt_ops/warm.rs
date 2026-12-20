@@ -66,7 +66,8 @@ impl KubeVirtOps {
         memory_mib: u32,
     ) -> Result<Option<(String, String)>, KubeVirtOpsError> {
         let listing = self.api(&vm_resource()).list(&idle_warm_vms()).await?;
-        Ok(listing.items.into_iter().find_map(|vm| {
+        let mut served = listing.items.into_iter().filter(|vm| self.config.serves_vm(vm));
+        Ok(served.find_map(|vm| {
             let name = vm.metadata.name.unwrap_or_default();
             let annotations = vm.metadata.annotations.unwrap_or_default();
             let fits = annotations
@@ -88,7 +89,7 @@ impl KubeVirtOps {
     pub async fn list_idle_warm_vmis(&self) -> Result<Vec<(String, Digest, String)>, KubeVirtOpsError> {
         let listing = self.api(&vm_resource()).list(&idle_warm_vms()).await?;
         let mut idle = Vec::new();
-        for vm in listing.items {
+        for vm in listing.items.into_iter().filter(|vm| self.config.serves_vm(vm)) {
             let name = vm.metadata.name.unwrap_or_default();
             let annotations = vm.metadata.annotations.unwrap_or_default();
             let Some(digest) = annotations.get(DIGEST_ANNOTATION) else {

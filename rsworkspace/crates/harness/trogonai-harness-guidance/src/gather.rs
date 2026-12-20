@@ -575,6 +575,10 @@ struct Walker<'a> {
     cut_at: Option<PathBuf>,
     /// The first directory not entered because it is deeper than the limit.
     too_deep: Option<PathBuf>,
+    /// Whether a directory under a start was there but not entered, because it
+    /// resolves outside the bounds or the host would not list it. What it
+    /// holds is unknown.
+    refused: bool,
 }
 
 impl<'a> Walker<'a> {
@@ -594,6 +598,7 @@ impl<'a> Walker<'a> {
             bounds,
             cut_at: None,
             too_deep: None,
+            refused: false,
         }
     }
 
@@ -606,7 +611,8 @@ impl<'a> Walker<'a> {
     /// # Errors
     ///
     /// Only when `start` itself cannot be listed, or resolves outside the
-    /// bounds; a subdirectory that cannot be listed is skipped.
+    /// bounds; a subdirectory either is true of is skipped, and recorded in
+    /// [`Self::refused`].
     async fn files_under(&mut self, start: &Path) -> Result<Vec<PathBuf>, FsError> {
         if !self.bounds.admits(self.fs, start).await {
             return Err(FsError::PermissionDenied(self.root.join(start)));
@@ -636,6 +642,7 @@ impl<'a> Walker<'a> {
                         if self.fs.read_link(&entry).await.ok().flatten().is_some()
                             && !self.bounds.admits(self.fs, &relative).await
                         {
+                            self.refused = true;
                             continue;
                         }
                         if depth >= self.max_depth {
@@ -645,13 +652,23 @@ impl<'a> Walker<'a> {
                         stack.push((relative, depth + 1));
                     }
                     Ok(meta) if meta.is_file => out.push(dir.join(&name)),
-                    _ => {}
+                    // Neither a file nor a directory, or nothing by now.
+                    Ok(_) | Err(FsError::NotFound(_) | FsError::WrongKind(_)) => {}
+                    Err(_) => self.refused = true,
                 }
             }
             let Some((next, next_depth)) = stack.pop() else {
                 return Ok(out);
             };
-            entries = self.fs.read_dir(&self.root.join(&next)).await.unwrap_or_default();
+            entries = match self.fs.read_dir(&self.root.join(&next)).await {
+                Ok(entries) => entries,
+                // Gone, or replaced by a file, since it was listed.
+                Err(FsError::NotFound(_) | FsError::WrongKind(_)) => Vec::new(),
+                Err(_) => {
+                    self.refused = true;
+                    Vec::new()
+                }
+            };
             dir = next;
             depth = next_depth;
         }
@@ -836,7 +853,8 @@ async fn linked_out_cause(fs: &dyn FileSystem, bounds: &Bounds<'_>, relative: &P
 }
 
 /// Every mise task the root defines, inline or as a file. Unknown when there
-/// is no mise config at all, or one that pulls tasks in from elsewhere.
+/// is no mise config at all, one that pulls tasks in from elsewhere, or a task
+/// directory lint may not or cannot look into.
 async fn mise_facts(bounds: &Bounds<'_>, walker: &mut Walker<'_>) -> Known {
     let mut names = BTreeSet::new();
     let mut any = false;
@@ -855,11 +873,22 @@ async fn mise_facts(bounds: &Bounds<'_>, walker: &mut Walker<'_>) -> Known {
         }
     }
     for dir in MISE_TASK_DIRS {
-        // A task directory that is itself a link out is refused by the walk,
-        // as a linked directory under it would be.
+        // Asked first, as the walk refuses a name below a link out of the
+        // workspace whether or not anything is there.
+        match walker.fs.metadata(&bounds.root.join(dir)).await {
+            Ok(meta) if meta.is_dir => {}
+            Ok(_) | Err(FsError::NotFound(_) | FsError::WrongKind(_)) => continue,
+            Err(_) => return Known::Unknown,
+        }
+        // mise follows a link out of the workspace, so a task directory that is
+        // there but not walked could hold any task.
         let Ok(found) = walker.files_under(Path::new(dir)).await else {
-            continue;
+            return Known::Unknown;
         };
+        // The same goes for a directory below it.
+        if walker.refused {
+            return Known::Unknown;
+        }
         any = true;
         names.extend(
             found

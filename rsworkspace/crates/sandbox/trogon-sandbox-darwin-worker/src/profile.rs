@@ -137,7 +137,7 @@ fn profile(
         placement: PlacementCapability {
             guest: Some(guest),
             guest_boot: Some(boot),
-            ..Default::default()
+            ..PlacementCapability::provider_image_only()
         },
         ingress: IngressCapability {
             max_exposed_ports: Some(if features.application_preview {

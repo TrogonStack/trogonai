@@ -1,5 +1,5 @@
 use trogon_sandbox_contract::{LeaseError, SandboxIdError};
-use trogon_sandbox_protocol::{NativeOptionsError, PrivilegedUnsupportedError, ProviderError};
+use trogon_sandbox_protocol::{GuestUnsupportedError, NativeOptionsError, PrivilegedUnsupportedError, ProviderError};
 
 use crate::{DaytonaApiError, SandboxState, SnapshotCustodyError};
 
@@ -10,6 +10,8 @@ pub enum DaytonaProviderError {
     NativeOptions(#[from] NativeOptionsError),
     #[error(transparent)]
     Privileged(#[from] PrivilegedUnsupportedError),
+    #[error(transparent)]
+    Guest(#[from] GuestUnsupportedError),
     #[error(transparent)]
     Lease(#[from] LeaseError),
     #[error(transparent)]
@@ -42,6 +44,7 @@ impl From<DaytonaProviderError> for ProviderError {
         match error {
             DaytonaProviderError::NativeOptions(error) => Self::NativeOptions(error),
             DaytonaProviderError::Privileged(error) => Self::PrivilegedUnsupported(error),
+            DaytonaProviderError::Guest(error) => Self::GuestUnsupported(error),
             other => Self::backend(other),
         }
     }

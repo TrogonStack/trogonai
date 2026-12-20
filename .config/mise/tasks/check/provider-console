@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 #MISE description="Check Console restart, managed model access, disconnect and broker refresh on disposable local services"
+#MISE tools={"aqua:openbao/openbao/bao"="2.6.2","aqua:FiloSottile/mkcert"="1.4.4"}
 set -euo pipefail
 
 cd "$MISE_PROJECT_ROOT"
 work="$(mktemp -d "${TMPDIR:-/tmp}/trogonai-provider-check.XXXXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 export TROGONAI_CONSOLE_TEST_DIST="$work/dist"
+# The restart tests need a mkcert CA to issue from. A machine without one, such as
+# a CI runner, gets one that no trust store knows about.
+if [[ ! -f "$(mkcert -CAROOT)/rootCA.pem" ]]; then
+  mkcert -cert-file /dev/null -key-file /dev/null localhost
+fi
 pnpm --dir tsworkspace/apps/console exec vite build --outDir "$TROGONAI_CONSOLE_TEST_DIST"
 
 cd rsworkspace
@@ -16,7 +22,7 @@ if [[ "${TROGONAI_LIVE_CHATGPT:-}" == discovery ]]; then
   exit 0
 fi
 unset TROGONAI_CONSOLE_CONFIG_FILE
-cargo test -p trogon-provider-gateway --example local-console -- --ignored --skip tests::compose_server | tee "$work/local.log"
+cargo test -p trogon-provider-gateway --example local-console -- --include-ignored --skip tests::compose_server | tee "$work/local.log"
 grep -Eq 'test result: ok. [1-9][0-9]* passed' "$work/local.log"
 cargo test -p trogon-provider-gateway --bin trogon-provider-gateway \
   disposable_console_restarts_with_the_same_managed_connection -- --ignored | tee "$work/console.log"

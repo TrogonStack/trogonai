@@ -57,6 +57,7 @@ impl CommandRecord {
         match self.phase {
             CommandPhase::Reserved | CommandPhase::Preparing => identified && self.execution.is_none(),
             CommandPhase::Bound | CommandPhase::Running => identified && self.execution.is_some(),
+            CommandPhase::Failed => identified && self.execution.is_none() && !self.cancel_requested,
             CommandPhase::Canceled => {
                 self.cancel_requested
                     && (identified

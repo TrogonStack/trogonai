@@ -1,7 +1,8 @@
 use trogon_sandbox_contract::{
     ArtifactType, CapabilitySupport, DormancyCapability, EgressCapability, EgressEnforcementLevel, IsolationCapability,
-    IsolationTier, LifecycleCapability, PerformanceProfile, ProviderCapabilityProfile, ProviderKind,
-    ResourceCapability, ResourceLimitMechanism, ResourceRange, SnapshotCapability, VolumeCapability, VolumeMode,
+    IsolationTier, LifecycleCapability, PerformanceProfile, PlacementCapability, ProviderCapabilityProfile,
+    ProviderKind, ResourceCapability, ResourceLimitMechanism, ResourceRange, SnapshotCapability, VolumeCapability,
+    VolumeMode,
 };
 
 use crate::constants::{MAX_VCPU_MILLIS, MIN_VCPU_MILLIS};
@@ -110,7 +111,7 @@ pub fn profile() -> ProviderCapabilityProfile {
             vcpu_millis: ResourceRange::new(MIN_VCPU_MILLIS, MAX_VCPU_MILLIS).ok(),
             ..ResourceCapability::default()
         },
-        placement: Default::default(),
+        placement: PlacementCapability::container_only(),
         ingress: Default::default(),
     }
 }

@@ -59,8 +59,10 @@ defmodule DurableNats.WorkerProcessOwner do
 
   @impl true
   def handle_info({:DOWN, monitor, :process, _pid, _reason}, %{worker_monitor: monitor} = state) do
-    if Process.alive?(state.supervisor) do
+    try do
       GenServer.stop(state.supervisor, :shutdown)
+    catch
+      :exit, _reason -> :ok
     end
 
     {:stop, :normal, state}

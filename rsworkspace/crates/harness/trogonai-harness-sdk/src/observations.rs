@@ -7,15 +7,15 @@ use trogonai_harness_types::TurnId;
 
 use crate::constants::{MAX_BYTES, MAX_EVENTS};
 use crate::{
-    CommandReceipt, Error, EventEnvelope, EventSequence, PermissionAnswer, PermissionResponseError, SessionEvent,
-    SessionId, StopReason, TextOrigin, TurnOutcome, TurnTokens,
+    CommandReceipt, Error, EventEnvelope, EventSequence, PermissionAnswer, PermissionResponseError, ProviderFailure,
+    SessionEvent, SessionId, StopReason, TextOrigin, TurnOutcome, TurnTokens,
 };
 
 struct State {
     journal: EventJournal,
     bytes: usize,
     failed: bool,
-    stop: Option<StopReason>,
+    stop: Option<Result<StopReason, ProviderFailure>>,
     invocation_start: EventSequence,
 }
 
@@ -97,8 +97,13 @@ impl Observations {
             .map_or(EventSequence::default(), |event| event.seq)
     }
 
-    pub(crate) fn terminal(&self, stop: StopReason) {
+    pub(crate) fn terminal(&self, stop: Result<StopReason, ProviderFailure>) {
         self.state.borrow_mut().stop = Some(stop);
+    }
+
+    /// How the provider failed the latest invocation, if that is what ended it.
+    pub(crate) fn provider_failure(&self) -> Option<ProviderFailure> {
+        self.state.borrow().stop.and_then(Result::err)
     }
 
     pub(crate) fn failed(&self) -> bool {
@@ -145,7 +150,7 @@ impl Observations {
         Ok(TurnOutcome {
             receipt,
             outcome: terminal.ok_or(Error::OutcomeUnavailable)?,
-            stop_reason: state.stop.ok_or(Error::OutcomeUnavailable)?,
+            stop_reason: state.stop.ok_or(Error::OutcomeUnavailable)?.map_err(Error::Provider)?,
             text,
             tokens,
             after_sequence: events.last().map_or(after, |event| event.seq),
