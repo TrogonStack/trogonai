@@ -1400,24 +1400,19 @@ fn an_mcp_call_in_a_later_turn_with_the_same_call_id_gets_another_idempotency_ke
     );
 }
 
-/// The key the MCP call `c1` of child `child`'s turn for `work` reaches its server with.
-///
-/// Every child turn runs as [`crate::subagent_adapter::CHILD_TURN_ID`] on its parent's tool
-/// context, in this one process.
-fn child_mcp_key(fixtures: &Fixtures, keys: &KeyRecording, child: &str, work: &str) -> String {
-    let turn = trogonai_harness_tooling::mcp_registry::ChildTurn::new(
-        SessionId::new(child).expect("child id"),
-        trogonai_harness_types::WorkId::new(work).expect("work id"),
-    );
+/// The key the MCP call `c1` of child `child`'s turn `turn` reaches its server with, on its
+/// parent's tool context.
+fn child_mcp_key(fixtures: &Fixtures, keys: &KeyRecording, child: &str, turn: u64) -> String {
+    let session = SessionId::new(child).expect("child id");
     let machine = ToolMachine {
-        turn_source: crate::subagent_adapter::CHILD_TURN_SOURCE,
+        turn_source: trogonai_harness_types::TurnSource::Durable,
         subagent: Some(ChildCalls {
             ordinal: std::num::NonZeroU64::MIN,
-            turn: Some(&turn),
+            session: Some(&session),
         }),
         ..fixtures.machine()
     };
-    mcp_key_on(&machine, keys, crate::subagent_adapter::CHILD_TURN_ID.get())
+    mcp_key_on(&machine, keys, turn)
 }
 
 #[test]
@@ -1426,11 +1421,11 @@ fn two_child_turns_that_reuse_a_call_id_in_one_run_get_distinct_mcp_keys() {
     let keys = Arc::new(KeyRecording::default());
     fixtures.dynamic_tools = Some(Arc::clone(&keys) as Arc<dyn DynamicToolCaller>);
 
-    let first = child_mcp_key(&fixtures, &keys, "child-a", "work-1");
-    let rerun = child_mcp_key(&fixtures, &keys, "child-a", "work-1");
-    let next_turn = child_mcp_key(&fixtures, &keys, "child-a", "work-2");
-    let other_child = child_mcp_key(&fixtures, &keys, "child-b", "work-1");
-    let parent = mcp_key_in_turn(&fixtures, &keys, crate::subagent_adapter::CHILD_TURN_ID.get());
+    let first = child_mcp_key(&fixtures, &keys, "child-a", 1);
+    let rerun = child_mcp_key(&fixtures, &keys, "child-a", 1);
+    let next_turn = child_mcp_key(&fixtures, &keys, "child-a", 2);
+    let other_child = child_mcp_key(&fixtures, &keys, "child-b", 1);
+    let parent = mcp_key_in_turn(&fixtures, &keys, 1);
 
     assert_eq!(first, rerun, "a rerun of one child call keeps its key");
     assert_ne!(first, next_turn, "the child's next turn is another call");

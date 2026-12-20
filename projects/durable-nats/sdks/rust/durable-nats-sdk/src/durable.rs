@@ -353,10 +353,19 @@ struct CacheState {
 /// can happen at the call-site with the correct type.
 #[derive(Debug, Default)]
 pub struct EffectsCache {
+    requires_restore: AtomicBool,
     inner: Mutex<CacheState>,
 }
 
 impl EffectsCache {
+    pub(crate) fn requires_restore(&self) -> bool {
+        self.requires_restore.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn restored(&self) {
+        self.requires_restore.store(false, Ordering::Release);
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -394,6 +403,35 @@ impl EffectsCache {
     async fn set_journal_len(&self, len: u32) {
         self.inner.lock().await.journal_len = len;
     }
+
+    /// Only completed markers can authorize skipping a prefix. A create
+    /// interrupted before settlement must be reached again by replay.
+    pub(crate) async fn latest_checkpoint(&self, parent: &str) -> Option<(u32, DurablePromise)> {
+        let inner = self.inner.lock().await;
+        inner
+            .promises
+            .values()
+            .filter_map(|promise| {
+                if !promise.is_resolved()
+                    || promise.tags.get("workflow:fn")?.as_str()
+                        != crate::context::CHECKPOINT_FUNCTION
+                {
+                    return None;
+                }
+                let seq = journal_sequence(parent, &promise.id)?;
+                (seq < inner.journal_len).then_some((seq, promise))
+            })
+            .max_by_key(|(seq, _)| *seq)
+            .map(|(seq, promise)| (seq, promise.clone()))
+    }
+}
+
+// A numeric suffix alone is insufficient: IDs with leading zeroes or an
+// explicit plus sign are not the children issued by the sequencer.
+fn journal_sequence(parent: &str, id: &str) -> Option<u32> {
+    let suffix = id.strip_prefix(parent)?.strip_prefix('/')?;
+    let seq = suffix.parse::<u32>().ok()?;
+    (seq < u32::MAX && seq.to_string() == suffix).then_some(seq)
 }
 
 // ─── ChildIdSequencer ─────────────────────────────────────────────────────────
@@ -463,6 +501,17 @@ impl ChildIdSequencer {
     pub async fn position(&self) -> u32 {
         *self.next.lock().await
     }
+
+    pub(crate) async fn restore_position(&self, position: u32) -> Result<()> {
+        let mut next = self.next.lock().await;
+        if *next != 0 {
+            return Err(ClientError::Terminal(
+                "restore must precede journal calls".into(),
+            ));
+        }
+        *next = position;
+        Ok(())
+    }
 }
 
 // ─── DurableEngine ────────────────────────────────────────────────────────────
@@ -481,12 +530,78 @@ impl DurableEngine {
         Self { transport }
     }
 
+    /// Load a fresh cache for an application that restores state before any
+    /// journaled operation. Search pages sort IDs lexically, so compare the
+    /// numeric sequence across all pages. Pending writes belong to the tail.
+    pub async fn load_checkpoint_cache(
+        &self,
+        parent_id: &str,
+        cache: &EffectsCache,
+    ) -> Result<u32> {
+        use crate::context::CHECKPOINT_FUNCTION;
+        use crate::promises::{PromiseClient, SearchOptions};
+
+        let client = PromiseClient::new(self.transport.clone());
+        let mut query = SearchOptions {
+            state: Some("resolved".into()),
+            tags: [
+                ("workflow:parent".into(), parent_id.to_owned()),
+                ("workflow:fn".into(), CHECKPOINT_FUNCTION.into()),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let mut latest = None;
+        loop {
+            let page = client.search(query.clone()).await?;
+            for marker in page.promises {
+                if let Some(seq) = journal_sequence(parent_id, &marker.id) {
+                    latest = Some(seq.max(latest.unwrap_or(0)));
+                }
+            }
+            let Some(cursor) = page.cursor else { break };
+            if query.cursor.as_ref() == Some(&cursor) {
+                return Err(ClientError::Transient(
+                    "checkpoint search did not advance".into(),
+                ));
+            }
+            query.cursor = Some(cursor);
+        }
+        let Some(seq) = latest else {
+            return self.load_cache(parent_id, cache).await;
+        };
+        // Fetch through the normal validated read path before omitting a prefix.
+        let marker = client.get(&format!("{parent_id}/{seq}")).await?;
+        if journal_sequence(parent_id, &marker.id) != Some(seq)
+            || !marker.is_resolved()
+            || !query
+                .tags
+                .iter()
+                .all(|(k, v)| marker.tags.get(k) == Some(v))
+        {
+            return Err(ClientError::Transient(
+                "checkpoint changed during load".into(),
+            ));
+        }
+        cache.insert(marker).await;
+        cache.requires_restore.store(true, Ordering::Release);
+        self.load_cache_from(parent_id, cache, seq + 1).await
+    }
+
     /// Load the journal of `parent_id` into `cache`, settled and pending
     /// children alike, and record its length.
     /// Stops on the first 404 and returns the number of children found.
     pub async fn load_cache(&self, parent_id: &str, cache: &EffectsCache) -> Result<u32> {
+        self.load_cache_from(parent_id, cache, 0).await
+    }
+
+    pub(crate) async fn load_cache_from(
+        &self,
+        parent_id: &str,
+        cache: &EffectsCache,
+        mut seq: u32,
+    ) -> Result<u32> {
         let promises = crate::promises::PromiseClient::new(self.transport.clone());
-        let mut seq: u32 = 0;
         loop {
             let child_id = format!("{}/{}", parent_id, seq);
             match promises.get(&child_id).await {

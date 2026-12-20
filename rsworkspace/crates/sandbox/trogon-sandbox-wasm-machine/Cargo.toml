@@ -21,13 +21,12 @@ serde = { workspace = true, features = ["derive"] }
 sha2 = { workspace = true }
 tempfile.workspace = true
 tracing.workspace = true
-trogon-std.workspace = true
+trogon-std = { workspace = true, features = ["tls"] }
 thiserror = { workspace = true }
 wasmtime = { workspace = true, features = ["cranelift", "runtime", "std"] }
 trogon-sandbox-compute.workspace = true
 tokio = { workspace = true, features = ["rt", "net", "time", "sync", "macros"] }
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
-rustls.workspace = true
 futures-util = { workspace = true, features = ["sink"] }
 url.workspace = true
 pollster.workspace = true
@@ -40,6 +39,8 @@ rustix = { workspace = true, features = ["termios"] }
 windows.workspace = true
 
 [dev-dependencies]
+rustls.workspace = true
+trogon-std = { workspace = true, features = ["tls-test-support"] }
 wat = { workspace = true }
 
 [features]

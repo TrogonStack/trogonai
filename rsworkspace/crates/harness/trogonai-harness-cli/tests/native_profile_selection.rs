@@ -11,6 +11,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+#[path = "support/fixture.rs"]
+mod fixture;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -63,7 +67,7 @@ impl Fixture {
     }
 
     fn command_with_trace(&self, selected: &Path, with_home: bool, args: &[&str], trace: bool) -> Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+        let mut command = Command::new(agent_binary::path());
         command
             .args(args)
             .env_clear()
@@ -183,7 +187,7 @@ fn selected_profile_mcp_child_still_observes_the_actual_home() {
         "#!/bin/sh\nprintf '%s' \"$HOME\" > \"$1\"\nexec /usr/bin/python3 -I -S \"$2\" stdio \"$3\"\n",
     )
     .unwrap();
-    let server = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_wire_server.py");
+    let server = fixture::path("mcp_wire_server.py");
     let config = fixture.selected.join("mcp.json");
     std::fs::write(
         &config,
@@ -305,7 +309,7 @@ fn hidden_tracing_refuses_before_following_profile_links(args: &[&str]) {
     std::fs::create_dir(&outside).unwrap();
     let link = fixture.root.join("trace-linked-parent");
     symlink(&outside, &link).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    let output = Command::new(agent_binary::path())
         .args(args)
         .env_clear()
         .env("HOME", &fixture.home)

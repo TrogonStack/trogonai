@@ -92,7 +92,7 @@ pub fn capability_profile(size: CelestoSize, template: &str, max_leases: u32) ->
         },
         placement: PlacementCapability {
             template: Some(template.to_owned()),
-            ..PlacementCapability::default()
+            ..PlacementCapability::provider_image_only()
         },
         ingress: IngressCapability {
             max_exposed_ports: Some(0),

@@ -1,6 +1,6 @@
 use connectrpc::{ConnectError, ErrorCode, RequestContext, Response, ServiceRequest};
 
-use super::{cas_dispatch, status_to_rpc_error, ConnectState};
+use super::{cas_dispatch, status_to_rpc_error, RouterState};
 use crate::connectrpc::bridge::{
     extract_error_message, extract_status, internal_to_proto_value, make_req,
     proto_to_internal_value,
@@ -14,7 +14,7 @@ use crate::protocol::{
     self, ObjectCommitData, ObjectCommitResponse, ObjectGetData, ObjectGetResponse,
 };
 
-pub(super) struct ObjectServiceImpl(pub(super) ConnectState);
+pub(super) struct ObjectServiceImpl(pub(super) std::sync::Arc<RouterState>);
 
 #[derive(serde::Deserialize)]
 struct Reply<T> {

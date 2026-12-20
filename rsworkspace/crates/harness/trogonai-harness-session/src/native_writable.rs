@@ -1,8 +1,8 @@
 //! A native session held open for writing, in either storage format.
 //!
-//! Starting a session still opens the event-log format; resuming one that
-//! speaks the conversation format returns [`LoadedWritableSession`]. Callers
-//! that may hold either variant go through this enum rather than picking one.
+//! New sessions start in the conversation format, [`LoadedWritableSession`];
+//! the event-log format is what an older runtime left behind. Callers that may
+//! hold either variant go through this enum rather than picking one.
 
 use trogonai_harness_types::history::{
     AssistantHistoryTurn, CompactedSummaryHistoryTurn, ContextHistoryCut, HistoryTurn,
@@ -277,14 +277,6 @@ impl NativeWritableSession {
         match self {
             Self::EventLog(session) => session.validate_resume_boundary(options, host).await,
             Self::Conversation(_) => Ok(()),
-        }
-    }
-
-    /// Brings the index and the latest pointer up to the session, when
-    /// bookkeeping commits left them behind.
-    pub async fn publish_listing_if_behind(&mut self, options: &Options, host: &SessionHost<'_>) {
-        if let Self::EventLog(session) = self {
-            session.publish_listing_if_behind(options, host).await;
         }
     }
 

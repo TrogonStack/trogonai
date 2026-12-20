@@ -8,9 +8,9 @@ use super::*;
 fn placed(child: &str, parent: &str) -> RelationshipEvent {
     relationship_event(Case::ChildPlaced(Box::new(v1::ChildPlaced {
         child: child.into(),
-        parent: parent.into(),
+        parent_issue_id: parent.into(),
         before: None,
-        previous_parent: None,
+        previous_parent_issue_id: None,
     })))
 }
 

@@ -11,7 +11,7 @@ use testcontainers::{
     core::{IntoContainerPort, WaitFor},
     GenericImage, ImageExt,
 };
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 struct Heads(HashMap<String, BlobEntry>);
 
@@ -66,13 +66,14 @@ async fn long_origin_storage_preserves_legacy_authority_and_refuses_ambiguous_he
 #[ignore = "requires Docker"]
 async fn legal_long_origins_persist_load_and_remain_discoverable_without_disconnects(
 ) -> anyhow::Result<()> {
-    let container = GenericImage::new("nats", "2.14.6")
-        .with_exposed_port(4222.tcp())
-        .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
-        .with_cmd(["-js"])
-        .start_tied()
-        .await?;
-    let port = container.get_host_port_ipv4(4222).await?;
+    let container = start_tied(|| {
+        GenericImage::new("nats", "2.14.6")
+            .with_exposed_port(4222.tcp())
+            .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+            .with_cmd(["-js"])
+    })
+    .await?;
+    let port = published_port(&container, 4222).await;
     let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
     let js = async_nats::jetstream::new(nc.clone());
     let kv = durable_nats::stream::ensure_kv(&js).await?;

@@ -15,7 +15,7 @@ use trogonai_harness_session::log::{Boundary, CrashPoints, InterruptedError, Opt
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_session::root::SessionsRoot;
-use trogonai_harness_session::start::{StartError, start_event_log_session};
+use trogonai_harness_session::start::{StartError, start_writable_session};
 use trogonai_harness_session::writable::SessionStartError;
 use trogonai_harness_session::{DurableSessionPreferences, WorkspaceRoot};
 use trogonai_harness_types::chat::ImageAttachment;
@@ -161,7 +161,7 @@ fn store_in(home: &Arc<MemoryPrivateDir>, project: &str) -> SessionStore {
 }
 
 fn started(store: &SessionStore, harness: &Harness, id: &str) {
-    let started = block_on(start_event_log_session(
+    let started = block_on(start_writable_session(
         store,
         DurableSessionState::new(
             session(id),
@@ -452,7 +452,7 @@ fn a_start_that_crashed_before_publish_is_not_there_to_resume_for_a_prompt() {
     let home = home();
     let store = store_in(&home, PROJECT);
     let harness = Harness::new();
-    let refused = block_on(start_event_log_session(
+    let refused = block_on(start_writable_session(
         &store,
         DurableSessionState::new(
             session("authority-recovery-session"),
@@ -461,7 +461,7 @@ fn a_start_that_crashed_before_publish_is_not_there_to_resume_for_a_prompt() {
             preferences(),
         ),
         &Options {
-            crash_points: Arc::new(StopAt(Boundary::AfterAuthorityMarkerRename)),
+            crash_points: Arc::new(StopAt(Boundary::BeforeStagedSessionPublish)),
             ..Options::default()
         },
         harness.wait(),
@@ -473,7 +473,7 @@ fn a_start_that_crashed_before_publish_is_not_there_to_resume_for_a_prompt() {
         Err(StartError::Start(SessionStartError::Interrupted(_)))
     ));
 
-    // The crash lands while the marker is still inside the unpublished
+    // The crash lands while the session is still inside the unpublished
     // staging directory, before the rename that would make this id findable.
     // Nothing was ever there under this name, so that is the true answer.
     assert!(matches!(

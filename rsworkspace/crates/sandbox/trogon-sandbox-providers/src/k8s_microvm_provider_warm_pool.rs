@@ -38,6 +38,11 @@ impl K8sMicroVmProvider {
         Ok(listing)
     }
 
+    /// Whether a lease on this provider may run in the warm `pod`, see [`crate::K8sMicroVmConfig::serves_pod`].
+    pub fn serves_warm_pod(&self, pod: &Pod) -> bool {
+        self.config.serves_pod(pod)
+    }
+
     pub async fn delete_warm_pod(&self, pod_name: &str, secret_names: &[&str]) -> Result<(), K8sProviderError> {
         let namespace = self.config.namespace.as_str();
         self.ops.delete_pod(namespace, pod_name).await?;
@@ -174,6 +179,7 @@ impl K8sMicroVmProvider {
             },
             spec: Some(PodSpec {
                 runtime_class_name: runtime_class_name(runtime_class),
+                node_selector: self.config.node_selector(),
                 restart_policy: Some("Never".to_string()),
                 termination_grace_period_seconds: Some(SANDBOX_TERMINATION_GRACE_SECONDS),
                 service_account_name: Some(self.config.service_account.clone()),
@@ -332,7 +338,7 @@ impl K8sMicroVmProvider {
             let Some(name) = pod.metadata.name.clone() else {
                 continue;
             };
-            if !pod_is_running(&pod) {
+            if !pod_is_running(&pod) || !self.config.serves_pod(&pod) {
                 continue;
             }
             if self.receipts.is_some()

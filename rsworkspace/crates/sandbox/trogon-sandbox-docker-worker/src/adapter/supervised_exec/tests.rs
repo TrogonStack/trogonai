@@ -14,6 +14,8 @@ enum Tail {
     UnsolicitedSignal,
     /// The first signal's result arrives only after a second signal was sent.
     StaleSignalResult,
+    /// The worker closes the input instead of releasing the command.
+    Withdrawn,
 }
 
 struct Api {
@@ -121,6 +123,21 @@ fn absence(id: &ExecutionId) -> EventWire {
     }
 }
 
+/// What a supervisor reports whose input closed before its command was released.
+fn withdrawal(id: &ExecutionId) -> EventWire {
+    EventWire::FamilyAbsent {
+        execution_id: id.clone(),
+        released: protocol::ReleaseState::Held,
+        root_exit_code: None,
+        root_signal: None,
+        timed_out: protocol::TimeoutState::WithinDeadline,
+        canceled: protocol::Cancellation::Canceled,
+        reaped_count: 1,
+        stdout_truncated: protocol::Truncation::Complete,
+        stderr_truncated: protocol::Truncation::Complete,
+    }
+}
+
 async fn signal_request(stream: &mut TcpStream, id: &ExecutionId) -> anyhow::Result<(u64, i32)> {
     match control(stream).await? {
         CommandWire::Signal {
@@ -167,6 +184,10 @@ async fn supervisor(stream: &mut TcpStream, id: ExecutionId, tail: Tail) -> anyh
         }],
     )
     .await?;
+    if matches!(tail, Tail::Withdrawn) {
+        ensure!(stream.read_u8().await.is_err(), "fixture expected its input to close");
+        return events(stream, &[withdrawal(&id)]).await;
+    }
     ensure!(
         matches!(control(stream).await?, CommandWire::Release { execution_id } if execution_id == id),
         "fixture expected Release"
@@ -288,7 +309,7 @@ impl Api {
     }
 }
 
-async fn released(
+async fn ready(
     tail: Tail,
 ) -> anyhow::Result<(Api, Controller, tokio::task::JoinHandle<anyhow::Result<CommandOutput>>)> {
     let id = ExecutionId::new("controlled-exit-race")?;
@@ -317,6 +338,13 @@ async fn released(
         .await
     });
     controller.ready().await?;
+    Ok((api, controller, collector))
+}
+
+async fn released(
+    tail: Tail,
+) -> anyhow::Result<(Api, Controller, tokio::task::JoinHandle<anyhow::Result<CommandOutput>>)> {
+    let (api, controller, collector) = ready(tail).await?;
     controller.release().await?;
     Ok((api, controller, collector))
 }
@@ -573,5 +601,17 @@ async fn closing_the_controller_wakes_a_waiter_at_once() -> anyhow::Result<()> {
         matches!(woke, Ok(Ok(Err(_)))),
         "a closed controller left its waiter asleep until the wait deadline"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_withdrawn_launch_completes_without_acknowledging_its_absence() -> anyhow::Result<()> {
+    let (_api, controller, collector) = ready(Tail::Withdrawn).await?;
+    controller.close();
+    let output = tokio::time::timeout(Duration::from_secs(5), collector).await??;
+    let output = output.context("a withdrawn launch was reported as a transport failure")?;
+    let completion = controller.completion().context("withdrawn launch has no completion")?;
+    ensure!(!completion.released && completion.canceled && !controller.release_attempted());
+    ensure!(output.exit_code == 137 && output.stdout.is_empty());
     Ok(())
 }

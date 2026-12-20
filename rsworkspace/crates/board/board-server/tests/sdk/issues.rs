@@ -142,7 +142,7 @@ async fn issue_workflow_through_connect_grpc_and_rest() -> anyhow::Result<()> {
         .unwrap_err();
     assert_eq!(mismatched.code, ErrorCode::InvalidArgument);
     for action in [
-        json!({"setParent":{"parent":"1"}}),
+        json!({"setParent":{"parentIssueId":"1"}}),
         json!({"addBlockedBy":{"blocker":"1"}}),
         json!({"addRelated":{"issueId":"1"}}),
     ] {
@@ -700,7 +700,7 @@ async fn exercise_transfer_redirect(destination: Option<&common::Server>) -> any
     .await?;
     create(
         format!("{current}/relationships:change"),
-        serde_json::json!({"setParent":{"parent":sibling["id"]}}),
+        serde_json::json!({"setParent":{"parentIssueId":sibling["id"]}}),
     )
     .send()
     .await?
