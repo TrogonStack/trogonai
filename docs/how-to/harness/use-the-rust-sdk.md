@@ -79,11 +79,12 @@ your application can try again under a new request ID. `Error::Runtime` means
 the session or its host failed.
 
 To exercise the same path with an offline provider, run the standalone consumer
-test from the repository root after building the file tools.
+test from `rsworkspace` after building the file tools.
 
 ```sh
+cd rsworkspace
 mise exec -- cargo test --locked \
-  --manifest-path rsworkspace/crates/harness/trogonai-harness-sdk/tests/fixtures/consumer/Cargo.toml \
+  --manifest-path crates/harness/trogonai-harness-sdk/tests/fixtures/consumer/Cargo.toml \
   --test native_session
 ```
 
