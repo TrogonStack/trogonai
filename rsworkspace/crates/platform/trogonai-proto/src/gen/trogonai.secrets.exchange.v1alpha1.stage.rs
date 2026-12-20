@@ -530,6 +530,19 @@ pub struct StagedTokenBundle {
         with = "::buffa::json_helpers::uint64"
     )]
     pub live_bundle_generation: u64,
+    /// Timestamp of the staged genesis in protected custody history.
+    /// Older servers omit this field.
+    ///
+    /// Field 5: `recorded_at`
+    #[serde(
+        rename = "recordedAt",
+        alias = "recorded_at",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub recorded_at: ::buffa::MessageField<
+        ::buffa_types::google::protobuf::Timestamp,
+        ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
+    >,
 }
 impl ::core::fmt::Debug for StagedTokenBundle {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -538,6 +551,7 @@ impl ::core::fmt::Debug for StagedTokenBundle {
             .field("bundle", &self.bundle)
             .field("live_secret_ref", &self.live_secret_ref)
             .field("live_bundle_generation", &self.live_bundle_generation)
+            .field("recorded_at", &self.recorded_at)
             .finish()
     }
 }
@@ -595,6 +609,14 @@ impl ::buffa::Message for StagedTokenBundle {
         size
             += 1u64
                 + ::buffa::types::uint64_encoded_len(self.live_bundle_generation) as u64;
+        if self.recorded_at.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.recorded_at.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -629,6 +651,14 @@ impl ::buffa::Message for StagedTokenBundle {
             self.live_secret_ref.write_to(__cache, buf);
         }
         ::buffa::types::put_uint64_field(4u32, self.live_bundle_generation, buf);
+        if self.recorded_at.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.recorded_at.write_to(__cache, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -681,6 +711,17 @@ impl ::buffa::Message for StagedTokenBundle {
                 )?;
                 self.live_bundle_generation = ::buffa::types::decode_uint64(buf)?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.recorded_at.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -692,6 +733,7 @@ impl ::buffa::Message for StagedTokenBundle {
         self.bundle = ::buffa::MessageField::none();
         self.live_secret_ref = ::buffa::MessageField::none();
         self.live_bundle_generation = 0u64;
+        self.recorded_at = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for StagedTokenBundle {
