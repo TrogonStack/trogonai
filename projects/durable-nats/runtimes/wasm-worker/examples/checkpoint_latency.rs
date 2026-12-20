@@ -124,6 +124,14 @@ async fn sample(
 
 #[tokio::main]
 async fn main() {
+    let tracing = durable_nats_tracing::init("durable-nats-checkpoint");
+    benchmark(tracing.is_some()).await;
+    if let Some(provider) = tracing {
+        provider.shutdown().expect("flush checkpoint traces");
+    }
+}
+
+async fn benchmark(_tracing: bool) {
     let rounds: usize = std::env::args()
         .nth(1)
         .map(|n| n.parse().unwrap())
@@ -168,6 +176,10 @@ async fn main() {
                 );
             }
         }
+        #[cfg(unix)]
+        if _tracing {
+            tokio::join!(baseline.shutdown(), candidate.shutdown());
+        }
         return;
     }
     // Run one round at a time to interleave different engine binaries
@@ -188,6 +200,10 @@ async fn main() {
                 let origin = format!("checkpoint-bench-{offset}");
                 let transport = server.transport(path, &origin).await;
                 sample(&wasm, transport, Some(path), round, interval, None).await;
+            }
+            #[cfg(unix)]
+            if _tracing {
+                server.shutdown().await;
             }
         }
     }

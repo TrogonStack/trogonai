@@ -128,6 +128,61 @@ corruption, truncation, and inventory change, not scheduler support, resource
 configuration, missing partitions, or consumer saturation. Neither form proves
 that an external effect ran.
 
+## Distributed traces
+
+The Rust SDK and engine emit OpenTelemetry spans independently of the event
+dispatcher. The SDK uses the application's global OpenTelemetry tracer provider
+and current OpenTelemetry context. It installs neither a subscriber nor an
+exporter. Scope a caller's future with `FutureExt::with_context` to attach a
+parent across awaits. A plain `tracing` subscriber alone does not export spans.
+
+The engine binary and the checkpoint example export batched OTLP over HTTP
+with protobuf when configured. Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to the
+full traces URL, or `OTEL_EXPORTER_OTLP_ENDPOINT` to the collector base URL.
+With neither set, or with `OTEL_SDK_DISABLED=true`, they skip exporter setup.
+Use a trusted collector and set a sampling policy before enabling this on a
+busy deployment. Each journal read can generate several spans.
+
+For a diagnostic run, build the engine and counter component as described in
+[Wasm recovery](wasm-runtime.md). From `runtimes/wasm-worker`, with Docker and
+a local collector listening, run
+
+```sh
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces \
+  cargo run --example checkpoint_latency -- 1
+```
+
+Find `process task` in service `durable-nats-checkpoint`. Expand `load journal`
+and select a `read journal entry` on the same trace. Checkpoint recovery also
+shows `search checkpoints` and, when a marker exists, `read checkpoint`.
+Keep traces off for baseline latency measurements.
+
+| Span | What it measures |
+| --- | --- |
+| `call engine` | Request preparation, transport and response envelope decoding |
+| `send request` | Client round trip, tagged with `durable_nats.transport` (`nats` or `connect`) |
+| `subscribe inbox`, `publish request`, `await reply` | Native client subscription, local publish call and wait for the response |
+| `send HTTP request`, `read HTTP response` | Connect request through response headers, then body read |
+| `process request`, `POST` | Engine handling on NATS or Connect in service `durable-nats` |
+| `execute request`, `load state`, `save state` | Shared executor and individual load and save attempts, including cache hits and retries |
+| `publish reply` | Native engine's local reply publish call |
+
+The engine spans overlap the client's wait. Compare individual trace timelines
+with synchronized clocks. A publish call can finish before the broker receives
+the message. The gap before engine processing includes scheduling and delivery.
+These spans cannot separate JetStream enqueue from consumer pull time.
+On Unix the traced example requests graceful engine shutdown to flush the
+last batch. Abrupt termination can lose spans.
+
+Each request carries only W3C `traceparent` and optional `tracestate` for tracing.
+The NATS payload limit includes these headers. The engine uses a valid remote
+parent for a single request and links an existing ambient span. Missing or
+invalid parents leave the ambient context in place. Each worker attempt starts
+from its current context. Workflow state and journal entries never supply or
+store the trace parent. Instrumentation omits baggage, payloads, identifiers
+and error text. It does not enable NATS message path tracing. See
+[ADR 0042](../../../docs/adr/0042-nats-trace-context-and-message-path-tracing.md).
+
 ## Not covered
 
 - No metrics exporter or metrics endpoint. Events are `tracing` output and an
