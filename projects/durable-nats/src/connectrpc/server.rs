@@ -1852,7 +1852,34 @@ pub fn build_router(config: ConnectState) -> axum::Router {
     .register(connect_router);
     let connect_router = Arc::new(WorkerServiceImpl { state }).register(connect_router);
 
-    axum::Router::new().fallback_service(connect_router.into_axum_service())
+    axum::Router::new()
+        .fallback_service(connect_router.into_axum_service())
+        .layer(axum::middleware::from_fn(trace_request))
+}
+
+fn trace_request(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> impl std::future::Future<Output = axum::response::Response> + Send {
+    let header = |name: &'static str| {
+        let mut values = request.headers().get_all(name).iter();
+        let value = values.next()?;
+        values.next().is_none().then(|| value.clone())
+    };
+    let parent = header("traceparent");
+    let state = header("tracestate");
+    durable_nats_tracing::server(
+        "connect",
+        parent.as_ref().and_then(|v| v.to_str().ok()),
+        state.as_ref().and_then(|v| v.to_str().ok()),
+        async move {
+            let response = next.run(request).await;
+            if response.status().is_server_error() {
+                durable_nats_tracing::error();
+            }
+            response
+        },
+    )
 }
 
 // ---- WorkerService implementation ----

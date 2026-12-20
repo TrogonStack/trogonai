@@ -149,6 +149,7 @@ fn create_schedule_command(id: &str) -> Vec<u8> {
                         nanos: 0,
                         ..buffa_types::google::protobuf::Duration::default()
                     }),
+                    starts_at: buffa::MessageField::none(),
                 }
                 .into(),
             ),
