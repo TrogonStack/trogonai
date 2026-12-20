@@ -87,8 +87,10 @@ struct InboxHistoryResponse {
 }
 
 async fn own(reads: &Reads, headers: HeaderMap, key: &str) -> Result<Caller, ReadError> {
-    // Claiming inbox work changes state on a GET, so it never rides on a browser session cookie.
-    if !headers.contains_key(AUTHORIZATION) && crate::sign_in::has_session(&headers) {
+    // Claiming inbox work changes state on a GET, so it never rides on a browser session.
+    if reads.gateway.auth.trusted_proxy().is_some()
+        || (!headers.contains_key(AUTHORIZATION) && crate::sign_in::has_session(&headers))
+    {
         return Err(FORBIDDEN);
     }
     let (caller, scope) = authenticate_scoped(reads, headers).await?;

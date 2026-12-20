@@ -11,9 +11,9 @@ use trogonai_harness_host::private_state::PrivateStore;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_session::DurableSessionPreferences;
-use trogonai_harness_session::child_store::{ManagedChildKind, ManagedName, Mode, SessionChildCapability};
+use trogonai_harness_session::child_store::{ManagedChildKind, ManagedName};
 use trogonai_harness_session::durable_state::DurableSessionState;
-use trogonai_harness_session::layout::{self, WorkspaceRoot as SessionWorkspaceRoot};
+use trogonai_harness_session::layout::WorkspaceRoot as SessionWorkspaceRoot;
 use trogonai_harness_session::log::Options;
 use trogonai_harness_session::log_markers::OpenMode;
 use trogonai_harness_session::native_writable::NativeWritableSession;
@@ -56,18 +56,10 @@ fn writable_session() -> NativeWritableSession {
         OpenMode::Writable,
     );
     let mut writable =
-        block_on(root.start_writable_session(state, &Options::default(), &host)).expect("a fresh session starts");
-    // What a production start installs, done by hand because that layer is
-    // private to the session crate.
-    let display_path = layout::session_dir(sessions_root, writable.log().session_id());
-    let capability = block_on(SessionChildCapability::init(
-        writable.log().store().handle().clone(),
-        display_path.to_string_lossy(),
-        Mode::Writable,
-    ))
-    .expect("a fresh session's directory accepts a child capability");
-    writable.install_child_capability(capability);
-    NativeWritableSession::from_event_log(writable)
+        block_on(root.start_conversation_session(state, &Options::default(), &host)).expect("a fresh session starts");
+    block_on(trogonai_harness_session::start::attach_loaded_writable_child_capability(sessions_root, &mut writable))
+        .expect("a fresh session's directory accepts a child capability");
+    NativeWritableSession::from_conversation(writable)
 }
 
 fn transcripts(log: &SessionLog) -> SessionTranscripts {
