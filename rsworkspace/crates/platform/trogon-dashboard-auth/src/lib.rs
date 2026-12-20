@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 mod constants;
+pub mod proxy;
 
 pub use constants::*;
 

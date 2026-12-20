@@ -105,7 +105,7 @@ fn setup(provider: Arc<RecordingModel>) -> PromptHandles<OfflineTransport> {
     );
     let workspace_root = session.settings().workspace_root.clone();
     let writable = futures_executor::block_on(
-        root.start_writable_session(
+        root.start_conversation_session(
             trogonai_harness_session::DurableSessionState::new(
                 session.session_id.clone(),
                 trogonai_harness_session::WorkspaceRoot::new(
@@ -127,7 +127,7 @@ fn setup(provider: Arc<RecordingModel>) -> PromptHandles<OfflineTransport> {
     )
     .expect("writable session log");
     session.log = crate::active_session::SessionLog::writable(
-        trogonai_harness_session::NativeWritableSession::EventLog(writable),
+        trogonai_harness_session::NativeWritableSession::from_conversation(writable),
     );
     state.connection.borrow_mut().workspace_root = Some(workspace_root);
     state.active_session = Some(session);

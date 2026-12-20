@@ -1,6 +1,5 @@
 //! Every constant the crate names, in one place, so a limit or a marker is changed where it is read.
 
-use std::num::NonZeroU64;
 use std::time::Duration;
 
 use crate::conversation_import::Control;
@@ -451,9 +450,6 @@ pub(crate) const TEXT_FRAME_SCHEMA: u8 = 6;
 pub(crate) const IMAGE_FRAME_SCHEMA: u8 = 7;
 
 pub(crate) const METADATA_SCHEMA: u8 = 8;
-
-/// The first frame every migrated log begins with.
-pub(crate) const FIRST_SEQ: NonZeroU64 = NonZeroU64::new(1).expect("one is not zero");
 
 pub(crate) const NATIVE_EMBED_LOCK_DEADLINE: Duration = Duration::from_secs(2);
 

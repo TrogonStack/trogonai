@@ -2,6 +2,29 @@ import { request } from 'node:http';
 
 export class RelayStartupError extends Error {}
 
+export type ConsoleAuthMode = 'oidc' | 'trusted-proxy';
+
+export function consoleListener(origin: string, env: NodeJS.ProcessEnv) {
+  const authMode = env.TROGONAI_CONSOLE_AUTH_MODE ?? 'oidc';
+  if (authMode !== 'oidc' && authMode !== 'trusted-proxy') {
+    throw new RelayStartupError('Set TROGONAI_CONSOLE_AUTH_MODE to oidc or trusted-proxy.');
+  }
+  const relay = relayPort(env.TROGONAI_PROVIDER_RELAY_PORT, origin);
+  const listen = env.TROGONAI_CONSOLE_LISTEN_PORT;
+  if (
+    listen !== undefined &&
+    (authMode !== 'trusted-proxy' ||
+      !/^[1-9]\d{0,4}$/.test(listen) ||
+      Number(listen) > 65535 ||
+      Number(listen) === relay)
+  ) {
+    throw new RelayStartupError(
+      'TROGONAI_CONSOLE_LISTEN_PORT requires trusted-proxy mode and a valid port separate from the relay.',
+    );
+  }
+  return { authMode, relayPort: relay, port: Number(listen ?? (new URL(origin).port || 443)) } as const;
+}
+
 export function relayPort(value: string | undefined, origin: string) {
   const port = Number(value);
   if (!value || !/^[1-9]\d{0,4}$/.test(value) || port > 65535 || port === Number(new URL(origin).port || 443)) {
