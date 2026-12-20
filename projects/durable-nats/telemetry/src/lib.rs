@@ -8,6 +8,15 @@ use opentelemetry::{
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 use std::future::Future;
 
+#[cfg(feature = "otlp")]
+mod sampling;
+#[cfg(feature = "otlp")]
+mod shutdown;
+#[cfg(feature = "otlp")]
+pub use sampling::local_sampling;
+#[cfg(feature = "otlp")]
+pub use shutdown::shutdown;
+
 struct Headers<'a> {
     parent: Option<&'a str>,
     state: Option<&'a str>,
@@ -136,6 +145,9 @@ pub fn init(service: &'static str) -> Option<opentelemetry_sdk::trace::SdkTracer
         return None;
     };
     let provider = SdkTracerProvider::builder()
+        .with_sampler(local_sampling(
+            opentelemetry_sdk::trace::Config::default().sampler,
+        ))
         .with_resource(Resource::builder().with_service_name(service).build())
         .with_batch_exporter(exporter)
         .build();

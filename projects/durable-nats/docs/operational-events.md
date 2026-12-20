@@ -143,6 +143,16 @@ With neither set, or with `OTEL_SDK_DISABLED=true`, they skip exporter setup.
 Use a trusted collector and set a sampling policy before enabling this on a
 busy deployment. Each journal read can generate several spans.
 
+The standalone engine applies the local root policy from `OTEL_TRACES_SAMPLER`
+and `OTEL_TRACES_SAMPLER_ARG` to each incoming request. For example, use
+`parentbased_traceidratio` with `0.1` for a ten percent sampling probability.
+The engine keeps the remote trace ID for correlation and draws local randomness
+for the decision. Callers cannot force recording or suppression by choosing
+a trace ID or sampled flag. Local child spans inherit the engine decision.
+Independent sampling can leave gaps between services. For a complete diagnostic
+run, use `always_on` on both sides in a controlled environment. Applications
+that supply their own provider control their own trust and sampling policies.
+
 For a diagnostic run, build the engine and counter component as described in
 [Wasm recovery](wasm-runtime.md). From `runtimes/wasm-worker`, with Docker and
 a local collector listening, run
@@ -172,7 +182,9 @@ with synchronized clocks. A publish call can finish before the broker receives
 the message. The gap before engine processing includes scheduling and delivery.
 These spans cannot separate JetStream enqueue from consumer pull time.
 On Unix the traced example requests graceful engine shutdown to flush the
-last batch. Abrupt termination can lose spans.
+last batch. The engine and example allow one second for the final flush.
+A timeout warns on stderr and leaves the command result unchanged. Verify
+both services in the collector because a successful run can still lose spans.
 
 Each request carries only W3C `traceparent` and optional `tracestate` for tracing.
 The NATS payload limit includes these headers. The engine uses a valid remote

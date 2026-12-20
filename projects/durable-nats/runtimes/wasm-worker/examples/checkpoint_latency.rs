@@ -126,9 +126,7 @@ async fn sample(
 async fn main() {
     let tracing = durable_nats_tracing::init("durable-nats-checkpoint");
     benchmark(tracing.is_some()).await;
-    if let Some(provider) = tracing {
-        provider.shutdown().expect("flush checkpoint traces");
-    }
+    durable_nats_tracing::shutdown(tracing);
 }
 
 async fn benchmark(_tracing: bool) {
