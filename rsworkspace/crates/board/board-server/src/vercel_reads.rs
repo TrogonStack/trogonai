@@ -764,6 +764,7 @@ async fn authenticate_scoped(
         .await
         .map_err(|err| match err.code {
             ErrorCode::Unauthenticated => ReadError::UNAUTHORIZED,
+            ErrorCode::Aborted => ReadError(StatusCode::CONFLICT, "aborted", "browser session changed"),
             ErrorCode::PermissionDenied if selected.is_some() => {
                 ReadError(StatusCode::FORBIDDEN, "forbidden", "requested profile is forbidden")
             }
