@@ -835,6 +835,11 @@ impl AcceptancePty {
         let bytes = read_master_until_with_prefix(&self.master, CHILD_TIMEOUT, prefix, |bytes| {
             needles.iter().all(|needle| contains(bytes, needle.as_bytes())) || find_process_by_pid(self.pid).is_none()
         });
+        // The TUI can write its last output and exit between a read and the
+        // check above, so what it left in the terminal is still unread.
+        let bytes = read_master_until_with_prefix(&self.master, Duration::from_secs(1), bytes, |bytes| {
+            needles.iter().all(|needle| contains(bytes, needle.as_bytes()))
+        });
         diagnostic(
             "marker_wait_return",
             needles.iter().all(|needle| contains(&bytes, needle.as_bytes())),
