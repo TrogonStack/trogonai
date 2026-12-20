@@ -173,6 +173,12 @@ workspace_crate(
         # which the Bazel sandbox does not let a test write. It passes under
         # `cargo test`.
         "native_session_commit_concurrency": {"tags": ["manual"]},
+        # This serves the file tools from the components themselves, so it needs
+        # no embedded copy and runs in any build.
+        "file_search_contract": {
+            "data": [_RELEASE_COMPONENTS],
+            "rustc_env": {"TROGONAI_HARNESS_COMPONENTS_DIR": "{package}/../release_tool_components"},
+        },
         "configured_provider_routing": {
             "args": [
                 # These start the agent under a nested sandbox-exec profile, which
