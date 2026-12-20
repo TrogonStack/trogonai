@@ -235,6 +235,29 @@ pub async fn query<S: VaultStore>(
         AgentVaultQueryCase::GetAttempt(request) => {
             AgentVaultQueryReplyCase::from(service.get_attempt(caller, &request.attempt_id).await?)
         }
+        AgentVaultQueryCase::MyVault(request) => {
+            AgentVaultQueryReplyCase::from(service.my_vault(caller, &request.project_id).await?)
+        }
+        AgentVaultQueryCase::ListAttempts(request) => AgentVaultQueryReplyCase::from(
+            service
+                .list_attempts(
+                    caller,
+                    &request.vault_id,
+                    request.item_id.as_deref().unwrap_or(""),
+                    request.status.as_deref().unwrap_or(""),
+                )
+                .await?,
+        ),
+        AgentVaultQueryCase::ListVaultHistory(request) => AgentVaultQueryReplyCase::from(
+            service
+                .list_vault_history(
+                    caller,
+                    &request.vault_id,
+                    request.page_size.unwrap_or(0),
+                    request.page_token.as_deref().unwrap_or(""),
+                )
+                .await?,
+        ),
     };
     Ok(proto::AgentVaultQueryReply { reply: Some(reply) })
 }

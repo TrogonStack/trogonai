@@ -168,6 +168,7 @@ impl ProjectionApply for Apply<'_> {
 }
 
 fn fold_event(projection: &mut Projection, subject: &str, event: &StreamEvent) -> Result<(), TailError> {
+    let at = event.recorded_at.timestamp_millis();
     let decode = |error: &dyn std::fmt::Display| TailError::Decode {
         subject: subject.to_owned(),
         message: error.to_string(),
@@ -181,7 +182,7 @@ fn fold_event(projection: &mut Projection, subject: &str, event: &StreamEvent) -
             event.decode::<v1alpha1::AgentVaultEvent>().map_err(|e| decode(&e))?
         {
             projection
-                .apply_vault(vault_id, std::slice::from_ref(&decoded))
+                .apply_vault(vault_id, std::slice::from_ref(&decoded), at)
                 .map_err(|e| fold(&e))?;
         }
     } else if subject.starts_with(ITEM_SUBJECT_PREFIX) {
@@ -189,7 +190,7 @@ fn fold_event(projection: &mut Projection, subject: &str, event: &StreamEvent) -
             event.decode::<v1alpha1::VaultItemEvent>().map_err(|e| decode(&e))?
         {
             projection
-                .apply_items(std::slice::from_ref(&decoded))
+                .apply_items(std::slice::from_ref(&decoded), at)
                 .map_err(|e| fold(&e))?;
         }
     } else if let Some(grant_id) = subject.strip_prefix(GRANT_SUBJECT_PREFIX) {
@@ -203,7 +204,7 @@ fn fold_event(projection: &mut Projection, subject: &str, event: &StreamEvent) -
             }
             if let Some(vault_id) = projection.grant_vault(grant_id).map(str::to_owned) {
                 projection
-                    .apply_grants(&vault_id, std::slice::from_ref(&decoded))
+                    .apply_grants(&vault_id, std::slice::from_ref(&decoded), at)
                     .map_err(|e| fold(&e))?;
             }
         }
@@ -220,7 +221,7 @@ fn fold_event(projection: &mut Projection, subject: &str, event: &StreamEvent) -
         }
         if let Some((vault, agent)) = projection.attempt_owner(attempt_id) {
             projection
-                .apply_attempts(&vault, &agent, std::slice::from_ref(&decoded))
+                .apply_attempts(&vault, &agent, std::slice::from_ref(&decoded), at)
                 .map_err(|e| fold(&e))?;
         }
     }

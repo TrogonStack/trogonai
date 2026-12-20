@@ -28,6 +28,18 @@ fn text_ids_round_trip_through_proto() {
     assert!(!id.matches(&ProfileId::parse("profile_2").unwrap().to_proto()));
 }
 
+/// The vector the console bridge derives vault ids with. Changing the
+/// derivation breaks every stored vault id, so this must never change.
+#[test]
+fn the_vault_id_of_an_owner_is_pinned() {
+    let project = ProjectId::parse("project-1").unwrap();
+    let owner = PrincipalId::parse("alice").unwrap();
+    assert_eq!(
+        VaultId::for_owner(&project, &owner).as_str(),
+        "811204f1-c169-5a92-9c7b-e6706fb4d644"
+    );
+}
+
 #[test]
 fn uuid_ids_check_their_version() {
     let project = ProjectId::parse("project_1").unwrap();

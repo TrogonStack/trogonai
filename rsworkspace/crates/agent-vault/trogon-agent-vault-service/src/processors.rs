@@ -366,7 +366,7 @@ impl<S: VaultStore> AgentVaultService<S> {
                 };
                 let result = store::run(&self.0.store, &command, service, None).await?;
                 let events = result.events.into_vec();
-                self.fold(|p| p.apply_attempts(vault, agent_id, &events))
+                self.fold(|p, at| p.apply_attempts(vault, agent_id, &events, at))
             }};
         }
         let attempt = self.attempt_state(attempt_id).await?;

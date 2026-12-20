@@ -13,6 +13,13 @@ pub mod agent_vault_query {
         GetItem(::buffa::alloc::boxed::Box<super::super::super::GetItemRequest>),
         ListGrants(::buffa::alloc::boxed::Box<super::super::super::ListGrantsRequest>),
         GetAttempt(::buffa::alloc::boxed::Box<super::super::super::GetAttemptRequest>),
+        MyVault(::buffa::alloc::boxed::Box<super::super::super::GetMyVaultRequest>),
+        ListAttempts(
+            ::buffa::alloc::boxed::Box<super::super::super::ListAttemptsRequest>,
+        ),
+        ListVaultHistory(
+            ::buffa::alloc::boxed::Box<super::super::super::ListVaultHistoryRequest>,
+        ),
     }
     impl ::buffa::Oneof for Query {}
     impl From<super::super::super::GetVaultSummaryRequest> for Query {
@@ -66,6 +73,38 @@ pub mod agent_vault_query {
             Self::Some(Query::from(v))
         }
     }
+    impl From<super::super::super::GetMyVaultRequest> for Query {
+        fn from(v: super::super::super::GetMyVaultRequest) -> Self {
+            Self::MyVault(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::GetMyVaultRequest> for ::core::option::Option<Query> {
+        fn from(v: super::super::super::GetMyVaultRequest) -> Self {
+            Self::Some(Query::from(v))
+        }
+    }
+    impl From<super::super::super::ListAttemptsRequest> for Query {
+        fn from(v: super::super::super::ListAttemptsRequest) -> Self {
+            Self::ListAttempts(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::ListAttemptsRequest>
+    for ::core::option::Option<Query> {
+        fn from(v: super::super::super::ListAttemptsRequest) -> Self {
+            Self::Some(Query::from(v))
+        }
+    }
+    impl From<super::super::super::ListVaultHistoryRequest> for Query {
+        fn from(v: super::super::super::ListVaultHistoryRequest) -> Self {
+            Self::ListVaultHistory(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::ListVaultHistoryRequest>
+    for ::core::option::Option<Query> {
+        fn from(v: super::super::super::ListVaultHistoryRequest) -> Self {
+            Self::Some(Query::from(v))
+        }
+    }
     impl ::serde::Serialize for Query {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -89,6 +128,15 @@ pub mod agent_vault_query {
                 Self::GetAttempt(v) => {
                     map.serialize_entry("getAttempt", &**v)?;
                 }
+                Self::MyVault(v) => {
+                    map.serialize_entry("myVault", &**v)?;
+                }
+                Self::ListAttempts(v) => {
+                    map.serialize_entry("listAttempts", &**v)?;
+                }
+                Self::ListVaultHistory(v) => {
+                    map.serialize_entry("listVaultHistory", &**v)?;
+                }
             }
             map.end()
         }
@@ -104,6 +152,8 @@ pub mod agent_vault_query_reply {
         Item(::buffa::alloc::boxed::Box<super::super::super::ItemView>),
         GrantList(::buffa::alloc::boxed::Box<super::super::super::GrantListView>),
         Attempt(::buffa::alloc::boxed::Box<super::super::super::AttemptView>),
+        AttemptList(::buffa::alloc::boxed::Box<super::super::super::AttemptListView>),
+        VaultHistory(::buffa::alloc::boxed::Box<super::super::super::VaultHistoryView>),
     }
     impl ::buffa::Oneof for Reply {}
     impl From<super::super::super::VaultSummaryView> for Reply {
@@ -156,6 +206,26 @@ pub mod agent_vault_query_reply {
             Self::Some(Reply::from(v))
         }
     }
+    impl From<super::super::super::AttemptListView> for Reply {
+        fn from(v: super::super::super::AttemptListView) -> Self {
+            Self::AttemptList(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::AttemptListView> for ::core::option::Option<Reply> {
+        fn from(v: super::super::super::AttemptListView) -> Self {
+            Self::Some(Reply::from(v))
+        }
+    }
+    impl From<super::super::super::VaultHistoryView> for Reply {
+        fn from(v: super::super::super::VaultHistoryView) -> Self {
+            Self::VaultHistory(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::VaultHistoryView> for ::core::option::Option<Reply> {
+        fn from(v: super::super::super::VaultHistoryView) -> Self {
+            Self::Some(Reply::from(v))
+        }
+    }
     impl ::serde::Serialize for Reply {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -178,6 +248,12 @@ pub mod agent_vault_query_reply {
                 }
                 Self::Attempt(v) => {
                     map.serialize_entry("attempt", &**v)?;
+                }
+                Self::AttemptList(v) => {
+                    map.serialize_entry("attemptList", &**v)?;
+                }
+                Self::VaultHistory(v) => {
+                    map.serialize_entry("vaultHistory", &**v)?;
                 }
             }
             map.end()

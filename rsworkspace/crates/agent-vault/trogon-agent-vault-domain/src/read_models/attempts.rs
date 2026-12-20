@@ -86,6 +86,10 @@ impl VaultUseAttemptView {
         self.state.use_kind()
     }
 
+    pub fn item_id(&self) -> Option<String> {
+        self.state.item_id().map(|id| id.as_str().to_owned())
+    }
+
     pub fn outcome(&self) -> Option<AttemptOutcome> {
         Some(match self.state.status()? {
             AttemptStatus::Started => AttemptOutcome::Pending,

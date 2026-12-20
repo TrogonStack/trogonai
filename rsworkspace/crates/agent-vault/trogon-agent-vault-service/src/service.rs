@@ -245,12 +245,14 @@ impl<S: VaultStore> AgentVaultService<S> {
 
     pub(crate) fn fold(
         &self,
-        apply: impl FnOnce(&mut Projection) -> Result<(), trogon_agent_vault_domain::read_models::ReadModelError>,
+        apply: impl FnOnce(&mut Projection, i64) -> Result<(), trogon_agent_vault_domain::read_models::ReadModelError>,
     ) -> Result<(), ServiceError> {
         if self.0.tail.is_some() {
             return Ok(());
         }
-        apply(&mut self.projection()).map_err(|e| ServiceError::Internal(e.to_string()))
+        // Without a tail there is no store record time, so the fold time stands in.
+        let at = chrono::Utc::now().timestamp_millis();
+        apply(&mut self.projection(), at).map_err(|e| ServiceError::Internal(e.to_string()))
     }
 
     /// Runs `$command` against its stream and folds the events it appended into
@@ -273,7 +275,7 @@ impl<S: VaultStore> AgentVaultService<S> {
     {
         let result = store::run(&self.0.store, command, principal, None).await?;
         let events = result.events.into_vec();
-        self.fold(|p| p.apply_vault(vault_id.as_str(), &events))
+        self.fold(|p, at| p.apply_vault(vault_id.as_str(), &events, at))
     }
 
     pub(crate) async fn run_item<C>(&self, command: &C, principal: &CommandPrincipal) -> Result<(), ServiceError>
@@ -289,7 +291,7 @@ impl<S: VaultStore> AgentVaultService<S> {
     {
         let result = store::run(&self.0.store, command, principal, None).await?;
         let events = result.events.into_vec();
-        self.fold(|p| p.apply_items(&events))
+        self.fold(|p, at| p.apply_items(&events, at))
     }
 
     /// Opens the owner's vault in `project_id` and returns its id.
@@ -784,7 +786,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         let grant_id = command.grant_id().clone();
         let result = store::run(&self.0.store, &command, caller, None).await?;
         let events = result.events.into_vec();
-        self.fold(|p| p.apply_grants(vault_id.as_str(), &events))?;
+        self.fold(|p, at| p.apply_grants(vault_id.as_str(), &events, at))?;
         Ok(grant_id)
     }
 
@@ -815,7 +817,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         }
         let result = store::run(&self.0.store, &RevokeVaultUseGrant { grant_id }, caller, None).await?;
         let events = result.events.into_vec();
-        self.fold(|p| p.apply_grants(vault_id.as_str(), &events))
+        self.fold(|p, at| p.apply_grants(vault_id.as_str(), &events, at))
     }
 
     async fn require_owner_or_administrator(
@@ -920,7 +922,7 @@ impl<S: VaultStore> AgentVaultService<S> {
         };
         let result = store::run(&self.0.store, &command, caller, None).await?;
         let events = result.events.into_vec();
-        self.fold(|p| p.apply_attempts(vault_id.as_str(), agent.as_str(), &events))?;
+        self.fold(|p, at| p.apply_attempts(vault_id.as_str(), agent.as_str(), &events, at))?;
         Ok(attempt_id)
     }
 }

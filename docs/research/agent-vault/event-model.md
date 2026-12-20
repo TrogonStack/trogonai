@@ -401,6 +401,14 @@ Counts, status, and last-four display are projections, not events.
 | `VaultUseAttemptView` | Outcome of one use | attempt events |
 | `LiveEnvironmentSecretNames` | Uniqueness of `variable_name` | env secret reserve, destroy |
 | `VaultUseTodo` | Processor work queue | reserved items, started attempts |
+| `VaultHistory` | Owner-visible audit timeline, newest first, paged | vault, item, grant and attempt events |
+
+Times are not on events. The service stamps views from the store's recorded
+time of each event: vault `created_at` and `updated_at`, item `created_at` and
+`updated_at`, grant `granted_at` and `revoked_at`, attempt `started_at` and
+`finished_at`. A history entry carries only the event kind, subject ids, use
+kind, failure reason and `occurred_at`. Claim events are bookkeeping and stay
+out of history.
 
 `VaultItemList` joins `profile_id` to mutable metadata for username, contact
 label, and card nickname. The join is a query concern. Events stay free of

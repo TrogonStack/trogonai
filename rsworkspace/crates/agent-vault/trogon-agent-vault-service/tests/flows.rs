@@ -789,3 +789,176 @@ async fn a_call_claimed_by_another_instance_is_left_alone_until_it_times_out() {
         Some(trogon_agent_vault_domain::attempt::AttemptStatus::Succeeded)
     );
 }
+
+fn millis(
+    t: &buffa::MessageField<
+        buffa_types::google::protobuf::Timestamp,
+        buffa::Inline<buffa_types::google::protobuf::Timestamp>,
+    >,
+) -> i64 {
+    let t = t.as_option().expect("timestamp set");
+    t.seconds * 1000 + i64::from(t.nanos) / 1_000_000
+}
+
+#[tokio::test]
+async fn my_vault_resolves_the_owners_vault_for_a_project() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let missing = h.service.my_vault(&alice, PROJECT).await.expect_err("none yet");
+    assert!(matches!(missing, ServiceError::NotFound(_)), "{missing:?}");
+    let vault = h.open(&alice).await;
+    let mine = h.service.my_vault(&alice, PROJECT).await.unwrap();
+    assert_eq!(mine.vault_id, vault);
+    let other = h
+        .service
+        .my_vault(&person("bob"), PROJECT)
+        .await
+        .expect_err("bob has none");
+    assert!(matches!(other, ServiceError::NotFound(_)), "{other:?}");
+    let denied = h.service.my_vault(&agent("bot"), PROJECT).await.expect_err("denied");
+    assert!(matches!(denied, ServiceError::Denied(_)), "{denied:?}");
+}
+
+#[tokio::test]
+async fn attempts_are_listed_for_the_owner_and_scoped_for_an_agent() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let vault = h.open(&alice).await;
+    let one = h.login(&alice, &vault, "one.example").await;
+    let two = h.login(&alice, &vault, "two.example").await;
+    for item in [&one, &two] {
+        h.service.grant_use(&alice, &vault, item, "bot").await.unwrap();
+        h.service.grant_use(&alice, &vault, item, "rival").await.unwrap();
+    }
+    let bot = agent("bot");
+    h.service.request_use(&bot, &vault, &one, "s", None).await.unwrap();
+    h.service.request_use(&bot, &vault, &two, "s", None).await.unwrap();
+    h.service
+        .request_use(&agent("rival"), &vault, &one, "s", None)
+        .await
+        .unwrap();
+    h.pass().await;
+
+    let all = h.service.list_attempts(&alice, &vault, "", "").await.unwrap();
+    assert_eq!(all.attempts.len(), 3);
+    assert!(
+        all.attempts
+            .iter()
+            .all(|a| a.status == "succeeded" && a.agent_id.is_some())
+    );
+    assert!(
+        all.attempts
+            .iter()
+            .all(|a| a.started_at.is_set() && a.finished_at.is_set())
+    );
+    let by_item = h.service.list_attempts(&alice, &vault, &one, "").await.unwrap();
+    assert_eq!(by_item.attempts.len(), 2);
+    let none = h.service.list_attempts(&alice, &vault, "", "failed").await.unwrap();
+    assert!(none.attempts.is_empty());
+    let done = h.service.list_attempts(&alice, &vault, "", "succeeded").await.unwrap();
+    assert_eq!(done.attempts.len(), 3);
+    let own = h.service.list_attempts(&bot, &vault, "", "").await.unwrap();
+    assert_eq!(own.attempts.len(), 2);
+    assert!(own.attempts.iter().all(|a| a.agent_id.as_deref() == Some("bot")));
+    let denied = h
+        .service
+        .list_attempts(&person("mallory"), &vault, "", "")
+        .await
+        .expect_err("denied");
+    assert!(matches!(denied, ServiceError::Denied(_)), "{denied:?}");
+    let bad = h.service.list_attempts(&alice, &vault, "", "weird").await;
+    assert!(bad.is_err());
+}
+
+#[tokio::test]
+async fn the_history_is_paged_newest_first_and_holds_no_secrets() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let vault = h.open(&alice).await;
+    let item = h.login(&alice, &vault, "example.com").await;
+    let grant = h
+        .service
+        .grant_use(&alice, &vault, &item, "bot")
+        .await
+        .unwrap()
+        .to_string();
+    h.service
+        .request_use(&agent("bot"), &vault, &item, "s", None)
+        .await
+        .unwrap();
+    h.pass().await;
+    h.service.revoke_grant(&alice, &vault, &grant).await.unwrap();
+
+    let full = h.service.list_vault_history(&alice, &vault, 0, "").await.unwrap();
+    assert!(full.next_page_token.is_none() || full.next_page_token.as_deref() == Some(""));
+    let kinds: Vec<_> = full.entries.iter().map(|e| e.kind.as_str()).collect();
+    assert_eq!(kinds.first().copied(), Some("VaultUseGrantRevoked"), "{kinds:?}");
+    assert_eq!(kinds.last().copied(), Some("AgentVaultOpened"), "{kinds:?}");
+    assert!(
+        kinds.iter().all(|k| !k.contains("Dispatched")),
+        "claims are bookkeeping: {kinds:?}"
+    );
+    let streams: Vec<_> = full.entries.iter().map(|e| e.stream.as_str()).collect();
+    for expected in ["vault", "item", "grant", "attempt"] {
+        assert!(streams.contains(&expected), "{streams:?}");
+    }
+    assert!(full.entries.windows(2).all(|w| w[0].position > w[1].position));
+    assert!(
+        full.entries
+            .windows(2)
+            .all(|w| millis(&w[0].occurred_at) >= millis(&w[1].occurred_at))
+    );
+    let rendered = format!("{full:?}");
+    assert!(
+        !rendered.contains("hunter2") && !rendered.to_lowercase().contains("password"),
+        "{rendered}"
+    );
+
+    let mut seen = Vec::new();
+    let mut token = String::new();
+    loop {
+        let page = h.service.list_vault_history(&alice, &vault, 2, &token).await.unwrap();
+        assert!(page.entries.len() <= 2);
+        seen.extend(page.entries.iter().map(|e| e.position));
+        match page.next_page_token.filter(|t| !t.is_empty()) {
+            Some(next) => token = next,
+            None => break,
+        }
+    }
+    let all: Vec<_> = full.entries.iter().map(|e| e.position).collect();
+    assert_eq!(seen, all);
+    let bad = h.service.list_vault_history(&alice, &vault, 2, "nonsense").await;
+    assert!(bad.is_err());
+    let denied = h
+        .service
+        .list_vault_history(&agent("bot"), &vault, 0, "")
+        .await
+        .expect_err("denied");
+    assert!(matches!(denied, ServiceError::Denied(_)), "{denied:?}");
+}
+
+#[tokio::test]
+async fn item_grant_and_vault_views_carry_timestamps() {
+    let h = Harness::new();
+    let alice = person("alice");
+    let vault = h.open(&alice).await;
+    let item = h.login(&alice, &vault, "example.com").await;
+    let grant = h
+        .service
+        .grant_use(&alice, &vault, &item, "bot")
+        .await
+        .unwrap()
+        .to_string();
+    let view = h.service.get_item(&alice, &vault, &item).await.unwrap();
+    assert!(millis(&view.created_at) > 0);
+    assert!(millis(&view.updated_at) >= millis(&view.created_at));
+    let grants = h.service.list_grants(&alice, &vault, "").await.unwrap();
+    assert!(grants.grants[0].granted_at.is_set());
+    assert!(!grants.grants[0].revoked_at.is_set());
+    h.service.revoke_grant(&alice, &vault, &grant).await.unwrap();
+    let grants = h.service.list_grants(&alice, &vault, "").await.unwrap();
+    assert!(millis(&grants.grants[0].revoked_at) >= millis(&grants.grants[0].granted_at));
+    let summary = h.service.vault_summary(&alice, &vault).await.unwrap();
+    assert!(millis(&summary.created_at) > 0);
+    assert!(millis(&summary.updated_at) >= millis(&summary.created_at));
+}

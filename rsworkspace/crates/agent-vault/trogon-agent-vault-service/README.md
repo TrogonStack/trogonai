@@ -111,6 +111,18 @@ put, rotate and destroy ports. There is no Agent Vault source kind in
 `SecretRef` is `vault-item/<item id>`, and the credential version equals the
 domain `SecretVersion`. A dedicated source kind is a follow-up.
 
+## Queries
+
+Every query is a case of `AgentVaultQuery` on the one query endpoint:
+`get_vault_summary`, `list_items`, `get_item`, `list_grants`, `get_attempt`,
+`my_vault` (the caller's vault for a project, or not-found; persons only),
+`list_attempts` (owner, administrator or service see all attempts on the
+vault, an agent sees its own; filter by item and by status `pending`,
+`succeeded` or `failed`) and `list_vault_history` (newest first; `page_size`
+defaults to 50 and is capped at 200; `page_token` is the `next_page_token` of
+the previous page, empty at the end). Views carry `google.protobuf.Timestamp`
+fields taken from the store's recorded time.
+
 ## Durability
 
 A service built with `AgentVaultService::following_with_snapshots` keeps its
@@ -118,7 +130,8 @@ projection in the `AGENT_VAULT_PROJECTION` bucket (created by `provision`): one
 gzip-compressed JSON value holding the read models and the checkpoint, written
 as a single put so the two never disagree. A restart loads it and replays only
 the events after the checkpoint; the tail saves again after it has applied 200
-more events. A missing, corrupt or version-mismatched value, or a checkpoint
+more events. History grows the saved value, so a long-lived vault approaches
+the limit sooner. A missing, corrupt or version-mismatched value, or a checkpoint
 ahead of the stream, falls back to a full replay. The value must fit the
 bucket's payload limit (about 1 MiB compressed); a save that does not fit is
 logged and skipped, and replay remains the fallback. Instants are not saved:

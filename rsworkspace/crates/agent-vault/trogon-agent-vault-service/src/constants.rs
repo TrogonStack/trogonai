@@ -70,6 +70,6 @@ pub const PROJECTION_BUCKET: &str = "AGENT_VAULT_PROJECTION";
 pub const PROJECTION_KEY: &str = "projection";
 /// The format of the saved projection. A value of another format is ignored
 /// and the projection is rebuilt from the first event.
-pub const PROJECTION_FORMAT_VERSION: u32 = 1;
+pub const PROJECTION_FORMAT_VERSION: u32 = 2;
 /// How many events a catch-up applies before the projection is saved again.
 pub const PROJECTION_SAVE_EVERY: usize = 200;

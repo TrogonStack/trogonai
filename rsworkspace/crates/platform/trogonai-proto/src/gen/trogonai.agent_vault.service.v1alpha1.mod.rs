@@ -29,6 +29,9 @@ pub mod __buffa {
         reg.register_json_any(super::__GET_ITEM_REQUEST_JSON_ANY);
         reg.register_json_any(super::__LIST_GRANTS_REQUEST_JSON_ANY);
         reg.register_json_any(super::__GET_ATTEMPT_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__GET_MY_VAULT_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__LIST_ATTEMPTS_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__LIST_VAULT_HISTORY_REQUEST_JSON_ANY);
         reg.register_json_any(super::__AGENT_VAULT_QUERY_JSON_ANY);
         reg.register_json_any(super::__ITEM_COUNTS_VIEW_JSON_ANY);
         reg.register_json_any(super::__VAULT_SUMMARY_VIEW_JSON_ANY);
@@ -37,6 +40,9 @@ pub mod __buffa {
         reg.register_json_any(super::__GRANT_VIEW_JSON_ANY);
         reg.register_json_any(super::__GRANT_LIST_VIEW_JSON_ANY);
         reg.register_json_any(super::__ATTEMPT_VIEW_JSON_ANY);
+        reg.register_json_any(super::__ATTEMPT_LIST_VIEW_JSON_ANY);
+        reg.register_json_any(super::__VAULT_HISTORY_ENTRY_JSON_ANY);
+        reg.register_json_any(super::__VAULT_HISTORY_VIEW_JSON_ANY);
         reg.register_json_any(super::__AGENT_VAULT_QUERY_REPLY_JSON_ANY);
         reg.register_json_any(super::__ADD_LOGIN_REQUEST_JSON_ANY);
         reg.register_json_any(super::__ADD_PAYMENT_CARD_REQUEST_JSON_ANY);

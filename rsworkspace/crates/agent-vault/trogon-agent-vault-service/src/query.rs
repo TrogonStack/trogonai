@@ -5,7 +5,11 @@
 //! processor token, a PAN or a CVV, and the profile store holds none of them
 //! either, so none can reach a reply.
 
-use trogon_agent_vault_domain::domain::{ItemKind, PrincipalId, ProfileId, UseKind};
+use std::time::{Duration, UNIX_EPOCH};
+
+use buffa::MessageField;
+use buffa_types::google::protobuf::Timestamp;
+use trogon_agent_vault_domain::domain::{ItemKind, PrincipalId, ProfileId, ProjectId, UseKind, VaultId};
 use trogon_agent_vault_domain::read_models::{AttemptOutcome, GrantRow, ItemCounts, ItemRow, UseDetail};
 use trogon_decider_runtime::CommandPrincipal;
 use trogon_identity_types::PrincipalKind;
@@ -13,10 +17,23 @@ use trogonai_proto::agent_vault::service_v1alpha1 as wire;
 
 use crate::error::ServiceError;
 use crate::ports::Profile;
+use crate::projection::{AttemptEntry, GrantStamp};
 use crate::service::{
     AgentVaultService, domain_principal, invalid, parse_attempt, parse_item, parse_vault, port_error,
 };
 use crate::store::VaultStore;
+
+/// Milliseconds since the Unix epoch as a wire timestamp; unset when the
+/// projection has no time for the fact.
+fn stamp(millis: i64) -> MessageField<Timestamp, buffa::Inline<Timestamp>> {
+    match u64::try_from(millis) {
+        Ok(millis) if millis > 0 => MessageField::some(Timestamp::from(UNIX_EPOCH + Duration::from_millis(millis))),
+        _ => MessageField::none(),
+    }
+}
+
+const DEFAULT_HISTORY_PAGE: usize = 50;
+const MAX_HISTORY_PAGE: usize = 200;
 
 fn counts_view(counts: ItemCounts) -> wire::ItemCountsView {
     let n = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
@@ -113,14 +130,66 @@ fn searchable(view: &wire::ItemView) -> String {
     text.to_lowercase()
 }
 
-fn grant_view(row: GrantRow) -> wire::GrantView {
+fn grant_view(row: GrantRow, stamps: Option<GrantStamp>) -> wire::GrantView {
     wire::GrantView {
         grant_id: row.grant_id,
         item_id: row.item_id,
         agent_id: row.agent_id,
         use_kind: row.use_kind.as_str().to_owned(),
         live: row.live,
+        granted_at: stamps.map_or_else(MessageField::none, |s| stamp(s.granted_at)),
+        revoked_at: stamps.and_then(|s| s.revoked_at).map_or_else(MessageField::none, stamp),
     }
+}
+
+fn attempt_view(attempt_id: &str, entry: &AttemptEntry) -> wire::AttemptView {
+    let mut view = wire::AttemptView {
+        attempt_id: attempt_id.to_owned(),
+        use_kind: entry
+            .view
+            .use_kind()
+            .map(UseKind::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        status: "started".to_owned(),
+        item_id: entry.view.item_id(),
+        agent_id: Some(entry.agent_id.clone()),
+        started_at: stamp(entry.started_at),
+        ..Default::default()
+    };
+    match entry.view.outcome() {
+        Some(AttemptOutcome::Pending) | None => {}
+        Some(AttemptOutcome::Failed(reason)) => {
+            view.status = "failed".to_owned();
+            view.failure_reason = Some(reason.as_str().to_owned());
+            view.finished_at = stamp(entry.updated_at);
+        }
+        Some(AttemptOutcome::Succeeded(detail)) => {
+            view.status = "succeeded".to_owned();
+            view.finished_at = stamp(entry.updated_at);
+            match detail {
+                UseDetail::LoginSignedIn { website } => view.website = Some(website),
+                UseDetail::EnvironmentBound {
+                    variable_name,
+                    lease_id,
+                } => {
+                    view.variable_name = Some(variable_name);
+                    view.lease_id = Some(lease_id);
+                }
+                UseDetail::ContactFilled => {}
+                UseDetail::CardCharged {
+                    charge_ref,
+                    amount_minor,
+                    currency,
+                } => {
+                    view.charge_ref = Some(charge_ref);
+                    view.amount_minor = Some(amount_minor);
+                    view.currency = Some(currency);
+                }
+            }
+        }
+    }
+    view
 }
 
 impl<S: VaultStore> AgentVaultService<S> {
@@ -167,10 +236,13 @@ impl<S: VaultStore> AgentVaultService<S> {
         let views = projection
             .vault(vault_id)
             .ok_or_else(|| ServiceError::NotFound("vault".into()))?;
+        let stamps = projection.vault_stamp(vault_id);
         Ok(wire::VaultSummaryView {
             vault_id: vault_id.to_owned(),
             open: views.summary.is_open(),
             counts: counts_view(views.summary.counts()).into(),
+            created_at: stamps.map_or_else(MessageField::none, |s| stamp(s.created_at)),
+            updated_at: stamps.map_or_else(MessageField::none, |s| stamp(s.updated_at)),
         })
     }
 
@@ -209,7 +281,12 @@ impl<S: VaultStore> AgentVaultService<S> {
             Some(id) => self.ports().profiles.get(&id).await.map_err(port_error)?,
             None => None,
         };
-        Ok(item_view(row, profile))
+        let mut view = item_view(row, profile);
+        if let Some(stamps) = self.projection().item_stamp(&row.item_id) {
+            view.created_at = stamp(stamps.created_at);
+            view.updated_at = stamp(stamps.updated_at);
+        }
+        Ok(view)
     }
 
     pub async fn get_item(
@@ -246,7 +323,13 @@ impl<S: VaultStore> AgentVaultService<S> {
             views.grants.for_item(item_id)
         };
         Ok(wire::GrantListView {
-            grants: rows.into_iter().map(grant_view).collect(),
+            grants: rows
+                .into_iter()
+                .map(|row| {
+                    let stamps = projection.grant_stamp(&row.grant_id);
+                    grant_view(row, stamps)
+                })
+                .collect(),
         })
     }
 
@@ -274,47 +357,102 @@ impl<S: VaultStore> AgentVaultService<S> {
         let entry = projection
             .attempt(attempt_id.as_str())
             .ok_or_else(|| ServiceError::NotFound("attempt".into()))?;
-        let mut view = wire::AttemptView {
-            attempt_id: attempt_id.to_string(),
-            use_kind: entry
-                .view
-                .use_kind()
-                .map(UseKind::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            status: "started".to_owned(),
-            ..Default::default()
-        };
-        match entry.view.outcome() {
-            Some(AttemptOutcome::Pending) | None => {}
-            Some(AttemptOutcome::Failed(reason)) => {
-                view.status = "failed".to_owned();
-                view.failure_reason = Some(reason.as_str().to_owned());
-            }
-            Some(AttemptOutcome::Succeeded(detail)) => {
-                view.status = "succeeded".to_owned();
-                match detail {
-                    UseDetail::LoginSignedIn { website } => view.website = Some(website),
-                    UseDetail::EnvironmentBound {
-                        variable_name,
-                        lease_id,
-                    } => {
-                        view.variable_name = Some(variable_name);
-                        view.lease_id = Some(lease_id);
-                    }
-                    UseDetail::ContactFilled => {}
-                    UseDetail::CardCharged {
-                        charge_ref,
-                        amount_minor,
-                        currency,
-                    } => {
-                        view.charge_ref = Some(charge_ref);
-                        view.amount_minor = Some(amount_minor);
-                        view.currency = Some(currency);
-                    }
-                }
-            }
+        Ok(attempt_view(attempt_id.as_str(), entry))
+    }
+
+    /// The caller's own vault in `project_id`, or not-found when none is open.
+    /// Only a person owns a vault.
+    pub async fn my_vault(
+        &self,
+        caller: &CommandPrincipal,
+        project_id: &str,
+    ) -> Result<wire::VaultSummaryView, ServiceError> {
+        if caller.kind() != PrincipalKind::Person {
+            return Err(ServiceError::Denied("only a person owns a vault".into()));
         }
-        Ok(view)
+        let project = ProjectId::parse(project_id).map_err(invalid)?;
+        let vault_id = VaultId::for_owner(&project, &domain_principal(caller)?);
+        self.vault_summary(caller, vault_id.as_str()).await
+    }
+
+    /// Attempts on the vault's items, oldest first. The owner, an
+    /// administrator or the service sees all of them; an agent sees its own.
+    pub async fn list_attempts(
+        &self,
+        caller: &CommandPrincipal,
+        vault_id: &str,
+        item_id: &str,
+        status: &str,
+    ) -> Result<wire::AttemptListView, ServiceError> {
+        let status = match status.trim() {
+            "" => None,
+            "pending" | "started" => Some("started"),
+            "succeeded" => Some("succeeded"),
+            "failed" => Some("failed"),
+            other => return Err(invalid(format!("unknown attempt status '{other}'"))),
+        };
+        let own_agent = match caller.kind() {
+            PrincipalKind::Agent => {
+                self.refresh().await?;
+                Some(caller.id().as_str().to_owned())
+            }
+            _ => {
+                self.authorize_read(caller, vault_id).await?;
+                None
+            }
+        };
+        let item_id = item_id.trim();
+        let projection = self.projection();
+        let attempts = projection
+            .attempts_of(vault_id)
+            .filter(|(_, entry)| own_agent.as_deref().is_none_or(|agent| entry.agent_id == agent))
+            .filter(|(_, entry)| item_id.is_empty() || entry.view.item_id().as_deref() == Some(item_id))
+            .map(|(id, entry)| attempt_view(id, entry))
+            .filter(|view| status.is_none_or(|status| view.status == status))
+            .collect();
+        Ok(wire::AttemptListView { attempts })
+    }
+
+    /// The vault's facts, newest first, a page at a time.
+    pub async fn list_vault_history(
+        &self,
+        caller: &CommandPrincipal,
+        vault_id: &str,
+        page_size: u32,
+        page_token: &str,
+    ) -> Result<wire::VaultHistoryView, ServiceError> {
+        self.authorize_read(caller, vault_id).await?;
+        let size = match usize::try_from(page_size).unwrap_or(usize::MAX) {
+            0 => DEFAULT_HISTORY_PAGE,
+            size => size.min(MAX_HISTORY_PAGE),
+        };
+        let before = match page_token.trim() {
+            "" => None,
+            token => Some(
+                token
+                    .parse::<usize>()
+                    .map_err(|_| invalid("the page token is not one this service issued"))?,
+            ),
+        };
+        let projection = self.projection();
+        let (page, next) = projection.history_page(vault_id, size, before);
+        Ok(wire::VaultHistoryView {
+            entries: page
+                .into_iter()
+                .map(|(position, record)| wire::VaultHistoryEntry {
+                    position: position as u64,
+                    kind: record.kind.clone(),
+                    stream: record.stream.clone(),
+                    occurred_at: stamp(record.at),
+                    item_id: record.item_id.clone(),
+                    grant_id: record.grant_id.clone(),
+                    attempt_id: record.attempt_id.clone(),
+                    agent_id: record.agent_id.clone(),
+                    use_kind: record.use_kind.clone(),
+                    reason: record.reason.clone(),
+                })
+                .collect(),
+            next_page_token: next.map(|position| position.to_string()),
+        })
     }
 }

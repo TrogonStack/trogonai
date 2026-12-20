@@ -27,6 +27,7 @@ async-nats = { workspace = true, features = ["jetstream", "kv", "object-store", 
 buffa = { workspace = true }
 buffa-types = { workspace = true }
 bytes = { workspace = true }
+chrono = { workspace = true }
 clap = { workspace = true }
 flate2 = { workspace = true }
 futures = { workspace = true }

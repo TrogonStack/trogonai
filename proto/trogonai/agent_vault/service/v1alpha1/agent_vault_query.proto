@@ -2,6 +2,8 @@ edition = "2024";
 
 package trogonai.agent_vault.service.v1alpha1;
 
+import "google/protobuf/timestamp.proto";
+
 message GetVaultSummaryRequest {
   string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
 }
@@ -28,6 +30,33 @@ message GetAttemptRequest {
   string attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
 }
 
+// Resolves the caller's own vault in a project, so a client never derives the
+// vault id itself. The reply is a VaultSummaryView, or not-found when the
+// caller has not opened a vault in the project.
+message GetMyVaultRequest {
+  string project_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Lists the attempts to use the vault's items, oldest first. The owner, a
+// project administrator or the service sees every attempt on the vault's items;
+// an agent sees only its own. An empty item_id lists every item; an empty
+// status lists every status, otherwise pending, succeeded or failed.
+message ListAttemptsRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string item_id = 2;
+  string status = 3;
+}
+
+// Lists the vault's facts across its vault, item, grant and attempt streams,
+// newest first. page_size 0 means the default of 50 and is capped at 200.
+// page_token is the next_page_token of the previous page; empty starts at the
+// newest fact. Readable by the owner, a project administrator or the service.
+message ListVaultHistoryRequest {
+  string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint32 page_size = 2;
+  string page_token = 3;
+}
+
 message AgentVaultQuery {
   oneof query {
     GetVaultSummaryRequest vault_summary = 1;
@@ -35,6 +64,9 @@ message AgentVaultQuery {
     GetItemRequest get_item = 3;
     ListGrantsRequest list_grants = 4;
     GetAttemptRequest get_attempt = 5;
+    GetMyVaultRequest my_vault = 6;
+    ListAttemptsRequest list_attempts = 7;
+    ListVaultHistoryRequest list_vault_history = 8;
   }
 }
 
@@ -50,6 +82,9 @@ message VaultSummaryView {
   string vault_id = 1 [features.field_presence = LEGACY_REQUIRED];
   bool open = 2 [features.field_presence = LEGACY_REQUIRED];
   ItemCountsView counts = 3;
+  // When the vault was opened and when its last fact was recorded.
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp updated_at = 5;
 }
 
 // One item as a screen shows it. It never holds a secret value, a secret
@@ -74,6 +109,9 @@ message ItemView {
   string contact_phone = 17;
   string contact_address = 18;
   uint32 secret_version = 19;
+  // When the item was reserved and when its last fact was recorded.
+  google.protobuf.Timestamp created_at = 20;
+  google.protobuf.Timestamp updated_at = 21;
 }
 
 message ItemListView {
@@ -87,6 +125,9 @@ message GrantView {
   string agent_id = 3 [features.field_presence = LEGACY_REQUIRED];
   string use_kind = 4 [features.field_presence = LEGACY_REQUIRED];
   bool live = 5 [features.field_presence = LEGACY_REQUIRED];
+  // When the grant was last granted, and when it was revoked (absent while live).
+  google.protobuf.Timestamp granted_at = 6;
+  google.protobuf.Timestamp revoked_at = 7;
 }
 
 message GrantListView {
@@ -106,6 +147,38 @@ message AttemptView {
   string charge_ref = 8;
   uint64 amount_minor = 9;
   string currency = 10;
+  string item_id = 11;
+  string agent_id = 12;
+  // When the attempt started and when its last fact was recorded; finished_at
+  // is absent while the attempt is pending.
+  google.protobuf.Timestamp started_at = 13;
+  google.protobuf.Timestamp finished_at = 14;
+}
+
+message AttemptListView {
+  repeated AttemptView attempts = 1;
+}
+
+// One fact of a vault. kind is the event name, for example LoginReserved or
+// VaultUseGranted. It names ids and enums only, never a label, a secret, a
+// token or a card number. stream is vault, item, grant or attempt.
+message VaultHistoryEntry {
+  uint64 position = 1 [features.field_presence = LEGACY_REQUIRED];
+  string kind = 2 [features.field_presence = LEGACY_REQUIRED];
+  string stream = 3 [features.field_presence = LEGACY_REQUIRED];
+  google.protobuf.Timestamp occurred_at = 4;
+  string item_id = 5;
+  string grant_id = 6;
+  string attempt_id = 7;
+  string agent_id = 8;
+  string use_kind = 9;
+  string reason = 10;
+}
+
+message VaultHistoryView {
+  repeated VaultHistoryEntry entries = 1;
+  // Empty when there is no older fact.
+  string next_page_token = 2;
 }
 
 message AgentVaultQueryReply {
@@ -115,5 +188,7 @@ message AgentVaultQueryReply {
     ItemView item = 3;
     GrantListView grant_list = 4;
     AttemptView attempt = 5;
+    AttemptListView attempt_list = 6;
+    VaultHistoryView vault_history = 7;
   }
 }
