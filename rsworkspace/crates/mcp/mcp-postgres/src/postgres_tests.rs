@@ -97,8 +97,8 @@ fn container_goes_when_its_test_process_aborts() {
             match docker.inspect_container(&id, None).await {
                 // Only Docker's 404 says the container is gone; any other error says nothing about it.
                 Err(DockerError::DockerResponseServerError { status_code: 404, .. }) => break,
-                Err(error) => panic!("inspecting the container {id} failed: {error}"),
-                Ok(_) if tokio::time::Instant::now() >= deadline => {
+                // Podman says `stopped` until it has cleaned up, which bollard cannot decode: it is still there.
+                Ok(_) | Err(DockerError::JsonDataError { .. }) if tokio::time::Instant::now() >= deadline => {
                     let _ = docker
                         .remove_container(
                             &id,
@@ -107,7 +107,8 @@ fn container_goes_when_its_test_process_aborts() {
                         .await;
                     panic!("the container {id} outlived its aborted test process");
                 }
-                Ok(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+                Ok(_) | Err(DockerError::JsonDataError { .. }) => tokio::time::sleep(Duration::from_millis(200)).await,
+                Err(error) => panic!("inspecting the container {id} failed: {error}"),
             }
         }
     });
