@@ -231,7 +231,7 @@ fn progress_overtaken_by_a_dispatch_cannot_drop_the_work_being_sent() {
         ));
         assert_eq!(
             *transport.answer.lock().expect("answer"),
-            Some(JournalError::Invalid),
+            Some(JournalError::Order),
             "the progress must see the recorded attempt, not the state it last read"
         );
         assert_eq!(transport.service.dispatched.load(Ordering::SeqCst), 1);
