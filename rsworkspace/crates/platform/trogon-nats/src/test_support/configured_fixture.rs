@@ -11,7 +11,8 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use testcontainers_modules::nats::Nats;
 use testcontainers_modules::testcontainers::{
-    ContainerAsync, ImageExt as _,
+    ContainerAsync, ContainerRequest, ImageExt as _,
+    bollard::{Docker, models::ContainerInspectResponse},
     core::{IntoContainerPort as _, client::docker_client_instance},
     runners::AsyncRunner as _,
 };
@@ -21,7 +22,8 @@ use trogon_std::secret_string::SecretString;
 use crate::{NatsAuth, NatsConfig, NatsTls, connect_once};
 
 use super::{
-    CONNECT_TIMEOUT, ConfiguredFixtureStartupError, NATS_CLIENT_PORT, NATS_IMAGE_TAG, START_TIMEOUT, TestServer, image,
+    CONNECT_TIMEOUT, ConfiguredFixtureStartupError, NATS_CLIENT_PORT, NATS_IMAGE_TAG, READY_TIMEOUT, START_TIMEOUT,
+    TestServer, failed_start, image, start_retries::start_with_retries,
 };
 
 const LABEL: &str = "trogonai.fixture";
@@ -168,30 +170,10 @@ pub(super) async fn start(
             .collect(),
         environment_names: names.into_iter().collect(),
     };
-    let mut request = image(["--jetstream", "--config", "/etc/nats/role.conf"])
-        .with_startup_timeout(START_TIMEOUT)
-        .with_container_name(fixture_name)
-        .with_label(LABEL, fixture_name)
-        .with_copy_to("/etc/nats/role.conf", configuration.as_bytes().to_vec())
-        .with_mapped_port(0, NATS_CLIENT_PORT.tcp())
-        .with_host_config_modifier(|host| {
-            host.publish_all_ports = Some(false);
-            if let Some(bindings) = host.port_bindings.as_mut() {
-                for mappings in bindings.values_mut().flatten() {
-                    for mapping in mappings {
-                        mapping.host_ip = Some("127.0.0.1".to_owned());
-                    }
-                }
-            }
-        });
-    for (name, value) in environment {
-        request = request.with_env_var(name, value.configuration.as_str());
-    }
-    let started = super::failed_start::start_or_remove(request, |request| request.start());
+    let started = start_container(|| request(configuration, &environment, fixture_name));
     let container = match started.await {
         Ok(container) => container,
-        Err(cause) => {
-            let error = ConfiguredFixtureStartupError::from(cause);
+        Err(error) => {
             if let Some(path) = diagnostic_path {
                 let logs = error.redacted_startup_logs(&diagnostic_secrets);
                 if let Err(failure) = retain_startup_diagnostic(&path, &error, logs) {
@@ -228,6 +210,43 @@ pub(super) async fn start(
     })
 }
 
+fn request(
+    configuration: &str,
+    environment: &[(String, PasswordEnvironmentValue)],
+    fixture_name: &str,
+) -> ContainerRequest<Nats> {
+    let request = image(["--jetstream", "--config", "/etc/nats/role.conf"])
+        .with_startup_timeout(START_TIMEOUT)
+        .with_container_name(fixture_name)
+        .with_label(LABEL, fixture_name)
+        .with_copy_to("/etc/nats/role.conf", configuration.as_bytes().to_vec())
+        .with_mapped_port(0, NATS_CLIENT_PORT.tcp())
+        .with_host_config_modifier(|host| {
+            host.publish_all_ports = Some(false);
+            if let Some(bindings) = host.port_bindings.as_mut() {
+                for mappings in bindings.values_mut().flatten() {
+                    for mapping in mappings {
+                        mapping.host_ip = Some("127.0.0.1".to_owned());
+                    }
+                }
+            }
+        });
+    environment.iter().fold(request, |request, (name, value)| {
+        request.with_env_var(name, value.configuration.as_str())
+    })
+}
+
+/// Retried like the brokers, under the same name: a failed attempt's container is removed before the next.
+async fn start_container(
+    build: impl Fn() -> ContainerRequest<Nats>,
+) -> Result<ContainerAsync<Nats>, ConfiguredFixtureStartupError> {
+    start_with_retries("start configured NATS fixture", || {
+        failed_start::start_or_remove(build(), |request| request.start())
+    })
+    .await
+    .map_err(ConfiguredFixtureStartupError::from)
+}
+
 fn retain_startup_diagnostic(
     path: &Path,
     error: &ConfiguredFixtureStartupError,
@@ -238,7 +257,7 @@ fn retain_startup_diagnostic(
     #[cfg(unix)]
     options.mode(0o600);
     let file = options.open(path)?;
-    let diagnostic = serde_json::json!({"schema":"native-role-nats-startup-diagnostic-v1", "stage":error.to_string(), "redacted_logs":logs, "text_limit_bytes":16_384});
+    let diagnostic = serde_json::json!({"schema":"native-role-nats-startup-diagnostic-v1", "stage":error.stage().to_string(), "redacted_logs":logs, "text_limit_bytes":16_384});
     serde_json::to_writer(&file, &diagnostic).map_err(io::Error::other)?;
     file.sync_all()
 }
@@ -250,10 +269,7 @@ pub(super) async fn ownership(
     let docker = docker_client_instance()
         .await
         .map_err(|_| ConfiguredFixtureError::Ownership)?;
-    let inspected = docker
-        .inspect_container(container.id(), None)
-        .await
-        .map_err(|_| ConfiguredFixtureError::Ownership)?;
+    let inspected = inspect(&docker, container.id()).await?;
     let expected_image = format!("nats:{NATS_IMAGE_TAG}");
     let selected_config = inspected.config.as_ref().ok_or(ConfiguredFixtureError::Ownership)?;
     if inspected.id.as_deref() != Some(container.id())
@@ -307,6 +323,14 @@ pub(super) async fn ownership(
         config_sha256: configured.config_sha256.clone(),
         environment_names: configured.environment_names.clone(),
     })
+}
+
+/// Bounded here because bollard waits two minutes for a reply, and for its body without end.
+async fn inspect(docker: &Docker, id: &str) -> Result<ContainerInspectResponse, ConfiguredFixtureError> {
+    tokio::time::timeout(READY_TIMEOUT, docker.inspect_container(id, None))
+        .await
+        .map_err(|_| ConfiguredFixtureError::Ownership)?
+        .map_err(|_| ConfiguredFixtureError::Ownership)
 }
 
 /// Docker records the image reference as requested; Podman records the short name it resolved, which for an

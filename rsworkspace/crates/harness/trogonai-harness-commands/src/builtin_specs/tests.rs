@@ -1,5 +1,6 @@
 use super::{SLASH_REGISTRY, SLASH_SPECS, TOP_LEVEL_REGISTRY, TOP_LEVEL_SPECS};
 use crate::completion::{nth_slash_completion, nth_slash_completion_description};
+use crate::help::render_slash_help;
 use crate::router::{ParsedCommand, parse};
 use crate::spec::{HelpEntrySummary, SlashKind, TopLevelKind};
 
@@ -123,6 +124,16 @@ fn an_alias_completion_never_offers_is_still_a_command_a_person_can_type() {
         .spec(SlashKind::Appearance)
         .expect("the shipped table lists /appearance");
     assert_eq!(appearance.matched_completion_command("/inp"), None);
+}
+
+#[test]
+fn undo_is_answered_when_typed_but_never_offered() {
+    assert_eq!(parse(SLASH_REGISTRY, "/undo"), ParsedCommand::Undo);
+    let offered: Vec<&str> = (0..)
+        .map_while(|n| nth_slash_completion(SLASH_REGISTRY, "/undo", n))
+        .collect();
+    assert!(!offered.contains(&"/undo"), "completion offered {offered:?}");
+    assert!(!render_slash_help(SLASH_REGISTRY).contains("/undo"));
 }
 
 #[test]

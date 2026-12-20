@@ -63,8 +63,6 @@ struct Effects {
     cancel_count: usize,
     transcript_requests: usize,
     footer_requests: usize,
-    enqueue_compaction_count: usize,
-    auth_cancelled: usize,
     history_claimed: bool,
     discarded_images: usize,
 }
@@ -90,8 +88,6 @@ impl Default for Effects {
             cancel_count: 0,
             transcript_requests: 0,
             footer_requests: 0,
-            enqueue_compaction_count: 0,
-            auth_cancelled: 0,
             history_claimed: false,
             discarded_images: 0,
         }
@@ -207,31 +203,13 @@ impl PendingSubmissionEffects for Effects {
 
     fn clear_queued_prompts_for_session_transition(&mut self, _: TurnId, _: &[ImageAttachment]) {}
 
-    fn cancel_prompt_credential_refresh(&mut self) {
-        self.auth_cancelled += 1;
-    }
-
     fn cancel_provider_preparation(&mut self) {}
-
-    fn has_context_to_compact(&self) -> bool {
-        true
-    }
-
-    fn begin_compaction_activity(&mut self) -> Option<CompactionOperationId> {
-        Some(CompactionOperationId::from_raw(9))
-    }
-
-    fn enqueue_context_compaction(&mut self, _: CompactionOperationId) -> Result<bool, Self::Error> {
-        self.enqueue_compaction_count += 1;
-        Ok(true)
-    }
 }
 
 fn pending_state(turn_id: TurnId, prompt: &str) -> State {
     let draft = build_pending_prompt_draft(turn_id, prompt, &[], &[]).expect("valid pending draft");
     State {
         pending: Some(PendingSubmission::new(draft)),
-        ..State::default()
     }
 }
 
@@ -436,7 +414,6 @@ fn pending_cleanup_discards_snapshots_until_history_claims_them() {
         .expect("valid pending draft");
     let mut submission = State {
         pending: Some(PendingSubmission::new(draft)),
-        ..State::default()
     };
     let mut effects = Effects::default();
 
@@ -508,30 +485,4 @@ fn install_pending_submission_acquires_hold_and_requests_repaints() {
     assert!(effects.held);
     assert_eq!(effects.transcript_requests, 1);
     assert_eq!(effects.footer_requests, 1);
-}
-
-#[test]
-fn manual_compaction_cancellation_prevents_late_enqueue() {
-    let tracer = Tracer::disabled();
-    let admission = admission();
-    let mut submission = State::default();
-    let mut effects = Effects::default();
-
-    AppPendingSubmissionRuntime::request_context_compaction(&mut submission, &mut effects, &tracer)
-        .expect("compaction request succeeds");
-    assert_eq!(effects.enqueue_compaction_count, 1);
-    assert!(!submission.compaction_pending);
-
-    submission.compaction_pending = true;
-    submission.compaction_operation = Some(CompactionOperationId::from_raw(9));
-    assert!(AppPendingSubmissionRuntime::cancel_pending_submission(
-        &mut submission,
-        &mut effects,
-        &tracer,
-        &admission,
-    ));
-    effects.enqueue_compaction_count = 0;
-    AppPendingSubmissionRuntime::collect_pending_submission_facts(&mut submission, &mut effects, &tracer, &admission);
-    assert_eq!(effects.enqueue_compaction_count, 0);
-    assert_eq!(effects.auth_cancelled, 1);
 }

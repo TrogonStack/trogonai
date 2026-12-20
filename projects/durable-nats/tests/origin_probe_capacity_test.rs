@@ -12,7 +12,7 @@ use testcontainers::{
     core::{IntoContainerPort, Mount, WaitFor},
     GenericImage, ImageExt,
 };
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 
 async fn broker_for_capacity(
     origin_len: usize,
@@ -28,20 +28,21 @@ async fn broker_for_capacity(
         return Ok((None, async_nats::connect(address).await?));
     }
 
-    let container = GenericImage::new("nats", "2.14.6")
-        .with_exposed_port(4222.tcp())
-        .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
-        .with_mount(Mount::bind_mount(
-            format!(
-                "{}/tests/fixtures/nats-origin-{origin_len}-capacity.conf",
-                env!("CARGO_MANIFEST_DIR")
-            ),
-            "/nats.conf",
-        ))
-        .with_cmd(["-c", "/nats.conf"])
-        .start_tied()
-        .await?;
-    let port = container.get_host_port_ipv4(4222).await?;
+    let container = start_tied(|| {
+        GenericImage::new("nats", "2.14.6")
+            .with_exposed_port(4222.tcp())
+            .with_wait_for(WaitFor::message_on_stderr("Server is ready"))
+            .with_mount(Mount::bind_mount(
+                format!(
+                    "{}/tests/fixtures/nats-origin-{origin_len}-capacity.conf",
+                    env!("CARGO_MANIFEST_DIR")
+                ),
+                "/nats.conf",
+            ))
+            .with_cmd(["-c", "/nats.conf"])
+    })
+    .await?;
+    let port = published_port(&container, 4222).await;
     let nc = async_nats::connect(format!("nats://127.0.0.1:{port}")).await?;
     Ok((Some(container), nc))
 }
@@ -79,7 +80,8 @@ async fn an_exact_cap_origin_still_fits_its_authoritative_legacy_lookup(
     )
     .await??;
     assert!(healthy.get("error").is_none(), "{healthy}");
-    if let Some(container) = container {
+    // Borrow the container: moving it here would remove the broker before the load below.
+    if let Some(container) = &container {
         let logs = String::from_utf8(container.stderr_to_vec().await?)?;
         assert!(
             matches!(saved, Ok(Ok(_))),

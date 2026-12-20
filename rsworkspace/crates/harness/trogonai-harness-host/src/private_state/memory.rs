@@ -35,6 +35,7 @@ struct FaultState {
     dir_sync: bool,
     dir_sync_calls: u32,
     dir_sync_fails_at: Option<u32>,
+    dir_sync_held_at: Option<(u32, FileSyncGate)>,
     rename: bool,
     permissions: bool,
     locks: bool,
@@ -44,7 +45,7 @@ struct FaultState {
     refused_writes: u32,
 }
 
-/// A deterministic pause at file durability, without holding host or file locks.
+/// A deterministic pause at a file or directory sync, without holding host or file locks.
 #[derive(Debug, Clone, Default)]
 pub struct FileSyncGate {
     state: Arc<Mutex<FileSyncGateState>>,
@@ -58,7 +59,7 @@ struct FileSyncGateState {
 }
 
 impl FileSyncGate {
-    /// Whether a file sync has reached the pause.
+    /// Whether a sync has reached the pause.
     #[must_use]
     pub fn entered(&self) -> bool {
         lock(&self.state).entered
@@ -147,6 +148,21 @@ impl Faults {
         });
     }
 
+    /// Holds only the `call`th directory sync from now on, counting from one, until the returned
+    /// gate is released or faults heal. Replacing an earlier gate releases its waiters first.
+    #[must_use]
+    pub fn hold_dir_sync_at(&self, call: u32) -> FileSyncGate {
+        let gate = FileSyncGate::default();
+        let previous = self.edit(|state| {
+            state.dir_sync_calls = 0;
+            state.dir_sync_held_at.replace((call, gate.clone()))
+        });
+        if let Some((_, previous)) = previous {
+            previous.release();
+        }
+        gate
+    }
+
     /// How many directory syncs this host has been asked for since arming.
     pub fn dir_syncs(&self) -> u32 {
         self.edit(|state| state.dir_sync_calls)
@@ -211,12 +227,9 @@ impl Faults {
 
     /// Every fault is lifted, and this host works again.
     pub fn heal(&self) {
-        let gate = self.edit(|state| {
-            let gate = state.file_sync_gate.take();
-            *state = FaultState::default();
-            gate
-        });
-        if let Some(gate) = gate {
+        let healed = self.edit(std::mem::take);
+        let dir_sync_gate = healed.dir_sync_held_at.map(|(_, gate)| gate);
+        for gate in healed.file_sync_gate.into_iter().chain(dir_sync_gate) {
             gate.release();
         }
     }
@@ -645,13 +658,21 @@ impl PrivateDirHandle for MemoryPrivateDir {
     }
 
     async fn sync(&self) -> Result<(), HostFailureError> {
-        let refused = self.faults.edit(|state| {
+        let (refused, gate) = self.faults.edit(|state| {
             if state.dir_sync {
-                return true;
+                return (true, None);
             }
             state.dir_sync_calls += 1;
-            state.dir_sync_fails_at == Some(state.dir_sync_calls)
+            let call = state.dir_sync_calls;
+            let gate = state.dir_sync_held_at.as_ref().filter(|(held, _)| *held == call);
+            (
+                state.dir_sync_fails_at == Some(call),
+                gate.map(|(_, gate)| gate.clone()),
+            )
         });
+        if let Some(gate) = gate {
+            gate.wait().await;
+        }
         if refused {
             return Err(HostFailureError::Other("directory sync refused".to_owned()));
         }
@@ -813,7 +834,7 @@ impl PrivateDirHandle for MemoryPrivateDir {
         if self.faults.read(|state| state.rename) {
             return Err(HostFailureError::Other("rename refused".to_owned()));
         }
-        let Some(target) = (into as &dyn Any).downcast_ref::<Self>() else {
+        let Some(target) = (into.host_dir() as &dyn Any).downcast_ref::<Self>() else {
             return Err(HostFailureError::Other(
                 "the directory moved into is not this host's".to_owned(),
             ));

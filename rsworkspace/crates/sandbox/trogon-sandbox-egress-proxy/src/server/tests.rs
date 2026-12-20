@@ -70,6 +70,23 @@ fn a_real_ca_bundle_extends_the_upstream_trust() -> TestResult {
 }
 
 #[tokio::test]
+async fn upstream_connections_negotiate_post_quantum_key_exchange() -> TestResult {
+    crate::tls_ca::install_default_crypto_provider();
+    let extra = UpstreamCaCertificates::new([ca()?.root_cert_pem()]);
+    let server = trogon_std::tls::test_support::KeyExchangeRecorder::start();
+    for config in [system_upstream_tls_config(), upstream_tls_config_trusting(&extra)?] {
+        let socket = TcpStream::connect(server.address()).await?;
+        let name = rustls::pki_types::ServerName::try_from("localhost")?;
+
+        let refused = tokio_rustls::TlsConnector::from(config).connect(name, socket).await;
+
+        assert!(refused.is_err());
+        assert_eq!(server.next_group(), Some(rustls::NamedGroup::X25519MLKEM768));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_server_without_listeners_is_refused() -> TestResult {
     assert!(builder(NetworkPolicy::DenyAll)?.start().is_err());
     Ok(())

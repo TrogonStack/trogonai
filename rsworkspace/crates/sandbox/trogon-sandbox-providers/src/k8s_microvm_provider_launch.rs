@@ -383,6 +383,7 @@ impl K8sMicroVmProvider {
 
         let pod_spec = PodSpec {
             runtime_class_name: runtime_class_name(&runtime_class),
+            node_selector: self.config.node_selector(),
             restart_policy: Some("Never".to_string()),
             termination_grace_period_seconds: Some(SANDBOX_TERMINATION_GRACE_SECONDS),
             service_account_name: Some(self.config.service_account.clone()),

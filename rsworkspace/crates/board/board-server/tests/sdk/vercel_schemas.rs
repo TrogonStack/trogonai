@@ -21,7 +21,7 @@ pub(super) struct Fixture {
     _broker: common::Server,
     server: tokio::task::AbortHandle,
     pub(super) auth: Arc<TestAuthority>,
-    endpoint: String,
+    pub(super) endpoint: String,
     pub(super) mount: String,
     pub(super) board: String,
     pub(super) store: Store,
@@ -30,6 +30,14 @@ pub(super) struct Fixture {
 impl Fixture {
     pub(super) async fn start() -> anyhow::Result<Self> {
         Self::start_with_bindings(Default::default()).await
+    }
+
+    pub(super) async fn start_supervised() -> anyhow::Result<Self> {
+        let auth = Self::authority();
+        Self::start_with(auth.clone(), auth, Default::default(), None, |store| {
+            store.with_supervision_writes(true).with_live_run_details(true)
+        })
+        .await
     }
 
     pub(super) async fn start_with_bindings(bindings: board_server::VercelBindings) -> anyhow::Result<Self> {
@@ -49,7 +57,7 @@ impl Fixture {
         team: Option<&str>,
     ) -> anyhow::Result<Self> {
         let auth = Self::authority();
-        Self::start_with(auth.clone(), auth, bindings, team).await
+        Self::start_with(auth.clone(), auth, bindings, team, std::convert::identity).await
     }
 
     pub(super) async fn start_with_profiled_team(
@@ -61,7 +69,7 @@ impl Fixture {
             owner: auth.owner.clone(),
             observer: auth.observer.clone(),
         }));
-        Self::start_with(auth, verifier, bindings, team).await
+        Self::start_with(auth, verifier, bindings, team, std::convert::identity).await
     }
 
     fn authority() -> Arc<TestAuthority> {
@@ -76,10 +84,11 @@ impl Fixture {
         verifier: Arc<dyn super::Authority>,
         bindings: board_server::VercelBindings,
         team: Option<&str>,
+        configure: fn(Store) -> Store,
     ) -> anyhow::Result<Self> {
         let broker = Box::pin(common::Server::start()).await;
         let gateway = Gateway {
-            store: Box::pin(Store::open(broker.jetstream().await)).await?,
+            store: configure(Box::pin(Store::open(broker.jetstream().await)).await?),
             auth: verifier,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;

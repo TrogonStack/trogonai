@@ -61,13 +61,13 @@ impl TryFrom<&RelationshipEvent> for RelationshipEventJson {
             },
             RelationshipEventCase::ChildPlaced(event) => Self::ChildPlaced {
                 child: event.child.clone(),
-                parent: event.parent.clone(),
+                parent: event.parent_issue_id.clone(),
                 before: event.before.clone(),
-                previous_parent: event.previous_parent.clone(),
+                previous_parent: event.previous_parent_issue_id.clone(),
             },
             RelationshipEventCase::ChildRemoved(event) => Self::ChildRemoved {
                 child: event.child.clone(),
-                parent: event.parent.clone(),
+                parent: event.parent_issue_id.clone(),
             },
             RelationshipEventCase::DependencyAdded(event) => Self::DependencyAdded {
                 blocked: event.blocked.clone(),
@@ -101,12 +101,15 @@ impl From<RelationshipEventJson> for RelationshipEvent {
                 previous_parent,
             } => RelationshipEventCase::ChildPlaced(Box::new(v1::ChildPlaced {
                 child,
-                parent,
+                parent_issue_id: parent,
                 before,
-                previous_parent,
+                previous_parent_issue_id: previous_parent,
             })),
             RelationshipEventJson::ChildRemoved { child, parent } => {
-                RelationshipEventCase::ChildRemoved(Box::new(v1::ChildRemoved { child, parent }))
+                RelationshipEventCase::ChildRemoved(Box::new(v1::ChildRemoved {
+                    child,
+                    parent_issue_id: parent,
+                }))
             }
             RelationshipEventJson::DependencyAdded { blocked, blocker } => {
                 RelationshipEventCase::DependencyAdded(Box::new(v1::DependencyAdded { blocked, blocker }))

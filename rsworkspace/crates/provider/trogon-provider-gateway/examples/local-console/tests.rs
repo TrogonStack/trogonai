@@ -16,6 +16,8 @@ use tokio::{
 use tower::ServiceExt;
 use url::Url;
 
+#[path = "disconnect_tests.rs"]
+mod disconnect_tests;
 #[path = "../../src/console/oidc/tests/browser_tests/oauth_tests/local_stack_tests/issuer.rs"]
 mod issuer;
 #[path = "recovery_tests.rs"]
@@ -91,6 +93,49 @@ async fn enrollment(router: Router, browser: &str, body: &str) -> Response {
 async fn managed_console_restart() {
     trogon_std::tls::install_default_crypto_provider();
     Box::pin(exercise()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_disconnect_finishes_after_its_caller_gives_up() {
+    trogon_std::tls::install_default_crypto_provider();
+    let home = tempfile::Builder::new().prefix("host").tempdir_in("/tmp").unwrap();
+    let (_issuer, provider, task) = issuer::Provider::start().await;
+    let host = Host::start(home.path().to_owned(), 8443, provider, true).await.unwrap();
+    let status = Request::post("/auth/chatgpt/status")
+        .body(Body::from("slot=personal"))
+        .unwrap();
+    let initial = host.router().oneshot(status).await.unwrap();
+    let browser = initial.headers()[header::SET_COOKIE].to_str().unwrap();
+    let disconnect = Request::post("/auth/chatgpt/disconnect")
+        .header(header::COOKIE, browser.split(';').next().unwrap())
+        .body(Body::from("slot=personal&connectionId=none"))
+        .unwrap();
+    let (_, entry) = host.entries().await.pop().unwrap();
+
+    // Hold the session, so the disconnect is waiting when its caller leaves.
+    // Clearing this expired sign-in shows that the request still ran.
+    let mut session = entry.lock().await;
+    session.pending = Some(Pending {
+        index: 0,
+        deadline: Instant::now(),
+        flow: Flow::Router {
+            state: String::new(),
+            verifier: Zeroizing::default(),
+        },
+    });
+    let idle = Arc::strong_count(&entry);
+    let mut request = Box::pin(host.router().oneshot(disconnect));
+    while Arc::strong_count(&entry) == idle {
+        assert!(futures_util::poll!(&mut request).is_pending());
+        tokio::task::yield_now().await;
+    }
+    drop(request);
+    drop(session);
+
+    // The lock is fair: a request that is still running gets it first.
+    assert!(entry.lock().await.pending.is_none());
+    task.abort();
 }
 
 async fn exercise() {

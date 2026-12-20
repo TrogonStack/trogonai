@@ -19,7 +19,7 @@ use trogon_key_management::{
     TenantId, UnwrapDek, WrapDek,
 };
 use trogon_key_management_openbao::OpenBaoTransit;
-use trogon_nats::test_support::StartTied;
+use trogon_nats::test_support::{published_port, start_tied};
 use trogon_secret_store::{
     OpenBaoAppRole, OpenBaoChildTokens, OpenBaoMount, OpenBaoPolicyName, OpenBaoTokenRole, OpenBaoTokenSetMaterial,
     OpenBaoTransport, SecretDestroyReason, SecretStoreCorrelatedStageDestroy, SecretStoreCreateTokenSet,
@@ -157,20 +157,21 @@ pub struct OpenBaoProvisioning {
 impl OpenBaoProvisioning {
     pub async fn start(workspace: &FixtureWorkspace) -> FixtureResult<Self> {
         let root_token = Zeroizing::new(format!("fixture-root-{}", Uuid::new_v4().simple()));
-        let container = GenericImage::new(OPENBAO_IMAGE, OPENBAO_IMAGE_TAG)
-            .with_wait_for(WaitFor::message_on_stdout(
-                "Development mode should NOT be used in production",
-            ))
-            .with_exposed_port(OPENBAO_PORT.tcp())
-            .with_cmd(vec![
-                "server".to_owned(),
-                "-dev".to_owned(),
-                format!("-dev-root-token-id={}", root_token.as_str()),
-                "-dev-listen-address=0.0.0.0:8200".to_owned(),
-            ])
-            .start_tied()
-            .await?;
-        let port = container.get_host_port_ipv4(OPENBAO_PORT).await?;
+        let container = start_tied(|| {
+            GenericImage::new(OPENBAO_IMAGE, OPENBAO_IMAGE_TAG)
+                .with_wait_for(WaitFor::message_on_stdout(
+                    "Development mode should NOT be used in production",
+                ))
+                .with_exposed_port(OPENBAO_PORT.tcp())
+                .with_cmd(vec![
+                    "server".to_owned(),
+                    "-dev".to_owned(),
+                    format!("-dev-root-token-id={}", root_token.as_str()),
+                    "-dev-listen-address=0.0.0.0:8200".to_owned(),
+                ])
+        })
+        .await?;
+        let port = published_port(&container, OPENBAO_PORT).await;
         let address = Url::parse(&format!("http://127.0.0.1:{port}"))?;
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Fail if a standalone Cargo workspace that no regular CI job builds has a stale lockfile"
+set -euo pipefail
+
+# The compatibility driver depends on the Rust SDK by path, so a dependency
+# change there makes this lockfile stale, and its own checks run only on request.
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+exec cargo metadata --locked --format-version 1 \
+  --manifest-path projects/durable-nats/conformance/compatibility/rust_driver/Cargo.toml >/dev/null

@@ -96,23 +96,17 @@ fn artifact(name: &str) -> &'static str {
     }
 }
 
-fn built(name: &str) -> anyhow::Result<Option<(Engine, Component)>> {
-    let Some(path) = required_component(artifact(name)) else {
-        return Ok(None);
-    };
+fn built(name: &str) -> anyhow::Result<(Engine, Component)> {
+    let path = required_component(artifact(name));
     let engine = engine()?;
     let component =
         load_tool_component(&engine, &path).map_err(|error| anyhow::anyhow!("tool component load refused: {error}"))?;
-    Ok(Some((engine, component)))
+    Ok((engine, component))
 }
 
-async fn run(name: &str, state: ToolRoleState, input_json: &str) -> anyhow::Result<Option<ToolRoleRun>> {
-    let Some((engine, component)) = built(name)? else {
-        return Ok(None);
-    };
-    Ok(Some(
-        describe_and_call(&engine, &component, state, call(name, input_json)).await?,
-    ))
+async fn run(name: &str, state: ToolRoleState, input_json: &str) -> anyhow::Result<ToolRoleRun> {
+    let (engine, component) = built(name)?;
+    describe_and_call(&engine, &component, state, call(name, input_json)).await
 }
 
 fn recording(
@@ -146,15 +140,12 @@ fn assert_released(run: &ToolRoleRun) {
 async fn the_write_and_edit_roles_describe_the_native_tool_contracts() -> anyhow::Result<()> {
     for name in [WRITE, EDIT] {
         let root = TempRoot::new("describe");
-        let Some(described) = run(
+        let described = run(
             name,
             root.approving(),
             r#"{"path":"x","content":"","old_string":"a","new_string":"b"}"#,
         )
-        .await?
-        else {
-            return Ok(());
-        };
+        .await?;
         let definition = described.definition;
         assert_eq!(definition.name, name);
         assert!(matches!(definition.risk, Risk::Irreversible));
@@ -198,9 +189,7 @@ async fn a_write_creates_a_file_and_its_missing_parents_after_the_host_approves(
     let root = TempRoot::new("create");
     let previews = Arc::default();
     let state = root.admitted().with_mutation_policy(recording(&previews, true));
-    let Some(done) = run(WRITE, state, r#"{"path":"a/b/new.txt","content":"hello"}"#).await? else {
-        return Ok(());
-    };
+    let done = run(WRITE, state, r#"{"path":"a/b/new.txt","content":"hello"}"#).await?;
     assert!(success(&done).contains("a/b/new.txt"));
     assert_eq!(done.outcome.as_ref().expect("ok").touched_paths, ["a/b/new.txt"]);
     assert_eq!(root.read("a/b/new.txt"), "hello");
@@ -220,9 +209,7 @@ async fn a_write_replaces_an_existing_file_only_as_a_replace_of_what_it_saw() ->
     root.write("note.txt", "old");
     let previews = Arc::default();
     let state = root.admitted().with_mutation_policy(recording(&previews, true));
-    let Some(done) = run(WRITE, state, r#"{"path":"note.txt","content":"new"}"#).await? else {
-        return Ok(());
-    };
+    let done = run(WRITE, state, r#"{"path":"note.txt","content":"new"}"#).await?;
     success(&done);
     assert_eq!(root.read("note.txt"), "new");
     assert_released(&done);
@@ -237,15 +224,12 @@ async fn a_write_replaces_an_existing_file_only_as_a_replace_of_what_it_saw() ->
 async fn an_edit_replaces_exactly_one_occurrence() -> anyhow::Result<()> {
     let root = TempRoot::new("edit");
     root.write("src/lib.rs", "fn one() {}\nfn two() {}\n");
-    let Some(done) = run(
+    let done = run(
         EDIT,
         root.approving(),
         r#"{"path":"src/lib.rs","old_string":"fn two","new_string":"fn second"}"#,
     )
-    .await?
-    else {
-        return Ok(());
-    };
+    .await?;
     success(&done);
     assert_eq!(root.read("src/lib.rs"), "fn one() {}\nfn second() {}\n");
     assert_released(&done);
@@ -259,7 +243,7 @@ async fn an_edit_replaces_exactly_one_occurrence() -> anyhow::Result<()> {
         root.write("e.txt", text);
         let new = if old == "abc" { "abc" } else { "x" };
         let input = serde_json::json!({"path": "e.txt", "old_string": old, "new_string": new});
-        let refused = run(EDIT, root.approving(), &input.to_string()).await?.expect("built");
+        let refused = run(EDIT, root.approving(), &input.to_string()).await?;
         match failure(refused) {
             CallError::Failed(found) => assert!(found.contains(message), "{found}"),
             other => panic!("expected a failure containing {message}: {other:?}"),
@@ -272,8 +256,7 @@ async fn an_edit_replaces_exactly_one_occurrence() -> anyhow::Result<()> {
         root.approving(),
         r#"{"path":"gone.txt","old_string":"a","new_string":"b"}"#,
     )
-    .await?
-    .expect("built");
+    .await?;
     assert!(matches!(failure(missing), CallError::Failed(_)));
     assert!(!root.path("gone.txt").exists());
     Ok(())
@@ -284,15 +267,12 @@ async fn an_edit_replaces_exactly_one_occurrence() -> anyhow::Result<()> {
 async fn edits_apply_in_order_or_leave_the_file_alone() -> anyhow::Result<()> {
     let root = TempRoot::new("edits");
     root.write("src/lib.rs", "fn one() {}\nfn two() {}\n");
-    let Some(done) = run(
+    let done = run(
         EDIT,
         root.approving(),
         r#"{"path":"src/lib.rs","edits":[{"old_string":"fn one","new_string":"fn first"},{"old_string":"fn first() {}\nfn two","new_string":"fn first() {}\nfn second"}]}"#,
     )
-    .await?
-    else {
-        return Ok(());
-    };
+    .await?;
     success(&done);
     assert_eq!(root.read("src/lib.rs"), "fn first() {}\nfn second() {}\n");
     assert_released(&done);
@@ -302,8 +282,7 @@ async fn edits_apply_in_order_or_leave_the_file_alone() -> anyhow::Result<()> {
         root.approving(),
         r#"{"path":"src/lib.rs","edits":[{"old_string":"fn first","new_string":"fn one"},{"old_string":"missing","new_string":"x"}]}"#,
     )
-    .await?
-    .expect("built");
+    .await?;
     match failure(refused) {
         CallError::Failed(found) => assert_eq!(
             found,
@@ -339,9 +318,7 @@ async fn escaped_and_symlinked_paths_are_refused_and_nothing_outside_changes() -
             r#"{"path":"../secret.txt","old_string":"outside","new_string":"pwned"}"#,
         ),
     ] {
-        let Some(refused) = run(name, root.approving(), input).await? else {
-            return Ok(());
-        };
+        let refused = run(name, root.approving(), input).await?;
         assert_released(&refused);
         assert!(
             matches!(failure(refused), CallError::Denied(_) | CallError::Failed(_)),
@@ -363,15 +340,12 @@ async fn a_file_changed_after_it_was_read_is_a_conflict_not_an_overwrite() -> an
         fs::write(&racing, "someone else wrote this").expect("racing write");
         true
     });
-    let Some(refused) = run(
+    let refused = run(
         EDIT,
         state,
         r#"{"path":"note.txt","old_string":"two","new_string":"2"}"#,
     )
-    .await?
-    else {
-        return Ok(());
-    };
+    .await?;
     assert_released(&refused);
     match failure(refused) {
         CallError::Failed(message) => assert!(message.contains("changed"), "{message}"),
@@ -384,9 +358,7 @@ async fn a_file_changed_after_it_was_read_is_a_conflict_not_an_overwrite() -> an
         fs::write(&racing, "again").expect("racing write");
         true
     });
-    let refused = run(WRITE, state, r#"{"path":"note.txt","content":"mine"}"#)
-        .await?
-        .expect("built");
+    let refused = run(WRITE, state, r#"{"path":"note.txt","content":"mine"}"#).await?;
     assert!(matches!(failure(refused), CallError::Failed(_)));
     assert_eq!(root.read("note.txt"), "again");
 
@@ -395,9 +367,7 @@ async fn a_file_changed_after_it_was_read_is_a_conflict_not_an_overwrite() -> an
         fs::write(&racing, "created first").expect("racing create");
         true
     });
-    let refused = run(WRITE, state, r#"{"path":"fresh.txt","content":"mine"}"#)
-        .await?
-        .expect("built");
+    let refused = run(WRITE, state, r#"{"path":"fresh.txt","content":"mine"}"#).await?;
     assert!(matches!(failure(refused), CallError::Failed(_)));
     assert_eq!(root.read("fresh.txt"), "created first");
     Ok(())
@@ -418,9 +388,7 @@ async fn a_commit_the_host_did_not_authorize_never_reaches_the_disk() -> anyhow:
         ),
     ] {
         let state = root.admitted().with_mutation_policy(recording(&previews, false));
-        let Some(denied) = run(name, state, input).await? else {
-            return Ok(());
-        };
+        let denied = run(name, state, input).await?;
         assert_released(&denied);
         assert!(matches!(failure(denied), CallError::Denied(_)), "{input}");
     }
@@ -428,9 +396,7 @@ async fn a_commit_the_host_did_not_authorize_never_reaches_the_disk() -> anyhow:
     assert!(!root.path("made").exists());
     assert!(!previews.lock().expect("previews").is_empty());
 
-    let default_state = run(WRITE, root.admitted(), r#"{"path":"note.txt","content":"x"}"#)
-        .await?
-        .expect("built");
+    let default_state = run(WRITE, root.admitted(), r#"{"path":"note.txt","content":"x"}"#).await?;
     assert!(
         matches!(failure(default_state), CallError::Denied(_)),
         "a store with no policy must deny"
@@ -444,15 +410,12 @@ async fn a_commit_the_host_did_not_authorize_never_reaches_the_disk() -> anyhow:
 async fn the_host_authorizes_the_exact_content_it_was_shown() -> anyhow::Result<()> {
     let root = TempRoot::new("preview");
     let previews = Arc::default();
-    let Some(done) = run(
+    let done = run(
         WRITE,
         root.admitted().with_mutation_policy(recording(&previews, true)),
         r#"{"path":"a.txt","content":"alpha"}"#,
     )
-    .await?
-    else {
-        return Ok(());
-    };
+    .await?;
     success(&done);
     let other = TempRoot::new("preview-other");
     let other_previews = Arc::default();
@@ -461,8 +424,7 @@ async fn the_host_authorizes_the_exact_content_it_was_shown() -> anyhow::Result<
         other.admitted().with_mutation_policy(recording(&other_previews, true)),
         r#"{"path":"a.txt","content":"bravo"}"#,
     )
-    .await?
-    .expect("built");
+    .await?;
     let first = previews.lock().expect("previews")[0].diff.clone();
     let second = other_previews.lock().expect("previews")[0].diff.clone();
     assert_ne!(first, second, "the preview must bind to the content");
@@ -473,9 +435,7 @@ async fn the_host_authorizes_the_exact_content_it_was_shown() -> anyhow::Result<
 #[tokio::test]
 async fn malformed_arguments_and_foreign_tool_names_are_refused() -> anyhow::Result<()> {
     let root = TempRoot::new("arguments");
-    let Some((engine, component)) = built(WRITE)? else {
-        return Ok(());
-    };
+    let (engine, component) = built(WRITE)?;
     for input in [
         "{",
         "{}",
@@ -507,9 +467,7 @@ async fn a_cancelled_invocation_changes_nothing() -> anyhow::Result<()> {
         (WRITE, r#"{"path":"a.txt","content":"x"}"#),
         (EDIT, r#"{"path":"a.txt","old_string":"keep","new_string":"x"}"#),
     ] {
-        let Some((engine, component)) = built(name)? else {
-            return Ok(());
-        };
+        let (engine, component) = built(name)?;
         let state = root.approving();
         state.cancellation().cancel();
         let run = describe_and_call(&engine, &component, state, call(name, input)).await?;
@@ -525,9 +483,7 @@ async fn a_cancelled_invocation_changes_nothing() -> anyhow::Result<()> {
 async fn an_interrupted_store_fails_the_call_and_the_host_stays_usable() -> anyhow::Result<()> {
     let root = TempRoot::new("interrupt");
     root.write("a.txt", "keep");
-    let Some((engine, component)) = built(WRITE)? else {
-        return Ok(());
-    };
+    let (engine, component) = built(WRITE)?;
     let state = root.approving();
     state.interruption().interrupt();
     let error = describe_and_call(
@@ -559,9 +515,7 @@ async fn an_interrupted_store_fails_the_call_and_the_host_stays_usable() -> anyh
 async fn a_guest_that_cannot_grow_inside_its_budget_traps_and_the_host_stays_usable() -> anyhow::Result<()> {
     let root = TempRoot::new("budget");
     root.write("a.txt", "keep");
-    let Some((engine, component)) = built(WRITE)? else {
-        return Ok(());
-    };
+    let (engine, component) = built(WRITE)?;
     let below_initial = ResourceBudget {
         memory_bytes: 64 * 1024,
         ..ResourceBudget::default()
@@ -596,9 +550,7 @@ async fn a_write_over_the_host_ceiling_is_refused_and_nothing_is_staged() -> any
     // default staging ceiling now matches.
     let content = "x".repeat(16 * 1024 * 1024 + 1);
     let input = serde_json::json!({"path": "big.txt", "content": content}).to_string();
-    let Some((engine, component)) = built(WRITE)? else {
-        return Ok(());
-    };
+    let (engine, component) = built(WRITE)?;
     let mut request = call(WRITE, &input);
     request.max_input_bytes = 32 * 1024 * 1024;
     let run = describe_and_call(&engine, &component, root.approving(), request).await?;

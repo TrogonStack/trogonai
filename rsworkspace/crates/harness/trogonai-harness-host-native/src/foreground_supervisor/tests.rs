@@ -192,21 +192,27 @@ fn killing_the_parent_kills_the_supervisor() {
             std::thread::sleep(std::time::Duration::from_secs(60));
             std::process::exit(3);
         }
-        _ => {}
+        Some(_) => {}
+        // Adopting orphans is a setting of the whole process. In the process
+        // the other tests share, it would also hand this process every orphan
+        // they leave, as zombies nobody reaps.
+        None => {
+            let status = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+                .arg(TEST_NAME)
+                .arg("--exact")
+                .env(ROLE, "reaper")
+                .status()
+                .expect("the reaper");
+            assert!(status.success(), "the reaper failed: {status}");
+            return;
+        }
     }
 
     let directory = std::env::temp_dir().join(format!("trogonai-parent-death-{}", std::process::id()));
     std::fs::create_dir_all(&directory).expect("a scratch directory");
-    // Adopt the supervisor when its parent dies, so this test can reap it
-    // and see the signal. Cleared afterwards; other tests share this process.
+    // Adopt the supervisor when its parent dies, so this process can reap it
+    // and see the signal.
     rustix::process::set_child_subreaper(Some(rustix::process::getpid())).expect("this process can adopt orphans");
-    struct ClearSubreaper;
-    impl Drop for ClearSubreaper {
-        fn drop(&mut self) {
-            let _ = rustix::process::set_child_subreaper(None);
-        }
-    }
-    let _clear_subreaper = ClearSubreaper;
     let executable = std::env::current_exe().expect("this test binary");
     let mut parent = std::process::Command::new(executable)
         .arg(TEST_NAME)

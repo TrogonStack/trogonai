@@ -13,6 +13,7 @@ import pytest
 
 from durable_nats_sdk.client import Client
 from durable_nats_sdk.local_network import _LocalSub
+from tests._timeouts import HANG_DEADLINE
 
 pytestmark = pytest.mark.asyncio
 
@@ -29,7 +30,7 @@ async def test_push_unblock_local_network():
             await r.promises.resolve(promise_id, value=42)
 
         resolve_task = asyncio.create_task(_resolve_after_delay())
-        result = await asyncio.wait_for(handle.result(), timeout=3.0)
+        result = await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE)
         await resolve_task
 
         assert result == 42
@@ -43,7 +44,7 @@ async def test_push_unblock_already_settled():
         await r.promises.resolve(promise_id, value="done")
 
         handle = r.promises.handle(promise_id)
-        result = await asyncio.wait_for(handle.result(), timeout=3.0)
+        result = await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE)
         assert result == "done"
 
 
@@ -60,7 +61,7 @@ async def test_push_unblock_rejected_promise_raises():
 
         reject_task = asyncio.create_task(_reject_after_delay())
         with pytest.raises(ValueError, match="promise rejected"):
-            await asyncio.wait_for(handle.result(), timeout=3.0)
+            await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE)
         await reject_task
 
 
@@ -96,7 +97,7 @@ async def test_reregister_loop_fires_at_short_interval():
             await r.promises.resolve(promise_id, value="rereg-ok")
 
         resolve_task = asyncio.create_task(_resolve_after_delay())
-        result = await asyncio.wait_for(handle.result(), timeout=5.0)
+        result = await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE)
         await resolve_task
 
         assert result == "rereg-ok"
@@ -138,7 +139,7 @@ async def test_poll_wins_when_unblock_suppressed():
             await r.promises.resolve(promise_id, value="from-poll")
 
         resolve_task = asyncio.create_task(_resolve_after_delay())
-        result = await asyncio.wait_for(handle.result(), timeout=5.0)
+        result = await asyncio.wait_for(handle.result(), timeout=HANG_DEADLINE)
         await resolve_task
 
         assert result == "from-poll"
