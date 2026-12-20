@@ -1716,6 +1716,23 @@ mod tests {
     // ── map_kind_to_endpoint ─────────────────────────────────────────────────
 
     #[test]
+    fn endpoint_mapping_object() {
+        for (kind, method) in [
+            ("object.invoke", "InvokeObject"),
+            ("object.get", "GetObject"),
+            ("object.commit", "CommitObject"),
+            ("object.turn", "TurnObject"),
+            ("object.turn.commit", "CommitObjectTurn"),
+        ] {
+            assert_eq!(
+                map_kind_to_endpoint(kind),
+                Some(("ObjectService", method)),
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
     fn endpoint_mapping_promise() {
         assert_eq!(
             map_kind_to_endpoint("promise.get"),

@@ -41,6 +41,34 @@ describe("ConnectNetwork", () => {
   });
 
   describe("endpoint mapping", () => {
+    it("submits an actor invocation through InvokeObject", async () => {
+      const invocation = {
+        name: "counter", key: "a", method: "add",
+        invocationId: "first", input: { data: "Mw" },
+      };
+      const data = { ...invocation, action: "submit" };
+      mockFetchOk({
+        ...invocation, status: "queued", sequence: 1,
+        attempt: 0, maxAttempts: 3, checkpointIndex: 0,
+      });
+      await makeNetwork().send(env("object.invoke", data));
+      const [url, init] = vi.mocked(fetch).mock.calls[0]!;
+      expect(url).toBe(`${BASE_URL}/durable_nats.v1.ObjectService/InvokeObject`);
+      expect(JSON.parse(init!.body as string)).toEqual({ origin: ORIGIN, ...data });
+    });
+
+    it("sends the lease token to CommitObjectTurn for a fenced write", async () => {
+      const data = {
+        name: "account", key: "bob", expectedVersion: 1,
+        state: { data: "NDI" }, turnToken: "7",
+      };
+      mockFetchOk({ version: "2", committed: true, duplicate: false });
+      await makeNetwork().send(env("object.turn.commit", data));
+      const [url, init] = vi.mocked(fetch).mock.calls[0]!;
+      expect(url).toBe(`${BASE_URL}/durable_nats.v1.ObjectService/CommitObjectTurn`);
+      expect(JSON.parse(init!.body as string)).toEqual({ origin: ORIGIN, ...data });
+    });
+
     it("keeps an explicit zero version when creating an object over Connect", async () => {
       const fingerprint = "a".repeat(64);
       const data = {
