@@ -10,7 +10,7 @@ defmodule DurableNats.ActorWorker do
 
   use GenServer
 
-  alias DurableNats.{ActorClient, ActorInvocation, Client, Object}
+  alias DurableNats.{ActorClient, ActorInvocation, Client, Object, StopExit}
   alias DurableNats.Object.Wire
 
   @enforce_keys [:client, :transport, :definition, :lease_ms, :poll_ms]
@@ -87,9 +87,14 @@ defmodule DurableNats.ActorWorker do
   def start_link(%__MODULE__{} = worker),
     do: GenServer.start_link(__MODULE__, {worker, :continuous})
 
-  @doc "Stop polling and interrupt any active handler. Its lease will expire."
+  @doc """
+  Stop polling and interrupt any active handler. Its lease will expire.
+
+  Stopping is idempotent. It returns `:ok` when the worker has already exited
+  or is exiting. Any other exit reason propagates.
+  """
   @spec stop(pid()) :: :ok
-  def stop(pid), do: GenServer.stop(pid)
+  def stop(pid), do: StopExit.guard(fn -> GenServer.stop(pid) end)
 
   @doc """
   Atomically persist object state and invocation progress without releasing
