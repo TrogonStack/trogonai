@@ -20,7 +20,13 @@ use std::{
     time::{Instant, SystemTime},
 };
 
-async fn sample(transport: Arc<Transport>, path: Path, round: usize, interval: i64) {
+async fn sample(
+    transport: Arc<Transport>,
+    path: Path,
+    round: usize,
+    interval: i64,
+    pair: Option<(&str, &tokio::sync::Barrier)>,
+) {
     let id = "checkpoint-counter";
     let wasm = wat::parse_str(include_str!("checkpoint.wat")).unwrap();
     let worker = WasmWorker::new(&wasm, transport.clone()).unwrap();
@@ -71,6 +77,9 @@ async fn sample(transport: Arc<Transport>, path: Path, round: usize, interval: i
         .await
         .unwrap();
     let version = task.data["task"]["version"].as_i64().unwrap() as i32;
+    if let Some((_, barrier)) = pair {
+        barrier.wait().await;
+    }
     let resume = Instant::now();
     process_task(
         registry,
@@ -88,10 +97,11 @@ async fn sample(transport: Arc<Transport>, path: Path, round: usize, interval: i
     assert!(root.is_resolved(), "root state {}", root.state);
     assert_eq!(codec::decode::<i64>(&root.value).unwrap(), Some(200));
     assert_eq!(calls.load(Ordering::SeqCst), 200);
-    println!(
-        "{}",
-        serde_json::json!({"transport":format!("{path:?}"),"round":round,"interval":interval,"entries":200,"unix_s":at,"write_us":write_us,"resume_us":resume_us})
-    );
+    let mut result = serde_json::json!({"transport":format!("{path:?}"),"round":round,"interval":interval,"entries":200,"unix_s":at,"write_us":write_us,"resume_us":resume_us});
+    if let Some((engine, _)) = pair {
+        result["engine"] = engine.into();
+    }
+    println!("{result}");
 }
 
 #[tokio::main]
@@ -105,14 +115,46 @@ async fn main() {
         std::env::var_os("DURABLE_WASM_LIVE_NATS_URL").is_none(),
         "use a disposable broker for measurements"
     );
-    for round in 0..rounds {
-        for path in Path::ALL {
+    if std::env::args().nth(2).as_deref() == Some("--compare") {
+        let mut engines = std::env::args_os().skip(3);
+        let before = engines.next().expect("baseline engine path");
+        let after = engines.next().expect("candidate engine path");
+        assert!(engines.next().is_none());
+        let baseline = LiveServer::start_with_binary(before.into()).await;
+        let candidate = LiveServer::start_with_binary(after.into()).await;
+        for round in 0..rounds {
+            for offset in 0..3 {
+                let interval = [0, 50, 100][(round + offset) % 3];
+                let origin = format!("checkpoint-pair-{round}-{offset}");
+                let a = baseline.transport(Path::Nats, &origin).await;
+                let b = candidate.transport(Path::Nats, &origin).await;
+                let barrier = tokio::sync::Barrier::new(2);
+                tokio::join!(
+                    sample(a, Path::Nats, round, interval, Some(("before", &barrier))),
+                    sample(b, Path::Nats, round, interval, Some(("after", &barrier))),
+                );
+            }
+        }
+        return;
+    }
+    // Run one round at a time to interleave different engine binaries
+    // while keeping each pair's checkpoint and transport order identical.
+    let first: usize = std::env::args()
+        .nth(2)
+        .map(|n| n.parse().unwrap())
+        .unwrap_or(0);
+    for round in first..first + rounds {
+        let mut paths = Path::ALL;
+        if round % 2 == 1 {
+            paths.reverse();
+        }
+        for path in paths {
             let server = LiveServer::start().await;
             for offset in 0..3 {
                 let interval = [0, 50, 100][(round + offset) % 3];
                 let origin = format!("checkpoint-bench-{offset}");
                 let transport = server.transport(path, &origin).await;
-                sample(transport, path, round, interval).await;
+                sample(transport, path, round, interval, None).await;
             }
         }
     }

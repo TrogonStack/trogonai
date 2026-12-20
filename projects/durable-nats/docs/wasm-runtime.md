@@ -135,7 +135,57 @@ repeating any child effect. It reuses the compiled component and connection.
 This simulates loss before settlement and excludes process startup, delivery
 delay and lease expiry.
 
-#### Local Docker results
+For a paired comparison, build the baseline and changed engine with
+`cargo build --release --locked --bin durable-nats` and keep both binaries.
+Build the worker example once with
+`cargo build --release --locked --example checkpoint_latency` in
+`runtimes/wasm-worker`. Run
+`DURABLE_NATS_BIN="$engine" target/release/examples/checkpoint_latency 1 "$round"`
+from that directory with each engine's absolute path. The optional second
+argument selects the starting round. Use rounds 0, 1 and 2, running the
+baseline first in even rounds and the changed engine first in odd rounds.
+Each pair uses the same transport and checkpoint order.
+
+#### Release builds with the shared request executor
+
+Both adapters use the same cache policy. A journal read starts from
+JetStream KV because a cached response has no revision check. Writes can
+reuse state and must pass a revision check. Reads still run expiration
+and outbox processing. A change during a read follows the normal write path.
+
+[Release samples and binary hashes](../conformance/latency/wasm-executor.json)
+compare the previous engine at `e7221bd620` with the shared executor on
+a shared macOS arm64 host. Each cell is median recovery time in milliseconds
+over three serial rounds. The write measurements are in the sample file.
+
+| Transport | Interval | Previous | Shared executor |
+|---|---:|---:|---:|
+| NATS | Off | 1811 | 1870 |
+| NATS | 50 | 295 | 910 |
+| NATS | 100 | 531 | 1561 |
+| Connect | Off | 938 | 1064 |
+| Connect | 50 | 547 | 198 |
+| Connect | 100 | 944 | 592 |
+
+Run `target/release/examples/checkpoint_latency 4 --compare "$before" "$after"`
+to compare native recovery under simultaneous load. Both engines run on
+separate brokers with fresh origins and wait for each other just before
+recovery. This mode reuses the brokers across rounds.
+
+| Interval | Previous median (ms) | Shared executor median (ms) | Faster pairs | Median paired reduction |
+|---|---:|---:|---:|---:|
+| Off | 1825 | 1720 | 3 of 4 | 4.7% |
+| 50 | 1491 | 957 | 2 of 4 | 9.9% |
+| 100 | 1185 | 1142 | 3 of 4 | 3.8% |
+
+The last column takes the median of the percentage reduction within each
+pair. Across all pairs the median reduction was 4.7%. The serial and paired
+results disagree. Other validation overlapped the first serial round and
+a separate read probe overlapped the start of paired recovery. The shared
+executor eliminates a redundant dispatch, but these runs cannot establish
+a production speedup or a preferred checkpoint interval.
+
+#### Earlier debug build
 
 [Raw samples and binary hashes](../conformance/latency/wasm-checkpoints.json)
 for the debug build on December 20, 2026. Each row summarizes three trials
