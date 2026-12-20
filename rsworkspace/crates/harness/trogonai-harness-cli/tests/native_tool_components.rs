@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use terminal_acceptance_tests::Reply;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -120,7 +122,7 @@ fn run_ask_to_exit(
 ) -> std::process::ExitStatus {
     let stdout = profile.home().join("stdout.internal.trogonai.md");
     let stderr = profile.home().join("stderr.internal.trogonai.md");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .arg("ask")
         .arg("--no-save")

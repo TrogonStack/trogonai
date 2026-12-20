@@ -400,8 +400,24 @@ fn driver_receipt(home: &Path, started: Instant, phase: &str) {
     file.write_all(format!("{value}\n").as_bytes()).unwrap();
 }
 
+/// Where the session evidence is kept: the scratch directory Bazel names, since
+/// a test there starts in a read-only tree, or else the checkout.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        std_env_access,
+        reason = "Bazel names the test's scratch directory through the process environment, which this test crate has no injected `Environment` to carry"
+    )
+)]
+fn evidence_root() -> PathBuf {
+    std::env::var_os("TEST_TMPDIR").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(4).unwrap().into(),
+        PathBuf::from,
+    )
+}
+
 fn scenario(refusal: bool) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(4).unwrap();
+    let root = evidence_root();
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let home = root.join(".trogonai/analysis/native-session-publication").join(format!(
         "{}-{stamp}-{}",

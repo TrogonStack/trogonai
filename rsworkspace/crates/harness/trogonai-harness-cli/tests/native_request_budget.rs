@@ -7,6 +7,8 @@ use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -21,7 +23,7 @@ const SYSTEM_BYTES_BUDGET: usize = 13_000;
 const TOOL_BYTES_BUDGET: usize = 34_000;
 
 fn ask(profile: &Profile) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+    Command::new(agent_binary::path())
         .args(["ask", "--no-save", "--", "Answer the fixture request."])
         .env_clear()
         .env("HOME", profile.home())
