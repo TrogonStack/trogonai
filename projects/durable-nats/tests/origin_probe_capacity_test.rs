@@ -80,7 +80,8 @@ async fn an_exact_cap_origin_still_fits_its_authoritative_legacy_lookup(
     )
     .await??;
     assert!(healthy.get("error").is_none(), "{healthy}");
-    if let Some(container) = container {
+    // Borrow the container: moving it here would remove the broker before the load below.
+    if let Some(container) = &container {
         let logs = String::from_utf8(container.stderr_to_vec().await?)?;
         assert!(
             matches!(saved, Ok(Ok(_))),

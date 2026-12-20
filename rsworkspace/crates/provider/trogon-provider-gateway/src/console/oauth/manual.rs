@@ -1,7 +1,10 @@
 use axum::response::{IntoResponse, Response};
 use trogon_connector_control::authorization_attempts::callback_gateway::CallbackQuery;
 
-use super::{Arc, Console, HeaderMap, RawQuery, Request, State, StatusCode, callback, header, same_origin, to_bytes};
+use super::{
+    Arc, AuthenticationError, HeaderMap, ProviderConsole, Request, State, StatusCode, finish_callback, header,
+    same_origin, to_bytes,
+};
 
 fn plain_text(headers: &HeaderMap) -> bool {
     let mut types = headers.get_all(header::CONTENT_TYPE).iter();
@@ -52,22 +55,23 @@ fn query<'a>(body: &'a [u8], redirect: &str) -> Option<&'a str> {
 }
 
 pub(in crate::console) async fn manual_callback(
-    State(app): State<Arc<Console>>,
+    State(app): State<Arc<ProviderConsole>>,
     request: Request,
-) -> Result<Response, StatusCode> {
+) -> axum::response::Result<Response> {
     let (parts, body) = request.into_parts();
     let neutral = StatusCode::BAD_REQUEST;
-    if !same_origin(&parts.headers, &app.origin)
-        || parts.uri.query().is_some()
-        || !plain_text(&parts.headers)
-        || app.sessions.authenticate(&parts.headers).is_none()
-    {
-        return Err(neutral);
+    if !same_origin(&parts.headers, &app.origin) || parts.uri.query().is_some() || !plain_text(&parts.headers) {
+        return Err(neutral.into());
     }
+    let session = app
+        .auth
+        .authenticate(&parts.headers)
+        .await
+        .map_err(AuthenticationError::callback_response)?;
     let redirect = &app.oauth.as_ref().ok_or(neutral)?.redirect;
     let bytes = to_bytes(body, 16 * 1024).await.map_err(|_| neutral)?;
     let raw = query(&bytes, redirect).ok_or(neutral)?;
-    let mut response = callback(State(app), parts.headers, RawQuery(Some(raw.to_owned())))
+    let mut response = finish_callback(&app, &parts.headers, Some(raw.to_owned()), &session)
         .await?
         .into_response();
     *response.status_mut() = StatusCode::NO_CONTENT;

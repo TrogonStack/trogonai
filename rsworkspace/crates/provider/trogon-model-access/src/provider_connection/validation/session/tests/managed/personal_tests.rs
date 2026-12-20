@@ -219,7 +219,7 @@ async fn personal_oauth_one_relay_call_and_one_sealed_outcome() {
 #[tokio::test]
 #[ignore = "Bazel supplies the measured guest"]
 async fn personal_oauth_rpc_through_measured_guest() {
-    let path = crate::guest_artifacts::required_component("trogonai-durable-bound-embed.wasm").unwrap();
+    let path = crate::guest_artifacts::required_component("trogonai-durable-bound-embed.wasm");
     let bytes = std::fs::read(path).unwrap();
     let engine = trogonai_harness_wasmtime_host::engine().unwrap();
     let guest = ManagedComponent::compile(&engine, &bytes, ContentHash::of(&bytes)).unwrap();
