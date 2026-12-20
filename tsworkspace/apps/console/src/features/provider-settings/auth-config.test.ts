@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { loadPublicAuthConfig, PUBLIC_AUTHENTICATION_PATH } from './auth-config';
+import { loadPublicAuthConfig, PUBLIC_AUTHENTICATION_PATH, type PublicAuthConfig } from './auth-config';
 
 const config = {
   apiVersion: 'trogonai.dev/v1alpha1',
@@ -18,11 +18,12 @@ const config = {
           clientId: 'console',
           callbackPath: '/auth/callback',
           scopes: ['openid'],
+          scopeSource: 'effective',
         },
       },
     ],
   },
-};
+} satisfies PublicAuthConfig;
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -44,13 +45,22 @@ it('loads the public authentication configuration from the same origin', async (
   });
 });
 
-it.each(['required', 'effective'])('accepts %s scopes from the public contract', async (scopeSource) => {
+function stubScopeSource(scopeSource: string | undefined) {
   const method = config.spec.methods[0];
   const methods = [{ ...method, spec: { ...method.spec, scopeSource } }];
   const document = { ...config, spec: { ...config.spec, methods } };
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(document)));
+  return document;
+}
 
+it.each(['required', 'effective'])('accepts %s scopes from the public contract', async (scopeSource) => {
+  const document = stubScopeSource(scopeSource);
   await expect(loadPublicAuthConfig()).resolves.toEqual(document);
+});
+
+it.each([undefined, 'unknown'])('rejects an OIDC method with scopeSource %s', async (scopeSource) => {
+  stubScopeSource(scopeSource);
+  await expect(loadPublicAuthConfig()).rejects.toThrow('invalid');
 });
 
 it('rejects credential-bearing fields from the browser projection', async () => {

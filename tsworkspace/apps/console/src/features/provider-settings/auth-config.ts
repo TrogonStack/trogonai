@@ -24,7 +24,7 @@ const oidcSchema = z
         clientId: z.string().min(1),
         callbackPath: z.string().startsWith('/'),
         scopes: z.array(z.string().min(1)).min(1),
-        scopeSource: z.enum(['required', 'effective']).optional(),
+        scopeSource: z.enum(['required', 'effective']),
       })
       .strict(),
   })

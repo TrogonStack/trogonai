@@ -9,7 +9,7 @@ import {
 } from '@trogonai/proto';
 import { vi } from 'vitest';
 
-import { PUBLIC_AUTHENTICATION_PATH } from './auth-config';
+import { PUBLIC_AUTHENTICATION_PATH, type PublicAuthConfig } from './auth-config';
 import ProviderSettings from './provider-settings';
 
 export const first = 'A'.repeat(43);
@@ -31,11 +31,12 @@ const publicAuthConfig = {
           clientId: 'console',
           callbackPath: '/auth/callback',
           scopes: ['openid'],
+          scopeSource: 'effective',
         },
       },
     ],
   },
-};
+} satisfies PublicAuthConfig;
 
 export function stubProviderFetch(request: typeof fetch) {
   vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
