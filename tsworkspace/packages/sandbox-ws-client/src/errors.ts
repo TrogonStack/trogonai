@@ -84,6 +84,24 @@ export class SandboxWsError extends Error {
   }
 }
 
+/** A gateway opened a shell without persistence and did not confirm its cleanup. */
+export class TerminalCleanupError extends SandboxWsError {
+  constructor(
+    leaseId: string,
+    readonly terminalId: string,
+    cause: unknown,
+  ) {
+    super('unsupported', 'terminal persistence and cleanup were not confirmed', {
+      leaseId,
+      outcomeUnknown: true,
+      retryable: false,
+      hint: 'Retry terminalClose(terminalId) on the same connection.',
+      cause,
+    });
+    this.name = 'TerminalCleanupError';
+  }
+}
+
 export class LeaseDeniedError extends SandboxWsError {
   constructor(message: string, details?: SandboxWsErrorDetails) {
     super('lease_denied', message, details);

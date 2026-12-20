@@ -1,0 +1,11 @@
+--- a/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
++++ b/rsworkspace/crates/scheduler/trogon-scheduler/src/processor/execution/wakeup/journal/record.rs
+@@ -105,7 +105,7 @@
+             .map(|event| StoredEvent {
+                 id: event.id,
+                 r#type: event.r#type.clone(),
+-                content: event.content.clone(),
++                content: Vec::new(),
+                 headers: event
+                     .headers
+                     .iter()

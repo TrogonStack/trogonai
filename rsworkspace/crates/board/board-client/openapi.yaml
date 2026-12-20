@@ -4187,6 +4187,14 @@ paths:
                         - acceptReview
                     - type: object
                       properties:
+                        answerPermission:
+                          title: answer_permission
+                          $ref: '#/components/schemas/trogonai.board.v1.AnswerPermission'
+                      title: answer_permission
+                      required:
+                        - answerPermission
+                    - type: object
+                      properties:
                         assign:
                           title: assign
                           $ref: '#/components/schemas/trogonai.board.v1.Assign'
@@ -4217,6 +4225,22 @@ paths:
                       title: claim
                       required:
                         - claim
+                    - type: object
+                      properties:
+                        clearLiveRun:
+                          title: clear_live_run
+                          $ref: '#/components/schemas/trogonai.board.v1.ClearLiveRun'
+                      title: clear_live_run
+                      required:
+                        - clearLiveRun
+                    - type: object
+                      properties:
+                        clearPermission:
+                          title: clear_permission
+                          $ref: '#/components/schemas/trogonai.board.v1.ClearPermission'
+                      title: clear_permission
+                      required:
+                        - clearPermission
                     - type: object
                       properties:
                         closeReview:
@@ -4267,6 +4291,14 @@ paths:
                         - needs
                     - type: object
                       properties:
+                        recordLiveRun:
+                          title: record_live_run
+                          $ref: '#/components/schemas/trogonai.board.v1.RecordLiveRun'
+                      title: record_live_run
+                      required:
+                        - recordLiveRun
+                    - type: object
+                      properties:
                         recordSession:
                           title: record_session
                           $ref: '#/components/schemas/trogonai.board.v1.RecordSession'
@@ -4297,6 +4329,14 @@ paths:
                       title: reopen
                       required:
                         - reopen
+                    - type: object
+                      properties:
+                        requestPermission:
+                          title: request_permission
+                          $ref: '#/components/schemas/trogonai.board.v1.RequestPermission'
+                      title: request_permission
+                      required:
+                        - requestPermission
                     - type: object
                       properties:
                         unblock:
@@ -4694,6 +4734,14 @@ paths:
                         - acceptReview
                     - type: object
                       properties:
+                        answerPermission:
+                          title: answer_permission
+                          $ref: '#/components/schemas/trogonai.board.v1.AnswerPermission'
+                      title: answer_permission
+                      required:
+                        - answerPermission
+                    - type: object
+                      properties:
                         assign:
                           title: assign
                           $ref: '#/components/schemas/trogonai.board.v1.Assign'
@@ -4724,6 +4772,22 @@ paths:
                       title: claim
                       required:
                         - claim
+                    - type: object
+                      properties:
+                        clearLiveRun:
+                          title: clear_live_run
+                          $ref: '#/components/schemas/trogonai.board.v1.ClearLiveRun'
+                      title: clear_live_run
+                      required:
+                        - clearLiveRun
+                    - type: object
+                      properties:
+                        clearPermission:
+                          title: clear_permission
+                          $ref: '#/components/schemas/trogonai.board.v1.ClearPermission'
+                      title: clear_permission
+                      required:
+                        - clearPermission
                     - type: object
                       properties:
                         closeReview:
@@ -4774,6 +4838,14 @@ paths:
                         - needs
                     - type: object
                       properties:
+                        recordLiveRun:
+                          title: record_live_run
+                          $ref: '#/components/schemas/trogonai.board.v1.RecordLiveRun'
+                      title: record_live_run
+                      required:
+                        - recordLiveRun
+                    - type: object
+                      properties:
                         recordSession:
                           title: record_session
                           $ref: '#/components/schemas/trogonai.board.v1.RecordSession'
@@ -4804,6 +4876,14 @@ paths:
                       title: reopen
                       required:
                         - reopen
+                    - type: object
+                      properties:
+                        requestPermission:
+                          title: request_permission
+                          $ref: '#/components/schemas/trogonai.board.v1.RequestPermission'
+                      title: request_permission
+                      required:
+                        - requestPermission
                     - type: object
                       properties:
                         unblock:
@@ -6375,6 +6455,32 @@ components:
           title: can_sync
       title: AccessDecision
       additionalProperties: false
+    trogonai.board.v1.AnswerPermission:
+      type: object
+      properties:
+        epoch:
+          type:
+            - integer
+            - string
+          title: epoch
+          format: int64
+        session:
+          type: string
+          title: session
+        toolCall:
+          type: string
+          title: tool_call
+        optionId:
+          type: string
+          title: option_id
+        cancelled:
+          type: boolean
+          title: cancelled
+        requestId:
+          type: string
+          title: request_id
+      title: AnswerPermission
+      additionalProperties: false
     trogonai.board.v1.ArtifactMedia:
       type: object
       properties:
@@ -7142,6 +7248,14 @@ components:
                 - acceptReview
             - type: object
               properties:
+                answerPermission:
+                  title: answer_permission
+                  $ref: '#/components/schemas/trogonai.board.v1.AnswerPermission'
+              title: answer_permission
+              required:
+                - answerPermission
+            - type: object
+              properties:
                 assign:
                   title: assign
                   $ref: '#/components/schemas/trogonai.board.v1.Assign'
@@ -7172,6 +7286,22 @@ components:
               title: claim
               required:
                 - claim
+            - type: object
+              properties:
+                clearLiveRun:
+                  title: clear_live_run
+                  $ref: '#/components/schemas/trogonai.board.v1.ClearLiveRun'
+              title: clear_live_run
+              required:
+                - clearLiveRun
+            - type: object
+              properties:
+                clearPermission:
+                  title: clear_permission
+                  $ref: '#/components/schemas/trogonai.board.v1.ClearPermission'
+              title: clear_permission
+              required:
+                - clearPermission
             - type: object
               properties:
                 closeReview:
@@ -7222,6 +7352,14 @@ components:
                 - needs
             - type: object
               properties:
+                recordLiveRun:
+                  title: record_live_run
+                  $ref: '#/components/schemas/trogonai.board.v1.RecordLiveRun'
+              title: record_live_run
+              required:
+                - recordLiveRun
+            - type: object
+              properties:
                 recordSession:
                   title: record_session
                   $ref: '#/components/schemas/trogonai.board.v1.RecordSession'
@@ -7252,6 +7390,14 @@ components:
               title: reopen
               required:
                 - reopen
+            - type: object
+              properties:
+                requestPermission:
+                  title: request_permission
+                  $ref: '#/components/schemas/trogonai.board.v1.RequestPermission'
+              title: request_permission
+              required:
+                - requestPermission
             - type: object
               properties:
                 unblock:
@@ -7353,6 +7499,40 @@ components:
           title: if_revision
           format: int64
       title: ClearBoardWorkflowReferenceRequest
+      additionalProperties: false
+    trogonai.board.v1.ClearLiveRun:
+      type: object
+      properties:
+        epoch:
+          type:
+            - integer
+            - string
+          title: epoch
+          format: int64
+        session:
+          type: string
+          title: session
+      title: ClearLiveRun
+      additionalProperties: false
+    trogonai.board.v1.ClearPermission:
+      type: object
+      properties:
+        epoch:
+          type:
+            - integer
+            - string
+          title: epoch
+          format: int64
+        session:
+          type: string
+          title: session
+        toolCall:
+          type: string
+          title: tool_call
+        requestId:
+          type: string
+          title: request_id
+      title: ClearPermission
       additionalProperties: false
     trogonai.board.v1.CloneIssueRequest:
       type: object
@@ -10640,11 +10820,11 @@ components:
         relatedIssueId:
           type: string
           title: related_issue_id
-        previousParent:
+        previousParentIssueId:
           type:
             - string
             - "null"
-          title: previous_parent
+          title: previous_parent_issue_id
         before:
           type:
             - string
@@ -10665,11 +10845,11 @@ components:
         issueId:
           type: string
           title: issue_id
-        parent:
+        parentIssueId:
           type:
             - string
             - "null"
-          title: parent
+          title: parent_issue_id
         children:
           type: array
           items:
@@ -12555,6 +12735,23 @@ components:
           title: label
       title: RecentMessageFilter
       additionalProperties: false
+    trogonai.board.v1.RecordLiveRun:
+      type: object
+      properties:
+        epoch:
+          type:
+            - integer
+            - string
+          title: epoch
+          format: int64
+        session:
+          type: string
+          title: session
+        liveRun:
+          title: live_run
+          $ref: '#/components/schemas/trogonai.board.v1.TaskLiveRun'
+      title: RecordLiveRun
+      additionalProperties: false
     trogonai.board.v1.RecordSession:
       type: object
       properties:
@@ -12808,6 +13005,42 @@ components:
         - REPOSITORY_SWIMLANE_MILESTONE
         - REPOSITORY_SWIMLANE_ISSUE_TYPE
         - REPOSITORY_SWIMLANE_CHANNEL
+    trogonai.board.v1.RequestPermission:
+      type: object
+      properties:
+        epoch:
+          type:
+            - integer
+            - string
+          title: epoch
+          format: int64
+        session:
+          type: string
+          title: session
+        toolCall:
+          type: string
+          title: tool_call
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.TaskPermissionOption'
+          title: options
+        operation:
+          type: string
+          title: operation
+        requestId:
+          type: string
+          title: request_id
+          description: A unique identifier for this callback within the task lease.
+        expiresAtMs:
+          type:
+            - integer
+            - string
+          title: expires_at_ms
+          format: int64
+          description: Absolute Unix time in milliseconds. Board rejects decisions at or after this time.
+      title: RequestPermission
+      additionalProperties: false
     trogonai.board.v1.ResolveIssueLocationRequest:
       type: object
       properties:
@@ -13366,9 +13599,9 @@ components:
     trogonai.board.v1.SetParent:
       type: object
       properties:
-        parent:
+        parentIssueId:
           type: string
-          title: parent
+          title: parent_issue_id
         before:
           type:
             - string
@@ -13615,6 +13848,16 @@ components:
             The session the task's work runs in, recorded by a claim holder with
              `record_session`. It outlives a claim that expires, so the next claimant can
              continue it; releasing, reopening or unblocking the task clears it.
+        permission:
+          oneOf:
+            - $ref: '#/components/schemas/trogonai.board.v1.TaskPermission'
+            - type: "null"
+          title: permission
+        liveRun:
+          oneOf:
+            - $ref: '#/components/schemas/trogonai.board.v1.TaskLiveRun'
+            - type: "null"
+          title: live_run
       title: Task
       additionalProperties: false
     trogonai.board.v1.TaskArtifactOutput:
@@ -13675,6 +13918,9 @@ components:
         canCancel:
           type: boolean
           title: can_cancel
+        canAnswerPermission:
+          type: boolean
+          title: can_answer_permission
       title: TaskLeaseAccess
       additionalProperties: false
     trogonai.board.v1.TaskListEntry:
@@ -13696,6 +13942,87 @@ components:
           type: string
           title: owner
       title: TaskListEntry
+      additionalProperties: false
+    trogonai.board.v1.TaskLiveRun:
+      type: object
+      properties:
+        checkout:
+          type: string
+          title: checkout
+        machine:
+          type: string
+          title: machine
+        agent:
+          type: string
+          title: agent
+        liveness:
+          type: string
+          title: liveness
+        terminal:
+          type: string
+          title: terminal
+        diff:
+          type: string
+          title: diff
+        result:
+          type: string
+          title: result
+      title: TaskLiveRun
+      additionalProperties: false
+    trogonai.board.v1.TaskPermission:
+      type: object
+      properties:
+        epoch:
+          type:
+            - integer
+            - string
+          title: epoch
+          format: int64
+        session:
+          type: string
+          title: session
+        toolCall:
+          type: string
+          title: tool_call
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/trogonai.board.v1.TaskPermissionOption'
+          title: options
+        responseOptionId:
+          type: string
+          title: response_option_id
+        responseCancelled:
+          type: boolean
+          title: response_cancelled
+        operation:
+          type: string
+          title: operation
+          description: Agent-reported operation summary. Absent when the agent gave no description.
+        requestId:
+          type: string
+          title: request_id
+        expiresAtMs:
+          type:
+            - integer
+            - string
+          title: expires_at_ms
+          format: int64
+      title: TaskPermission
+      additionalProperties: false
+    trogonai.board.v1.TaskPermissionOption:
+      type: object
+      properties:
+        optionId:
+          type: string
+          title: option_id
+        label:
+          type: string
+          title: label
+        kind:
+          type: string
+          title: kind
+      title: TaskPermissionOption
       additionalProperties: false
     trogonai.board.v1.TenantIssueDefinition:
       type: object

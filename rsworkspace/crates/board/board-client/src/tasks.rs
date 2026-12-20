@@ -10,6 +10,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail, ensure};
+use connectrpc::ErrorCode;
 #[cfg(unix)]
 use nix::{
     sys::signal::{Signal, killpg},
@@ -289,6 +290,7 @@ pub struct HeldTask {
     pub lease: api::Lease,
     lease_ms: u64,
     key: String,
+    live_run: tokio::sync::Mutex<Option<LiveRunWrite>>,
 }
 
 impl HeldTask {
@@ -339,6 +341,7 @@ pub async fn claim_task(
             lease,
             lease_ms,
             key: key.into(),
+            live_run: Default::default(),
         },
         state,
     )))
@@ -423,6 +426,88 @@ pub async fn record_session(client: &BoardClient, board: &str, task: &HeldTask, 
         ..Default::default()
     };
     settle(client, board, task, "session", Action::RecordSession(record.into())).await
+}
+
+struct LiveRunWrite {
+    action: Action,
+    key: String,
+    needs_receipt: bool,
+}
+
+/// A timeout or transport failure may hide an accepted write. A rejected
+/// command needs a new snapshot, lease or deployment before it can succeed.
+pub fn retry_live_run_write(error: &anyhow::Error) -> bool {
+    !matches!(
+        error.downcast_ref::<connectrpc::ConnectError>().map(|e| e.code),
+        Some(
+            ErrorCode::FailedPrecondition
+                | ErrorCode::InvalidArgument
+                | ErrorCode::NotFound
+                | ErrorCode::AlreadyExists
+                | ErrorCode::PermissionDenied
+                | ErrorCode::Unauthenticated
+                | ErrorCode::Unimplemented
+        )
+    )
+}
+
+impl LiveRunWrite {
+    async fn send(&mut self, client: &BoardClient, board: &str, task: &HeldTask) -> Result<()> {
+        // An access denial on a retry says nothing about the first attempt.
+        // Keep the fence set across dropped futures until Board confirms the key.
+        let unresolved = std::mem::replace(&mut self.needs_receipt, true);
+        let result = settle(client, board, task, &self.key, self.action.clone()).await;
+        self.needs_receipt = result
+            .as_ref()
+            .is_err_and(|error| unresolved || retry_live_run_write(error));
+        result
+    }
+}
+
+async fn change_live_run(client: &BoardClient, board: &str, task: &HeldTask, action: Action) -> Result<()> {
+    let mut last = task.live_run.lock().await;
+    if let Some(previous) = last.as_mut() {
+        if previous.action == action {
+            return previous.send(client, board, task).await;
+        }
+        // A timeout drops the client future, but the server may still append.
+        // Establish the old key's receipt before allowing a newer snapshot
+        // through, so any delayed copy replays that receipt.
+        if previous.needs_receipt {
+            previous.send(client, board, task).await?;
+        }
+    }
+    let write = last.insert(LiveRunWrite {
+        action,
+        key: format!("live-run-{}", ulid::Ulid::generate()),
+        needs_receipt: false,
+    });
+    write.send(client, board, task).await
+}
+
+pub async fn record_live_run(
+    client: &BoardClient,
+    board: &str,
+    task: &HeldTask,
+    session: &str,
+    live_run: api::TaskLiveRun,
+) -> Result<()> {
+    let record = api::RecordLiveRun {
+        epoch: task.epoch(),
+        session: session.into(),
+        live_run: buffa::MessageField::some(live_run),
+        ..Default::default()
+    };
+    change_live_run(client, board, task, Action::RecordLiveRun(record.into())).await
+}
+
+pub async fn clear_live_run(client: &BoardClient, board: &str, task: &HeldTask, session: &str) -> Result<()> {
+    let clear = api::ClearLiveRun {
+        epoch: task.epoch(),
+        session: session.into(),
+        ..Default::default()
+    };
+    change_live_run(client, board, task, Action::ClearLiveRun(clear.into())).await
 }
 
 /// Send `action` for the claim, under the claim's key plus `suffix`.

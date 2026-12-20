@@ -8,5 +8,7 @@ pub(crate) enum CommandPhase {
     Preparing,
     Bound,
     Running,
+    /// The launch failed and left nothing behind, so its command never runs.
+    Failed,
     Canceled,
 }

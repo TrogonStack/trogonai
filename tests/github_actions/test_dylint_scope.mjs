@@ -39,12 +39,12 @@ test('a pull request lints only the packages it changes, sorted and deduplicated
     'rsworkspace/cli/gamma/src/main.rs', 'rsworkspace/crates/sandbox/alpha/src/a.rs',
     'rsworkspace/crates/sandbox/alpha/src/b.rs', 'README.md',
   ]);
-  assert.deepEqual(result, { packages: 'alpha gamma', runTests: false });
+  assert.deepEqual(result, { packages: 'alpha gamma', checkLockfile: false });
 });
 
 test('a pull request that changes no Rust package lints nothing', () => {
-  assert.deepEqual(pr(['README.md', 'rsworkspace/AGENTS.md', '.github/workflows/ci-bazel.yml']), { packages: '', runTests: false });
-  assert.deepEqual(pr([]), { packages: '', runTests: false });
+  assert.deepEqual(pr(['README.md', 'rsworkspace/AGENTS.md', '.github/workflows/ci-bazel.yml']), { packages: '', checkLockfile: false });
+  assert.deepEqual(pr([]), { packages: '', checkLockfile: false });
 });
 
 test('changes to what every package is linted with select the whole workspace', () => {
@@ -53,12 +53,12 @@ test('changes to what every package is linted with select the whole workspace', 
     'rsworkspace/clippy.toml', '.github/workflows/ci-dylint.yml', '.github/actions/setup-rust/action.yml',
     '.config/mise/tasks/github/workflows/ci-dylint/rust-dylint', '.config/mise/lib/rustup-path.sh',
   ]) {
-    assert.deepEqual(pr([file, 'rsworkspace/cli/gamma/src/main.rs']), { packages: 'all', runTests: true }, file);
+    assert.deepEqual(pr([file, 'rsworkspace/cli/gamma/src/main.rs']), { packages: 'all', checkLockfile: true }, file);
   }
 });
 
 test('main, ci:full and an unreadable history select the whole workspace', () => {
-  const all = { packages: 'all', runTests: true };
+  const all = { packages: 'all', checkLockfile: true };
   assert.deepEqual(scope({ files: [], event: 'push', fullLabel: false, workspaceRoot: tree }), all);
   assert.deepEqual(scope({ files: [], event: 'merge_group', fullLabel: false, workspaceRoot: tree }), all);
   assert.deepEqual(pr(['README.md'], { fullLabel: true }), all);
@@ -90,7 +90,7 @@ test('the task writes the scope to the job output for a real merge commit', () =
     env: { ...process.env, GITHUB_WORKSPACE: repo, GITHUB_EVENT_NAME: 'pull_request', CI_FULL: 'false', GITHUB_OUTPUT: output },
   });
   assert.equal(run.status, 0, run.stderr);
-  assert.equal(fs.readFileSync(output, 'utf8'), 'packages=gamma\nrun-tests=false\n');
+  assert.equal(fs.readFileSync(output, 'utf8'), 'packages=gamma\ncheck-lockfile=false\n');
 });
 
 test('the Dylint workflow gates its expensive steps on the scope output', () => {
@@ -100,6 +100,6 @@ test('the Dylint workflow gates its expensive steps on the scope output', () => 
   const some = "${{ needs.scope.outputs.packages != '' }}";
   assert.equal(dylint.jobs.dylint.steps[0].if, some);
   for (const name of ['Setup Rust', 'Cache dependencies', 'Run repo Rust policy lints']) assert.equal(gated(name).if, some, name);
-  assert.equal(gated('Test repo Rust policy lints').if, "${{ needs.scope.outputs.run-tests == 'true' }}");
+  assert.equal(gated('Check repo Rust policy lint crate builds from its lockfile').if, "${{ needs.scope.outputs.check-lockfile == 'true' }}");
   assert.equal(gated('Run repo Rust policy lints').env.DYLINT_PACKAGES, '${{ needs.scope.outputs.packages }}');
 });

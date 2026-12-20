@@ -31,6 +31,7 @@ use constants::{
     UTC_TIME_LAST_YEAR,
 };
 pub use constants::{CRL_PATH, LEAF_CACHE_LIMIT};
+pub use trogon_std::install_default_crypto_provider;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxCaError {
@@ -391,15 +392,6 @@ impl PermittedDomains {
             excluded_subtrees: Vec::new(),
         }
     }
-}
-
-/// Installs `aws-lc-rs` as the process-wide rustls `CryptoProvider`, if one is not
-/// already installed. Both `trogon-sandbox-egress-proxyd`'s startup and this crate's
-/// tests need exactly one provider installed before any TLS handshake or
-/// `ServerConfig`/`ClientConfig` builder runs; calling this more than once
-/// (e.g. across multiple tests in the same process) is safe.
-pub fn install_default_crypto_provider() {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
 /// The most recently used leaf certificates of one CA, least recently used
