@@ -650,7 +650,9 @@ async fn wired_adapter_round_trips_requests_and_rebuilds_without_losing_events()
         .subscribe("rex.v1.host.host-a.signals.screen_invalidated")
         .await
         .expect("invalidation subscription");
-    caller.flush().await.expect("flush");
+    trogon_nats::test_support::confirm_subscribed(&caller)
+        .await
+        .expect("confirm invalidation subscription");
     let redraw = json!({
         "type": "session_event",
         "payload": {
