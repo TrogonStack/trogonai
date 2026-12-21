@@ -79,6 +79,7 @@ mod snapshot_row;
 mod snapshot_tools;
 mod stored_tag_entry;
 mod tag_row;
+mod terminal_claim;
 mod terminal_close_state;
 mod terminal_directory;
 mod terminal_drain_error;
