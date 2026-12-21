@@ -1,11 +1,15 @@
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
 use trogon_sandbox_contract::NetworkPolicy;
 use trogon_sandbox_egress_proxy::ingress::ListenAddress;
 use trogon_sandbox_protocol::RegistryHandoff;
 use trogon_std::env::SystemEnv;
 
-use super::{BrokerEndpoint, CaFilePaths, LeaseProxy, LeaseProxyExtras, LeaseProxyToken, ProxyPaths, proxy_command};
+#[cfg(unix)]
+use super::LeaseProxy;
+use super::{BrokerEndpoint, CaFilePaths, LeaseProxyExtras, LeaseProxyToken, ProxyPaths, proxy_command};
+#[cfg(unix)]
 use crate::constants::READY_TIMEOUT;
 
 fn paths() -> ProxyPaths {
