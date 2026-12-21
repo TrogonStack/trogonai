@@ -224,10 +224,23 @@ interface TenantFieldsProps {
   readonly issue?: board.Issue;
 }
 
+/** Adds the multi-select options the issue holds but the catalog no longer lists, under the names projected for the reader. */
+function withProjectedOptions(field: FieldDef, issue: board.Issue | undefined, value: board.IssueField | undefined) {
+  if (!issue || field.kind !== 'multiSelect') return field;
+  const known = new Set(field.options.map((option) => option.id));
+  const projected = new Map((issue.tenantSelectedOptions[field.id]?.options ?? []).map((o) => [o.id, o.name]));
+  const extra: FieldOption[] = selectedIds(fieldValue(value))
+    .filter((selected) => !known.has(selected))
+    .map((selected) => ({ id: selected, name: projected.get(selected) || selected, retired: true }));
+  return extra.length > 0 ? { ...field, options: [...field.options, ...extra] } : field;
+}
+
 /** Shared issue type plus the shared fields, with the fields pinned to the chosen type shown first. */
 export function TenantFields({ types, fields, typeId, onType, values, onField, disabled, issue }: TenantFieldsProps) {
   const id = useId();
-  const usable = fields.filter((field) => !field.retired || values[field.id]);
+  const usable = fields
+    .filter((field) => !field.retired || values[field.id])
+    .map((field) => withProjectedOptions(field, issue, values[field.id]));
   const savedType = issue ? (issue.tenantTypeId ?? '') : undefined;
   // A saved issue keeps the server's pins while its type is unchanged, and a field it already holds stays in view.
   const pinnedField = (field: FieldDef) =>
