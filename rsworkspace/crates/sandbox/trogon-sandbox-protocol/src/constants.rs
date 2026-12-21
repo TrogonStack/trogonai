@@ -209,8 +209,8 @@ while [ "$pass" -lt "$max_passes" ]; do
   done
   pass=$((pass+1))
   if [ "$sig" = "KILL" ]; then
-    [ -z "$alive" ] && break
     [ "$failed" = 1 ] && break
+    [ -z "$alive" ] && [ "$new_this_pass" = 0 ] && break
   else
     [ "$found" = 1 ] && [ -z "$alive" ] && break
     [ "$new_this_pass" = 0 ] && break

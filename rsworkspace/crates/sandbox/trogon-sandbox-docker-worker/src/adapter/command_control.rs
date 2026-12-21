@@ -595,7 +595,7 @@ impl DockerWorkerProvider {
                 format!("{EXECUTION_ID_ENV}={execution_id}"),
                 signal.as_str().to_string(),
             ];
-            script.extend(tracked.into_iter().map(FamilyMember::token));
+            script.extend(tracked.iter().copied().map(FamilyMember::token));
             let scan = Self::exec_collect(
                 docker,
                 container_id,
@@ -620,17 +620,23 @@ impl DockerWorkerProvider {
                         None
                     }
                     SignalScan::Unconfirmed { message, survivors } => {
-                        let has_survivors = !survivors.is_empty();
-                        Self::record_family(executions, execution_id, survivors).await;
-                        if has_survivors {
-                            warn!(exec_id, message, "could not signal exec");
-                            return SignalOutcome::Uncertain(message);
+                        // Only replace known survivors when the scan actually named
+                        // some; a failed parse proves nothing about the tracked family.
+                        if !survivors.is_empty() {
+                            Self::record_family(executions, execution_id, survivors).await;
                         }
-                        Some(message)
+                        warn!(exec_id, message, "could not signal exec");
+                        return SignalOutcome::Uncertain(message);
                     }
                 },
                 Err(error) => Some(format!("signal command failed: {error}")),
             };
+            if let Some(message) = &failure
+                && !tracked.is_empty()
+            {
+                warn!(exec_id, message, "could not signal exec");
+                return SignalOutcome::Uncertain(message.clone());
+            }
             match docker.bounded_inspect_exec(exec_id).await {
                 Ok(inspect) => {
                     if let Some(exit_code) = ended_exit_code(&inspect) {
