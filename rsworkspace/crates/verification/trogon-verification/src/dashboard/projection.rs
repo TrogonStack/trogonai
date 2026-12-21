@@ -52,7 +52,7 @@ impl Cache {
         let mut claims = BTreeMap::new();
         for stored in records {
             let row = Decision::decode(stored.bytes.as_slice())?;
-            if events.is_empty() {
+            if repository_report.is_none() {
                 repository_report = work::registration_report(&row);
             }
             if let Some(Outcome::Accepted(accepted)) = row.outcome
@@ -387,3 +387,6 @@ pub(super) async fn snapshot(State(app): State<Arc<App>>) -> Response {
         )
     })
 }
+
+#[cfg(test)]
+mod tests;
