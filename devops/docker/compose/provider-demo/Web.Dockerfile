@@ -32,8 +32,13 @@ COPY --from=build /build/apps/console/dist dist
 COPY --from=build /build/apps/console/package.json ./
 COPY --from=build /build/apps/console/src/plan-deployment.ts src/
 COPY --from=build /build/apps/console/src/event-ledger.ts src/
+COPY --from=build /build/apps/console/src/worker-access.ts src/
+COPY --from=build /build/apps/console/src/lib/dashboard-path.ts src/lib/
 COPY --from=build /build/apps/console/src/server src/server
 COPY devops/docker/compose/provider-demo/setup.mjs ./
+# The unprivileged runtime must also be able to read sources built with a private umask.
+RUN chmod -R a+rX src setup.mjs
 ENV TROGONAI_CONSOLE_CONFIG_FILE=/home/node/.local/share/trogonai/console/deployment.toml
 USER node
+RUN node --input-type=module -e "await import('./src/server/local-oauth.ts')"
 CMD ["node", "src/server/start-local-oauth.ts"]

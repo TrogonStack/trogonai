@@ -10,11 +10,25 @@ import {
 import { connectClient, type GlobalOptions } from '../context.js';
 import { printJson } from '../output.js';
 
-type WorkspaceFileOp = Extract<FileOp, { op: 'list' | 'stat' | 'read' | 'write' | 'search' }>;
+type WorkspaceFileOp = Extract<
+  FileOp,
+  { op: 'list' | 'stat' | 'read' | 'write' | 'search' | 'remove' | 'mkdir' | 'rename' | 'checksum' }
+>;
 
 const MAX_REQUEST_BYTES = 768 * 1024;
 const MAX_WRITE_BYTES = 512 * 1024;
 const MAX_READ_BYTES = 256 * 1024;
+
+function isWorkspacePath(path: unknown): path is string {
+  return (
+    typeof path === 'string' &&
+    path.length > 0 &&
+    path.length <= 4096 &&
+    !path.startsWith('/') &&
+    !path.includes('\0') &&
+    !path.split('/').includes('..')
+  );
+}
 
 async function readOperation(): Promise<WorkspaceFileOp> {
   const chunks: Buffer[] = [];
@@ -27,18 +41,18 @@ async function readOperation(): Promise<WorkspaceFileOp> {
   }
 
   const input: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  if (
-    typeof input !== 'object' ||
-    input === null ||
-    !('op' in input) ||
-    !('path' in input) ||
-    typeof input.path !== 'string' ||
-    input.path.length === 0 ||
-    input.path.length > 4096 ||
-    input.path.startsWith('/') ||
-    input.path.includes('\0') ||
-    input.path.split('/').includes('..')
-  ) {
+  if (typeof input !== 'object' || input === null || !('op' in input)) {
+    throw new Error('expected a workspace file operation');
+  }
+  if (input.op === 'rename') {
+    if (!('from' in input && isWorkspacePath(input.from) && 'to' in input && isWorkspacePath(input.to))) {
+      throw new Error('expected relative workspace paths for rename');
+    }
+    const overwrite = 'overwrite' in input ? input.overwrite : false;
+    if (typeof overwrite !== 'boolean') throw new Error('invalid overwrite option');
+    return { op: 'rename', from: input.from, to: input.to, overwrite };
+  }
+  if (!('path' in input && isWorkspacePath(input.path))) {
     throw new Error('expected a workspace file operation with a relative path');
   }
   switch (input.op) {
@@ -58,6 +72,9 @@ async function readOperation(): Promise<WorkspaceFileOp> {
       }
       return { ...(input as Extract<WorkspaceFileOp, { op: 'read' }>), max_bytes: limit };
     }
+    case 'remove':
+    case 'mkdir':
+    case 'checksum':
     case 'list':
     case 'stat':
     case 'search':

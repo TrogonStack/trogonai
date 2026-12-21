@@ -5,7 +5,7 @@ export function consoleOrigin(value: string): string | undefined {
   return url.origin;
 }
 
-export function settingsLink(personal: boolean, origin = import.meta.env.VITE_PROVIDER_CONSOLE_ORIGIN) {
+export function settingsLink(personal: boolean, origin: string) {
   const path = personal ? '/provider-settings?view=personal' : '/provider-settings';
-  return (origin ? (consoleOrigin(origin) ?? '') : '') + path;
+  return (consoleOrigin(origin) ?? '') + path;
 }

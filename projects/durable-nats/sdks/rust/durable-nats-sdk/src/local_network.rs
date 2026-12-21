@@ -681,6 +681,37 @@ fn promise_json(p: &StoredPromise) -> serde_json::Value {
     serde_json::to_value(p.to_wire()).unwrap()
 }
 
+fn journal_tail(
+    state: &LocalState,
+    id: &str,
+    limit: u32,
+    ordinary_bytes: usize,
+) -> Vec<serde_json::Value> {
+    let mut tail = Vec::new();
+    let Some((parent, _)) = id.rsplit_once('/').filter(|(parent, _)| !parent.is_empty()) else {
+        return tail;
+    };
+    let Some(start) = crate::durable::journal_sequence(parent, id) else {
+        return tail;
+    };
+    let mut bytes = ordinary_bytes + br#","journalTail":[]"#.len();
+    for offset in 1..limit {
+        let Some(seq) = start.checked_add(offset) else {
+            break;
+        };
+        let Some(child) = state.promises.get(&format!("{parent}/{seq}")) else {
+            break;
+        };
+        let entry = promise_json(child);
+        bytes += entry.to_string().len() + usize::from(!tail.is_empty());
+        if bytes > 128 * 1024 {
+            break;
+        }
+        tail.push(entry);
+    }
+    tail
+}
+
 fn task_json(t: &StoredTask) -> serde_json::Value {
     serde_json::to_value(t.to_wire()).unwrap()
 }
@@ -1534,15 +1565,26 @@ impl LocalNetwork {
             }
 
             "promise.get" => {
-                let id = data["id"].as_str().unwrap_or("").to_owned();
-                match state.promises.get(&id) {
-                    None => (err(kind, corr_id, 404, "not found"), Vec::new()),
-                    Some(p) => ok_p!(
-                        kind,
-                        corr_id,
-                        serde_json::json!({ "promise": promise_json(p) })
-                    ),
+                let id = data["id"].as_str().unwrap_or("");
+                let limit = match data.get("journalLimit").map(|v| v.as_u64()) {
+                    None => 0,
+                    Some(Some(n)) if n <= crate::promises::JOURNAL_LIMIT as u64 => n as u32,
+                    _ => {
+                        err_p!(kind, corr_id, 400, "invalid journal limit");
+                    }
+                };
+                let Some(first) = state.promises.get(id) else {
+                    err_p!(kind, corr_id, 404, "not found");
+                };
+                let mut body = serde_json::json!({"promise": promise_json(first)});
+                if limit > 1 {
+                    let tail =
+                        journal_tail(state, id, limit, ok(kind, corr_id, body.clone()).len());
+                    if !tail.is_empty() {
+                        body["journalTail"] = serde_json::Value::Array(tail);
+                    }
                 }
+                ok_p!(kind, corr_id, body)
             }
 
             "promise.search" => {
