@@ -1091,10 +1091,21 @@ async fn timeout_and_settlement_each_win_one_forced_cas_order() {
                 "id":"p","state":"resolved","value":{"data":"winner"}
             }),
         );
+        // A get starts from fresh state, so it cannot lose a CAS on a stale
+        // cache. A later settle still dispatches timeouts at its own time and
+        // runs on the stale cache, which forces the timeout side of the race.
+        let late_settle = request_for(
+            ORIGIN,
+            "promise.settle",
+            "late-settle",
+            json!({
+                "id":"p","state":"rejected","value":{"data":"late"}
+            }),
+        );
         let (first, second) = if timeout_first {
             ((&get, 20), (&settle, 14))
         } else {
-            ((&settle, 14), (&get, 20))
+            ((&settle, 14), (&late_settle, 20))
         };
         let won = execute(&io, &mut winner, first.0, first.1, true)
             .await

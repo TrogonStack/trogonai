@@ -119,6 +119,8 @@ impl InteractiveRegistryFactory {
                 NativeHttpTransport::new(),
             )),
             Arc::clone(&self.tracer),
+            Arc::clone(&self.clock),
+            Arc::clone(&self.timer),
         );
         Ok((registry, subagent_provider))
     }
