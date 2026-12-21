@@ -830,3 +830,44 @@ it('edits shared text and numeric fields while preserving selected retired optio
   expect(patch.tenantFields.area).toBeUndefined();
   expect(patch.clearTenantFields).toEqual([]);
 });
+
+it('keeps unavailable type and option names and shows populated fields outside More fields', async () => {
+  const updateIssue = vi.fn(async (_request: board.UpdateIssueRequest) => source);
+  const source = issue(7n, 'Seven', {
+    tenantTypeId: 'legacy',
+    tenantTypeName: 'Incident',
+    tenantFields: {
+      urgency: { value: { case: 'singleSelect', value: 'gone' } },
+      platforms: { value: { case: 'multiSelect', value: { values: ['linux', 'old'] } } },
+    },
+    tenantOptionNames: { urgency: 'Critical' },
+    tenantSelectedOptions: {
+      platforms: {
+        options: [
+          { id: 'linux', name: 'Linux' },
+          { id: 'old', name: 'Solaris', retired: true },
+        ],
+      },
+    },
+  });
+  renderWithClient(
+    <IssueDetail {...props} />,
+    client({ updateIssue, listTenantIssueDefinitions: async () => definitions() }, source),
+  );
+  expect(await screen.findByLabelText('Shared issue type')).toHaveDisplayValue('Incident (unavailable)');
+  expect(await screen.findByLabelText('Urgency')).toHaveDisplayValue('Critical (unavailable)');
+  const solaris = screen.getByLabelText('Solaris (retired)');
+  expect(solaris).toBeChecked();
+  const more = within(screen.getByText('More fields').closest('details')!);
+  expect(more.getByLabelText('Target date')).toBeInTheDocument();
+  expect(more.queryByLabelText('Urgency')).not.toBeInTheDocument();
+  expect(more.queryByRole('listbox', { name: 'Platforms' })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText('Save issue'));
+  await waitFor(() => expect(updateIssue).toHaveBeenCalled());
+  const patch = updateIssue.mock.calls[0]![0].patch!;
+  expect(patch.tenantTypeChange).toEqual({ case: 'tenantTypeId', value: 'legacy' });
+  expect(patch.tenantFields).toEqual({});
+  expect(patch.clearTenantFields).toEqual([]);
+  await userEvent.click(solaris);
+  expect(screen.queryByLabelText('Solaris (retired)')).not.toBeInTheDocument();
+});
