@@ -8,6 +8,8 @@ on:
     types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - 'proto/**'
+      - '.config/mise/lib/proto_*.py'
+      - 'tests/github_actions/test_proto_*.py'
       - '.config/buf/**'
       - '.config/mise/config.toml'
       - '.config/mise/mise.lock'
@@ -20,6 +22,7 @@ concurrency:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   relay-breaking:
@@ -38,11 +41,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install buf via mise
+      - name: Install buf and Python via mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          install_args: buf
+          install_args: buf python
           cache_save: false
+
+      - name: Require maintainer approval for new non-alpha messages
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: mise run --skip-tools github:workflows:ci-buf-breaking:message-approval
 
       - name: Read pinned buf version
         id: buf

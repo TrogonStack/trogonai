@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#MISE description="Require maintainer approval for new non-alpha Protobuf messages"
+set -euo pipefail
+
+cd "$MISE_PROJECT_ROOT"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+# pull_request checks out the merge result. Compare it with its exact base.
+git archive "${BASE_SHA:?}" proto | tar -x -C "$work"
+flags=(--as-file-descriptor-set --exclude-imports --exclude-source-info)
+buf build "$work/proto" "${flags[@]}" -o "$work/base.json"
+buf build proto "${flags[@]}" -o "$work/merge.json"
+python3 .config/mise/lib/proto_approval.py "$work/base.json" "$work/merge.json"
