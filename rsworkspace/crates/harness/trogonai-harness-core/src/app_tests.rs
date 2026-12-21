@@ -3256,6 +3256,111 @@ fn native_clear_probe_retains_and_replays_input_after_timeout() {
 }
 
 #[test]
+fn native_clear_probe_timeout_holding_an_escape_prefix_clears_deferred_input() {
+    let input = ScriptedTerminalInput::new(b"");
+    let output = CapturingTerminalOutput::new();
+    let title = Title::default();
+    let window = FixedTerminalWindow::new(WindowSize::new(24, 80).expect("a valid terminal size"));
+    let tracer = Tracer::disabled();
+    let provider = Providers::default();
+    let context = ContextRegistry::new(Arc::new(SilentContext));
+    let mut app = App::init(
+        &AlwaysRawTerminalMode,
+        &input,
+        &output,
+        &window,
+        &title,
+        &tracer,
+        providers(&provider, &context),
+        "1.2.3",
+    )
+    .expect("the application initializes");
+
+    app.loop_handle_byte(b'x').expect("the probe begins");
+    assert!(app.terminal_input_runtime.native_clear_probe.active());
+    app.loop_handle_byte(0x1b).expect("the escape prefix is held");
+    assert!(app.terminal_input_runtime.terminal_cursor_probe.has_pending_input());
+    assert!(!app.terminal_input_runtime.terminal_cursor_probe.can_begin());
+    *provider.elapsed.lock().expect("elapsed time") = Duration::from_millis(101);
+    app.loop_collect_facts().expect("the probe times out");
+
+    assert!(!app.terminal_input_runtime.native_clear_probe.active());
+    assert_eq!(app.input_text, b"x");
+    assert!(
+        !app.terminal_input_runtime.terminal_cursor_probe.has_pending_input(),
+        "the timed-out probe must not keep a deferred dispatch in flight"
+    );
+    assert!(
+        app.terminal_input_runtime.has_pending_terminal_action(),
+        "the held escape byte must reach the terminal action decoder"
+    );
+
+    *provider.elapsed.lock().expect("elapsed time") = Duration::from_millis(202);
+    app.loop_collect_facts().expect("the late-response window expires");
+
+    assert!(
+        app.terminal_input_runtime.terminal_cursor_probe.can_begin(),
+        "the next probe must be allowed once the late-response window closes"
+    );
+    assert!(!app.terminal_input_runtime.terminal_cursor_probe.intercepts_input());
+}
+
+#[test]
+fn native_clear_probe_timeout_overflowing_retained_input_clears_deferred_input() {
+    let input = ScriptedTerminalInput::new(b"");
+    let output = CapturingTerminalOutput::new();
+    let title = Title::default();
+    let window = FixedTerminalWindow::new(WindowSize::new(24, 80).expect("a valid terminal size"));
+    let tracer = Tracer::disabled();
+    let provider = Providers::default();
+    let context = ContextRegistry::new(Arc::new(SilentContext));
+    let mut app = App::init(
+        &AlwaysRawTerminalMode,
+        &input,
+        &output,
+        &window,
+        &title,
+        &tracer,
+        providers(&provider, &context),
+        "1.2.3",
+    )
+    .expect("the application initializes");
+
+    app.loop_handle_byte(b'x').expect("the probe begins");
+    let mut retained = Vec::from(b"x");
+    while app.terminal_input_runtime.native_clear_probe.can_retain_bytes(1) {
+        app.loop_handle_byte(b'a')
+            .expect("input is retained while the probe waits");
+        retained.push(b'a');
+        assert!(retained.len() < 8_192, "the retained buffer is bounded");
+    }
+    app.loop_handle_byte(0x1b).expect("the escape prefix is held");
+    app.loop_handle_byte(b'[').expect("the escape prefix is held");
+    assert!(app.terminal_input_runtime.terminal_cursor_probe.has_pending_input());
+    *provider.elapsed.lock().expect("elapsed time") = Duration::from_millis(101);
+    app.loop_collect_facts().expect("the probe times out");
+
+    assert!(!app.terminal_input_runtime.native_clear_probe.active());
+    assert_eq!(app.input_text, retained);
+    assert!(
+        !app.terminal_input_runtime.terminal_cursor_probe.has_pending_input(),
+        "the overflow replay must not keep a deferred dispatch in flight"
+    );
+    assert!(
+        app.terminal_input_runtime.has_pending_terminal_action(),
+        "the held escape prefix must reach the terminal action decoder"
+    );
+
+    *provider.elapsed.lock().expect("elapsed time") = Duration::from_millis(202);
+    app.loop_collect_facts().expect("the late-response window expires");
+
+    assert!(
+        app.terminal_input_runtime.terminal_cursor_probe.can_begin(),
+        "the next probe must be allowed once the late-response window closes"
+    );
+}
+
+#[test]
 fn native_clear_cpr_handoff_keeps_the_draft_and_queued_recovery() {
     let input = ScriptedTerminalInput::new(b"");
     let output = CapturingTerminalOutput::new();
