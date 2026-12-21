@@ -134,6 +134,50 @@ fn an_ipv4_mapped_literal_is_refused_however_public_the_address_inside_it_is() {
 }
 
 #[test]
+fn a_nat64_address_is_judged_by_the_ipv4_address_inside_it() {
+    for text in ["64:ff9b::5db8:d822", "64:ff9b::40ef:7b41"] {
+        let address: IpAddr = text.parse().expect("an address");
+        assert!(is_public_address(address), "{text} should be admitted");
+    }
+
+    const BLOCKED: [&str; 12] = [
+        "64:ff9b::",
+        "64:ff9b::7f00:1",
+        "64:ff9b::a00:1",
+        "64:ff9b::6440:1",
+        "64:ff9b::a9fe:a9fe",
+        "64:ff9b::ac10:1",
+        "64:ff9b::c0a8:1",
+        "64:ff9b::ffff:ffff",
+        "64:ff9b:1::5db8:d822",
+        "64:ff9b::1:5db8:d822",
+        "::a9fe:a9fe",
+        "::5db8:d822",
+    ];
+    for text in BLOCKED {
+        let address: IpAddr = text.parse().expect("an address");
+        assert!(!is_public_address(address), "{text} should be refused");
+    }
+}
+
+#[test]
+fn a_nat64_literal_of_a_public_address_is_admitted_and_a_private_one_is_not() {
+    let admitted = normalize("https://[64:ff9b::5db8:d822]/").expect("a valid url");
+    assert_eq!(
+        admitted.literal_address(),
+        Some("64:ff9b::5db8:d822".parse().expect("an address"))
+    );
+
+    for literal in ["64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b:1::5db8:d822"] {
+        assert_eq!(
+            normalize(&format!("https://[{literal}]/")),
+            Err(UrlRejectionError::NonPublicAddress),
+            "{literal} should be refused"
+        );
+    }
+}
+
+#[test]
 fn a_host_written_as_a_number_any_other_way_is_refused_rather_than_guessed_at() {
     assert_eq!(normalize("https://0x7f.0.0.1/"), Err(UrlRejectionError::InvalidIpv4));
     assert_eq!(normalize("https://2130706433/"), Err(UrlRejectionError::InvalidIpv4));

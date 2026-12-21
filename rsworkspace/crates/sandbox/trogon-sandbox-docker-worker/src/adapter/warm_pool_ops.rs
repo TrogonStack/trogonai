@@ -333,9 +333,10 @@ impl DockerWorkerProvider {
     }
 
     /// Kills `container_id` and its sidecar and, by `removal`, waits for the
-    /// container to disappear or only for both to stop. See [`Removal`]. A deferred teardown that succeeds leaves
-    /// the container marked as tearing down; the caller clears the mark once it
-    /// has released the lease.
+    /// container to disappear or only for both to stop. See [`Removal`]. A
+    /// teardown that succeeds leaves the container marked as tearing down; the
+    /// caller clears the mark once it has retired the lease. A failed teardown
+    /// clears its mark because the lease stays active.
     pub(super) async fn teardown_container_with(
         &self,
         lease_id: &LeaseId,
@@ -347,10 +348,9 @@ impl DockerWorkerProvider {
         let result = self
             .teardown_container_marked(lease_id, container_id, sidecar_id, removal)
             .await;
-        // Waiting for removal gives the watcher time to poll and stop. A
-        // deferred teardown can finish between two polls, so its mark stays
-        // until the lease is released; the watcher would report a crash otherwise.
-        if removal == Removal::Confirm || result.is_err() {
+        // Keep the mark until the lease is retired: clearing it earlier lets
+        // the exit watcher report an intentional teardown as a crash.
+        if result.is_err() {
             self.tearing_down.lock().await.remove(container_id);
         }
         result
@@ -461,9 +461,11 @@ impl DockerWorkerProvider {
             .filters(&filters)
             .build();
         self.docker.events(Some(options)).map(|event| {
-            Ok(match event?.action.as_deref() {
-                // Docker reports a removal as `destroy`, Podman as `remove`.
-                Some("destroy" | "remove") => EngineEvent::Removed,
+            let event = event?;
+            Ok(match event.action.as_deref() {
+                // Docker reports a removal as `destroy`, Podman as `remove`. Only the exact actor ID can confirm a
+                // wait; an event without one still shows the engine is removing containers.
+                Some("destroy" | "remove") => EngineEvent::Removed(event.actor.and_then(|actor| actor.id)),
                 _ => EngineEvent::Other,
             })
         })
