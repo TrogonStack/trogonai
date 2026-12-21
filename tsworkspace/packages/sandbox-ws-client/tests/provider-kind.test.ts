@@ -7,7 +7,7 @@ describe('providerKindSchema', () => {
     expect(providerKindSchema.parse(kind)).toBe(kind);
   });
 
-  it('accepts celesto as an explicit provider kind', () => {
-    expect(providerKindSchema.parse('celesto')).toBe('celesto');
+  it.each(['celesto', 'virtax'])('accepts %s as an explicit provider kind', (kind) => {
+    expect(providerKindSchema.parse(kind)).toBe(kind);
   });
 });

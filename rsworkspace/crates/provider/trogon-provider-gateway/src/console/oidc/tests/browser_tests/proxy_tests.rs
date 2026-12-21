@@ -1,6 +1,7 @@
 use super::*;
 use crate::console::{oauth, proxy_router};
-use trogon_dashboard_auth::proxy::TrustedProxy;
+use a2a_auth_callout::credentials::oidc::JwksOidcVerifier;
+use trogon_dashboard_auth::{DashboardAuthentication, proxy::TrustedProxy};
 
 fn proxy_app(issuer: &Issuer, relay: Relay, oauth: Option<oauth::Personal>) -> Router {
     let config = DashboardAuthentication::trusted_proxy("console", "proxy", &issuer.issuer, CLIENT, CONSOLE).unwrap();

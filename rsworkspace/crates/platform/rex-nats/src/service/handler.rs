@@ -147,7 +147,7 @@ impl Invocation<'_> {
         let initial_windows = reply
             .get("initial_windows")
             .and_then(Value::as_array)
-            .cloned()
+            .map(Vec::as_slice)
             .unwrap_or_default();
         Ok(OpenSessionResponse {
             session_id: mapping::json_string(&reply, "session_id"),
@@ -599,6 +599,7 @@ impl Invocation<'_> {
         self.endpoint
             .projection
             .snapshot(SnapshotRequest {
+                principal: self.endpoint.principal.clone(),
                 session,
                 snapshot_id,
                 part,
@@ -746,14 +747,13 @@ impl Invocation<'_> {
     fn idempotency_key(
         &self,
         caller_key: Option<&str>,
-        command: &impl Serialize,
+        command: &impl command::CreateCommand,
     ) -> Result<Option<String>, ServiceFault> {
         let Some(caller_key) = caller_key.filter(|value| !value.is_empty()) else {
             return Ok(None);
         };
         // Hash the effective Rex operation, independent of protobuf field order and request context.
-        let mut operation = params::to_json(command).map_err(fault::rex_fault)?;
-        operation.sort_all_objects();
+        let operation = command.key_operation().map_err(fault::rex_fault)?;
         let canonical = serde_json::to_vec(&(
             self.endpoint.principal.kind().as_str(),
             self.endpoint.principal.id().as_str(),
