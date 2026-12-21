@@ -3,11 +3,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use buffa::Message;
 use futures_util::stream;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, oneshot};
 use tokio::task::JoinHandle;
-use trogonai_proto::rex::v1::{Principal, ScreenInvalidated};
+use trogonai_proto::rex::v1::{HostSnapshot, Principal, ScreenInvalidated, event_envelope};
 
 use super::*;
 use crate::event_sink::{EventSinkError, NormalizedEvent, PublishReceipt};
@@ -660,6 +661,46 @@ async fn event_dropped_starts_a_new_epoch() {
 }
 
 #[tokio::test]
+async fn live_view_enrichment_advances_the_published_view_and_snapshot_to_the_reply_revision() {
+    let rex = FakeRex::new();
+    let sink = Arc::new(FakeSink::default());
+    let running = start(rex.clone(), sink.clone());
+    running.wait_live().await;
+    assert_eq!(running.projection.session_revision(SESSION_ID), Some(1));
+
+    // Rex can advance again between the notice and the session.view read.
+    rex.set_handler(|request| match request.method.as_str() {
+        "session.view" => Ok(view_payload(SESSION_ID, 3)),
+        _ => Err(not_found()),
+    });
+    rex.send(
+        1,
+        session_event(SESSION_ID, "session_view_changed", json!({"revision": 2})),
+    );
+    running
+        .wait_until("enriched session view", |p| p.session_revision(SESSION_ID) == Some(3))
+        .await;
+
+    let events = sink.events();
+    let event = &events.last().expect("live event").envelope;
+    assert_eq!(event.rex_event_seq, Some(1));
+    assert_eq!(event.session_revision, Some(3));
+    let Some(event_envelope::Data::SessionViewChanged(changed)) = &event.data else {
+        panic!("expected a replacement session view");
+    };
+    assert_eq!(changed.view.as_option().expect("view").revision, Some(3));
+    let mut page = running
+        .projection
+        .snapshot(SnapshotRequest::test_page())
+        .await
+        .expect("host snapshot");
+    let snapshot = HostSnapshot::decode(&mut page.payload).expect("decode");
+    assert_eq!(snapshot.sessions[0].session_revision, Some(3));
+    assert_eq!(snapshot.sessions[0].view.as_option().expect("view").revision, Some(3));
+    running.stop().await.expect("driver result");
+}
+
+#[tokio::test]
 async fn review_session_resync_required_rebuilds_the_stale_view() {
     let rex = FakeRex::new();
     let sink = Arc::new(FakeSink::default());
@@ -668,7 +709,7 @@ async fn review_session_resync_required_rebuilds_the_stale_view() {
     let views = AtomicU64::new(0);
     rex.set_handler(move |request| match request.method.as_str() {
         "session.view" => match views.fetch_add(1, Ordering::SeqCst) {
-            0 => Ok(json!({})),
+            0 => Ok(json!({"session_id": SESSION_ID, "windows": []})),
             1 => Ok(view_payload(SESSION_ID, 1)),
             _ => Ok(view_payload(SESSION_ID, 2)),
         },

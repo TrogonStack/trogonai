@@ -10,6 +10,7 @@ use trogon_nats::{CredentialValue, NatsAuth};
 use super::{BOUND, Broker};
 
 const MAX_EXPORT_BYTES: usize = 1024 * 1024;
+const MISSING_STREAM: &str = "JetStream stream REX_EVENTS does not exist";
 
 pub(super) async fn assert_validation_failure_exported(server: &Broker, socket: &Path) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind OTLP receiver");
@@ -46,10 +47,10 @@ pub(super) async fn assert_validation_failure_exported(server: &Broker, socket: 
             }
         };
         assert!(!exit.status.success());
-        assert!(String::from_utf8_lossy(&exit.stderr).contains("JetStream stream REX_EVENTS does not exist"));
+        assert!(String::from_utf8_lossy(&exit.stderr).contains(MISSING_STREAM));
         assert!(
             exported,
-            "the collector did not receive the stream validation error before exit"
+            "the collector did not receive the stream validation error and its cause before exit"
         );
     })
     .await
@@ -98,5 +99,10 @@ fn contains_validation_error(batch: &Value) -> bool {
         .any(|record| {
             record["severityText"] == "ERROR"
                 && record["body"]["stringValue"] == "Rex NATS event stream validation failed"
+                && record["attributes"].as_array().is_some_and(|attributes| {
+                    attributes.iter().any(|attribute| {
+                        attribute["key"] == "error" && attribute["value"]["stringValue"] == MISSING_STREAM
+                    })
+                })
         })
 }

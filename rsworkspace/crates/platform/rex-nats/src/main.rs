@@ -27,8 +27,8 @@ async fn main() -> anyhow::Result<()> {
 
     let result = Adapter::start_until(settings, trogon_std::signal::shutdown_signal()).await;
 
-    if let Err(AdapterError::Stream(_)) = &result {
-        tracing::error!("Rex NATS event stream validation failed");
+    if let Err(AdapterError::Stream(error)) = &result {
+        tracing::error!(%error, "Rex NATS event stream validation failed");
     }
     if let Err(error) = trogon_telemetry::shutdown_otel() {
         tracing::warn!(%error, "OpenTelemetry shutdown failed");
